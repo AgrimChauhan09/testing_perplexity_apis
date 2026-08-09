@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import AeIcon from "../AeIcon";
+import Tooltip from "../Tooltip";
 import { StreamingMarkdown } from "../StreamingMarkdown";
 
 export default function ConversationPanel({
@@ -324,43 +325,47 @@ export default function ConversationPanel({
                         {/* Answer action row: copy, rewrite, share/download/thumbs (cosmetic) */}
                         {!turn.streaming && (
                         <div className="ae-answer-actions">
-                          <button
-                            type="button"
-                            className="ae-answer-action-btn"
-                            title={sharedTurnId === turnKey ? "Link copied!" : "Copy shareable link"}
-                            aria-label="Share"
-                            onClick={() => handleShare(index, turn)}
-                          >
-                            <AeIcon name={sharedTurnId === turnKey ? "check" : "button-arrow"} size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            className="ae-answer-action-btn"
-                            title="Download as HTML"
-                            aria-label="Download"
-                            onClick={() => handleDownload(turn)}
-                          >
-                            <AeIcon name="datasheet" size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            className="ae-answer-action-btn"
-                            title={copiedTurnId === turnKey ? "Copied!" : "Copy answer"}
-                            aria-label="Copy answer"
-                            onClick={() => handleCopyAnswer(turn)}
-                          >
-                            <AeIcon name={copiedTurnId === turnKey ? "check" : "copy"} size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            className="ae-answer-action-btn"
-                            title="Rewrite response"
-                            aria-label="Rewrite response"
-                            disabled={loading}
-                            onClick={() => handleRewrite(turn)}
-                          >
-                            <AeIcon name="refresh" size={15} />
-                          </button>
+                          <Tooltip label={sharedTurnId === turnKey ? "Link copied!" : "Copy shareable link"}>
+                            <button
+                              type="button"
+                              className="ae-answer-action-btn"
+                              aria-label="Share"
+                              onClick={() => handleShare(index, turn)}
+                            >
+                              <AeIcon name={sharedTurnId === turnKey ? "check" : "button-arrow"} size={15} />
+                            </button>
+                          </Tooltip>
+                          <Tooltip label="Download as HTML">
+                            <button
+                              type="button"
+                              className="ae-answer-action-btn"
+                              aria-label="Download"
+                              onClick={() => handleDownload(turn)}
+                            >
+                              <AeIcon name="datasheet" size={15} />
+                            </button>
+                          </Tooltip>
+                          <Tooltip label={copiedTurnId === turnKey ? "Copied!" : "Copy answer"}>
+                            <button
+                              type="button"
+                              className="ae-answer-action-btn"
+                              aria-label="Copy answer"
+                              onClick={() => handleCopyAnswer(turn)}
+                            >
+                              <AeIcon name={copiedTurnId === turnKey ? "check" : "copy"} size={15} />
+                            </button>
+                          </Tooltip>
+                          <Tooltip label="Rewrite response">
+                            <button
+                              type="button"
+                              className="ae-answer-action-btn"
+                              aria-label="Rewrite response"
+                              disabled={loading}
+                              onClick={() => handleRewrite(turn)}
+                            >
+                              <AeIcon name="refresh" size={15} />
+                            </button>
+                          </Tooltip>
                           <span className="ae-answer-actions-spacer" />
                           {turn.feedback === "liked" && (
                             <span className="ae-feedback-badge ae-feedback-badge-liked">
@@ -374,26 +379,28 @@ export default function ConversationPanel({
                               Disliked
                             </span>
                           )}
-                          <button
-                            type="button"
-                            className={`ae-answer-action-btn ${turn.feedback === "liked" ? "ae-answer-action-btn-active" : ""}`}
-                            title="Good response"
-                            aria-label="Good response"
-                            aria-pressed={turn.feedback === "liked"}
-                            onClick={() => onFeedback(turn, turn.feedback === "liked" ? null : "liked")}
-                          >
-                            <AeIcon name="thumbs-up" size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            className={`ae-answer-action-btn ${turn.feedback === "disliked" ? "ae-answer-action-btn-active" : ""}`}
-                            title="Bad response"
-                            aria-label="Bad response"
-                            aria-pressed={turn.feedback === "disliked"}
-                            onClick={() => onFeedback(turn, turn.feedback === "disliked" ? null : "disliked")}
-                          >
-                            <AeIcon name="thumbs-down" size={15} />
-                          </button>
+                          <Tooltip label="Good response">
+                            <button
+                              type="button"
+                              className={`ae-answer-action-btn ${turn.feedback === "liked" ? "ae-answer-action-btn-active" : ""}`}
+                              aria-label="Good response"
+                              aria-pressed={turn.feedback === "liked"}
+                              onClick={() => onFeedback(turn, turn.feedback === "liked" ? null : "liked")}
+                            >
+                              <AeIcon name="thumbs-up" size={15} />
+                            </button>
+                          </Tooltip>
+                          <Tooltip label="Bad response">
+                            <button
+                              type="button"
+                              className={`ae-answer-action-btn ${turn.feedback === "disliked" ? "ae-answer-action-btn-active" : ""}`}
+                              aria-label="Bad response"
+                              aria-pressed={turn.feedback === "disliked"}
+                              onClick={() => onFeedback(turn, turn.feedback === "disliked" ? null : "disliked")}
+                            >
+                              <AeIcon name="thumbs-down" size={15} />
+                            </button>
+                          </Tooltip>
                         </div>
                         )}
 
