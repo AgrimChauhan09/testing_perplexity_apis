@@ -16,8 +16,50 @@ export default function ConversationPanel({
   const [openSourcesId, setOpenSourcesId] = useState(null);
   const [copiedTurnId, setCopiedTurnId] = useState(null);
   const [sharedTurnId, setSharedTurnId] = useState(null);
+  const [toast, setToast] = useState(null); // { message, isError }
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
+  const toastTimerRef = useRef(null);
+
+  const showToast = (message, isError = false) => {
+    setToast({ message, isError });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 2200);
+  };
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
+
+  // navigator.clipboard requires a secure context (HTTPS) and isn't always
+  // available (older Safari, some embedded/iframe contexts) — fall back to
+  // the legacy execCommand approach so Copy/Share still work there instead
+  // of silently failing.
+  const copyToClipboard = async (text) => {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (err) {
+        console.error("[ConversationPanel] navigator.clipboard.writeText failed:", err);
+      }
+    }
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(textarea);
+      return ok;
+    } catch (err) {
+      console.error("[ConversationPanel] execCommand copy fallback failed:", err);
+      return false;
+    }
+  };
 
   const messages = activeSession?.messages || [];
   const isBlankState = !activeSession || messages.length === 0;
@@ -58,24 +100,26 @@ export default function ConversationPanel({
   };
 
   const handleCopyAnswer = async (turn) => {
-    try {
-      await navigator.clipboard.writeText(turn.answer || "");
+    const ok = await copyToClipboard(turn.answer || "");
+    if (ok) {
       setCopiedTurnId(turn.id);
       setTimeout(() => setCopiedTurnId((id) => (id === turn.id ? null : id)), 1500);
-    } catch (err) {
-      console.error("[ConversationPanel] Copy failed:", err);
+      showToast("Answer copied to clipboard");
+    } else {
+      showToast("Couldn't copy — try selecting and copying the text manually", true);
     }
   };
 
   const handleShare = async (turnIndex, turn) => {
     if (!getShareUrl || !activeSessionId) return;
     const url = getShareUrl(activeSessionId, turnIndex);
-    try {
-      await navigator.clipboard.writeText(url);
+    const ok = await copyToClipboard(url);
+    if (ok) {
       setSharedTurnId(turn.id);
       setTimeout(() => setSharedTurnId((id) => (id === turn.id ? null : id)), 1500);
-    } catch (err) {
-      console.error("[ConversationPanel] Share copy failed:", err);
+      showToast("Link copied to clipboard");
+    } else {
+      showToast("Couldn't copy the link — try again", true);
     }
   };
 
@@ -467,6 +511,17 @@ export default function ConversationPanel({
           Results powered by Advanced Energy AI Search Engine
         </div>
       </footer>
+
+      {toast && (
+        <div
+          className={`ae-toast ${toast.isError ? "ae-toast-error" : ""}`}
+          role="status"
+          aria-live="polite"
+        >
+          <AeIcon name={toast.isError ? "alert-circle" : "check"} size={14} />
+          <span>{toast.message}</span>
+        </div>
+      )}
     </section>
   );
 }

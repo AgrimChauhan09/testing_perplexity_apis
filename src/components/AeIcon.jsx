@@ -107,6 +107,12 @@ const PATHS = {
   "thumbs-down": (
     <path d="M17 2H7a2 2 0 00-2 1.7L3.6 11.7A2 2 0 005.6 14H10v5a2 2 0 002 2l3-6V2h2z M22 2h-4v12h4z" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" fill="none" />
   ),
+  "alert-circle": (
+    <>
+      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.75" fill="none" />
+      <path d="M12 8v5M12 16h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" />
+    </>
+  ),
 };
 
 export default function AeIcon({ name, size = 16, className = "", style }) {
