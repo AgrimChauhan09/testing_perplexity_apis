@@ -1,0 +1,38 @@
+import { defineConfig, loadEnv } from "vite";
+import react from "@vitejs/plugin-react";
+import { attachDirectLineMiddleware } from "./server/directlineMiddleware.js";
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+
+  return {
+    plugins: [
+      react(),
+      {
+        name: "directline-middleware",
+        configureServer(server) {
+          attachDirectLineMiddleware(server, env);
+        },
+        configurePreviewServer(server) {
+          attachDirectLineMiddleware(server, env);
+        },
+      },
+    ],
+    server: {
+      port: 5174,
+      proxy: {
+        "/api": {
+          target: env.VITE_BACKEND_URL || "http://localhost:8000",
+          changeOrigin: true,
+        },
+      },
+    },
+    preview: {
+      // Render (and most PaaS hosts) proxy requests through their own
+      // domain, so the Host header won't match localhost — allow any host
+      // rather than having Vite reject the request as a DNS-rebind attempt.
+      allowedHosts: true,
+    },
+  };
+});
+

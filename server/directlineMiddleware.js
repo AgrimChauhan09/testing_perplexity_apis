@@ -1,0 +1,259 @@
+/**
+ * Vite dev/preview middleware — keeps the Direct Line secret server-side.
+ * Client calls POST /api/directline/token; Direct Line REST calls go via /api/directline-api.
+ */
+
+import fs from "fs";
+import path from "path";
+
+function cleanHeaderValue(val) {
+  if (!val) return "";
+  // Keep only printable ASCII characters (32..126) — strips stray arrow
+  // symbols / smart quotes that sneak in from copy-paste.
+  return val.replace(/[^\x20-\x7E]/g, "").trim();
+}
+
+function readEnvVar(key) {
+  const procVal = process.env[key];
+  if (procVal && procVal.trim()) {
+    return cleanHeaderValue(procVal);
+  }
+
+  const envFiles = [".env", ".env.local"];
+  for (const file of envFiles) {
+    const filePath = path.resolve(process.cwd(), file);
+    if (fs.existsSync(filePath)) {
+      const content = fs.readFileSync(filePath, "utf-8");
+      const lines = content.split(/\r?\n/);
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith("#")) continue;
+        const eqIdx = line.indexOf("=");
+        if (eqIdx === -1) continue;
+        const k = line.slice(0, eqIdx).trim();
+        if (k === key) {
+          let v = line.slice(eqIdx + 1).trim();
+          const commentIdx = v.indexOf("#");
+          if (commentIdx !== -1) {
+            v = v.slice(0, commentIdx).trim();
+          }
+          v = v.replace(/^["']|["']$/g, "").trim();
+          if (v) return cleanHeaderValue(v);
+        }
+      }
+    }
+  }
+  return "";
+}
+
+export function createDirectLineMiddleware(initialEnv) {
+  return async function directLineMiddleware(req, res, next) {
+    const url = req.url ?? "";
+
+    if (url === "/api/directline/token" || url.startsWith("/api/directline/token?")) {
+      if (req.method !== "POST") {
+        res.statusCode = 405;
+        res.end("Method Not Allowed");
+        return;
+      }
+
+      const secret = cleanHeaderValue(
+        readEnvVar("DIRECT_LINE_SECRET") || initialEnv.DIRECT_LINE_SECRET
+      );
+      const tokenEndpoint =
+        cleanHeaderValue(
+          readEnvVar("DIRECT_LINE_TOKEN_ENDPOINT") ||
+            initialEnv.DIRECT_LINE_TOKEN_ENDPOINT
+        ) ||
+        "https://directline.botframework.com/v3/directline/tokens/generate";
+
+      if (!secret) {
+        console.error("[directline] DIRECT_LINE_SECRET is missing/empty after cleaning — check .env");
+        res.statusCode = 500;
+        res.setHeader("Content-Type", "application/json");
+        res.end(
+          JSON.stringify({
+            error: "Missing DIRECT_LINE_SECRET in .env",
+          })
+        );
+        return;
+      }
+
+      try {
+        const tokenRes = await fetch(tokenEndpoint, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secret}` },
+        });
+
+        const body = await tokenRes.text();
+
+        if (!tokenRes.ok) {
+          // Surface the real reason (bad/expired secret, wrong endpoint, etc.)
+          // instead of letting the client guess from a bare 401/403.
+          console.error(
+            `[directline] /tokens/generate failed with ${tokenRes.status}: ${body}`
+          );
+        }
+
+        res.statusCode = tokenRes.status;
+        res.setHeader("Content-Type", "application/json");
+        res.end(body);
+      } catch (err) {
+        console.error("[directline] token fetch threw:", err);
+        res.statusCode = 502;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ error: err.message }));
+      }
+      return;
+    }
+
+    if (url.startsWith("/api/directline-api/")) {
+      const targetPath = url.replace("/api/directline-api", "/v3/directline");
+      const targetUrl = `https://directline.botframework.com${targetPath}`;
+
+      try {
+        const headers = {};
+        if (req.headers.authorization) {
+          headers.Authorization = req.headers.authorization;
+        } else {
+          console.warn(`[directline] proxying ${req.method} ${targetPath} without an Authorization header`);
+        }
+        if (req.headers["content-type"]) {
+          headers["Content-Type"] = req.headers["content-type"];
+        }
+
+        let body;
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          body = await readRequestBody(req);
+        }
+
+        const proxyRes = await fetch(targetUrl, {
+          method: req.method,
+          headers,
+          body: body && body.length ? body : undefined,
+        });
+
+        if (!proxyRes.ok) {
+          const cloned = proxyRes.clone();
+          const detail = await cloned.text().catch(() => "");
+          console.error(
+            `[directline] ${req.method} ${targetPath} -> ${proxyRes.status}: ${detail}`
+          );
+        }
+
+        res.statusCode = proxyRes.status;
+        proxyRes.headers.forEach((value, key) => {
+          const lower = key.toLowerCase();
+          if (
+            lower !== "transfer-encoding" &&
+            lower !== "content-encoding" &&
+            lower !== "content-length"
+          ) {
+            res.setHeader(key, value);
+          }
+        });
+
+        const proxyBody = await proxyRes.arrayBuffer();
+        res.setHeader("Content-Length", Buffer.byteLength(proxyBody));
+        res.end(Buffer.from(proxyBody));
+      } catch (err) {
+        console.error(`[directline] proxy to ${targetUrl} threw:`, err);
+        res.statusCode = 502;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ error: err.message }));
+      }
+      return;
+    }
+
+    if (url === "/api/perplexity/chat" || url.startsWith("/api/perplexity/chat?")) {
+      if (req.method !== "POST") {
+        res.statusCode = 405;
+        res.end("Method Not Allowed");
+        return;
+      }
+
+      let apiKey =
+        cleanHeaderValue(readEnvVar("VITE_PERPLEXITY_API_KEY")) ||
+        cleanHeaderValue(readEnvVar("PERPLEXITY_API_KEY")) ||
+        cleanHeaderValue(initialEnv.VITE_PERPLEXITY_API_KEY) ||
+        cleanHeaderValue(initialEnv.PERPLEXITY_API_KEY);
+
+      if (req.headers.authorization) {
+        const clientAuth = cleanHeaderValue(
+          req.headers.authorization.replace(/^Bearer\s+/i, "")
+        );
+        if (clientAuth) apiKey = clientAuth;
+      }
+
+      if (!apiKey) {
+        res.statusCode = 401;
+        res.setHeader("Content-Type", "application/json");
+        res.end(
+          JSON.stringify({
+            error: "Missing VITE_PERPLEXITY_API_KEY or PERPLEXITY_API_KEY in .env file",
+          })
+        );
+        return;
+      }
+
+      try {
+        const bodyBuffer = await readRequestBody(req);
+        const pRes = await fetch("https://api.perplexity.ai/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: bodyBuffer,
+        });
+
+        const isStream = pRes.headers.get("content-type")?.includes("text/event-stream");
+
+        if (!isStream) {
+          const resText = await pRes.text();
+          res.statusCode = pRes.status;
+          res.setHeader("Content-Type", "application/json");
+          res.end(resText);
+          return;
+        }
+
+        // Pipe the SSE stream through as-is so the client can read tokens
+        // as Perplexity generates them, instead of waiting for the full body.
+        res.statusCode = pRes.status;
+        res.setHeader("Content-Type", "text/event-stream");
+        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Connection", "keep-alive");
+
+        const reader = pRes.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+        res.end();
+      } catch (err) {
+        console.error("[perplexity] Proxy request error:", err);
+        res.statusCode = 502;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ error: err.message }));
+      }
+      return;
+    }
+
+    next();
+  };
+}
+
+function readRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+export function attachDirectLineMiddleware(server, env) {
+  const middleware = createDirectLineMiddleware(env);
+  server.middlewares.use(middleware);
+}
