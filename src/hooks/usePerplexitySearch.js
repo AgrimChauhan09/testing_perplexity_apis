@@ -6,6 +6,12 @@ const STORAGE_KEY = "ae_deep_search_sessions_v1";
 const SHARE_SESSION_PARAM = "s";
 const SHARE_TURN_PARAM = "t";
 
+// Guest limit configuration
+export const GUEST_QUESTION_LIMIT = 2; 
+const GUEST_COUNT_KEY = "ae_guest_question_count";
+const AUTH_TOKEN_KEY = "ae_auth_token";
+const USER_EMAIL_KEY = "ae_user_email";
+
 function loadSavedSessions() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -24,40 +30,6 @@ function saveSessionsToStorage(sessions) {
   } catch (e) {
     console.error("[useDeepSearch] Error saving sessions to localStorage:", e);
   }
-}
-
-function isAeUrl(urlStr) {
-  try {
-    const host = new URL(urlStr).hostname.toLowerCase();
-    return host === "advancedenergy.com" || host.endsWith(".advancedenergy.com");
-  } catch (e) {
-    return false;
-  }
-}
-
-function cleanTitleFromUrl(urlStr) {
-  try {
-    const parsed = new URL(urlStr);
-    let pathname = parsed.pathname.replace(/\/$/, "");
-    const parts = pathname.split("/").filter(Boolean);
-    if (parts.length > 0) {
-      const lastPart = parts[parts.length - 1];
-      return (
-        lastPart
-          .replace(/[-_]/g, " ")
-          .replace(/\.html?$/i, "")
-          .replace(/\b\w/g, (c) => c.toUpperCase()) || "Advanced Energy Page"
-      );
-    }
-  } catch (e) {}
-  return "Advanced Energy Document";
-}
-
-function stripRawUrlsFromText(text) {
-  if (!text) return "";
-  let cleaned = text.replace(/\(\s*https?:\/\/[^\s)]+\s*\)/g, "");
-  cleaned = cleaned.replace(/(?<!\]\()\bhttps?:\/\/[^\s<)]+/g, "");
-  return cleaned.replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function truncateTitle(queryText, maxLength = 36) {
@@ -79,12 +51,11 @@ function readShareParamsFromUrl() {
 
 export function usePerplexitySearch() {
   const [sessions, setSessions] = useState(() => loadSavedSessions());
-  // Which projects (sessions) the user has manually collapsed in the
-  // sidebar. Lives here rather than in SessionListPanel's local state
-  // because that component unmounts/remounts whenever hasSearched flips
-  // (e.g. "New project" -> blank homepage -> first question), which would
-  // otherwise silently reset every project back to expanded.
   const [collapsedProjectIds, setCollapsedProjectIds] = useState(() => new Set());
+  const [token, setToken] = useState(() => localStorage.getItem(AUTH_TOKEN_KEY) || "");
+  const [userEmail, setUserEmail] = useState(() => localStorage.getItem(USER_EMAIL_KEY) || "");
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [pendingQuery, setPendingQuery] = useState(null);
 
   const toggleProjectCollapsed = useCallback((sessionId) => {
     setCollapsedProjectIds((prev) => {
@@ -97,6 +68,7 @@ export function usePerplexitySearch() {
       return next;
     });
   }, []);
+
   const [activeSessionId, setActiveSessionId] = useState(() => {
     const shared = readShareParamsFromUrl();
     const saved = loadSavedSessions();
@@ -105,7 +77,7 @@ export function usePerplexitySearch() {
     }
     return saved.length > 0 ? saved[0].id : null;
   });
-  // How many turns of the active session are visible (null = show all / latest).
+
   const [activeTurnCount, setActiveTurnCount] = useState(() => {
     const shared = readShareParamsFromUrl();
     const saved = loadSavedSessions();
@@ -114,16 +86,87 @@ export function usePerplexitySearch() {
     }
     return null;
   });
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  // In-flight streaming answer, kept out of `sessions`/localStorage until it
-  // finishes so partial tokens never get persisted mid-stream.
-  const [streamingTurn, setStreamingTurn] = useState(null); // { sessionId, id, query, text }
+  const [streamingTurn, setStreamingTurn] = useState(null);
 
   // Sync sessions to localStorage whenever they change
   useEffect(() => {
     saveSessionsToStorage(sessions);
   }, [sessions]);
+
+  // Fetch backend sessions when logged in
+  const fetchBackendSessions = useCallback(async (authToken) => {
+    const currentToken = authToken || localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!currentToken) return;
+
+    try {
+      const res = await fetch("/api/sessions", {
+        headers: {
+          Authorization: `Bearer ${currentToken}`,
+        },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.sessions)) {
+        setSessions((prevLocal) => {
+          const map = new Map();
+          prevLocal.forEach((s) => map.set(s.id, s));
+          data.sessions.forEach((s) => map.set(s.id, s));
+          const merged = Array.from(map.values());
+          merged.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          return merged;
+        });
+      }
+    } catch (err) {
+      console.error("[usePerplexitySearch] Error fetching backend sessions:", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (token) {
+      fetchBackendSessions(token);
+    }
+  }, [token, fetchBackendSessions]);
+
+  const saveSessionToBackend = useCallback(async (sessionToSave) => {
+    const currentToken = localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!currentToken || !sessionToSave) return;
+    try {
+      console.log(
+        "[usePerplexitySearch] Saving session to backend ChromaDB:",
+        sessionToSave.id,
+        "messages:",
+        sessionToSave.messages?.length
+      );
+      await fetch("/api/sessions/save", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${currentToken}`,
+        },
+        body: JSON.stringify({ session: sessionToSave }),
+      });
+    } catch (e) {
+      console.error("[usePerplexitySearch] Failed to save session to backend:", e);
+    }
+  }, []);
+
+  const deleteSessionFromBackend = useCallback(async (sessionId) => {
+    const currentToken = localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!currentToken || !sessionId) return;
+    try {
+      await fetch(`/api/sessions/${sessionId}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${currentToken}`,
+        },
+      });
+    } catch (e) {
+      console.error("[usePerplexitySearch] Failed to delete session from backend:", e);
+    }
+  }, []);
 
   const activeSessionFull = sessions.find((s) => s.id === activeSessionId) || null;
   const activeSession = activeSessionFull
@@ -136,8 +179,6 @@ export function usePerplexitySearch() {
       }
     : null;
 
-  // Append the live-streaming turn (if any) to the tail of the active
-  // session's messages so the UI shows it growing in real time.
   if (
     activeSession &&
     streamingTurn &&
@@ -158,27 +199,26 @@ export function usePerplexitySearch() {
     ];
   }
 
-  // Creates a real, empty project immediately — it shows up in the sidebar
-  // and becomes active right away, rather than just clearing the selection
-  // and waiting for a first question to implicitly create one.
-  const createSession = useCallback((title) => {
-    const newSessionId = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const newSession = {
-      id: newSessionId,
-      title: title?.trim() || "New Project",
-      createdAt: Date.now(),
-      directLineSession: null,
-      messages: [],
-    };
-    setSessions((prev) => [newSession, ...prev]);
-    setActiveSessionId(newSessionId);
-    setActiveTurnCount(null);
-    setError(null);
-    return newSessionId;
-  }, []);
+  const createSession = useCallback(
+    (title) => {
+      const newSessionId = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const newSession = {
+        id: newSessionId,
+        title: title?.trim() || "New Project",
+        createdAt: Date.now(),
+        directLineSession: null,
+        messages: [],
+      };
+      setSessions((prev) => [newSession, ...prev]);
+      setActiveSessionId(newSessionId);
+      setActiveTurnCount(null);
+      setError(null);
+      saveSessionToBackend(newSession);
+      return newSessionId;
+    },
+    [saveSessionToBackend]
+  );
 
-  // Deselects the active project without creating anything — used by the
-  // navbar/logo "clear" action to return to the marketing homepage.
   const clearActiveSession = useCallback(() => {
     setActiveSessionId(null);
     setActiveTurnCount(null);
@@ -191,8 +231,6 @@ export function usePerplexitySearch() {
     setError(null);
   }, []);
 
-  // Select a single turn from the flattened history — shows the thread
-  // up through (and including) that turn.
   const selectTurn = useCallback((sessionId, turnIndex) => {
     setActiveSessionId(sessionId);
     setActiveTurnCount(turnIndex + 1);
@@ -201,23 +239,22 @@ export function usePerplexitySearch() {
 
   const deleteSession = useCallback(
     (sessionId, e) => {
-      if (e) e.stopPropagation();
-      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-      setActiveSessionId((currentActiveId) => {
-        if (currentActiveId === sessionId) {
-          const remaining = sessions.filter((s) => s.id !== sessionId);
-          return remaining.length > 0 ? remaining[0].id : null;
-        }
-        return currentActiveId;
+      if (e && e.stopPropagation) e.stopPropagation();
+      setSessions((prevSessions) => {
+        const remaining = prevSessions.filter((s) => s.id !== sessionId);
+        setActiveSessionId((currentActiveId) => {
+          if (currentActiveId === sessionId) {
+            return remaining.length > 0 ? remaining[0].id : null;
+          }
+          return currentActiveId;
+        });
+        return remaining;
       });
+      deleteSessionFromBackend(sessionId);
     },
-    [sessions]
+    [deleteSessionFromBackend]
   );
 
-  // Builds a URL that, when opened, restores this exact session+turn.
-  // Only resolves for whoever has this data in their own localStorage
-  // (there's no backend), so it works for bookmarking / returning to a
-  // question, and for sharing between tabs/sessions on the same browser.
   const getShareUrl = useCallback((sessionId, turnIndex) => {
     const url = new URL(window.location.href);
     url.search = "";
@@ -226,24 +263,44 @@ export function usePerplexitySearch() {
     return url.toString();
   }, []);
 
-  // Persist like/disliked state onto a specific turn. `feedback` is
-  // "liked" | "disliked" | null (null clears it, e.g. toggling off).
-  const setTurnFeedback = useCallback((turn, feedback) => {
-    setSessions((prev) =>
-      prev.map((session) => {
-        const idx = (session.messages || []).findIndex((m) => m.id === turn.id);
-        if (idx === -1) return session;
-        const updatedMessages = [...session.messages];
-        updatedMessages[idx] = { ...updatedMessages[idx], feedback };
-        return { ...session, messages: updatedMessages };
-      })
-    );
-  }, []);
+  const setTurnFeedback = useCallback(
+    (turn, feedback) => {
+      setSessions((prev) => {
+        const updated = prev.map((session) => {
+          const idx = (session.messages || []).findIndex((m) => m.id === turn.id);
+          if (idx === -1) return session;
+          const updatedMessages = [...session.messages];
+          updatedMessages[idx] = { ...updatedMessages[idx], feedback };
+          const newSess = { ...session, messages: updatedMessages };
+          saveSessionToBackend(newSess);
+          return newSess;
+        });
+        return updated;
+      });
+    },
+    [saveSessionToBackend]
+  );
 
   const submitQuery = useCallback(
     async (queryText, options = {}) => {
       const trimmed = queryText?.trim();
       if (!trimmed || loading) return;
+
+      const token = localStorage.getItem(AUTH_TOKEN_KEY);
+      const isLoggedIn = !!token;
+
+      // Guest user limit check (completely skipped for logged-in users)
+      if (!isLoggedIn) {
+        const rawCount = localStorage.getItem(GUEST_COUNT_KEY);
+        const currentCount = rawCount ? parseInt(rawCount, 10) : 0;
+
+        if (currentCount >= GUEST_QUESTION_LIMIT) {
+          setPendingQuery({ queryText, options });
+          setShowAuthModal(true);
+          return;
+        }
+        localStorage.setItem(GUEST_COUNT_KEY, String(currentCount + 1));
+      }
 
       setLoading(true);
       setError(null);
@@ -251,7 +308,6 @@ export function usePerplexitySearch() {
       let targetSessionId = activeSessionId;
       let existingSession = sessions.find((s) => s.id === targetSessionId);
 
-      // Create new session shell if none active
       if (!targetSessionId || !existingSession) {
         targetSessionId = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
         existingSession = {
@@ -297,19 +353,13 @@ export function usePerplexitySearch() {
           timestamp: startedAt,
         };
 
-        // Save session update and clear the streaming placeholder together so
-        // React batches them into a single commit — doing this in two separate
-        // updates (e.g. clearing the placeholder in `finally`) makes the
-        // message count drop then rise again a frame later, which double-fires
-        // the scroll-to-bottom effect and causes a visible jump/flicker.
+        let sessionToSave = null;
+
         setSessions((prev) => {
           const idx = prev.findIndex((s) => s.id === targetSessionId);
           if (idx !== -1) {
             const updated = [...prev];
             const current = updated[idx];
-            // An empty project still carrying its default placeholder title
-            // (created via "New Project" but never explicitly named) picks
-            // up the first question as its title, same as Perplexity does.
             const shouldRetitle = current.messages.length === 0 && current.title === "New Project";
             const sessionToUpdate = {
               ...current,
@@ -317,15 +367,33 @@ export function usePerplexitySearch() {
               messages: [...current.messages, newTurn],
             };
             updated[idx] = sessionToUpdate;
+            sessionToSave = sessionToUpdate;
             return updated;
           } else {
             const newSess = {
               ...existingSession,
               messages: [newTurn],
             };
+            sessionToSave = newSess;
             return [newSess, ...prev];
           }
         });
+
+        if (!sessionToSave) {
+          const current = sessions.find((s) => s.id === targetSessionId) || existingSession;
+          const shouldRetitle = current.messages?.length === 0 && current.title === "New Project";
+          sessionToSave = {
+            ...current,
+            title: shouldRetitle ? truncateTitle(trimmed) : current.title,
+            messages: [...(current.messages || []), newTurn],
+          };
+        }
+
+        // Logged-in user: save to ChromaDB immediately after getting answer
+        if (isLoggedIn && sessionToSave) {
+          await saveSessionToBackend(sessionToSave);
+        }
+
         setStreamingTurn(null);
       } catch (err) {
         console.error("[usePerplexitySearch] Search failed:", err);
@@ -335,8 +403,78 @@ export function usePerplexitySearch() {
         setLoading(false);
       }
     },
-    [activeSessionId, loading, sessions]
+    [activeSessionId, loading, saveSessionToBackend, sessions]
   );
+
+  const handleAuthSuccess = useCallback(
+    async (authData) => {
+      const newToken = authData.token;
+      const newEmail = authData.user?.email || "";
+      setToken(newToken);
+      setUserEmail(newEmail);
+
+      // Migrate guest chat history
+      const localSessions = loadSavedSessions();
+      if (localSessions.length > 0) {
+        for (const sess of localSessions) {
+          try {
+            await fetch("/api/sessions/save", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${newToken}`,
+              },
+              body: JSON.stringify({ session: sess }),
+            });
+          } catch (e) {
+            console.error("[usePerplexitySearch] Migration error for session:", sess.id, e);
+          }
+        }
+      }
+
+      // Clear guest question count
+      localStorage.removeItem(GUEST_COUNT_KEY);
+
+      // Fetch fresh sessions from backend
+      await fetchBackendSessions(newToken);
+
+      // Close modal
+      setShowAuthModal(false);
+
+      // Auto-submit pending query if guest limit was hit
+      if (pendingQuery?.queryText) {
+        const { queryText, options } = pendingQuery;
+        setPendingQuery(null);
+        setTimeout(() => {
+          submitQuery(queryText, options);
+        }, 100);
+      }
+    },
+    [fetchBackendSessions, pendingQuery, submitQuery]
+  );
+
+  const logout = useCallback(() => {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(USER_EMAIL_KEY);
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(GUEST_COUNT_KEY);
+    setToken("");
+    setUserEmail("");
+
+    const newSessionId = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const newSession = {
+      id: newSessionId,
+      title: "New Project",
+      createdAt: Date.now(),
+      directLineSession: null,
+      messages: [],
+    };
+
+    setSessions([newSession]);
+    setActiveSessionId(newSessionId);
+    setActiveTurnCount(null);
+    setError(null);
+  }, []);
 
   return {
     sessions,
@@ -355,6 +493,12 @@ export function usePerplexitySearch() {
     submitQuery,
     setTurnFeedback,
     getShareUrl,
+    token,
+    userEmail,
+    showAuthModal,
+    setShowAuthModal,
+    handleAuthSuccess,
+    logout,
     clearError: () => setError(null),
   };
 }
