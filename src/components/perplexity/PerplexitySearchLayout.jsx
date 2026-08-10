@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import { usePerplexitySearch } from "../../hooks/usePerplexitySearch";
 import SessionListPanel from "./SessionListPanel";
 import ConversationPanel from "./ConversationPanel";
-import AuthModal from "./AuthModal";
 import AeIcon from "../AeIcon";
 
 export default function PerplexitySearchLayout({ searchState }) {
@@ -23,15 +22,12 @@ export default function PerplexitySearchLayout({ searchState }) {
     setTurnFeedback,
     getShareUrl,
     clearError,
-    token,
-    userEmail,
-    showAuthModal,
-    setShowAuthModal,
-    handleAuthSuccess,
-    logout,
   } = searchState || internalSearchState;
 
+  // Mobile active panel tab ("sessions" | "chat")
   const [mobileTab, setMobileTab] = useState("chat");
+
+  // Sidebar collapsible state
   const [leftCollapsed, setLeftCollapsed] = useState(false);
 
   const gridClasses = [
@@ -42,12 +38,6 @@ export default function PerplexitySearchLayout({ searchState }) {
 
   return (
     <div className="ae-perplexity-container">
-      {/* Auth Wall Modal */}
-      <AuthModal
-        isOpen={showAuthModal}
-        onClose={() => setShowAuthModal(false)}
-        onAuthSuccess={handleAuthSuccess}
-      />
 
       {/* Mobile Panel Tabs */}
       <div className="ae-mobile-panel-tabs">
@@ -88,10 +78,6 @@ export default function PerplexitySearchLayout({ searchState }) {
           onDeleteSession={deleteSession}
           collapsed={leftCollapsed}
           onToggleCollapse={() => setLeftCollapsed((v) => !v)}
-          token={token}
-          userEmail={userEmail}
-          onOpenAuth={() => setShowAuthModal(true)}
-          onLogout={logout}
         />
 
         <ConversationPanel
