@@ -20,6 +20,7 @@ export default function App() {
     loading,
     submitQuery,
     clearActiveSession,
+    createSession,
   } = searchState;
 
   // True once there's an active project at all — whether it already has
@@ -39,12 +40,19 @@ export default function App() {
     clearActiveSession();
   };
 
+  // Clicking the search icon/box with nothing typed yet should still open
+  // the (empty) search panel, ready to type — same as "New Project".
+  const handleOpenSearch = () => {
+    if (!hasSearched) createSession();
+  };
+
   return (
     <div className={`ae-root ${hasSearched ? "ae-search-active" : ""}`}>
       <div className="ae-model2-root">
         <Navbar
           onSearch={handleSearch}
           onClear={handleClear}
+          onOpenSearch={handleOpenSearch}
           loading={loading}
           hasSearched={hasSearched}
         />

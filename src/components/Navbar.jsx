@@ -15,6 +15,7 @@ export default function Navbar({
   query = "",
   onSearch,
   onClear,
+  onOpenSearch,
   loading,
   hasSearched,
 }) {
@@ -28,6 +29,16 @@ export default function Navbar({
     e.preventDefault();
     if (searchVal?.trim() && onSearch) {
       onSearch(searchVal.trim());
+    } else if (onOpenSearch) {
+      // Empty submit (icon click or Enter with nothing typed) still opens
+      // the search panel, ready to type.
+      onOpenSearch();
+    }
+  };
+
+  const handleInputFocus = () => {
+    if (!searchVal?.trim() && onOpenSearch) {
+      onOpenSearch();
     }
   };
 
@@ -76,6 +87,7 @@ export default function Navbar({
                 placeholder="Search products with AI (e.g. LPP300, 200W PSU)..."
                 value={searchVal}
                 onChange={(e) => setSearchVal(e.target.value)}
+                onFocus={handleInputFocus}
                 className="ae-search-input"
                 aria-label="Search products"
                 disabled={loading}
