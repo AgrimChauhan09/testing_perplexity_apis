@@ -73,7 +73,12 @@ function ProjectGroup({
         </div>
         <button
           type="button"
-          onClick={(e) => onDeleteSession(session.id, e)}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (onDeleteSession) {
+              onDeleteSession(session.id, e);
+            }
+          }}
           className="ae-session-delete-btn"
           title="Delete project"
           aria-label="Delete project"
@@ -137,6 +142,10 @@ export default function SessionListPanel({
   onDeleteSession,
   collapsed = false,
   onToggleCollapse,
+  token,
+  userEmail,
+  onOpenAuth,
+  onLogout,
 }) {
   const isExpanded = (sessionId) => !collapsedProjectIds.has(sessionId);
 
@@ -290,6 +299,39 @@ export default function SessionListPanel({
               onDeleteSession={onDeleteSession}
             />
           ))
+        )}
+      </div>
+
+      {/* User Auth Footer Banner */}
+      <div className="ae-sidebar-auth-footer">
+        {token ? (
+          <div className="ae-auth-user-info">
+            <div className="ae-auth-user-details">
+              <AeIcon name="user" size={14} />
+              <span className="ae-user-email-text" title={userEmail}>
+                {userEmail || "Logged In"}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="ae-logout-btn"
+              onClick={onLogout}
+              title="Sign Out"
+            >
+              Sign Out
+            </button>
+          </div>
+        ) : (
+          <div className="ae-auth-guest-banner">
+            <span className="ae-guest-badge">Guest Mode</span>
+            <button
+              type="button"
+              className="ae-sign-in-btn"
+              onClick={onOpenAuth}
+            >
+              Sign In
+            </button>
+          </div>
         )}
       </div>
     </aside>

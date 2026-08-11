@@ -21,6 +21,14 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5174,
       proxy: {
+        "/api/auth": {
+          target: "http://localhost:3001",
+          changeOrigin: true,
+        },
+        "/api/sessions": {
+          target: "http://localhost:3001",
+          changeOrigin: true,
+        },
         "/api": {
           target: env.VITE_BACKEND_URL || "http://localhost:8000",
           changeOrigin: true,
