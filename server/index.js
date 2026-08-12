@@ -4,8 +4,13 @@ import dotenv from "dotenv";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import { ChromaClient } from "chromadb";
+import { pipeline, env } from "@huggingface/transformers";
+import path from "path";
 
 dotenv.config();
+
+// Ensure dedicated cache directory outside node_modules to avoid Windows file locks
+env.cacheDir = path.join(process.cwd(), ".hf_cache");
 
 const app = express();
 app.use(cors());
@@ -17,6 +22,49 @@ const JWT_SECRET = process.env.JWT_SECRET || "ae_super_secret_jwt_key_2026";
 let chromaClient = null;
 let usersCollection = null;
 let sessionsCollection = null;
+
+// Reusable single-instance embedding pipeline
+let extractorPipeline = null;
+let pipelineInitializingPromise = null;
+
+async function getEmbeddingPipeline() {
+  if (extractorPipeline) return extractorPipeline;
+  if (pipelineInitializingPromise) return pipelineInitializingPromise;
+
+  pipelineInitializingPromise = (async () => {
+    console.log("[Embedding] Initializing HuggingFace feature-extraction pipeline (Xenova/all-MiniLM-L6-v2)...");
+    extractorPipeline = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2");
+    console.log("[Embedding] Model pipeline initialized successfully.");
+    return extractorPipeline;
+  })();
+
+  return pipelineInitializingPromise;
+}
+
+export async function getEmbedding(text) {
+  const safeText = (text || "").trim() || "empty query";
+  const pipe = await getEmbeddingPipeline();
+  const output = await pipe(safeText, { pooling: "mean", normalize: true });
+  const embedding = Array.from(output.data);
+
+  if (!Array.isArray(embedding) || embedding.length !== 384) {
+    const actualLength = Array.isArray(embedding) ? embedding.length : typeof embedding;
+    throw new Error(`[ChromaDB Embedding Validation Error] Collection expecting embedding with dimension of 384, got ${actualLength}.`);
+  }
+
+  return embedding;
+}
+
+const miniLMEmbeddingFunction = {
+  generate: async (texts) => {
+    const results = [];
+    for (const txt of texts) {
+      const vec = await getEmbedding(txt);
+      results.push(vec);
+    }
+    return results;
+  },
+};
 
 async function initChroma() {
   try {
@@ -41,9 +89,11 @@ async function initChroma() {
 
     usersCollection = await chromaClient.getOrCreateCollection({
       name: "ae_users",
+      embeddingFunction: miniLMEmbeddingFunction,
     });
     sessionsCollection = await chromaClient.getOrCreateCollection({
       name: "ae_sessions",
+      embeddingFunction: miniLMEmbeddingFunction,
     });
 
     console.log("[Backend] Connected to ChromaDB Cloud successfully.");
@@ -86,10 +136,16 @@ async function saveUser(user) {
   inMemoryUsers.set(normalizedEmail, user);
   if (usersCollection) {
     try {
+      const userEmbedding = await getEmbedding(normalizedEmail);
+      if (!Array.isArray(userEmbedding) || userEmbedding.length !== 384) {
+        throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${userEmbedding ? userEmbedding.length : 0}`);
+      }
       await usersCollection.upsert({
         ids: [user.id],
+        embeddings: [userEmbedding],
         metadatas: [
           {
+            type: "user",
             email: normalizedEmail,
             passwordHash: user.passwordHash,
             firstName: user.firstName || "",
@@ -99,6 +155,7 @@ async function saveUser(user) {
         ],
         documents: [normalizedEmail],
       });
+      console.log(`[Backend] Saved user ${normalizedEmail} to ChromaDB successfully.`);
     } catch (e) {
       console.error("[Backend] Chroma upsert user error:", e.message);
     }
@@ -123,7 +180,7 @@ function compactMessagesForStorage(messages = [], maxBytes = 14000) {
   return JSON.stringify(recent);
 }
 
-async function getUserSessions(userId) {
+export async function getUserSessions(userId) {
   if (sessionsCollection) {
     try {
       const res = await sessionsCollection.get({
@@ -132,6 +189,7 @@ async function getUserSessions(userId) {
       if (res && res.ids && res.ids.length > 0) {
         const items = res.ids.map((id, index) => {
           const meta = res.metadatas[index] || {};
+          if (meta.type === "qa_turn") return null;
           const doc = res.documents[index] || "[]";
           let messages = [];
           try {
@@ -148,7 +206,7 @@ async function getUserSessions(userId) {
             createdAt: meta.createdAt ? Number(meta.createdAt) : Date.now(),
             messages,
           };
-        });
+        }).filter(Boolean);
         items.sort((a, b) => b.createdAt - a.createdAt);
         return items;
       }
@@ -162,7 +220,7 @@ async function getUserSessions(userId) {
   return items;
 }
 
-async function saveSession(userId, sessionData) {
+export async function saveSession(userId, sessionData) {
   const sessionId = sessionData.id || `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const title = sessionData.title || "Untitled project";
   const createdAt = sessionData.createdAt || Date.now();
@@ -186,10 +244,17 @@ async function saveSession(userId, sessionData) {
   if (sessionsCollection) {
     try {
       const compactJson = compactMessagesForStorage(messages, 14000);
+      const sessionText = `${title}\n${compactJson.substring(0, 1000)}`;
+      const sessionEmbedding = await getEmbedding(sessionText);
+      if (!Array.isArray(sessionEmbedding) || sessionEmbedding.length !== 384) {
+        throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${sessionEmbedding ? sessionEmbedding.length : 0}`);
+      }
       await sessionsCollection.upsert({
         ids: [sessionId],
+        embeddings: [sessionEmbedding],
         metadatas: [
           {
+            type: "user_session",
             userId: userId,
             title: title.substring(0, 200),
             createdAt: String(createdAt),
@@ -197,8 +262,23 @@ async function saveSession(userId, sessionData) {
         ],
         documents: [compactJson],
       });
+      console.log(`[Backend] Saved session ${sessionId} to ChromaDB successfully.`);
     } catch (e) {
       console.error("[Backend] Chroma upsert session error:", e.message);
+    }
+  }
+
+  if (messages.length > 0) {
+    const latestTurn = messages[messages.length - 1];
+    if (latestTurn && latestTurn.query && latestTurn.answer) {
+      indexTurnInChroma(
+        sessionId,
+        userId,
+        latestTurn.query,
+        latestTurn.answer,
+        latestTurn.sources || [],
+        latestTurn.relatedQuestions || []
+      ).catch((err) => console.warn("[Backend] Auto-index turn warning:", err.message));
     }
   }
 
@@ -340,6 +420,232 @@ app.post("/api/sessions/save", authMiddleware, async (req, res) => {
   }
 });
 
+// --- Context Mining & Semantic Context Retrieval ---
+const inMemoryQATurns = [];
+
+export function extractEntities(text) {
+  if (!text) return [];
+  const normalized = (text || "").toLowerCase().trim();
+  const matches = normalized.match(/\b([a-z]{1,6}\s*[-_]?\s*\d{2,5}[a-z]*|\d{3,5}[a-z]*)\b/gi) || [];
+  const cleanSet = new Set();
+  matches.forEach((m) => {
+    const compact = m.replace(/[\s-_]+/g, "").toLowerCase();
+    if (compact.length >= 3) {
+      cleanSet.add(compact);
+    }
+  });
+  return Array.from(cleanSet);
+}
+
+export function detectQueryIntent(text) {
+  const norm = (text || "").toLowerCase().trim();
+  if (/\b(price|cost|pricing|buy|quote|how much|dollar|\$)\b/i.test(norm)) return "price";
+  if (/\b(spec|specs|specification|datasheet|schematic|pinout|voltage|watt|amp|dimension)\b/i.test(norm)) return "specs";
+  return "general";
+}
+
+function computeTextSimilarity(str1, str2) {
+  const words1 = new Set((str1 || "").toLowerCase().split(/\W+/).filter((w) => w.length > 2));
+  const words2 = new Set((str2 || "").toLowerCase().split(/\W+/).filter((w) => w.length > 2));
+  if (words1.size === 0 || words2.size === 0) return 0;
+  let intersection = 0;
+  words1.forEach((w) => {
+    if (words2.has(w)) intersection++;
+  });
+  const union = new Set([...words1, ...words2]).size;
+  return union > 0 ? intersection / union : 0;
+}
+
+export async function searchSemanticContext(queryText, userId = "guest", contextHistory = []) {
+  const rawQuery = (queryText || "").trim();
+  if (!rawQuery) return null;
+
+  let expandedQuery = rawQuery;
+  const currentEntities = extractEntities(rawQuery);
+  if (currentEntities.length === 0 && Array.isArray(contextHistory) && contextHistory.length > 0) {
+    const lastTurn = contextHistory[contextHistory.length - 1];
+    const prevEntities = extractEntities((lastTurn.query || "") + " " + (lastTurn.answer || ""));
+    if (prevEntities.length > 0) {
+      expandedQuery = `${prevEntities[0]} ${rawQuery}`;
+    }
+  }
+
+  const queryEntities = extractEntities(expandedQuery);
+  const queryIntent = detectQueryIntent(rawQuery);
+  const maxDistance = parseFloat(process.env.SEMANTIC_MAX_DISTANCE || "0.35");
+
+  // 1. Try ChromaDB Cloud Vector Search if available
+  if (sessionsCollection) {
+    try {
+      const queryEmbedding = await getEmbedding(expandedQuery);
+      if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== 384) {
+        throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${queryEmbedding ? queryEmbedding.length : 0}`);
+      }
+      const queryRes = await sessionsCollection.query({
+        queryEmbeddings: [queryEmbedding],
+        nResults: 10,
+      });
+
+      if (queryRes && queryRes.ids && queryRes.ids[0] && queryRes.ids[0].length > 0) {
+        const ids = queryRes.ids[0];
+        const distances = queryRes.distances ? queryRes.distances[0] : [];
+        const metadatas = queryRes.metadatas ? queryRes.metadatas[0] : [];
+
+        for (let i = 0; i < ids.length; i++) {
+          const dist = distances[i] != null ? distances[i] : 0;
+          const meta = metadatas[i] || {};
+
+          if (meta.type !== "qa_turn") continue;
+          if (dist > maxDistance) continue;
+          if (!meta.storedQuery || !meta.storedAnswer) continue;
+          if (meta.isError || meta.storedAnswer.toLowerCase().includes("error")) continue;
+
+          // Entity Validation: Ensure key product model numbers match exactly (e.g. LCM 300 vs LCM 500)
+          const storedEntities = extractEntities(meta.storedQuery + " " + meta.storedAnswer);
+          if (queryEntities.length > 0) {
+            const hasEntityMatch = queryEntities.some((eq) =>
+              storedEntities.some((se) => se === eq || se.includes(eq) || eq.includes(se))
+            );
+            if (!hasEntityMatch) {
+              console.log(`[Semantic Mining] ChromaDB Rejected entity mismatch: Query=[${queryEntities}] Stored=[${storedEntities}]`);
+              continue;
+            }
+          }
+
+          // Intent Validation
+          const storedIntent = detectQueryIntent(meta.storedQuery);
+          if (queryIntent === "price" && storedIntent !== "price") {
+            console.log(`[Semantic Mining] ChromaDB Rejected intent mismatch: Query=[${queryIntent}] Stored=[${storedIntent}]`);
+            continue;
+          }
+
+          let sources = [];
+          try { sources = meta.sourcesJson ? JSON.parse(meta.sourcesJson) : []; } catch (e) {}
+          let relatedQuestions = [];
+          try { relatedQuestions = meta.relatedQuestionsJson ? JSON.parse(meta.relatedQuestionsJson) : []; } catch (e) {}
+
+          console.log(`[Semantic Mining] ChromaDB HIT! Match found for "${rawQuery}" (Distance=${dist.toFixed(4)})`);
+          return {
+            query: meta.storedQuery,
+            answer: meta.storedAnswer,
+            sources,
+            relatedQuestions,
+            distance: dist,
+            similarity: 1 - dist,
+            fromCache: true,
+          };
+        }
+      }
+    } catch (e) {
+      console.warn("[Backend] ChromaDB vector query warning:", e.message);
+    }
+  }
+
+  // 2. Memory Fallback Search (if ChromaDB Cloud is offline or empty)
+  for (const turn of inMemoryQATurns) {
+    const sim = computeTextSimilarity(expandedQuery, turn.query);
+    if (sim < 0.35) continue;
+
+    const storedEntities = extractEntities(turn.query + " " + turn.answer);
+    if (queryEntities.length > 0) {
+      const hasEntityMatch = queryEntities.some((eq) =>
+        storedEntities.some((se) => se === eq || se.includes(eq) || eq.includes(se))
+      );
+      if (!hasEntityMatch) continue;
+    }
+
+    const storedIntent = detectQueryIntent(turn.query);
+    if (queryIntent === "price" && storedIntent !== "price") continue;
+
+    console.log(`[Semantic Mining] Memory Fallback HIT! Match found for "${rawQuery}" (Similarity=${sim.toFixed(2)})`);
+    return {
+      query: turn.query,
+      answer: turn.answer,
+      sources: turn.sources || [],
+      relatedQuestions: turn.relatedQuestions || [],
+      distance: 1 - sim,
+      similarity: sim,
+      fromCache: true,
+    };
+  }
+
+  return null;
+}
+
+export async function indexTurnInChroma(sessionId, userId, queryText, answerText, sources = [], relatedQuestions = []) {
+  if (!queryText || !answerText || answerText.trim().length < 10) return;
+  if (answerText.toLowerCase().includes("error")) return;
+
+  const turnId = `turn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const entities = extractEntities(queryText + " " + answerText);
+
+  // Store in memory fallback
+  inMemoryQATurns.unshift({
+    id: turnId,
+    sessionId: sessionId || "global",
+    userId: userId || "guest",
+    query: queryText,
+    answer: answerText,
+    sources,
+    relatedQuestions,
+    entities,
+    createdAt: Date.now(),
+  });
+  if (inMemoryQATurns.length > 100) inMemoryQATurns.pop();
+
+  // Store in ChromaDB Cloud
+  if (sessionsCollection) {
+    try {
+      const turnText = `${queryText} ${answerText.substring(0, 1000)}`;
+      const turnEmbedding = await getEmbedding(turnText);
+      if (!Array.isArray(turnEmbedding) || turnEmbedding.length !== 384) {
+        throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${turnEmbedding ? turnEmbedding.length : 0}`);
+      }
+      await sessionsCollection.upsert({
+        ids: [turnId],
+        embeddings: [turnEmbedding],
+        metadatas: [
+          {
+            type: "qa_turn",
+            sessionId: sessionId || "global",
+            userId: userId || "guest",
+            storedQuery: queryText,
+            storedAnswer: answerText.substring(0, 8000),
+            sourcesJson: JSON.stringify(sources),
+            relatedQuestionsJson: JSON.stringify(relatedQuestions),
+            entitiesJson: JSON.stringify(entities),
+            createdAt: String(Date.now()),
+          },
+        ],
+        documents: [queryText],
+      });
+      console.log(`[Semantic Mining] Upserted turn into ChromaDB for Q: "${queryText.substring(0, 40)}"`);
+    } catch (e) {
+      console.error("[Backend] ChromaDB upsert turn error:", e.message);
+    }
+  }
+}
+
+app.post("/api/context/semantic-search", async (req, res) => {
+  try {
+    const { query, userId, history } = req.body || {};
+    const match = await searchSemanticContext(query, userId || "guest", history || []);
+    return res.json({ match });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/context/index-turn", async (req, res) => {
+  try {
+    const { sessionId, userId, query, answer, sources, relatedQuestions } = req.body || {};
+    await indexTurnInChroma(sessionId, userId || "guest", query, answer, sources, relatedQuestions);
+    return res.json({ message: "Turn indexed successfully" });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 app.delete("/api/sessions/:id", authMiddleware, async (req, res) => {
   try {
     const sessionId = req.params.id;
@@ -356,3 +662,4 @@ initChroma().then(() => {
     console.log(`[Backend] Express server running on http://localhost:${PORT}`);
   });
 });
+
