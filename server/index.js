@@ -6,15 +6,21 @@ import bcrypt from "bcryptjs";
 import { ChromaClient } from "chromadb";
 import { pipeline, env } from "@huggingface/transformers";
 import path from "path";
+import { fileURLToPath } from "url";
 
 dotenv.config();
 
 // Ensure dedicated cache directory outside node_modules to avoid Windows file locks
 env.cacheDir = path.join(process.cwd(), ".hf_cache");
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const distPath = path.resolve(__dirname, "../dist");
+
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
+app.use(express.static(distPath));
 
 const PORT = process.env.SERVER_PORT || process.env.PORT || 3001;
 const JWT_SECRET = process.env.JWT_SECRET || "ae_super_secret_jwt_key_2026";
@@ -657,9 +663,12 @@ app.delete("/api/sessions/:id", authMiddleware, async (req, res) => {
   }
 });
 
+app.get("*path", (req, res) => {
+  res.sendFile(path.resolve(distPath, "index.html"));
+});
+
 initChroma().then(() => {
   app.listen(PORT, () => {
     console.log(`[Backend] Express server running on http://localhost:${PORT}`);
   });
 });
-
