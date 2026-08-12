@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { usePerplexitySearch } from "../../hooks/usePerplexitySearch";
 import SessionListPanel from "./SessionListPanel";
 import ConversationPanel from "./ConversationPanel";
+import SourcesListPanel from "./SourcesListPanel";
 import AuthModal from "./AuthModal";
 import AeIcon from "../AeIcon";
 
@@ -33,12 +34,19 @@ export default function PerplexitySearchLayout({ searchState }) {
 
   const [mobileTab, setMobileTab] = useState("chat");
   const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
 
   const gridClasses = [
     "ae-perplexity-grid",
     `ae-mobile-show-${mobileTab}`,
     leftCollapsed ? "ae-left-collapsed" : "",
+    rightCollapsed ? "ae-right-collapsed" : "",
   ].filter(Boolean).join(" ");
+
+  const activeMessages = activeSession?.messages || [];
+  const latestSources = activeMessages.length > 0
+    ? activeMessages[activeMessages.length - 1]?.sources || []
+    : [];
 
   return (
     <div className="ae-perplexity-container">
@@ -66,6 +74,14 @@ export default function PerplexitySearchLayout({ searchState }) {
         >
           <AeIcon name="sparkles" size={14} />
           <span>Conversation</span>
+        </button>
+        <button
+          type="button"
+          className={`ae-mobile-tab ${mobileTab === "sources" ? "ae-mobile-tab-active" : ""}`}
+          onClick={() => setMobileTab("sources")}
+        >
+          <AeIcon name="datasheet" size={14} />
+          <span>Sources ({latestSources.length})</span>
         </button>
       </div>
 
@@ -107,7 +123,15 @@ export default function PerplexitySearchLayout({ searchState }) {
           onFeedback={setTurnFeedback}
           getShareUrl={getShareUrl}
         />
+
+        <SourcesListPanel
+          sources={latestSources}
+          messages={activeMessages}
+          collapsed={rightCollapsed}
+          onToggleCollapse={() => setRightCollapsed((v) => !v)}
+        />
       </div>
     </div>
   );
 }
+
