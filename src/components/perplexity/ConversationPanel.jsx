@@ -198,129 +198,127 @@ export default function ConversationPanel({
         </div>
       </header>
 
-      {/* Main Conversation Stream / Blank State */}
-      <div className="ae-conversation-stream">
-        {isBlankState ? (
-          <div className="ae-blank-search-hero">
-            <div className="ae-blank-hero-icon-wrap">
-              <AeIcon name="sparkles" size={32} />
-            </div>
-            <h1 className="ae-blank-hero-title">Where knowledge meets power</h1>
-            <p className="ae-blank-hero-subtitle">
-              Search official Advanced Energy products, technical datasheets, schematics, and high-voltage documentation.
-            </p>
+          {/* Main Conversation Stream / Blank State */}
+          <div className="ae-conversation-stream">
+            {isBlankState ? (
+              <div className="ae-blank-search-hero">
+                <div className="ae-blank-hero-icon-wrap">
+                  <AeIcon name="sparkles" size={32} />
+                </div>
+                <h1 className="ae-blank-hero-title">Where knowledge meets power</h1>
+                <p className="ae-blank-hero-subtitle">
+                  Search official Advanced Energy products, technical datasheets, schematics, and high-voltage documentation.
+                </p>
 
-            <div className="ae-suggested-prompts-grid">
-              <div className="ae-suggested-prompt-heading">Suggested searches:</div>
-              <div className="ae-suggested-chips">
-                <button
-                  type="button"
-                  onClick={() => handleChipClick("What are the specifications of the LPP300 power supply?")}
-                  className="ae-suggested-chip"
-                >
-                  <AeIcon name="search" size={13} />
-                  <span>LPP300 power supply specs</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleChipClick("Tell me about Advanced Energy RF generators for semiconductor manufacturing")}
-                  className="ae-suggested-chip"
-                >
-                  <AeIcon name="cpu" size={13} />
-                  <span>RF generators for semiconductor manufacturing</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleChipClick("What high voltage DC power supplies does Advanced Energy offer?")}
-                  className="ae-suggested-chip"
-                >
-                  <AeIcon name="config" size={13} />
-                  <span>High voltage DC power supplies</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleChipClick("What optical pyrometry and thermal monitoring sensors are available?")}
-                  className="ae-suggested-chip"
-                >
-                  <AeIcon name="datasheet" size={13} />
-                  <span>Thermal monitoring & optical sensors</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="ae-messages-container">
-            {messages.map((turn, index) => {
-              const isLatestTurn = index === messages.length - 1;
-              const hasSources = turn.sources && turn.sources.length > 0;
-              const hasRelated = turn.relatedQuestions && turn.relatedQuestions.length > 0;
-              const turnKey = turn.id || index;
-              const sourcesOpen = openSourcesId === turnKey;
-
-              return (
-                <div key={turnKey} className="ae-conversation-turn">
-                  {/* User Query Turn (Right Aligned) */}
-                  <div className="ae-turn-user">
-                    <div className="ae-turn-query-text">{turn.query}</div>
-                    <div className="ae-turn-avatar ae-avatar-user">
-                      <AeIcon name="user" size={16} />
-                    </div>
+                <div className="ae-suggested-prompts-grid">
+                  <div className="ae-suggested-prompt-heading">Suggested searches:</div>
+                  <div className="ae-suggested-chips">
+                    <button
+                      type="button"
+                      onClick={() => handleChipClick("What are the specifications of the LPP300 power supply?")}
+                      className="ae-suggested-chip"
+                    >
+                      <AeIcon name="search" size={13} />
+                      <span>LPP300 power supply specs</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleChipClick("Tell me about Advanced Energy RF generators for semiconductor manufacturing")}
+                      className="ae-suggested-chip"
+                    >
+                      <AeIcon name="cpu" size={13} />
+                      <span>RF generators for semiconductor manufacturing</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleChipClick("What high voltage DC power supplies does Advanced Energy offer?")}
+                      className="ae-suggested-chip"
+                    >
+                      <AeIcon name="config" size={13} />
+                      <span>High voltage DC power supplies</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleChipClick("What optical pyrometry and thermal monitoring sensors are available?")}
+                      className="ae-suggested-chip"
+                    >
+                      <AeIcon name="datasheet" size={13} />
+                      <span>Thermal monitoring & optical sensors</span>
+                    </button>
                   </div>
+                </div>
+              </div>
+            ) : (
+              <div className="ae-messages-container">
+                {messages.map((turn, index) => {
+                  const isLatestTurn = index === messages.length - 1;
+                  const hasSources = turn.sources && turn.sources.length > 0;
+                  const hasRelated = turn.relatedQuestions && turn.relatedQuestions.length > 0;
+                  const turnKey = turn.id || index;
+                  const sourcesOpen = openSourcesId === turnKey;
 
-                  {/* AI Answer Turn */}
-                  <div className="ae-turn-ai">
-                    <div className="ae-turn-ai-content-wrap">
-                      <div className="ae-turn-avatar ae-avatar-ai ae-turn-avatar-inline">
-                        <AeIcon name="sparkles" size={16} />
+                  return (
+                    <div key={turnKey} className="ae-conversation-turn">
+                      {/* User Query Turn (Right Aligned) */}
+                      <div className="ae-turn-user">
+                        <div className="ae-turn-query-text">{turn.query}</div>
+                        <div className="ae-turn-avatar ae-avatar-user">
+                          <AeIcon name="user" size={16} />
+                        </div>
                       </div>
-                      <div className="ae-turn-ai-body">
-                        {turn.streaming && !turn.answer?.trim() ? (
-                          <div className="ae-turn-ai-header">
-                            <span className="ae-turn-ai-author">Searching advancedenergy.com…</span>
+
+                      {/* AI Answer Turn */}
+                      <div className="ae-turn-ai">
+                        <div className="ae-turn-ai-content-wrap">
+                          <div className="ae-turn-avatar ae-avatar-ai ae-turn-avatar-inline">
+                            <AeIcon name="sparkles" size={16} />
                           </div>
-                        ) : (
-                          <StreamingMarkdown text={turn.answer} />
-                        )}
-                        {turn.streaming && turn.answer?.trim() && (
-                          <span className="ae-stream-cursor" aria-hidden="true" />
-                        )}
+                          <div className="ae-turn-ai-body">
+                            {turn.streaming && !turn.answer?.trim() ? (
+                              <div className="ae-turn-ai-header">
+                                <span className="ae-turn-ai-author">Searching advancedenergy.com…</span>
+                              </div>
+                            ) : (
+                              <StreamingMarkdown text={turn.answer} />
+                            )}
+                            {turn.streaming && turn.answer?.trim() && (
+                              <span className="ae-stream-cursor" aria-hidden="true" />
+                            )}
 
-                        {/* Sources (shown after the answer; pill toggles the list only) */}
-                        {hasSources && (
-                          <div className="ae-inline-sources-wrap">
-                            <button
-                              type="button"
-                              className="ae-sources-pill"
-                              onClick={() => setOpenSourcesId(sourcesOpen ? null : turnKey)}
-                              aria-expanded={sourcesOpen}
-                            >
-                              <AeIcon name="datasheet" size={13} />
-                              <span>Sources</span>
-                              <span className="ae-sources-pill-count">{turn.sources.length}</span>
-                            </button>
-
-                            {sourcesOpen && (
-                              <div className="ae-inline-sources">
-                                <div className="ae-inline-sources-list">
-                                  {turn.sources.map((source, sIdx) => (
-                                    <a
-                                      key={sIdx}
-                                      href={source.url}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="ae-source-link-row"
-                                      title={source.url}
-                                    >
-                                      <span className="ae-source-num">[{sIdx + 1}]</span>
-                                      <span className="ae-source-link-title">{source.title}</span>
-                                      <AeIcon name="external-link" size={12} className="ae-source-external-icon" />
-                                    </a>
-                                  ))}
-                                </div>
+                            {/* Sources (shown after the answer; pill toggles the list only) */}
+                            {hasSources && (
+                              <div className="ae-inline-sources-wrap">
+                                <button
+                                  type="button"
+                                  className="ae-sources-pill"
+                                  onClick={() => setOpenSourcesId(sourcesOpen ? null : turnKey)}
+                                  aria-expanded={sourcesOpen}
+                                >
+                                  <AeIcon name="datasheet" size={13} />
+                                  <span>Sources</span>
+                                  <span className="ae-sources-pill-count">{turn.sources.length}</span>
+                                </button>
+                                {sourcesOpen && (
+                                  <div className="ae-inline-sources">
+                                    <div className="ae-inline-sources-list">
+                                      {turn.sources.map((source, sIdx) => (
+                                        <a
+                                          key={sIdx}
+                                          href={source.url}
+                                          target="_self"
+                                          className="ae-source-link-row"
+                                          title={source.url}
+                                        >
+                                          <span className="ae-source-num">[{sIdx + 1}]</span>
+                                          <span className="ae-source-link-title">{source.title}</span>
+                                          <AeIcon name="external-link" size={12} className="ae-source-external-icon" />
+                                        </a>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             )}
-                          </div>
-                        )}
 
                         {/* Answer action row: copy, rewrite, share/download/thumbs (cosmetic) */}
                         {!turn.streaming && (

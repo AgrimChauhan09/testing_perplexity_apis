@@ -185,19 +185,81 @@ export function createDirectLineMiddleware(initialEnv) {
         if (clientAuth) apiKey = clientAuth;
       }
 
-      if (!apiKey) {
-        res.statusCode = 401;
-        res.setHeader("Content-Type", "application/json");
-        res.end(
-          JSON.stringify({
-            error: "Missing VITE_PERPLEXITY_API_KEY or PERPLEXITY_API_KEY in .env file",
-          })
-        );
-        return;
-      }
-
       try {
         const bodyBuffer = await readRequestBody(req);
+        let requestPayload = {};
+        try {
+          requestPayload = JSON.parse(bodyBuffer.toString("utf-8"));
+        } catch (e) {}
+
+        const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
+        const lastUserMessage = messages.slice().reverse().find((m) => m.role === "user");
+        const userQuery = lastUserMessage ? lastUserMessage.content : "";
+        const historyMessages = messages.filter((m) => m !== lastUserMessage);
+
+        // --- STEP 1: Context Mining / Semantic Context Retrieval Check ---
+        if (userQuery) {
+          const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
+          try {
+            const contextRes = await fetch(`http://localhost:${backendPort}/api/context/semantic-search`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                query: userQuery,
+                userId: "guest",
+                history: historyMessages,
+              }),
+            });
+
+            if (contextRes.ok) {
+              const { match } = await contextRes.json();
+              if (match && match.answer) {
+                console.log(`[Semantic Retrieval] Serving cached response for query: "${userQuery}"`);
+                const cachedPayload = {
+                  id: `chatcmpl-cache-${Date.now()}`,
+                  object: "chat.completion",
+                  created: Math.floor(Date.now() / 1000),
+                  model: requestPayload.model || "sonar",
+                  choices: [
+                    {
+                      index: 0,
+                      message: { role: "assistant", content: match.answer },
+                      delta: { content: match.answer },
+                      finish_reason: "stop",
+                    },
+                  ],
+                  citations: (match.sources || []).map((s) => s.url || s),
+                  related_questions: match.relatedQuestions || [],
+                  from_cache: true,
+                };
+
+                res.statusCode = 200;
+                res.setHeader("Content-Type", "text/event-stream");
+                res.setHeader("Cache-Control", "no-cache");
+                res.setHeader("Connection", "keep-alive");
+                res.write(`data: ${JSON.stringify(cachedPayload)}\n\n`);
+                res.write("data: [DONE]\n\n");
+                res.end();
+                return;
+              }
+            }
+          } catch (e) {
+            console.warn("[Semantic Retrieval] Semantic search query warning:", e.message);
+          }
+        }
+
+        // --- STEP 2: Fallback to Live Perplexity API ---
+        if (!apiKey) {
+          res.statusCode = 401;
+          res.setHeader("Content-Type", "application/json");
+          res.end(
+            JSON.stringify({
+              error: "Missing VITE_PERPLEXITY_API_KEY or PERPLEXITY_API_KEY in .env file",
+            })
+          );
+          return;
+        }
+
         const pRes = await fetch("https://api.perplexity.ai/chat/completions", {
           method: "POST",
           headers: {
@@ -217,20 +279,65 @@ export function createDirectLineMiddleware(initialEnv) {
           return;
         }
 
-        // Pipe the SSE stream through as-is so the client can read tokens
-        // as Perplexity generates them, instead of waiting for the full body.
+        // Stream response back to client and capture text for ChromaDB indexing
         res.statusCode = pRes.status;
         res.setHeader("Content-Type", "text/event-stream");
         res.setHeader("Cache-Control", "no-cache");
         res.setHeader("Connection", "keep-alive");
 
         const reader = pRes.body.getReader();
+        const decoder = new TextDecoder();
+        let accumulatedText = "";
+        let lastParsedPayload = null;
+
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+
           res.write(Buffer.from(value));
+
+          // Extract text tokens from SSE data lines
+          const chunkStr = decoder.decode(value, { stream: true });
+          const lines = chunkStr.split("\n");
+          for (const line of lines) {
+            if (line.startsWith("data:")) {
+              const raw = line.slice(5).trim();
+              if (raw && raw !== "[DONE]") {
+                try {
+                  const payload = JSON.parse(raw);
+                  lastParsedPayload = payload;
+                  const delta = payload.choices?.[0]?.delta?.content;
+                  if (delta) accumulatedText += delta;
+                } catch (e) {}
+              }
+            }
+          }
         }
         res.end();
+
+        // --- STEP 3: Index New Turn into ChromaDB ---
+        if (userQuery && accumulatedText && accumulatedText.trim().length > 10) {
+          const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
+          const citations = lastParsedPayload?.citations || [];
+          const turnSources = citations.map((urlStr) => ({
+            title: urlStr,
+            url: urlStr,
+            snippet: "Official product documentation on advancedenergy.com",
+          }));
+          const relatedQuestions = lastParsedPayload?.related_questions || [];
+
+          fetch(`http://localhost:${backendPort}/api/context/index-turn`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              query: userQuery,
+              answer: accumulatedText,
+              sources: turnSources,
+              relatedQuestions,
+              userId: "guest",
+            }),
+          }).catch((err) => console.warn("[Semantic Indexing] Error indexing turn:", err.message));
+        }
       } catch (err) {
         console.error("[perplexity] Proxy request error:", err);
         res.statusCode = 502;
