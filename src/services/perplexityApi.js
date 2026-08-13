@@ -262,9 +262,16 @@ export async function askPerplexityApi(messagesHistory = [], newQuery = "", onCh
     ? lastPayload.related_questions.filter((q) => typeof q === "string" && q.trim()).slice(0, 4)
     : [];
 
+  const fromCache = Boolean(lastPayload?.from_cache);
+  const similarityScore = lastPayload?.similarity_score != null ? lastPayload.similarity_score : (fromCache ? 0.95 : 0);
+  const responseTimeMs = lastPayload?.response_time_ms || null;
+
   return {
     text: cleanAnswerText || rawAnswer,
     sources: cleanSources,
     relatedQuestions,
+    fromCache,
+    similarityScore,
+    responseTimeMs,
   };
 }

@@ -122,6 +122,10 @@ export default function PerplexitySearchLayout({ searchState }) {
           onClearError={clearError}
           onFeedback={setTurnFeedback}
           getShareUrl={getShareUrl}
+          onOpenSourcesPanel={() => {
+            setRightCollapsed(false);
+            setMobileTab("sources");
+          }}
         />
 
         <SourcesListPanel

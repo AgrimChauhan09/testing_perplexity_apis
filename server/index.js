@@ -199,8 +199,8 @@ export async function getUserSessions(userId) {
           const doc = res.documents[index] || "[]";
           let messages = [];
           try {
-            messages = typeof meta.messagesJson === "string" 
-              ? JSON.parse(meta.messagesJson) 
+            messages = typeof meta.messagesJson === "string"
+              ? JSON.parse(meta.messagesJson)
               : (typeof doc === "string" ? JSON.parse(doc) : []);
           } catch (e) {
             messages = [];
@@ -427,6 +427,201 @@ app.post("/api/sessions/save", authMiddleware, async (req, res) => {
 });
 
 // --- Context Mining & Semantic Context Retrieval ---
+// --- Query Telemetry & Admin Data Store ---
+const inMemoryQueryLogs = [];
+
+export function logQueryMetric(data) {
+  if (!data || !data.query) return;
+  const entry = {
+    id: `qlog_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    query: data.query.trim(),
+    sessionId: data.sessionId || "guest_session",
+    userId: data.userId || data.userEmail || "guest",
+    fromCache: Boolean(data.fromCache),
+    similarityScore: data.similarityScore ? Number(data.similarityScore) : (data.fromCache ? 0.95 : 0),
+    responseTimeMs: Number(data.responseTimeMs) || (data.fromCache ? 85 : 2400),
+    timestamp: data.timestamp || Date.now(),
+    sources: data.sources || [],
+    answer: data.answer ? data.answer.substring(0, 500) : "",
+  };
+
+  inMemoryQueryLogs.unshift(entry);
+  if (inMemoryQueryLogs.length > 500) inMemoryQueryLogs.pop();
+  console.log(`[Telemetry Log] Q: "${entry.query.substring(0, 30)}" | Cache: ${entry.fromCache} | Sim: ${entry.similarityScore.toFixed(3)} | Time: ${entry.responseTimeMs}ms`);
+}
+
+export function getQueryLogs() {
+  return inMemoryQueryLogs;
+}
+
+export function getInMemoryQATurns() {
+  return inMemoryQATurns;
+}
+
+export function getSessionsCollection() {
+  return sessionsCollection;
+}
+
+// --- Admin Authentication & Routes ---
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+
+function adminAuthMiddleware(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res.status(401).json({ error: "Unauthorized: Admin token required" });
+  }
+  const token = authHeader.split(" ")[1];
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (!decoded.isAdmin) {
+      return res.status(403).json({ error: "Forbidden: Admin privileges required" });
+    }
+    req.admin = decoded;
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: "Unauthorized: Invalid admin token" });
+  }
+}
+
+app.post("/api/admin/login", async (req, res) => {
+  try {
+    const adminEmail = process.env.ADMIN_EMAIL;
+    const adminPassword = process.env.ADMIN_PASSWORD;
+
+    if (!adminEmail || !adminPassword) {
+      console.error("[Admin Login Error] ADMIN_EMAIL or ADMIN_PASSWORD is not configured in .env");
+      return res.status(500).json({ error: "Admin credentials are not configured on the server." });
+    }
+
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ error: "Email and password are required" });
+    }
+
+    const normEmail = email.toLowerCase().trim();
+    if (normEmail === adminEmail.toLowerCase().trim() && password === adminPassword) {
+      const token = jwt.sign(
+        { email: adminEmail, isAdmin: true, role: "administrator" },
+        JWT_SECRET,
+        { expiresIn: "1d" }
+      );
+      return res.json({
+        message: "Admin login successful",
+        token,
+        admin: { email: adminEmail, role: "administrator" },
+      });
+    }
+
+    return res.status(401).json({ error: "Invalid admin credentials" });
+  } catch (err) {
+    console.error("Admin login error:", err);
+    return res.status(500).json({ error: "Server error during admin login" });
+  }
+});
+
+app.get("/api/admin/queries", adminAuthMiddleware, async (req, res) => {
+  try {
+    // 1. Calculate query frequency counts across all logged queries
+    const frequencyMap = new Map();
+    inMemoryQueryLogs.forEach((log) => {
+      const norm = (log.query || "").trim().toLowerCase();
+      frequencyMap.set(norm, (frequencyMap.get(norm) || 0) + 1);
+    });
+
+    // 2. Enhance logs with repeat counts and highlight status
+    const queries = inMemoryQueryLogs.map((log) => {
+      const norm = (log.query || "").trim().toLowerCase();
+      const count = frequencyMap.get(norm) || 1;
+      return {
+        ...log,
+        repeatCount: count,
+        isRepeated: count > 1,
+      };
+    });
+
+    return res.json({ queries });
+  } catch (err) {
+    console.error("Fetch admin queries error:", err);
+    return res.status(500).json({ error: "Failed to fetch queries" });
+  }
+});
+
+import { getCrawlerStatus, runCrawlerCycle, startPeriodicCrawler } from "./crawler.js";
+
+app.get("/api/admin/stats", adminAuthMiddleware, async (req, res) => {
+  try {
+    const totalQueries = inMemoryQueryLogs.length;
+    const cacheHits = inMemoryQueryLogs.filter((q) => q.fromCache);
+    const apiCalls = inMemoryQueryLogs.filter((q) => !q.fromCache);
+
+    const cacheHitCount = cacheHits.length;
+    const cacheHitRate = totalQueries > 0 ? (cacheHitCount / totalQueries) * 100 : 0;
+
+    const avgCacheTime =
+      cacheHits.length > 0
+        ? Math.round(cacheHits.reduce((acc, q) => acc + q.responseTimeMs, 0) / cacheHits.length)
+        : 0;
+
+    const avgApiTime =
+      apiCalls.length > 0
+        ? Math.round(apiCalls.reduce((acc, q) => acc + q.responseTimeMs, 0) / apiCalls.length)
+        : 0;
+
+    const speedupFactor = avgCacheTime > 0 && avgApiTime > 0 ? (avgApiTime / avgCacheTime).toFixed(1) : "N/A";
+
+    const frequencyMap = new Map();
+    inMemoryQueryLogs.forEach((log) => {
+      const norm = (log.query || "").trim().toLowerCase();
+      frequencyMap.set(norm, (frequencyMap.get(norm) || 0) + 1);
+    });
+    const repeatedQueryCount = Array.from(frequencyMap.values()).filter((c) => c > 1).length;
+
+    const crawlerStatus = getCrawlerStatus();
+
+    return res.json({
+      stats: {
+        totalQueries,
+        cacheHitCount,
+        apiCallCount: apiCalls.length,
+        cacheHitRate: Number(cacheHitRate.toFixed(1)),
+        avgCacheTimeMs: avgCacheTime,
+        avgApiTimeMs: avgApiTime,
+        speedupFactor,
+        repeatedQueryCount,
+        crawlerStatus,
+      },
+    });
+  } catch (err) {
+    console.error("Fetch admin stats error:", err);
+    return res.status(500).json({ error: "Failed to fetch stats" });
+  }
+});
+
+app.post("/api/admin/crawler/run", adminAuthMiddleware, async (req, res) => {
+  try {
+    const result = await runCrawlerCycle(inMemoryQueryLogs, inMemoryQATurns, sessionsCollection);
+    return res.json({
+      message: "Crawler triggered successfully",
+      result,
+      crawlerStatus: getCrawlerStatus(),
+    });
+  } catch (err) {
+    console.error("Run crawler error:", err);
+    return res.status(500).json({ error: "Failed to run crawler cycle" });
+  }
+});
+
+app.post("/api/telemetry/log-query", async (req, res) => {
+  try {
+    const data = req.body || {};
+    logQueryMetric(data);
+    return res.json({ message: "Telemetry logged successfully" });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 const inMemoryQATurns = [];
 
 export function extractEntities(text) {
@@ -526,9 +721,9 @@ export async function searchSemanticContext(queryText, userId = "guest", context
           }
 
           let sources = [];
-          try { sources = meta.sourcesJson ? JSON.parse(meta.sourcesJson) : []; } catch (e) {}
+          try { sources = meta.sourcesJson ? JSON.parse(meta.sourcesJson) : []; } catch (e) { }
           let relatedQuestions = [];
-          try { relatedQuestions = meta.relatedQuestionsJson ? JSON.parse(meta.relatedQuestionsJson) : []; } catch (e) {}
+          try { relatedQuestions = meta.relatedQuestionsJson ? JSON.parse(meta.relatedQuestionsJson) : []; } catch (e) { }
 
           console.log(`[Semantic Mining] ChromaDB HIT! Match found for "${rawQuery}" (Distance=${dist.toFixed(4)})`);
           return {
@@ -602,8 +797,7 @@ export async function indexTurnInChroma(sessionId, userId, queryText, answerText
   // Store in ChromaDB Cloud
   if (sessionsCollection) {
     try {
-      const turnText = `${queryText} ${answerText.substring(0, 1000)}`;
-      const turnEmbedding = await getEmbedding(turnText);
+      const turnEmbedding = await getEmbedding(queryText);
       if (!Array.isArray(turnEmbedding) || turnEmbedding.length !== 384) {
         throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${turnEmbedding ? turnEmbedding.length : 0}`);
       }
@@ -668,6 +862,7 @@ app.get("*path", (req, res) => {
 });
 
 initChroma().then(() => {
+  startPeriodicCrawler(getQueryLogs, getInMemoryQATurns, getSessionsCollection, 300000);
   app.listen(PORT, () => {
     console.log(`[Backend] Express server running on http://localhost:${PORT}`);
   });

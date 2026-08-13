@@ -216,7 +216,7 @@ export function usePerplexitySearch() {
       saveSessionToBackend(newSession);
       return newSessionId;
     },
-    [saveSessionToBackend]
+    [saveSessionToBackend] 
   );
 
   const clearActiveSession = useCallback(() => {
@@ -307,6 +307,7 @@ export function usePerplexitySearch() {
 
       let targetSessionId = activeSessionId;
       let existingSession = sessions.find((s) => s.id === targetSessionId);
+      const isExistingEmpty = existingSession && (!existingSession.messages || existingSession.messages.length === 0);
 
       if (!targetSessionId || !existingSession) {
         targetSessionId = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
@@ -316,6 +317,12 @@ export function usePerplexitySearch() {
           createdAt: Date.now(),
           directLineSession: null,
           messages: [],
+        };
+      } else if (isExistingEmpty) {
+        // Existing active session is empty -> reuse it and update title
+        existingSession = {
+          ...existingSession,
+          title: truncateTitle(trimmed),
         };
       }
 
@@ -344,6 +351,7 @@ export function usePerplexitySearch() {
           }
         );
 
+        const durationMs = Date.now() - startedAt;
         const newTurn = {
           id: turnId,
           query: trimmed,
@@ -351,6 +359,9 @@ export function usePerplexitySearch() {
           sources: res.sources || [],
           relatedQuestions: res.relatedQuestions || [],
           timestamp: startedAt,
+          responseTimeMs: res.responseTimeMs || durationMs,
+          fromCache: Boolean(res.fromCache),
+          similarityScore: res.similarityScore || (res.fromCache ? 0.95 : 0),
         };
 
         let sessionToSave = null;
@@ -413,8 +424,8 @@ export function usePerplexitySearch() {
       setToken(newToken);
       setUserEmail(newEmail);
 
-      // Migrate guest chat history
-      const localSessions = loadSavedSessions();
+      // Migrate guest chat history (only non-empty sessions)
+      const localSessions = loadSavedSessions().filter((s) => s.messages && s.messages.length > 0);
       if (localSessions.length > 0) {
         for (const sess of localSessions) {
           try {
@@ -461,17 +472,8 @@ export function usePerplexitySearch() {
     setToken("");
     setUserEmail("");
 
-    const newSessionId = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const newSession = {
-      id: newSessionId,
-      title: "New Project",
-      createdAt: Date.now(),
-      directLineSession: null,
-      messages: [],
-    };
-
-    setSessions([newSession]);
-    setActiveSessionId(newSessionId);
+    setSessions([]);
+    setActiveSessionId(null);
     setActiveTurnCount(null);
     setError(null);
   }, []);
