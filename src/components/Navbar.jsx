@@ -16,6 +16,7 @@ export default function Navbar({
   onSearch,
   onClear,
   onOpenSearch,
+  onOpenAdmin,
   loading,
   hasSearched,
 }) {
@@ -36,12 +37,6 @@ export default function Navbar({
     }
   };
 
-  const handleInputFocus = () => {
-    if (!searchVal?.trim() && onOpenSearch) {
-      onOpenSearch();
-    }
-  };
-
   const handleClear = () => {
     setSearchVal("");
     if (onClear) onClear();
@@ -58,6 +53,15 @@ export default function Navbar({
             </span> */}
           </nav>
           <div className="ae-utility-right">
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="ae-util-link ae-admin-btn-header"
+              title="Access Admin Telemetry & Crawler Dashboard"
+            >
+              <AeIcon name="config" size={14} />
+              Admin Portal
+            </button>
             <a href="#" className="ae-util-link">
               <AeIcon name="globe" size={14} />
               Language
@@ -87,10 +91,10 @@ export default function Navbar({
                 placeholder="Search products with AI (e.g. LPP300, 200W PSU)..."
                 value={searchVal}
                 onChange={(e) => setSearchVal(e.target.value)}
-                onFocus={handleInputFocus}
                 className="ae-search-input"
                 aria-label="Search products"
                 disabled={loading}
+                onClick={onOpenSearch}
               />
               {searchVal && (
                 <button

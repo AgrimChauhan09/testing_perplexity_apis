@@ -12,9 +12,9 @@ export default function ConversationPanel({
   onClearError,
   onFeedback,
   getShareUrl,
+  onOpenSourcesPanel,
 }) {
   const [inputText, setInputText] = useState("");
-  const [openSourcesId, setOpenSourcesId] = useState(null);
   const [copiedTurnId, setCopiedTurnId] = useState(null);
   const [sharedTurnId, setSharedTurnId] = useState(null);
   const [toast, setToast] = useState(null); // { message, isError }
@@ -198,208 +198,205 @@ export default function ConversationPanel({
         </div>
       </header>
 
-          {/* Main Conversation Stream / Blank State */}
-          <div className="ae-conversation-stream">
-            {isBlankState ? (
-              <div className="ae-blank-search-hero">
-                <div className="ae-blank-hero-icon-wrap">
-                  <AeIcon name="sparkles" size={32} />
-                </div>
-                <h1 className="ae-blank-hero-title">Where knowledge meets power</h1>
-                <p className="ae-blank-hero-subtitle">
-                  Search official Advanced Energy products, technical datasheets, schematics, and high-voltage documentation.
-                </p>
+      {/* Main Conversation Stream / Blank State */}
+      <div className="ae-conversation-stream">
+        {isBlankState ? (
+          <div className="ae-blank-search-hero">
+            <div className="ae-blank-hero-icon-wrap">
+              <AeIcon name="sparkles" size={32} />
+            </div>
+            <h1 className="ae-blank-hero-title">Where knowledge meets power</h1>
+            <p className="ae-blank-hero-subtitle">
+              Search official Advanced Energy products, technical datasheets, schematics, and high-voltage documentation.
+            </p>
 
-                <div className="ae-suggested-prompts-grid">
-                  <div className="ae-suggested-prompt-heading">Suggested searches:</div>
-                  <div className="ae-suggested-chips">
-                    <button
-                      type="button"
-                      onClick={() => handleChipClick("What are the specifications of the LPP300 power supply?")}
-                      className="ae-suggested-chip"
-                    >
-                      <AeIcon name="search" size={13} />
-                      <span>LPP300 power supply specs</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleChipClick("Tell me about Advanced Energy RF generators for semiconductor manufacturing")}
-                      className="ae-suggested-chip"
-                    >
-                      <AeIcon name="cpu" size={13} />
-                      <span>RF generators for semiconductor manufacturing</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleChipClick("What high voltage DC power supplies does Advanced Energy offer?")}
-                      className="ae-suggested-chip"
-                    >
-                      <AeIcon name="config" size={13} />
-                      <span>High voltage DC power supplies</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleChipClick("What optical pyrometry and thermal monitoring sensors are available?")}
-                      className="ae-suggested-chip"
-                    >
-                      <AeIcon name="datasheet" size={13} />
-                      <span>Thermal monitoring & optical sensors</span>
-                    </button>
-                  </div>
-                </div>
+            <div className="ae-suggested-prompts-grid">
+              <div className="ae-suggested-prompt-heading">Suggested searches:</div>
+              <div className="ae-suggested-chips">
+                <button
+                  type="button"
+                  onClick={() => handleChipClick("What are the specifications of the LPP300 power supply?")}
+                  className="ae-suggested-chip"
+                >
+                  <AeIcon name="search" size={13} />
+                  <span>LPP300 power supply specs</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleChipClick("Tell me about Advanced Energy RF generators for semiconductor manufacturing")}
+                  className="ae-suggested-chip"
+                >
+                  <AeIcon name="cpu" size={13} />
+                  <span>RF generators for semiconductor manufacturing</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleChipClick("What high voltage DC power supplies does Advanced Energy offer?")}
+                  className="ae-suggested-chip"
+                >
+                  <AeIcon name="config" size={13} />
+                  <span>High voltage DC power supplies</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleChipClick("What optical pyrometry and thermal monitoring sensors are available?")}
+                  className="ae-suggested-chip"
+                >
+                  <AeIcon name="datasheet" size={13} />
+                  <span>Thermal monitoring & optical sensors</span>
+                </button>
               </div>
-            ) : (
-              <div className="ae-messages-container">
-                {messages.map((turn, index) => {
-                  const isLatestTurn = index === messages.length - 1;
-                  const hasSources = turn.sources && turn.sources.length > 0;
-                  const hasRelated = turn.relatedQuestions && turn.relatedQuestions.length > 0;
-                  const turnKey = turn.id || index;
-                  const sourcesOpen = openSourcesId === turnKey;
+            </div>
+          </div>
+        ) : (
+          <div className="ae-messages-container">
+            {messages.map((turn, index) => {
+              const isLatestTurn = index === messages.length - 1;
+              const hasSources = turn.sources && turn.sources.length > 0;
+              const hasRelated = turn.relatedQuestions && turn.relatedQuestions.length > 0;
+              const turnKey = turn.id || index;
 
-                  return (
-                    <div key={turnKey} className="ae-conversation-turn">
-                      {/* User Query Turn (Right Aligned) */}
-                      <div className="ae-turn-user">
-                        <div className="ae-turn-query-text">{turn.query}</div>
-                        <div className="ae-turn-avatar ae-avatar-user">
-                          <AeIcon name="user" size={16} />
-                        </div>
+              return (
+                <div key={turnKey} className="ae-conversation-turn">
+                  {/* User Query Turn (Right Aligned) */}
+                  <div className="ae-turn-user">
+                    <div className="ae-turn-query-text">{turn.query}</div>
+                    <div className="ae-turn-avatar ae-avatar-user">
+                      <AeIcon name="user" size={16} />
+                    </div>
+                  </div>
+
+                  {/* AI Answer Turn */}
+                  <div className="ae-turn-ai">
+                    <div className="ae-turn-ai-content-wrap">
+                      <div className="ae-turn-avatar ae-avatar-ai ae-turn-avatar-inline">
+                        <AeIcon name="sparkles" size={16} />
                       </div>
-
-                      {/* AI Answer Turn */}
-                      <div className="ae-turn-ai">
-                        <div className="ae-turn-ai-content-wrap">
-                          <div className="ae-turn-avatar ae-avatar-ai ae-turn-avatar-inline">
-                            <AeIcon name="sparkles" size={16} />
+                      <div className="ae-turn-ai-body">
+                        {turn.streaming && !turn.answer?.trim() ? (
+                          <div className="ae-turn-ai-header">
+                            <span className="ae-turn-ai-author">Searching advancedenergy.com…</span>
                           </div>
-                          <div className="ae-turn-ai-body">
-                            {turn.streaming && !turn.answer?.trim() ? (
-                              <div className="ae-turn-ai-header">
-                                <span className="ae-turn-ai-author">Searching advancedenergy.com…</span>
-                              </div>
-                            ) : (
-                              <StreamingMarkdown text={turn.answer} />
-                            )}
-                            {turn.streaming && turn.answer?.trim() && (
-                              <span className="ae-stream-cursor" aria-hidden="true" />
-                            )}
+                        ) : (
+                          <StreamingMarkdown text={turn.answer} />
+                        )}
+                        {turn.streaming && turn.answer?.trim() && (
+                          <span className="ae-stream-cursor" aria-hidden="true" />
+                        )}
 
-                            {/* Sources (shown after the answer; pill toggles the list only) */}
-                            {hasSources && (
-                              <div className="ae-inline-sources-wrap">
-                                <button
-                                  type="button"
-                                  className="ae-sources-pill"
-                                  onClick={() => setOpenSourcesId(sourcesOpen ? null : turnKey)}
-                                  aria-expanded={sourcesOpen}
-                                >
-                                  <AeIcon name="datasheet" size={13} />
-                                  <span>Sources</span>
-                                  <span className="ae-sources-pill-count">{turn.sources.length}</span>
-                                </button>
-                                {sourcesOpen && (
-                                  <div className="ae-inline-sources">
-                                    <div className="ae-inline-sources-list">
-                                      {turn.sources.map((source, sIdx) => (
-                                        <a
-                                          key={sIdx}
-                                          href={source.url}
-                                          target="_self"
-                                          className="ae-source-link-row"
-                                          title={source.url}
-                                        >
-                                          <span className="ae-source-num">[{sIdx + 1}]</span>
-                                          <span className="ae-source-link-title">{source.title}</span>
-                                          <AeIcon name="external-link" size={12} className="ae-source-external-icon" />
-                                        </a>
-                                      ))}
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
+                        {/* Sources (shown after answer; clicking redirects to Sources Panel) */}
+                        {hasSources && (
+                          <div className="ae-inline-sources-wrap">
+                            <button
+                              type="button"
+                              className="ae-sources-pill"
+                              onClick={() => {
+                                if (onOpenSourcesPanel) onOpenSourcesPanel();
+                              }}
+                              title="View sources in Sources Panel"
+                            >
+                              <AeIcon name="datasheet" size={13} />
+                              <span>Sources</span>
+                              <span className="ae-sources-pill-count">{turn.sources.length}</span>
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Response Time & Cache Proof Telemetry Badge */}
+                        {turn.responseTimeMs != null && !turn.streaming && (
+                          <div className="ae-turn-response-metrics">
+                            {turn.fromCache ? (
+                              <span className="ae-metric-pill ae-metric-cache" title="Answer retrieved from ChromaDB vector cache">
+                                ⚡ {(turn.responseTimeMs / 1000).toFixed(2)}s (Cache Hit)
+                              </span>
+                            ) : (
+                              <span className="ae-metric-pill ae-metric-api" title="Answer retrieved live from Perplexity API">
+                                ⏱️ {(turn.responseTimeMs / 1000).toFixed(2)}s (Perplexity API)
+                              </span>
                             )}
+                          </div>
+                        )}
 
                         {/* Answer action row: copy, rewrite, share/download/thumbs (cosmetic) */}
                         {!turn.streaming && (
-                        <div className="ae-answer-actions">
-                          <Tooltip label={sharedTurnId === turnKey ? "Link copied!" : "Copy shareable link"}>
-                            <button
-                              type="button"
-                              className="ae-answer-action-btn"
-                              aria-label="Share"
-                              onClick={() => handleShare(index, turn)}
-                            >
-                              <AeIcon name={sharedTurnId === turnKey ? "check" : "button-arrow"} size={15} />
-                            </button>
-                          </Tooltip>
-                          <Tooltip label="Download as HTML">
-                            <button
-                              type="button"
-                              className="ae-answer-action-btn"
-                              aria-label="Download"
-                              onClick={() => handleDownload(turn)}
-                            >
-                              <AeIcon name="datasheet" size={15} />
-                            </button>
-                          </Tooltip>
-                          <Tooltip label={copiedTurnId === turnKey ? "Copied!" : "Copy answer"}>
-                            <button
-                              type="button"
-                              className="ae-answer-action-btn"
-                              aria-label="Copy answer"
-                              onClick={() => handleCopyAnswer(turn)}
-                            >
-                              <AeIcon name={copiedTurnId === turnKey ? "check" : "copy"} size={15} />
-                            </button>
-                          </Tooltip>
-                          <Tooltip label="Rewrite response">
-                            <button
-                              type="button"
-                              className="ae-answer-action-btn"
-                              aria-label="Rewrite response"
-                              disabled={loading}
-                              onClick={() => handleRewrite(turn)}
-                            >
-                              <AeIcon name="refresh" size={15} />
-                            </button>
-                          </Tooltip>
-                          <span className="ae-answer-actions-spacer" />
-                          {turn.feedback === "liked" && (
-                            <span className="ae-feedback-badge ae-feedback-badge-liked">
-                              <AeIcon name="thumbs-up" size={11} />
-                              Liked
-                            </span>
-                          )}
-                          {turn.feedback === "disliked" && (
-                            <span className="ae-feedback-badge ae-feedback-badge-disliked">
-                              <AeIcon name="thumbs-down" size={11} />
-                              Disliked
-                            </span>
-                          )}
-                          <Tooltip label="Good response">
-                            <button
-                              type="button"
-                              className={`ae-answer-action-btn ${turn.feedback === "liked" ? "ae-answer-action-btn-active" : ""}`}
-                              aria-label="Good response"
-                              aria-pressed={turn.feedback === "liked"}
-                              onClick={() => onFeedback(turn, turn.feedback === "liked" ? null : "liked")}
-                            >
-                              <AeIcon name="thumbs-up" size={15} />
-                            </button>
-                          </Tooltip>
-                          <Tooltip label="Bad response">
-                            <button
-                              type="button"
-                              className={`ae-answer-action-btn ${turn.feedback === "disliked" ? "ae-answer-action-btn-active" : ""}`}
-                              aria-label="Bad response"
-                              aria-pressed={turn.feedback === "disliked"}
-                              onClick={() => onFeedback(turn, turn.feedback === "disliked" ? null : "disliked")}
-                            >
-                              <AeIcon name="thumbs-down" size={15} />
-                            </button>
-                          </Tooltip>
-                        </div>
+                          <div className="ae-answer-actions">
+                            <Tooltip label={sharedTurnId === turnKey ? "Link copied!" : "Copy shareable link"}>
+                              <button
+                                type="button"
+                                className="ae-answer-action-btn"
+                                aria-label="Share"
+                                onClick={() => handleShare(index, turn)}
+                              >
+                                <AeIcon name={sharedTurnId === turnKey ? "check" : "button-arrow"} size={15} />
+                              </button>
+                            </Tooltip>
+                            <Tooltip label="Download as HTML">
+                              <button
+                                type="button"
+                                className="ae-answer-action-btn"
+                                aria-label="Download"
+                                onClick={() => handleDownload(turn)}
+                              >
+                                <AeIcon name="datasheet" size={15} />
+                              </button>
+                            </Tooltip>
+                            <Tooltip label={copiedTurnId === turnKey ? "Copied!" : "Copy answer"}>
+                              <button
+                                type="button"
+                                className="ae-answer-action-btn"
+                                aria-label="Copy answer"
+                                onClick={() => handleCopyAnswer(turn)}
+                              >
+                                <AeIcon name={copiedTurnId === turnKey ? "check" : "copy"} size={15} />
+                              </button>
+                            </Tooltip>
+                            <Tooltip label="Rewrite response">
+                              <button
+                                type="button"
+                                className="ae-answer-action-btn"
+                                aria-label="Rewrite response"
+                                disabled={loading}
+                                onClick={() => handleRewrite(turn)}
+                              >
+                                <AeIcon name="refresh" size={15} />
+                              </button>
+                            </Tooltip>
+                            <span className="ae-answer-actions-spacer" />
+                            {turn.feedback === "liked" && (
+                              <span className="ae-feedback-badge ae-feedback-badge-liked">
+                                <AeIcon name="thumbs-up" size={11} />
+                                Liked
+                              </span>
+                            )}
+                            {turn.feedback === "disliked" && (
+                              <span className="ae-feedback-badge ae-feedback-badge-disliked">
+                                <AeIcon name="thumbs-down" size={11} />
+                                Disliked
+                              </span>
+                            )}
+                            <Tooltip label="Good response">
+                              <button
+                                type="button"
+                                className={`ae-answer-action-btn ${turn.feedback === "liked" ? "ae-answer-action-btn-active" : ""}`}
+                                aria-label="Good response"
+                                aria-pressed={turn.feedback === "liked"}
+                                onClick={() => onFeedback(turn, turn.feedback === "liked" ? null : "liked")}
+                              >
+                                <AeIcon name="thumbs-up" size={15} />
+                              </button>
+                            </Tooltip>
+                            <Tooltip label="Bad response">
+                              <button
+                                type="button"
+                                className={`ae-answer-action-btn ${turn.feedback === "disliked" ? "ae-answer-action-btn-active" : ""}`}
+                                aria-label="Bad response"
+                                aria-pressed={turn.feedback === "disliked"}
+                                onClick={() => onFeedback(turn, turn.feedback === "disliked" ? null : "disliked")}
+                              >
+                                <AeIcon name="thumbs-down" size={15} />
+                              </button>
+                            </Tooltip>
+                          </div>
                         )}
 
                         {/* Related / Follow-up Questions Chips (shown below sources) */}

@@ -29,8 +29,20 @@ export default defineConfig(({ mode }) => {
           target: "http://localhost:3001",
           changeOrigin: true,
         },
+        "/api/admin": {
+          target: "http://localhost:3001",
+          changeOrigin: true,
+        },
+        "/api/context": {
+          target: "http://localhost:3001",
+          changeOrigin: true,
+        },
+        "/api/telemetry": {
+          target: "http://localhost:3001",
+          changeOrigin: true,
+        },
         "/api": {
-          target: env.VITE_BACKEND_URL || "http://localhost:8000",
+          target: env.VITE_BACKEND_URL || "http://localhost:3001",
           changeOrigin: true,
         },
       },

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useState, useEffect } from "react";
 import Navbar from "./components/Navbar";
 import Hero from "./components/Hero";
 import QuickLinks from "./components/QuickLinks";
@@ -10,6 +10,8 @@ import LatestNews from "./components/LatestNews";
 import Footer from "./components/Footer";
 import ChatWidget from "./components/ChatWidget";
 import PerplexitySearchLayout from "./components/perplexity/PerplexitySearchLayout";
+import AdminLogin from "./components/admin/AdminLogin";
+import AdminPortal from "./components/admin/AdminPortal";
 import { usePerplexitySearch } from "./hooks/usePerplexitySearch";
 
 export default function App() {
@@ -23,28 +25,84 @@ export default function App() {
     createSession,
   } = searchState;
 
-  // True once there's an active project at all — whether it already has
-  // questions in it, or is a brand-new empty project just created via
-  // "New Project" and waiting for its first question.
-  const hasSearched = Boolean(activeSessionId);
+  const [isAdminView, setIsAdminView] = useState(() => {
+    return window.location.pathname === "/admin" || window.location.hash === "#/admin";
+  });
+
+  const [adminToken, setAdminToken] = useState(() => {
+    return localStorage.getItem("ae_admin_token") || "";
+  });
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setIsAdminView(window.location.pathname === "/admin" || window.location.hash === "#/admin");
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  const openAdminView = () => {
+    setIsAdminView(true);
+    window.history.pushState(null, "", "/admin");
+  };
+
+  const closeAdminView = () => {
+    setIsAdminView(false);
+    window.history.pushState(null, "", "/");
+  };
+
+  const handleAdminLoginSuccess = (token) => {
+    setAdminToken(token);
+  };
+
+  const handleAdminLogout = () => {
+    localStorage.removeItem("ae_admin_token");
+    setAdminToken("");
+  };
+
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+
+  // True once search panel should be displayed (either explicitly opened or active session exists)
+  const hasSearched = isSearchOpen || Boolean(activeSessionId);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-  }, [hasSearched]);
+  }, [hasSearched, isAdminView]);
 
   const handleSearch = (queryText) => {
+    if (isAdminView) closeAdminView();
+    setIsSearchOpen(true);
     submitQuery(queryText, { isHeaderSearch: true });
   };
 
   const handleClear = () => {
+    setIsSearchOpen(false);
     clearActiveSession();
   };
 
-  // Clicking the search icon/box with nothing typed yet should still open
-  // the (empty) search panel, ready to type — same as "New Project".
   const handleOpenSearch = () => {
-    if (!hasSearched) createSession();
+    if (isAdminView) closeAdminView();
+    setIsSearchOpen(true);
   };
+
+  if (isAdminView) {
+    return (
+      <div className="ae-root ae-admin-root">
+        {adminToken ? (
+          <AdminPortal
+            adminToken={adminToken}
+            onLogout={handleAdminLogout}
+            onBackToSearch={closeAdminView}
+          />
+        ) : (
+          <AdminLogin
+            onLoginSuccess={handleAdminLoginSuccess}
+            onBackToSearch={closeAdminView}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className={`ae-root ${hasSearched ? "ae-search-active" : ""}`}>
@@ -53,6 +111,7 @@ export default function App() {
           onSearch={handleSearch}
           onClear={handleClear}
           onOpenSearch={handleOpenSearch}
+          onOpenAdmin={openAdminView}
           loading={loading}
           hasSearched={hasSearched}
         />

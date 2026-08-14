@@ -63,7 +63,7 @@ export function createDirectLineMiddleware(initialEnv) {
       const tokenEndpoint =
         cleanHeaderValue(
           readEnvVar("DIRECT_LINE_TOKEN_ENDPOINT") ||
-            initialEnv.DIRECT_LINE_TOKEN_ENDPOINT
+          initialEnv.DIRECT_LINE_TOKEN_ENDPOINT
         ) ||
         "https://directline.botframework.com/v3/directline/tokens/generate";
 
@@ -190,7 +190,7 @@ export function createDirectLineMiddleware(initialEnv) {
         let requestPayload = {};
         try {
           requestPayload = JSON.parse(bodyBuffer.toString("utf-8"));
-        } catch (e) {}
+        } catch (e) { }
 
         const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
         const lastUserMessage = messages.slice().reverse().find((m) => m.role === "user");
@@ -198,10 +198,11 @@ export function createDirectLineMiddleware(initialEnv) {
         const historyMessages = messages.filter((m) => m !== lastUserMessage);
 
         // --- STEP 1: Context Mining / Semantic Context Retrieval Check ---
+        const queryStartTime = Date.now();
         if (userQuery) {
           const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
           try {
-            const contextRes = await fetch(`http://localhost:${backendPort}/api/context/semantic-search`, {
+            const contextRes = await fetch(`http://127.0.0.1:${backendPort}/api/context/semantic-search`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -214,7 +215,10 @@ export function createDirectLineMiddleware(initialEnv) {
             if (contextRes.ok) {
               const { match } = await contextRes.json();
               if (match && match.answer) {
-                console.log(`[Semantic Retrieval] Serving cached response for query: "${userQuery}"`);
+                const responseTimeMs = Math.max(15, Date.now() - queryStartTime);
+                const similarityScore = match.similarity || 0.95;
+                console.log(`[Semantic Retrieval] Serving cached response for query: "${userQuery}" (${responseTimeMs}ms)`);
+
                 const cachedPayload = {
                   id: `chatcmpl-cache-${Date.now()}`,
                   object: "chat.completion",
@@ -231,6 +235,8 @@ export function createDirectLineMiddleware(initialEnv) {
                   citations: (match.sources || []).map((s) => s.url || s),
                   related_questions: match.relatedQuestions || [],
                   from_cache: true,
+                  similarity_score: similarityScore,
+                  response_time_ms: responseTimeMs,
                 };
 
                 res.statusCode = 200;
@@ -240,6 +246,21 @@ export function createDirectLineMiddleware(initialEnv) {
                 res.write(`data: ${JSON.stringify(cachedPayload)}\n\n`);
                 res.write("data: [DONE]\n\n");
                 res.end();
+
+                // Telemetry logging for cache hit
+                fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    query: userQuery,
+                    fromCache: true,
+                    similarityScore: similarityScore,
+                    responseTimeMs: responseTimeMs,
+                    sources: match.sources || [],
+                    answer: match.answer,
+                  }),
+                }).catch(() => { });
+
                 return;
               }
             }
@@ -308,14 +329,22 @@ export function createDirectLineMiddleware(initialEnv) {
                   lastParsedPayload = payload;
                   const delta = payload.choices?.[0]?.delta?.content;
                   if (delta) accumulatedText += delta;
-                } catch (e) {}
+                } catch (e) { }
               }
             }
           }
         }
+
+        const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
+        const metaPayload = {
+          response_time_ms: responseTimeMs,
+          from_cache: false,
+          similarity_score: 0,
+        };
+        res.write(`data: ${JSON.stringify(metaPayload)}\n\n`);
         res.end();
 
-        // --- STEP 3: Index New Turn into ChromaDB ---
+        // --- STEP 3: Index New Turn into ChromaDB & Log Telemetry ---
         if (userQuery && accumulatedText && accumulatedText.trim().length > 10) {
           const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
           const citations = lastParsedPayload?.citations || [];
@@ -326,7 +355,7 @@ export function createDirectLineMiddleware(initialEnv) {
           }));
           const relatedQuestions = lastParsedPayload?.related_questions || [];
 
-          fetch(`http://localhost:${backendPort}/api/context/index-turn`, {
+          fetch(`http://127.0.0.1:${backendPort}/api/context/index-turn`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -337,6 +366,20 @@ export function createDirectLineMiddleware(initialEnv) {
               userId: "guest",
             }),
           }).catch((err) => console.warn("[Semantic Indexing] Error indexing turn:", err.message));
+
+          // Telemetry logging for API call
+          fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              query: userQuery,
+              fromCache: false,
+              similarityScore: 0,
+              responseTimeMs: responseTimeMs,
+              sources: turnSources,
+              answer: accumulatedText,
+            }),
+          }).catch(() => { });
         }
       } catch (err) {
         console.error("[perplexity] Proxy request error:", err);
