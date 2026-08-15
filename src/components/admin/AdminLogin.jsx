@@ -66,6 +66,7 @@ export default function AdminLogin({ onLoginSuccess, onBackToSearch }) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="Enter admin email"
+              autoComplete="off"
               required
             />
           </div>
@@ -78,6 +79,7 @@ export default function AdminLogin({ onLoginSuccess, onBackToSearch }) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
+              autoComplete="new-password"
               required
             />
           </div>

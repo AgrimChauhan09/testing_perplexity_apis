@@ -217,6 +217,102 @@ export function createDirectLineMiddleware(initialEnv) {
               if (match && match.answer) {
                 const responseTimeMs = Math.max(15, Date.now() - queryStartTime);
                 const similarityScore = match.similarity || 0.95;
+                const isFollowUp = Array.isArray(historyMessages) && historyMessages.length > 0;
+
+                // For follow-up questions within the active session, extract a focused answer from cached context
+                if (isFollowUp && apiKey) {
+                  try {
+                    const focusedPayload = JSON.stringify({
+                      model: requestPayload.model || "sonar",
+                      messages: [
+                        {
+                          role: "system",
+                          content: `You are an AI assistant exclusively for Advanced Energy (advancedenergy.com). You only answer questions about Advanced Energy products, datasheets, specifications, and documentation. If a product or topic is not from Advanced Energy, respond with: "I can only provide information about Advanced Energy products. Please refine your query."\n\nHere is previously retrieved context:\n${match.answer}\n\nAnswer the user's question concisely using only the relevant information from this context.`,
+                        },
+                        {
+                          role: "user",
+                          content: userQuery,
+                        },
+                      ],
+                      stream: true,
+                    });
+
+                    console.log(`[Semantic Retrieval] Extracting focused follow-up answer from cached context for: "${userQuery}"`);
+
+                    const pRes = await fetch("https://api.perplexity.ai/chat/completions", {
+                      method: "POST",
+                      headers: {
+                        Authorization: `Bearer ${apiKey}`,
+                        "Content-Type": "application/json",
+                      },
+                      body: focusedPayload,
+                    });
+
+                    if (pRes.ok && pRes.headers.get("content-type")?.includes("text/event-stream")) {
+                      res.statusCode = 200;
+                      res.setHeader("Content-Type", "text/event-stream");
+                      res.setHeader("Cache-Control", "no-cache");
+                      res.setHeader("Connection", "keep-alive");
+
+                      const reader = pRes.body.getReader();
+                      const decoder = new TextDecoder();
+                      let focusedAnswer = "";
+
+                      while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+
+                        const chunkStr = decoder.decode(value, { stream: true });
+                        const lines = chunkStr.split("\n");
+                        for (const line of lines) {
+                          if (line.startsWith("data:")) {
+                            const raw = line.slice(5).trim();
+                            if (raw && raw !== "[DONE]") {
+                              try {
+                                const payload = JSON.parse(raw);
+                                const delta = payload.choices?.[0]?.delta?.content;
+                                if (delta) focusedAnswer += delta;
+                              } catch (e) { }
+                            }
+                          }
+                        }
+                        res.write(Buffer.from(value));
+                      }
+
+                      const totalTimeMs = Math.max(20, Date.now() - queryStartTime);
+                      const metaPayload = {
+                        response_time_ms: totalTimeMs,
+                        from_cache: true,
+                        similarity_score: similarityScore,
+                        citations: (match.sources || []).map((s) => s.url || s),
+                        related_questions: match.relatedQuestions || [],
+                      };
+                      res.write(`data: ${JSON.stringify(metaPayload)}\n\n`);
+                      res.write("data: [DONE]\n\n");
+                      res.end();
+
+                      // Telemetry logging for focused follow-up cache hit
+                      fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          query: userQuery,
+                          fromCache: true,
+                          similarityScore: similarityScore,
+                          responseTimeMs: totalTimeMs,
+                          sources: match.sources || [],
+                          answer: focusedAnswer || match.answer,
+                        }),
+                      }).catch(() => { });
+
+                      return;
+                    }
+                  } catch (err) {
+                    console.warn("[Semantic Retrieval] Focused extraction warning, falling back to cached answer:", err.message);
+                  }
+                }
+
+                // Default direct cache serving for standalone new queries
                 console.log(`[Semantic Retrieval] Serving cached response for query: "${userQuery}" (${responseTimeMs}ms)`);
 
                 const cachedPayload = {
