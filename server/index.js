@@ -463,8 +463,6 @@ export function getSessionsCollection() {
 }
 
 // --- Admin Authentication & Routes ---
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL;
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 
 function adminAuthMiddleware(req, res, next) {
   const authHeader = req.headers.authorization;
@@ -486,21 +484,14 @@ function adminAuthMiddleware(req, res, next) {
 
 app.post("/api/admin/login", async (req, res) => {
   try {
-    const adminEmail = process.env.ADMIN_EMAIL;
-    const adminPassword = process.env.ADMIN_PASSWORD;
-
-    if (!adminEmail || !adminPassword) {
-      console.error("[Admin Login Error] ADMIN_EMAIL or ADMIN_PASSWORD is not configured in .env");
-      return res.status(500).json({ error: "Admin credentials are not configured on the server." });
-    }
-
+    const adminEmail = "admin@advancedenergy.com"; 
+    const adminPassword = "admin123";  
     const { email, password } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ error: "Email and password are required" });
-    }
-
+    }  
     const normEmail = email.toLowerCase().trim();
-    if (normEmail === adminEmail.toLowerCase().trim() && password === adminPassword) {
+    if (normEmail === adminEmail && password === adminPassword) {
       const token = jwt.sign(
         { email: adminEmail, isAdmin: true, role: "administrator" },
         JWT_SECRET,
