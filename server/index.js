@@ -6,6 +6,7 @@ import bcrypt from "bcryptjs";
 import { ChromaClient } from "chromadb";
 import { pipeline, env } from "@huggingface/transformers";
 import path from "path";
+import fs from "fs";
 import { fileURLToPath } from "url";
 
 dotenv.config();
@@ -22,12 +23,13 @@ app.use(cors());
 app.use(express.json({ limit: "10mb" }));
 app.use(express.static(distPath));
 
-const PORT = process.env.SERVER_PORT || process.env.PORT || 3001;
+const PORT = process.env.PORT || process.env.SERVER_PORT || 3001;
 const JWT_SECRET = process.env.JWT_SECRET || "ae_super_secret_jwt_key_2026";
 
 let chromaClient = null;
 let usersCollection = null;
 let sessionsCollection = null;
+let queryLogsCollection = null;
 
 // Reusable single-instance embedding pipeline
 let extractorPipeline = null;
@@ -101,10 +103,83 @@ async function initChroma() {
       name: "ae_sessions",
       embeddingFunction: miniLMEmbeddingFunction,
     });
+    queryLogsCollection = await chromaClient.getOrCreateCollection({
+      name: "ae_query_logs",
+      embeddingFunction: miniLMEmbeddingFunction,
+    });
 
     console.log("[Backend] Connected to ChromaDB Cloud successfully.");
   } catch (err) {
     console.error("[Backend] Error initializing ChromaDB client (using memory fallback):", err.message);
+  }
+}
+
+// Load persisted query logs and QA turns from ChromaDB Cloud into the in-memory
+// caches so the admin portal and semantic cache survive Render restarts/sleeps.
+async function hydrateFromChroma() {
+  if (queryLogsCollection) {
+    try {
+      const res = await queryLogsCollection.get({ limit: 300 });
+      if (res && res.ids && res.ids.length > 0) {
+        const logs = res.ids.map((id, i) => {
+          const meta = res.metadatas[i] || {};
+          let sources = [];
+          try { sources = meta.sourcesJson ? JSON.parse(meta.sourcesJson) : []; } catch (e) { }
+          return {
+            id,
+            query: meta.query || "",
+            sessionId: meta.sessionId || "guest_session",
+            userId: meta.userId || "guest",
+            fromCache: Boolean(meta.fromCache),
+            similarityScore: meta.similarityScore != null ? Number(meta.similarityScore) : 0,
+            responseTimeMs: meta.responseTimeMs != null ? Number(meta.responseTimeMs) : 0,
+            timestamp: meta.timestamp != null ? Number(meta.timestamp) : Date.now(),
+            sources,
+            answer: meta.answer || "",
+          };
+        });
+        logs.sort((a, b) => b.timestamp - a.timestamp);
+        inMemoryQueryLogs.length = 0;
+        inMemoryQueryLogs.push(...logs.slice(0, 500));
+        console.log(`[Backend] Hydrated ${inMemoryQueryLogs.length} query logs from ChromaDB (ae_query_logs).`);
+      }
+    } catch (e) {
+      console.warn("[Backend] Hydrate query logs warning:", e.message);
+    }
+  }
+
+  if (sessionsCollection) {
+    try {
+      const res = await sessionsCollection.get({ where: { type: "qa_turn" } });
+      if (res && res.ids && res.ids.length > 0) {
+        const turns = res.ids.map((id, i) => {
+          const meta = res.metadatas[i] || {};
+          let sources = [];
+          try { sources = meta.sourcesJson ? JSON.parse(meta.sourcesJson) : []; } catch (e) { }
+          let relatedQuestions = [];
+          try { relatedQuestions = meta.relatedQuestionsJson ? JSON.parse(meta.relatedQuestionsJson) : []; } catch (e) { }
+          let entities = [];
+          try { entities = meta.entitiesJson ? JSON.parse(meta.entitiesJson) : []; } catch (e) { }
+          return {
+            id,
+            sessionId: meta.sessionId || "global",
+            userId: meta.userId || "guest",
+            query: meta.storedQuery || "",
+            answer: meta.storedAnswer || "",
+            sources,
+            relatedQuestions,
+            entities,
+            createdAt: meta.createdAt ? Number(meta.createdAt) : Date.now(),
+          };
+        });
+        turns.sort((a, b) => b.createdAt - a.createdAt);
+        inMemoryQATurns.length = 0;
+        inMemoryQATurns.push(...turns.slice(0, 100));
+        console.log(`[Backend] Hydrated ${inMemoryQATurns.length} QA turns from ChromaDB (ae_sessions/qa_turn).`);
+      }
+    } catch (e) {
+      console.warn("[Backend] Hydrate QA turns warning:", e.message);
+    }
   }
 }
 
@@ -430,7 +505,7 @@ app.post("/api/sessions/save", authMiddleware, async (req, res) => {
 // --- Query Telemetry & Admin Data Store ---
 const inMemoryQueryLogs = [];
 
-export function logQueryMetric(data) {
+export async function logQueryMetric(data) {
   if (!data || !data.query) return;
   const entry = {
     id: `qlog_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -448,6 +523,37 @@ export function logQueryMetric(data) {
   inMemoryQueryLogs.unshift(entry);
   if (inMemoryQueryLogs.length > 500) inMemoryQueryLogs.pop();
   console.log(`[Telemetry Log] Q: "${entry.query.substring(0, 30)}" | Cache: ${entry.fromCache} | Sim: ${entry.similarityScore.toFixed(3)} | Time: ${entry.responseTimeMs}ms`);
+
+  // Persist to ChromaDB Cloud so logs survive Render restarts/sleeps
+  if (queryLogsCollection) {
+    try {
+      const logEmbedding = await getEmbedding(entry.query);
+      if (!Array.isArray(logEmbedding) || logEmbedding.length !== 384) {
+        throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${logEmbedding ? logEmbedding.length : 0}`);
+      }
+      await queryLogsCollection.upsert({
+        ids: [entry.id],
+        embeddings: [logEmbedding],
+        metadatas: [
+          {
+            type: "query_log",
+            query: entry.query,
+            sessionId: entry.sessionId,
+            userId: entry.userId,
+            fromCache: entry.fromCache,
+            similarityScore: entry.similarityScore,
+            responseTimeMs: entry.responseTimeMs,
+            timestamp: entry.timestamp,
+            sourcesJson: JSON.stringify(entry.sources),
+            answer: entry.answer,
+          },
+        ],
+        documents: [entry.query],
+      });
+    } catch (e) {
+      console.error("[Backend] Chroma upsert query log error:", e.message);
+    }
+  }
 }
 
 export function getQueryLogs() {
@@ -484,12 +590,12 @@ function adminAuthMiddleware(req, res, next) {
 
 app.post("/api/admin/login", async (req, res) => {
   try {
-    const adminEmail = "admin@advancedenergy.com"; 
-    const adminPassword = "admin123";  
+    const adminEmail = process.env.ADMIN_EMAIL || "admin@advancedenergy.com";
+    const adminPassword = process.env.ADMIN_PASSWORD || "admin123";
     const { email, password } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ error: "Email and password are required" });
-    }  
+    }
     const normEmail = email.toLowerCase().trim();
     if (normEmail === adminEmail && password === adminPassword) {
       const token = jwt.sign(
@@ -606,7 +712,7 @@ app.post("/api/admin/crawler/run", adminAuthMiddleware, async (req, res) => {
 app.post("/api/telemetry/log-query", async (req, res) => {
   try {
     const data = req.body || {};
-    logQueryMetric(data);
+    await logQueryMetric(data);
     return res.json({ message: "Telemetry logged successfully" });
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -853,13 +959,36 @@ app.delete("/api/sessions/:id", authMiddleware, async (req, res) => {
   }
 });
 
-app.get("*path", (req, res) => {
-  res.sendFile(path.resolve(distPath, "index.html"));
+// Lightweight health check for Render / uptime monitors — does not depend on Chroma
+app.get("/api/health", (req, res) => {
+  res.json({
+    status: "ok",
+    chromaReady: Boolean(sessionsCollection),
+    uptimeSeconds: process.uptime(),
+  });
 });
 
-initChroma().then(() => {
-  startPeriodicCrawler(getQueryLogs, getInMemoryQATurns, getSessionsCollection, 300000);
-  app.listen(PORT, () => {
-    console.log(`[Backend] Express server running on http://localhost:${PORT}`);
-  });
+// SPA fallback — must stay last
+app.get("*", (req, res) => {
+  if (req.path.startsWith("/api")) {
+    return res.status(404).json({ error: "API endpoint not found" });
+  }
+  const indexPath = path.resolve(distPath, "index.html");
+  if (fs.existsSync(indexPath)) {
+    return res.sendFile(indexPath);
+  }
+  return res.status(500).send("Built static index.html not found. Make sure to run 'npm run build' first.");
+});
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`[Backend] Express server running on port ${PORT}`);
+
+  initChroma()
+    .then(() => hydrateFromChroma())
+    .then(() => {
+      startPeriodicCrawler(getQueryLogs, getInMemoryQATurns, getSessionsCollection, 300000);
+    })
+    .catch((err) => {
+      console.error("[Backend] Background ChromaDB init failed:", err.message);
+    });
 });
