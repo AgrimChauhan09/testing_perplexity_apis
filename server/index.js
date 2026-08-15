@@ -8,7 +8,7 @@ import { pipeline, env } from "@huggingface/transformers";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
-import { createDirectLineMiddleware } from "./directlineMiddleware.js";
+import { createDirectLineMiddleware, sanitizeRelatedQuestions } from "./directlineMiddleware.js";
 
 dotenv.config();
 
@@ -169,7 +169,7 @@ async function hydrateFromChroma() {
             query: meta.storedQuery || "",
             answer: meta.storedAnswer || "",
             sources,
-            relatedQuestions,
+            relatedQuestions: sanitizeRelatedQuestions(relatedQuestions),
             entities,
             createdAt: meta.createdAt ? Number(meta.createdAt) : Date.now(),
           };
@@ -834,7 +834,7 @@ export async function searchSemanticContext(queryText, userId = "guest", context
             query: meta.storedQuery,
             answer: meta.storedAnswer,
             sources,
-            relatedQuestions,
+            relatedQuestions: sanitizeRelatedQuestions(relatedQuestions),
             distance: dist,
             similarity: 1 - dist,
             fromCache: true,
@@ -867,7 +867,7 @@ export async function searchSemanticContext(queryText, userId = "guest", context
       query: turn.query,
       answer: turn.answer,
       sources: turn.sources || [],
-      relatedQuestions: turn.relatedQuestions || [],
+      relatedQuestions: sanitizeRelatedQuestions(turn.relatedQuestions || []),
       distance: 1 - sim,
       similarity: sim,
       fromCache: true,
@@ -881,6 +881,7 @@ export async function indexTurnInChroma(sessionId, userId, queryText, answerText
   if (!queryText || !answerText || answerText.trim().length < 10) return;
   if (answerText.toLowerCase().includes("error")) return;
 
+  const cleanRelated = sanitizeRelatedQuestions(relatedQuestions);
   const turnId = `turn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const entities = extractEntities(queryText + " " + answerText);
 
@@ -892,7 +893,7 @@ export async function indexTurnInChroma(sessionId, userId, queryText, answerText
     query: queryText,
     answer: answerText,
     sources,
-    relatedQuestions,
+    relatedQuestions: cleanRelated,
     entities,
     createdAt: Date.now(),
   });
@@ -916,7 +917,7 @@ export async function indexTurnInChroma(sessionId, userId, queryText, answerText
             storedQuery: queryText,
             storedAnswer: answerText.substring(0, 8000),
             sourcesJson: JSON.stringify(sources),
-            relatedQuestionsJson: JSON.stringify(relatedQuestions),
+            relatedQuestionsJson: JSON.stringify(cleanRelated),
             entitiesJson: JSON.stringify(entities),
             createdAt: String(Date.now()),
           },

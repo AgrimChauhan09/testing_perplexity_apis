@@ -46,6 +46,31 @@ function readEnvVar(key) {
   return "";
 }
 
+export function sanitizeRelatedQuestions(questions = []) {
+  if (!Array.isArray(questions)) return [];
+
+  const MATH_AND_OFFTOPIC_REGEX =
+    /\b(lcm of|least common multiple|in math|stand for in math|math term|math\b|mathematics|arithmetic|prime factor|greatest common|gcd\b|gcf\b|hcf\b|algebra|calculus|geometry|polynomial|divisible by|divided by|fraction|subtraction|multiplication|square root|logarithm)\b/i;
+
+  const valid = [];
+  const seen = new Set();
+
+  for (const item of questions) {
+    if (typeof item !== "string") continue;
+    const q = item.trim();
+    if (!q || q.length < 5) continue;
+    if (MATH_AND_OFFTOPIC_REGEX.test(q)) continue;
+
+    const normalized = q.toLowerCase();
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    valid.push(q);
+    if (valid.length >= 4) break;
+  }
+
+  return valid;
+}
+
 export function createDirectLineMiddleware(initialEnv = {}) {
   return async function directLineMiddleware(req, res, next) {
     const url = req.originalUrl || req.url || "";
@@ -227,13 +252,25 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                       messages: [
                         {
                           role: "system",
-                          content: `You are an AI assistant exclusively for Advanced Energy (advancedenergy.com). You only answer questions about Advanced Energy products, datasheets, specifications, and documentation. If a product or topic is not from Advanced Energy, respond with: "I can only provide information about Advanced Energy products. Please refine your query."\n\nHere is previously retrieved context:\n${match.answer}\n\nAnswer the user's question concisely using only the relevant information from this context.`,
+                          content: `You are an AI assistant exclusively for Advanced Energy (advancedenergy.com). You only answer questions about official Advanced Energy products, datasheets, specifications, power supplies, and documentation.
+
+CRITICAL DISAMBIGUATION RULES:
+- ALL abbreviations, product model numbers, and acronyms (such as LCM, LCM300, LCM 300, LCM600, LCM1000, LCM1500, LCM3000, LPP, LPP300, Artesyn, Excelsys, UltraVolt, Trek, Mikron, Luxtron, Paramount, Apex, Navigator, etc.) refer EXCLUSIVELY to Advanced Energy hardware and power electronics.
+- NEVER interpret 'LCM' or any model number as mathematics ('least common multiple'), arithmetic, or school math curriculum. Never mention math terms or ask if the user meant a math concept.
+- If a query asks about 'LCM 300' or 'LCM300', treat it immediately as the Advanced Energy / Artesyn LCM300 series enclosed AC-DC power supply.
+- If a product or topic is not from Advanced Energy, respond with: "I can only provide information about Advanced Energy products. Please refine your query."
+
+Here is previously retrieved context:
+${match.answer}
+
+Answer the user's question concisely using only the relevant information from this context.`,
                         },
                         {
                           role: "user",
                           content: userQuery,
                         },
                       ],
+                      search_domain_filter: ["advancedenergy.com"],
                       stream: true,
                     });
 
@@ -285,7 +322,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                         from_cache: true,
                         similarity_score: similarityScore,
                         citations: (match.sources || []).map((s) => s.url || s),
-                        related_questions: match.relatedQuestions || [],
+                        related_questions: sanitizeRelatedQuestions(match.relatedQuestions || []),
                       };
                       res.write(`data: ${JSON.stringify(metaPayload)}\n\n`);
                       res.write("data: [DONE]\n\n");
@@ -329,7 +366,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                     },
                   ],
                   citations: (match.sources || []).map((s) => s.url || s),
-                  related_questions: match.relatedQuestions || [],
+                  related_questions: sanitizeRelatedQuestions(match.relatedQuestions || []),
                   from_cache: true,
                   similarity_score: similarityScore,
                   response_time_ms: responseTimeMs,
@@ -449,7 +486,8 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             url: urlStr,
             snippet: "Official product documentation on advancedenergy.com",
           }));
-          const relatedQuestions = lastParsedPayload?.related_questions || [];
+          const rawRelated = lastParsedPayload?.related_questions || [];
+          const relatedQuestions = sanitizeRelatedQuestions(rawRelated);
 
           fetch(`http://127.0.0.1:${backendPort}/api/context/index-turn`, {
             method: "POST",
