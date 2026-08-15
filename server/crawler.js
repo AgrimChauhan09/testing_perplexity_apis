@@ -1,4 +1,5 @@
 import { getEmbedding } from "./index.js";
+import { sanitizeRelatedQuestions } from "./directlineMiddleware.js";
 
 // Crawler state
 const crawlerState = {
@@ -75,8 +76,9 @@ export async function runCrawlerCycle(queryLogs = [], inMemoryQATurns = [], sess
       const systemMessage = {
         role: "system",
         content:
-          "You are an expert technical AI assistant for Advanced Energy (advancedenergy.com). " +
-          "Fetch the latest official specs, datasheets, schematics, and product details from advancedenergy.com. " +
+          "You are an expert technical AI assistant exclusively for Advanced Energy (advancedenergy.com).\n" +
+          "Fetch the latest official specs, datasheets, schematics, and product details from advancedenergy.com.\n" +
+          "CRITICAL: All model acronyms/codes (such as LCM, LCM300, LCM 300, LPP, Paramount, Trek, UltraVolt, Mikron, Artesyn, Excelsys, etc.) refer exclusively to Advanced Energy hardware and power supplies. NEVER interpret any query as mathematics, least common multiple, or elementary math concepts.\n" +
           "Write a thorough, structured, accurate technical answer citing advancedenergy.com sources.",
       };
 
@@ -111,7 +113,8 @@ export async function runCrawlerCycle(queryLogs = [], inMemoryQATurns = [], sess
           url: urlStr,
           snippet: "Official product documentation on advancedenergy.com",
         }));
-        const relatedQuestions = data.related_questions || [];
+        const rawRelated = data.related_questions || [];
+        const relatedQuestions = sanitizeRelatedQuestions(rawRelated);
 
         if (freshAnswer && freshAnswer.trim().length > 10) {
           const turnText = `${queryText} ${freshAnswer.substring(0, 1000)}`;

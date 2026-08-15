@@ -82,6 +82,31 @@ async function readPerplexitySSEStream(res, onChunk) {
   return { accumulated, lastPayload };
 }
 
+export function sanitizeRelatedQuestions(questions = []) {
+  if (!Array.isArray(questions)) return [];
+
+  const MATH_AND_OFFTOPIC_REGEX =
+    /\b(lcm of|least common multiple|in math|stand for in math|math term|math\b|mathematics|arithmetic|prime factor|greatest common|gcd\b|gcf\b|hcf\b|algebra|calculus|geometry|polynomial|divisible by|divided by|fraction|subtraction|multiplication|square root|logarithm)\b/i;
+
+  const valid = [];
+  const seen = new Set();
+
+  for (const item of questions) {
+    if (typeof item !== "string") continue;
+    const q = item.trim();
+    if (!q || q.length < 5) continue;
+    if (MATH_AND_OFFTOPIC_REGEX.test(q)) continue;
+
+    const normalized = q.toLowerCase();
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    valid.push(q);
+    if (valid.length >= 4) break;
+  }
+
+  return valid;
+}
+
 /**
  * Call Perplexity API for cross-questions, streaming the answer as it's
  * generated via onChunk(partialText).
@@ -100,17 +125,22 @@ export async function askPerplexityApi(messagesHistory = [], newQuery = "", onCh
   const systemMessage = {
     role: "system",
     content:
-      "You are an expert technical AI assistant for Advanced Energy (advancedenergy.com). " +
-      "Answer user technical queries, product specs, datasheets, schematics, and high-voltage power supply questions accurately. " +
-      "Only cite and refer to official Advanced Energy documentation from advancedenergy.com. " +
-      "Do NOT cite or link to third-party domains or non-Advanced Energy websites.\n\n" +
-      "Write thorough, well-structured answers, similar in depth to a Perplexity.ai response:\n" +
-      "- Open with a 1-3 sentence direct summary answering the question.\n" +
-      "- Follow with a '## <Topic> characteristics' or '## Key specifications' section (choose a heading that fits the question).\n" +
-      "- Present specs as a bulleted list with **bold** labels (e.g. '- **Input:** ...'), one fact per bullet, citing sources inline.\n" +
+      "You are an expert technical AI assistant exclusively for Advanced Energy (advancedenergy.com).\n" +
+      "You only answer questions about official Advanced Energy products, power supplies, RF generators, high-voltage modules, thermal instrumentation, pyrometers, impedance matching networks, datasheets, schematics, and technical specifications.\n\n" +
+      "CRITICAL CONTEXT & DISAMBIGUATION RULES:\n" +
+      "- ALL abbreviations, product model numbers, and acronyms (such as LCM, LCM300, LCM 300, LCM600, LCM1000, LCM1500, LCM3000, LPP, LPP300, Paramount, Apex, Navigator, Trek, UltraVolt, Mikron, Luxtron, Excelsys, CoolX, Artesyn, etc.) refer EXCLUSIVELY to Advanced Energy hardware products and power electronics.\n" +
+      "- NEVER interpret 'LCM' or any model number as mathematics, 'least common multiple', arithmetic, or educational math curriculum. Never mention math terms or ask the user if they meant a math concept.\n" +
+      "- If a query or follow-up mentions a model like 'LCM 300' or 'LCM300', treat it immediately as the Advanced Energy / Artesyn LCM300 series enclosed AC-DC power supply.\n" +
+      "- Only cite and refer to official Advanced Energy documentation from advancedenergy.com.\n" +
+      "- Do NOT cite or link to third-party domains or non-Advanced Energy websites.\n\n" +
+      "STRUCTURE & STYLE:\n" +
+      "- Open with a 1-3 sentence direct summary answering the question for the specific Advanced Energy product.\n" +
+      "- Follow with a '## Key specifications' or '## Technical features' section.\n" +
+      "- Present specs as a bulleted list with bold labels (e.g. '- **Input Voltage Range:** ...', '- **Output Power:** ...', '- **Efficiency:** ...'), one fact per bullet, citing sources inline.\n" +
       "- If comparing two products or answering a broad question, add a short closing paragraph with the key distinction or takeaway.\n" +
       "- Prefer concrete numbers (ranges, tolerances, dimensions, temperatures) over vague statements whenever the sources contain them.\n" +
-      "- Keep it factual and only use information found in the retrieved advancedenergy.com sources — do not invent specs.",
+      "- Keep it factual and only use information found in the retrieved advancedenergy.com sources — do not invent specs.\n" +
+      "- Any suggested related questions MUST strictly relate to Advanced Energy product capabilities, datasheets, pinouts, certifications, or alternatives.",
   };
 
   // Convert previous turns into standard OpenAI/Perplexity role messages
@@ -258,9 +288,10 @@ export async function askPerplexityApi(messagesHistory = [], newQuery = "", onCh
 
   const cleanAnswerText = stripRawUrlsFromText(rawAnswer);
 
-  const relatedQuestions = Array.isArray(lastPayload?.related_questions)
-    ? lastPayload.related_questions.filter((q) => typeof q === "string" && q.trim()).slice(0, 4)
+  const rawRelated = Array.isArray(lastPayload?.related_questions)
+    ? lastPayload.related_questions
     : [];
+  const relatedQuestions = sanitizeRelatedQuestions(rawRelated);
 
   const fromCache = Boolean(lastPayload?.from_cache);
   const similarityScore = lastPayload?.similarity_score != null ? lastPayload.similarity_score : (fromCache ? 0.95 : 0);
