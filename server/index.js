@@ -8,6 +8,7 @@ import { pipeline, env } from "@huggingface/transformers";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
+import { createDirectLineMiddleware } from "./directlineMiddleware.js";
 
 dotenv.config();
 
@@ -21,6 +22,7 @@ const distPath = path.resolve(__dirname, "../dist");
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
+app.use(createDirectLineMiddleware(process.env));
 app.use(express.static(distPath));
 
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3001;

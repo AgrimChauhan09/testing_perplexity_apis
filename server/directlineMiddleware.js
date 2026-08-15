@@ -46,9 +46,9 @@ function readEnvVar(key) {
   return "";
 }
 
-export function createDirectLineMiddleware(initialEnv) {
+export function createDirectLineMiddleware(initialEnv = {}) {
   return async function directLineMiddleware(req, res, next) {
-    const url = req.url ?? "";
+    const url = req.originalUrl || req.url || "";
 
     if (url === "/api/directline/token" || url.startsWith("/api/directline/token?")) {
       if (req.method !== "POST") {
@@ -492,6 +492,15 @@ export function createDirectLineMiddleware(initialEnv) {
 
 function readRequestBody(req) {
   return new Promise((resolve, reject) => {
+    if (req.body && typeof req.body === "object") {
+      if (Buffer.isBuffer(req.body)) {
+        return resolve(req.body);
+      }
+      return resolve(Buffer.from(JSON.stringify(req.body)));
+    }
+    if (typeof req.body === "string") {
+      return resolve(Buffer.from(req.body));
+    }
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => resolve(Buffer.concat(chunks)));
