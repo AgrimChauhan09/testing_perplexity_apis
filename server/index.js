@@ -484,13 +484,12 @@ function adminAuthMiddleware(req, res, next) {
 
 app.post("/api/admin/login", async (req, res) => {
   try {
-    const adminEmail = "admin@advancedenergy.com";
-    const adminPassword = "admin123";
+    const adminEmail = "admin@advancedenergy.com"; 
+    const adminPassword = "admin123";  
     const { email, password } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ error: "Email and password are required" });
-    }
-
+    }  
     const normEmail = email.toLowerCase().trim();
     if (normEmail === adminEmail && password === adminPassword) {
       const token = jwt.sign(
