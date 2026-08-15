@@ -6,3 +6,5 @@ dist/
 *.log
 .DS_Store
 .hf_cache/
+server/query_logs.json
+server/qa_turns.json

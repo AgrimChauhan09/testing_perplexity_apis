@@ -11,6 +11,31 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
   const [searchFilter, setSearchFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all"); // "all" | "cache" | "api" | "repeated"
   const [selectedQueryDetail, setSelectedQueryDetail] = useState(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+
+  const handleInspectQuery = async (item) => {
+    setSelectedQueryDetail(item);
+    setInspectLoading(true);
+    try {
+      const res = await fetch(`/api/admin/query-detail?query=${encodeURIComponent(item.query)}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.detail) {
+          setSelectedQueryDetail((prev) =>
+            prev && prev.id === item.id
+              ? { ...prev, answer: data.detail.answer, sources: data.detail.sources }
+              : prev
+          );
+        }
+      }
+    } catch (e) {
+      console.error("[AdminPortal] Error fetching query detail:", e);
+    } finally {
+      setInspectLoading(false);
+    }
+  };
 
   // Crawler trigger state
   const [triggeringCrawler, setTriggeringCrawler] = useState(false);
@@ -180,7 +205,7 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
               </div>
               <div className="ae-stat-value ae-text-orange">{stats.speedupFactor}x Faster</div>
               <div className="ae-stat-subtext">
-                Cache: <strong>{(stats.avgCacheTimeMs/1000).toFixed(2)}s</strong> vs API: <strong>{(stats.avgApiTimeMs / 1000).toFixed(2)} s</strong>
+                Cache: <strong>{(stats.avgCacheTimeMs / 1000).toFixed(2)}s</strong> vs API: <strong>{(stats.avgApiTimeMs / 1000).toFixed(2)} s</strong>
               </div>
             </div>
 
@@ -330,9 +355,8 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
                       {/* Response Time Column */}
                       <td className="ae-col-time">
                         <span
-                          className={`ae-time-badge ${
-                            item.fromCache ? "ae-time-fast" : "ae-time-slow"
-                          }`}
+                          className={`ae-time-badge ${item.fromCache ? "ae-time-fast" : "ae-time-slow"
+                            }`}
                         >
                           {item.fromCache
                             ? `⚡ ${(item.responseTimeMs / 1000).toFixed(2)} s`
@@ -347,11 +371,11 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
                           minute: "2-digit",
                         })}
                         {", "}
-                        {new Date(item.timestamp).toDateString([],{
-                            year:"numeric",
-                            month:"numeric",
-                            day:"numeric",
-                          })
+                        {new Date(item.timestamp).toDateString([], {
+                          year: "numeric",
+                          month: "numeric",
+                          day: "numeric",
+                        })
                         }
                       </td>
 
@@ -359,7 +383,7 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
                       <td className="ae-col-actions">
                         <button
                           type="button"
-                          onClick={() => setSelectedQueryDetail(item)}
+                          onClick={() => handleInspectQuery(item)}
                           className="ae-btn-view-detail"
                         >
                           Inspect
@@ -410,7 +434,7 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
                   <div>
                     <label>Total Response Time</label>
                     <div className="ae-detail-val">
-                      {(selectedQueryDetail.responseTimeMs/1000).toFixed(2)}s
+                      {(selectedQueryDetail.responseTimeMs / 1000).toFixed(2)}s
                     </div>
                   </div>
 
@@ -421,6 +445,15 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
                     </div>
                   </div>
                 </div>
+
+                {inspectLoading && !selectedQueryDetail.answer && (
+                  <div className="ae-detail-group">
+                    <label>Cached / Generated Answer Preview</label>
+                    <div className="ae-detail-box ae-detail-answer-box" style={{ color: "#94a3b8", fontStyle: "italic" }}>
+                      Fetching full context & answer from ChromaDB...
+                    </div>
+                  </div>
+                )}
 
                 {selectedQueryDetail.answer && (
                   <div className="ae-detail-group">

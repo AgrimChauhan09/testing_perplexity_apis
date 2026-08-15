@@ -664,10 +664,15 @@ export async function searchSemanticContext(queryText, userId = "guest", context
   let expandedQuery = rawQuery;
   const currentEntities = extractEntities(rawQuery);
   if (currentEntities.length === 0 && Array.isArray(contextHistory) && contextHistory.length > 0) {
-    const lastTurn = contextHistory[contextHistory.length - 1];
-    const prevEntities = extractEntities((lastTurn.query || "") + " " + (lastTurn.answer || ""));
+    const combinedHistoryText = contextHistory
+      .slice()
+      .reverse()
+      .map((m) => (m && typeof m.content === "string" ? m.content : ""))
+      .join(" ");
+    const prevEntities = extractEntities(combinedHistoryText);
     if (prevEntities.length > 0) {
       expandedQuery = `${prevEntities[0]} ${rawQuery}`;
+      console.log(`[Semantic Mining] Expanded follow-up query using history entity "${prevEntities[0]}": "${expandedQuery}"`);
     }
   }
 
