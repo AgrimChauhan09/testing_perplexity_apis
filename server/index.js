@@ -969,7 +969,7 @@ app.get("/api/health", (req, res) => {
 });
 
 // SPA fallback — must stay last
-app.get("*", (req, res) => {
+app.get("/{*splat}", (req, res) => {
   if (req.path.startsWith("/api")) {
     return res.status(404).json({ error: "API endpoint not found" });
   }
@@ -980,8 +980,24 @@ app.get("*", (req, res) => {
   return res.status(500).send("Built static index.html not found. Make sure to run 'npm run build' first.");
 });
 
+// ---------------------------------------------------------------------------
+// IMPORTANT: bind to $PORT immediately so Render's health check succeeds
+// within its timeout window. ChromaDB + the embedding pipeline are slow to
+// initialize (network calls, model download/load) — doing that BEFORE
+// app.listen() is what was causing Render's "i/o timeout" / instance-failed
+// restart loop. Everything that depends on Chroma already has a safe
+// in-memory fallback (see the `if (sessionsCollection)` checks above), so
+// it's safe to start serving traffic before Chroma finishes connecting.
+// ---------------------------------------------------------------------------
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`[Backend] Express server running on port ${PORT}`);
+
+  // Pre-warm the embedding pipeline in the background too — otherwise the
+  // FIRST real request that needs an embedding (login, search, telemetry)
+  // pays the full model-load cost itself and can time out on Render.
+  getEmbeddingPipeline().catch((err) => {
+    console.error("[Backend] Background embedding pipeline pre-warm failed:", err.message);
+  });
 
   initChroma()
     .then(() => hydrateFromChroma())
