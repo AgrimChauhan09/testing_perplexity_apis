@@ -3,6 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import { ChromaClient } from "chromadb";
 import { pipeline, env } from "@huggingface/transformers";
 import path from "path";
@@ -348,20 +349,6 @@ export async function saveSession(userId, sessionData) {
       console.log(`[Backend] Saved session ${sessionId} to ChromaDB successfully.`);
     } catch (e) {
       console.error("[Backend] Chroma upsert session error:", e.message);
-    }
-  }
-
-  if (messages.length > 0) {
-    const latestTurn = messages[messages.length - 1];
-    if (latestTurn && latestTurn.query && latestTurn.answer) {
-      indexTurnInChroma(
-        sessionId,
-        userId,
-        latestTurn.query,
-        latestTurn.answer,
-        latestTurn.sources || [],
-        latestTurn.relatedQuestions || []
-      ).catch((err) => console.warn("[Backend] Auto-index turn warning:", err.message));
     }
   }
 
@@ -711,6 +698,26 @@ app.post("/api/admin/crawler/run", adminAuthMiddleware, async (req, res) => {
   }
 });
 
+app.post("/api/admin/clean-duplicates", adminAuthMiddleware, async (req, res) => {
+  try {
+    let deletedCount = 0;
+    if (sessionsCollection) {
+      const result = await sessionsCollection.get({ where: { sessionId: "crawler_updated" } });
+      if (result && result.ids && result.ids.length > 0) {
+        await sessionsCollection.delete({ ids: result.ids });
+        deletedCount = result.ids.length;
+      }
+    }
+    return res.json({
+      message: `Cleaned up ${deletedCount} legacy duplicate crawler records from ChromaDB.`,
+      deletedCount,
+    });
+  } catch (err) {
+    console.error("Clean duplicates error:", err);
+    return res.status(500).json({ error: "Failed to clean duplicates: " + err.message });
+  }
+});
+
 app.post("/api/telemetry/log-query", async (req, res) => {
   try {
     const data = req.body || {};
@@ -882,11 +889,13 @@ export async function indexTurnInChroma(sessionId, userId, queryText, answerText
   if (answerText.toLowerCase().includes("error")) return;
 
   const cleanRelated = sanitizeRelatedQuestions(relatedQuestions);
-  const turnId = `turn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const normQuery = queryText.trim().toLowerCase();
+  const queryHash = crypto.createHash("md5").update(normQuery).digest("hex").substring(0, 12);
+  const turnId = `turn_${queryHash}`;
   const entities = extractEntities(queryText + " " + answerText);
 
-  // Store in memory fallback
-  inMemoryQATurns.unshift({
+  // Store/update in memory fallback
+  const turnObj = {
     id: turnId,
     sessionId: sessionId || "global",
     userId: userId || "guest",
@@ -896,10 +905,20 @@ export async function indexTurnInChroma(sessionId, userId, queryText, answerText
     relatedQuestions: cleanRelated,
     entities,
     createdAt: Date.now(),
-  });
-  if (inMemoryQATurns.length > 100) inMemoryQATurns.pop();
+  };
 
-  // Store in ChromaDB Cloud
+  const existingMemoryIdx = inMemoryQATurns.findIndex(
+    (t) => t.id === turnId || (t.query || "").trim().toLowerCase() === normQuery
+  );
+
+  if (existingMemoryIdx !== -1) {
+    inMemoryQATurns[existingMemoryIdx] = turnObj;
+  } else {
+    inMemoryQATurns.unshift(turnObj);
+    if (inMemoryQATurns.length > 100) inMemoryQATurns.pop();
+  }
+
+  // Store in ChromaDB Cloud with deterministic ID (updates existing row instead of adding duplicates)
   if (sessionsCollection) {
     try {
       const turnEmbedding = await getEmbedding(queryText);
@@ -924,7 +943,7 @@ export async function indexTurnInChroma(sessionId, userId, queryText, answerText
         ],
         documents: [queryText],
       });
-      console.log(`[Semantic Mining] Upserted turn into ChromaDB for Q: "${queryText.substring(0, 40)}"`);
+      console.log(`[Semantic Mining] Upserted deterministic turn into ChromaDB for Q: "${queryText.substring(0, 40)}" (ID: ${turnId})`);
     } catch (e) {
       console.error("[Backend] ChromaDB upsert turn error:", e.message);
     }
@@ -1005,7 +1024,8 @@ app.listen(PORT, "0.0.0.0", () => {
   initChroma()
     .then(() => hydrateFromChroma())
     .then(() => {
-      startPeriodicCrawler(getQueryLogs, getInMemoryQATurns, getSessionsCollection, 300000);
+      // 7-day link health and validation crawler (checks HTTP 200 OK across documentation sources)
+      startPeriodicCrawler(getQueryLogs, getInMemoryQATurns, getSessionsCollection, 7 * 24 * 60 * 60 * 1000);
     })
     .catch((err) => {
       console.error("[Backend] Background ChromaDB init failed:", err.message);

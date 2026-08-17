@@ -1,12 +1,14 @@
+import crypto from "crypto";
 import { getEmbedding } from "./index.js";
-import { sanitizeRelatedQuestions } from "./directlineMiddleware.js";
 
 // Crawler state
 const crawlerState = {
   status: "idle", // "idle" | "running"
   lastRunAt: null,
   totalRuns: 0,
-  lastRunUpdatedCount: 0,
+  lastRunCheckedCount: 0,
+  healthyCount: 0,
+  brokenCount: 0,
   logs: [],
 };
 
@@ -18,174 +20,191 @@ function addCrawlerLog(message, level = "info") {
   };
   crawlerState.logs.unshift(entry);
   if (crawlerState.logs.length > 50) crawlerState.logs.pop();
-  console.log(`[Crawler] ${message}`);
+  console.log(`[AE Link Crawler] ${message}`);
 }
+
 /**
- * Executes a crawler refresh cycle over frequently repeated cached queries.
+ * Validates whether an official documentation link is alive and responding with HTTP 200 OK.
+ * Checks against 501 (Not Implemented), 500 (Server Error), 404 (Not Found), and connection timeouts.
+ */
+async function validateUrlHealth(urlStr) {
+  if (!urlStr || typeof urlStr !== "string" || !urlStr.startsWith("http")) {
+    return { valid: false, status: 400, statusText: "Invalid URL" };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+    // Try lightweight HEAD request first
+    let response = await fetch(urlStr, {
+      method: "HEAD",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AE-Health-Crawler/1.0",
+        Accept: "text/html,*/*",
+      },
+      signal: controller.signal,
+    }).catch(() => null);
+
+    clearTimeout(timeoutId);
+
+    // If server does not allow HEAD (405) or not implemented (501), retry with lightweight GET
+    if (!response || response.status === 405 || response.status === 501) {
+      const getController = new AbortController();
+      const getTimeoutId = setTimeout(() => getController.abort(), 8000);
+      response = await fetch(urlStr, {
+        method: "GET",
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AE-Health-Crawler/1.0",
+          Accept: "text/html,*/*",
+        },
+        signal: getController.signal,
+      }).catch(() => null);
+      clearTimeout(getTimeoutId);
+    }
+
+    if (!response) {
+      return { valid: false, status: 504, statusText: "Unreachable / Timeout" };
+    }
+
+    const isValid200 = response.status === 200 || (response.status >= 200 && response.status < 300);
+    return {
+      valid: isValid200,
+      status: response.status,
+      statusText: isValid200 ? "200 OK" : `HTTP ${response.status}`,
+    };
+  } catch (err) {
+    return { valid: false, status: 500, statusText: err.message };
+  }
+}
+
+/**
+ * Executes a 7-day link health and validation cycle across all indexed documentation links.
+ * Cost: $0 (Validates link health only, no LLM API calls).
  * @param {Array} queryLogs - Global query log list
  * @param {Array} inMemoryQATurns - Memory fallback turns list
  * @param {object} sessionsCollection - ChromaDB sessions collection
  */
 export async function runCrawlerCycle(queryLogs = [], inMemoryQATurns = [], sessionsCollection = null) {
   if (crawlerState.status === "running") {
-    addCrawlerLog("Crawler cycle already in progress, skipping.", "warn");
-    return { status: "already_running", updatedCount: 0 };
+    addCrawlerLog("Link health validation cycle already in progress, skipping.", "warn");
+    return { status: "already_running", checkedCount: 0 };
   }
 
   crawlerState.status = "running";
-  addCrawlerLog("Starting periodic crawler refresh cycle for repeated queries...");
+  addCrawlerLog("Starting 7-day Advanced Energy documentation link validation cycle...");
 
-  let updatedCount = 0;
-  const apiKey = process.env.VITE_PERPLEXITY_API_KEY
+  let totalChecked = 0;
+  let healthyLinks = 0;
+  let brokenLinks = 0;
+
   try {
-    // 1. Map queries and count frequencies
-    const frequencyMap = new Map();
-    queryLogs.forEach((log) => {
-      const norm = (log.query || "").trim().toLowerCase();
-      if (!norm) return;
-      if (!frequencyMap.has(norm)) {
-        frequencyMap.set(norm, {
-          rawQuery: log.query,
-          count: 0,
-          fromCacheCount: 0,
-          latestAnswer: log.answer,
+    // 1. Gather all unique documentation URLs from in-memory QA turns and query logs
+    const urlMap = new Map(); // url -> Set of turn objects/ids referencing it
+
+    inMemoryQATurns.forEach((turn) => {
+      if (Array.isArray(turn.sources)) {
+        turn.sources.forEach((s) => {
+          const url = typeof s === "string" ? s : s?.url;
+          if (url && url.startsWith("http")) {
+            if (!urlMap.has(url)) urlMap.set(url, []);
+            urlMap.get(url).push(turn);
+          }
         });
       }
-      const item = frequencyMap.get(norm);
-      item.count++;
-      if (log.fromCache) item.fromCacheCount++;
     });
 
-    // Candidates: Queries queried at least 2 times OR queries served from cache
-    const targetCandidates = Array.from(frequencyMap.values()).filter(
-      (item) => item.count >= 2 || item.fromCacheCount >= 1
-    ); 
-
-    addCrawlerLog(`Found ${targetCandidates.length} candidate repeated/cached queries to inspect.`);
-
-    for (const candidate of targetCandidates) {
-      const queryText = candidate.rawQuery;
-      addCrawlerLog(`Fetching updated web documentation for query: "${queryText}"...`);
-
-      if (!apiKey) {
-        addCrawlerLog(`Skipping "${queryText}" — Perplexity API key not configured.`, "warn");
-        continue;
-      }
-
-      // Call Perplexity API directly to get updated data
-      const systemMessage = {
-        role: "system",
-        content:
-          "You are an expert technical AI assistant exclusively for Advanced Energy (advancedenergy.com).\n" +
-          "Fetch the latest official specs, datasheets, schematics, and product details from advancedenergy.com.\n" +
-          "CRITICAL: All model acronyms/codes (such as LCM, LCM300, LCM 300, LPP, Paramount, Trek, UltraVolt, Mikron, Artesyn, Excelsys, etc.) refer exclusively to Advanced Energy hardware and power supplies. NEVER interpret any query as mathematics, least common multiple, or elementary math concepts.\n" +
-          "Write a thorough, structured, accurate technical answer citing advancedenergy.com sources.",
-      };
-
-      try {
-        const pRes = await fetch("https://api.perplexity.ai/chat/completions", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model: "sonar",
-            messages: [systemMessage, { role: "user", content: queryText }],
-            search_domain_filter: ["advancedenergy.com"],
-            return_citations: true,
-            return_related_questions: true,
-            temperature: 0.2,
-          }),
+    queryLogs.forEach((log) => {
+      if (Array.isArray(log.sources)) {
+        log.sources.forEach((s) => {
+          const url = typeof s === "string" ? s : s?.url;
+          if (url && url.startsWith("http")) {
+            if (!urlMap.has(url)) urlMap.set(url, []);
+          }
         });
+      }
+    });
 
-        if (!pRes.ok) {
-          const errBody = await pRes.text().catch(() => "");
-          addCrawlerLog(`API fetch error for "${queryText}": HTTP ${pRes.status} ${errBody}`, "error");
-          continue;
-        }
+    addCrawlerLog(`Found ${urlMap.size} unique documentation URLs to validate for HTTP 200.`);
 
-        const data = await pRes.json();
-        const freshAnswer = data.choices?.[0]?.message?.content || "";
-        const citations = data.citations || [];
-        const turnSources = citations.map((urlStr) => ({
-          title: urlStr,
-          url: urlStr,
-          snippet: "Official product documentation on advancedenergy.com",
-        }));
-        const rawRelated = data.related_questions || [];
-        const relatedQuestions = sanitizeRelatedQuestions(rawRelated);
+    // 2. Validate each link's HTTP status
+    const verifiedUrlStatus = new Map(); // url -> { valid: boolean, status: number }
 
-        if (freshAnswer && freshAnswer.trim().length > 10) {
-          const turnText = `${queryText} ${freshAnswer.substring(0, 1000)}`;
-          const freshEmbedding = await getEmbedding(turnText);
+    for (const [url, referencingTurns] of urlMap.entries()) {
+      totalChecked++;
+      const health = await validateUrlHealth(url);
+      verifiedUrlStatus.set(url, health);
 
-          // Update memory fallback turns
-          const existingMemoryIdx = inMemoryQATurns.findIndex(
-            (t) => (t.query || "").trim().toLowerCase() === queryText.trim().toLowerCase()
-          );
-          const now = Date.now();
+      if (health.valid) {
+        healthyLinks++;
+        addCrawlerLog(`[200 OK] Valid link: ${url}`);
+      } else {
+        brokenLinks++;
+        addCrawlerLog(`[BROKEN ${health.status}] Link failed health check: ${url} (${health.statusText})`, "warn");
 
-          if (existingMemoryIdx !== -1) {
-            inMemoryQATurns[existingMemoryIdx].answer = freshAnswer;
-            inMemoryQATurns[existingMemoryIdx].sources = turnSources;
-            inMemoryQATurns[existingMemoryIdx].relatedQuestions = relatedQuestions;
-            inMemoryQATurns[existingMemoryIdx].lastRefreshedAt = now;
-          } else {
-            inMemoryQATurns.unshift({
-              id: `crawler_turn_${now}_${Math.random().toString(36).substring(2, 6)}`,
-              sessionId: "crawler_updated",
-              userId: "system_crawler",
-              query: queryText,
-              answer: freshAnswer,
-              sources: turnSources,
-              relatedQuestions,
-              createdAt: now,
-              lastRefreshedAt: now,
+        // Clean broken link from referencing turns
+        referencingTurns.forEach((turn) => {
+          if (Array.isArray(turn.sources)) {
+            turn.sources = turn.sources.filter((s) => {
+              const u = typeof s === "string" ? s : s?.url;
+              return u !== url;
             });
           }
+        });
+      }
+    }
 
-          // Update ChromaDB Cloud
-          if (sessionsCollection) {
-            const turnId = `crawler_turn_${now}_${Math.random().toString(36).substring(2, 6)}`;
+    // 3. Update ChromaDB if sessionsCollection is connected
+    if (sessionsCollection && inMemoryQATurns.length > 0) {
+      for (const turn of inMemoryQATurns) {
+        if (turn.id && turn.query) {
+          try {
+            const turnEmbedding = await getEmbedding(turn.query);
             await sessionsCollection.upsert({
-              ids: [turnId],
-              embeddings: [freshEmbedding],
+              ids: [turn.id],
+              embeddings: [turnEmbedding],
               metadatas: [
                 {
                   type: "qa_turn",
-                  sessionId: "crawler_updated",
-                  userId: "system_crawler",
-                  storedQuery: queryText,
-                  storedAnswer: freshAnswer.substring(0, 8000),
-                  sourcesJson: JSON.stringify(turnSources),
-                  relatedQuestionsJson: JSON.stringify(relatedQuestions),
-                  entitiesJson: JSON.stringify([]),
-                  createdAt: String(now),
-                  lastRefreshedAt: String(now),
-                  isCrawlerUpdated: true,
+                  sessionId: turn.sessionId || "global",
+                  userId: turn.userId || "guest",
+                  storedQuery: turn.query,
+                  storedAnswer: (turn.answer || "").substring(0, 8000),
+                  sourcesJson: JSON.stringify(turn.sources || []),
+                  relatedQuestionsJson: JSON.stringify(turn.relatedQuestions || []),
+                  entitiesJson: JSON.stringify(turn.entities || []),
+                  createdAt: String(turn.createdAt || Date.now()),
+                  lastVerifiedAt: String(Date.now()),
                 },
               ],
-              documents: [queryText],
+              documents: [turn.query],
             });
+          } catch (e) {
+            // ignore individual upsert errors
           }
-
-          updatedCount++;
-          addCrawlerLog(`Successfully refreshed and re-indexed cached entry for "${queryText}".`);
         }
-      } catch (err) {
-        addCrawlerLog(`Error processing query "${queryText}": ${err.message}`, "error");
       }
     }
 
     crawlerState.lastRunAt = Date.now();
     crawlerState.totalRuns++;
-    crawlerState.lastRunUpdatedCount = updatedCount;
-    addCrawlerLog(`Crawler cycle completed. Refreshed ${updatedCount} query records.`);
-    return { status: "success", updatedCount };
+    crawlerState.lastRunCheckedCount = totalChecked;
+    crawlerState.healthyCount = healthyLinks;
+    crawlerState.brokenCount = brokenLinks;
+
+    addCrawlerLog(
+      `Link health cycle complete: ${totalChecked} checked | ${healthyLinks} Healthy (200 OK) | ${brokenLinks} Broken (Filtered). Next run in 7 days.`
+    );
+
+    return {
+      status: "success",
+      checkedCount: totalChecked,
+      healthyCount: healthyLinks,
+      brokenCount: brokenLinks,
+    };
   } catch (err) {
-    addCrawlerLog(`Crawler cycle failed: ${err.message}`, "error");
-    return { status: "error", message: err.message, updatedCount: 0 };
+    addCrawlerLog(`Link health validation cycle failed: ${err.message}`, "error");
+    return { status: "error", message: err.message, checkedCount: totalChecked };
   } finally {
     crawlerState.status = "idle";
   }
@@ -198,22 +217,35 @@ export function getCrawlerStatus() {
   };
 }
 
-export function startPeriodicCrawler(queryLogsGetter, inMemoryQATurnsGetter, sessionsCollectionGetter, intervalMs = 300000) {
-  addCrawlerLog(`Initializing background crawler timer (interval: ${Math.round(intervalMs / 1000)}s)...`);
+// 7 days in milliseconds: 7 * 24 * 60 * 60 * 1000 = 604,800,000 ms
+export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
-  // Initial run after 10 seconds startup delay
+/**
+ * 7-Day periodic link validation scheduler.
+ * Runs once every 7 days (604,800s) to guarantee high link quality and 0 broken links.
+ */
+export function startPeriodicCrawler(
+  queryLogsGetter,
+  inMemoryQATurnsGetter,
+  sessionsCollectionGetter,
+  intervalMs = SEVEN_DAYS_MS
+) {
+  const safeInterval = intervalMs && intervalMs > 0 ? intervalMs : SEVEN_DAYS_MS;
+  addCrawlerLog(`7-Day Link Health Validator initialized (interval: ${Math.round(safeInterval / (1000 * 60 * 60 * 24))} days)...`);
+
+  // Initial startup verification after 30 seconds
   setTimeout(() => {
     runCrawlerCycle(queryLogsGetter(), inMemoryQATurnsGetter(), sessionsCollectionGetter()).catch((err) =>
-      console.error("[Crawler] Startup run error:", err.message)
+      console.error("[AE Link Crawler] Initial run error:", err.message)
     );
-  }, 10000);
+  }, 30000);
 
-  // Periodic schedule
+  // Periodic 7-day schedule
   const intervalId = setInterval(() => {
     runCrawlerCycle(queryLogsGetter(), inMemoryQATurnsGetter(), sessionsCollectionGetter()).catch((err) =>
-      console.error("[Crawler] Periodic run error:", err.message)
+      console.error("[AE Link Crawler] 7-day periodic error:", err.message)
     );
-  }, intervalMs);
+  }, safeInterval);
 
   return intervalId;
 }

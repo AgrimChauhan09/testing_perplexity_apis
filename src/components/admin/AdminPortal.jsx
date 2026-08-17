@@ -37,10 +37,6 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
     }
   };
 
-  // Crawler trigger state
-  const [triggeringCrawler, setTriggeringCrawler] = useState(false);
-  const [crawlerToast, setCrawlerToast] = useState(null);
-
   const fetchAdminData = useCallback(async () => {
     if (!adminToken) return;
     setLoading(true);
@@ -77,36 +73,7 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
 
   useEffect(() => {
     fetchAdminData();
-    const interval = setInterval(fetchAdminData, 15000); // refresh every 15s
-    return () => clearInterval(interval);
   }, [fetchAdminData]);
-
-  const handleRunCrawler = async () => {
-    if (triggeringCrawler || !adminToken) return;
-    setTriggeringCrawler(true);
-    setCrawlerToast(null);
-
-    try {
-      const res = await fetch("/api/admin/crawler/run", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${adminToken}`,
-          "Content-Type": "application/json",
-        },
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Crawler execution failed");
-
-      setCrawlerToast(`Crawler finished successfully! Refreshed ${data.result?.updatedCount || 0} repeated queries.`);
-      await fetchAdminData();
-    } catch (err) {
-      setCrawlerToast(`Crawler error: ${err.message}`);
-    } finally {
-      setTriggeringCrawler(false);
-      setTimeout(() => setCrawlerToast(null), 5000);
-    }
-  };
 
   // Filter query rows
   const filteredQueries = queries.filter((item) => {
@@ -133,20 +100,20 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
           </div>
           <div>
             <h1 className="ae-admin-portal-title">Advanced Energy Admin Portal</h1>
-            <p className="ae-admin-portal-subtitle">Query Telemetry, Cache Proofs & Background Crawler</p>
+            <p className="ae-admin-portal-subtitle">Query Telemetry & Cache Analytics</p>
           </div>
         </div>
 
         <div className="ae-admin-topbar-right">
           <button
             type="button"
-            onClick={handleRunCrawler}
-            disabled={triggeringCrawler}
+            onClick={fetchAdminData}
+            disabled={loading}
             className="ae-admin-btn-crawler"
-            title="Trigger immediate crawler pass to update repeated queries"
+            title="Refresh admin analytics"
           >
-            <AeIcon name="refresh" size={15} className={triggeringCrawler ? "ae-spin" : ""} />
-            <span>{triggeringCrawler ? "Running Crawler..." : "Run Crawler Now"}</span>
+            <AeIcon name="refresh" size={15} className={loading ? "ae-spin" : ""} />
+            <span>{loading ? "Refreshing..." : "Refresh"}</span>
           </button>
 
           <button type="button" onClick={onBackToSearch} className="ae-admin-btn-nav">
@@ -158,13 +125,6 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
           </button>
         </div>
       </header>
-
-      {crawlerToast && (
-        <div className="ae-admin-toast-banner">
-          <AeIcon name="check" size={16} />
-          <span>{crawlerToast}</span>
-        </div>
-      )}
 
       {error && (
         <div className="ae-admin-error-box">
