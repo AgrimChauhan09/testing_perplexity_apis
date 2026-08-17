@@ -128,7 +128,7 @@ export async function runCrawlerCycle(queryLogs = [], inMemoryQATurns = [], sess
     addCrawlerLog(`Found ${urlMap.size} unique documentation URLs to validate for HTTP 200.`);
 
     // 2. Validate each link's HTTP status
-    const verifiedUrlStatus = new Map(); // url -> { valid: boolean, status: number }
+    const verifiedUrlStatus = new Map();
 
     for (const [url, referencingTurns] of urlMap.entries()) {
       totalChecked++;
@@ -137,11 +137,8 @@ export async function runCrawlerCycle(queryLogs = [], inMemoryQATurns = [], sess
 
       if (health.valid) {
         healthyLinks++;
-        addCrawlerLog(`[200 OK] Valid link: ${url}`);
       } else {
         brokenLinks++;
-        addCrawlerLog(`[BROKEN ${health.status}] Link failed health check: ${url} (${health.statusText})`, "warn");
-
         // Clean broken link from referencing turns
         referencingTurns.forEach((turn) => {
           if (Array.isArray(turn.sources)) {
@@ -193,7 +190,7 @@ export async function runCrawlerCycle(queryLogs = [], inMemoryQATurns = [], sess
     crawlerState.brokenCount = brokenLinks;
 
     addCrawlerLog(
-      `Link health cycle complete: ${totalChecked} checked | ${healthyLinks} Healthy (200 OK) | ${brokenLinks} Broken (Filtered). Next run in 7 days.`
+      `7-Day validation complete: ${totalChecked} checked | ${healthyLinks} Healthy (200 OK) | ${brokenLinks} Broken filtered.`
     );
 
     return {
@@ -203,7 +200,7 @@ export async function runCrawlerCycle(queryLogs = [], inMemoryQATurns = [], sess
       brokenCount: brokenLinks,
     };
   } catch (err) {
-    addCrawlerLog(`Link health validation cycle failed: ${err.message}`, "error");
+    addCrawlerLog(`Link health validation failed: ${err.message}`, "error");
     return { status: "error", message: err.message, checkedCount: totalChecked };
   } finally {
     crawlerState.status = "idle";
@@ -222,7 +219,7 @@ export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * 7-Day periodic link validation scheduler.
- * Runs once every 7 days (604,800s) to guarantee high link quality and 0 broken links.
+ * Runs STRICTLY once every 7 days (no startup run, no spam logs).
  */
 export function startPeriodicCrawler(
   queryLogsGetter,
@@ -231,16 +228,9 @@ export function startPeriodicCrawler(
   intervalMs = SEVEN_DAYS_MS
 ) {
   const safeInterval = intervalMs && intervalMs > 0 ? intervalMs : SEVEN_DAYS_MS;
-  addCrawlerLog(`7-Day Link Health Validator initialized (interval: ${Math.round(safeInterval / (1000 * 60 * 60 * 24))} days)...`);
+  addCrawlerLog(`Scheduled to run strictly every 7 days.`);
 
-  // Initial startup verification after 30 seconds
-  setTimeout(() => {
-    runCrawlerCycle(queryLogsGetter(), inMemoryQATurnsGetter(), sessionsCollectionGetter()).catch((err) =>
-      console.error("[AE Link Crawler] Initial run error:", err.message)
-    );
-  }, 30000);
-
-  // Periodic 7-day schedule
+  // Periodic 7-day schedule (Runs only after 7 days, NO startup execution)
   const intervalId = setInterval(() => {
     runCrawlerCycle(queryLogsGetter(), inMemoryQATurnsGetter(), sessionsCollectionGetter()).catch((err) =>
       console.error("[AE Link Crawler] 7-day periodic error:", err.message)
