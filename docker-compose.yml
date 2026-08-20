@@ -1,0 +1,78 @@
+# AE Search — Local development stack
+# Mirrors the AWS services we will use (ElastiCache → Redis, RDS → Postgres, OpenSearch)
+# so the interface swap from Chroma/in-memory can be tested before touching AWS.
+#
+# Usage:
+#   docker compose up -d          <- start all three in background
+#   docker compose down           <- stop and remove containers
+#   docker compose down -v        <- also wipe the data volumes
+
+services:
+
+  # -----------------------------------------------------------
+  # L1 Cache — will replace server/cache.js in-memory Map
+  # AWS equivalent: ElastiCache Redis (cache.r6g.large)
+  # -----------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: ae_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --save 60 1 --loglevel warning
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # -----------------------------------------------------------
+  # Relational DB — will store users, sessions, query_events
+  # AWS equivalent: RDS PostgreSQL (db.t3.small)
+  # Schema: docs/schema.sql
+  # -----------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: ae_postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ae_user
+      POSTGRES_PASSWORD: ae_local_pass
+      POSTGRES_DB: ae_search
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docs/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ae_user -d ae_search"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # -----------------------------------------------------------
+  # Vector store — will replace Chroma / server/vectorStore.js
+  # AWS equivalent: Amazon OpenSearch Service (c5.large.search)
+  # Single-node, security disabled for local dev only.
+  # -----------------------------------------------------------
+  opensearch:
+    image: opensearchproject/opensearch:2.13.0
+    container_name: ae_opensearch
+    environment:
+      - discovery.type=single-node
+      - DISABLE_SECURITY_PLUGIN=true
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+    ports:
+      - "9200:9200"
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+
+volumes:
+  redis_data:
+  postgres_data:
+  opensearch_data:

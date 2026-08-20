@@ -1,0 +1,732 @@
+openapi: 3.0.3
+info:
+  title: AE Search API
+  version: "1.0.0"
+  description: |
+    Target public API contract for AE Search (Step 1 — design only).
+
+    IMPORTANT: This describes the AWS-era `/v1/*` surface. It is NOT implemented
+    in the current Express app yet. Today's app uses `/api/perplexity/chat`,
+    `/api/auth/*`, `/api/sessions`, and `/api/admin/*` with JWT — no `x-api-key`,
+    no `tenant_id`, no `/v1/search`.
+
+    Field shapes below are grounded in what the current app already returns
+    (answer, sources with title/url/snippet, related questions, cache flag,
+    latency) so migration does not invent a parallel product.
+servers:
+  - url: http://localhost:3001/v1
+    description: Local (future — not wired yet)
+  - url: https://api.example.com/v1
+    description: Production (AWS API Gateway — future)
+
+tags:
+  - name: Search
+  - name: Auth
+  - name: Sessions
+  - name: Admin
+  - name: Health
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Service health check
+      security: []
+      description: |
+        Mirrors today's `GET /api/health`, extended with dependency readiness
+        flags for the AWS stack (Redis / OpenSearch / Postgres).
+      operationId: getHealth
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /search:
+    post:
+      tags: [Search]
+      summary: Run a product search query (cache layers then LLM)
+      description: |
+        Replaces today's browser → `POST /api/perplexity/chat` flow for
+        programmatic / multi-tenant callers.
+
+        Flow (AWS target): normalize → L1 Redis → L2 OpenSearch → L3 Perplexity.
+        Today's equivalent cache is Chroma `qa_turn` + in-memory fallback;
+        live answers come from Perplexity `sonar` with `search_domain_filter:
+        advancedenergy.com`.
+      operationId: searchQuery
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchRequest"
+      responses:
+        "200":
+          description: Search result (non-streaming JSON for v1 public contract)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /search/history:
+    get:
+      tags: [Search]
+      summary: Get search history for a user
+      description: |
+        Returns the last N search queries made by a user, identified by user_id.
+        Today's route: GET /api/search/history?user_id=usr_xxx&limit=10
+        Data is fetched from ChromaDB (ae_query_logs) with in-memory fallback.
+        No JWT required — user_id acts as the identifier.
+      operationId: getSearchHistory
+      security: []
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: The user's ID returned from /auth/login (e.g. usr_1710000000_abc12)
+          example: usr_1710000000_abc12
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+          description: How many recent queries to return. User decides — no default forced.
+          example: 10
+      responses:
+        "200":
+          description: Search history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchHistoryResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /projects:
+    get:
+      tags: [Sessions]
+      summary: Get projects (sessions) for a user
+      description: |
+        Returns the last N projects/sessions created by a user, identified by user_id.
+        Today's route: GET /api/projects?user_id=usr_xxx&limit=5
+        Each project contains id, title, message_count, and created_at.
+        No JWT required — user_id acts as the identifier.
+      operationId: getProjects
+      security: []
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: The user's ID returned from /auth/login
+          example: usr_1710000000_abc12
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+          description: How many projects to return. User decides.
+          example: 5
+      responses:
+        "200":
+          description: Projects list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /auth/signup:
+    post:
+      tags: [Auth]
+      summary: Create an end-user account
+      description: |
+        Same fields as today's `POST /api/auth/signup`. In AWS, users live in
+        Postgres (not Chroma `ae_users`) and are scoped to a tenant when the
+        caller uses an API key, or to the default AE tenant for the web UI.
+      security: []
+      operationId: signup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignupRequest"
+      responses:
+        "200":
+          description: Signup successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in an end-user
+      description: Same fields as today's `POST /api/auth/login`.
+      security: []
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /sessions:
+    get:
+      tags: [Sessions]
+      summary: List saved chat sessions for the logged-in user
+      description: Same role as today's `GET /api/sessions` (JWT required).
+      operationId: listSessions
+      security:
+        - UserJwtAuth: []
+      responses:
+        "200":
+          description: Session list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Session"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Sessions]
+      summary: Create or update a chat session
+      description: Same role as today's `POST /api/sessions/save`.
+      operationId: saveSession
+      security:
+        - UserJwtAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session]
+              properties:
+                session:
+                  $ref: "#/components/schemas/SessionInput"
+      responses:
+        "200":
+          description: Session saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  session:
+                    $ref: "#/components/schemas/Session"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /sessions/{session_id}:
+    delete:
+      tags: [Sessions]
+      summary: Delete a chat session
+      description: Same role as today's `DELETE /api/sessions/:id`.
+      operationId: deleteSession
+      security:
+        - UserJwtAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /admin/login:
+    post:
+      tags: [Admin]
+      summary: Admin portal login
+      description: Same as today's `POST /api/admin/login` (env ADMIN_EMAIL / ADMIN_PASSWORD).
+      security: []
+      operationId: adminLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Admin login successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAuthResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /admin/stats:
+    get:
+      tags: [Admin]
+      summary: Admin dashboard aggregate stats
+      description: |
+        Grounded in today's `GET /api/admin/stats` fields. AWS adds optional
+        `cache_layer` breakdown once Redis/OpenSearch exist.
+      operationId: getAdminStats
+      security:
+        - AdminJwtAuth: []
+      responses:
+        "200":
+          description: Stats payload
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stats]
+                properties:
+                  stats:
+                    $ref: "#/components/schemas/AdminStats"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: |
+        Per-tenant key for programmatic `/search` callers. Resolves to
+        `tenant_id` via Postgres `api_keys.key_hash`. Not used in today's app.
+    UserJwtAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: End-user JWT from `/auth/login` or `/auth/signup` (same as today).
+    AdminJwtAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Admin JWT with `isAdmin: true` from `/admin/login` (same as today).
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    BadRequest:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: Per-tenant throttle exceeded (AWS target)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ServerError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          example: ok
+        chromaReady:
+          type: boolean
+          description: Present in today's Express health; drop after Chroma → OpenSearch migration
+        uptimeSeconds:
+          type: number
+        redisReady:
+          type: boolean
+          description: AWS target
+        opensearchReady:
+          type: boolean
+          description: AWS target
+        postgresReady:
+          type: boolean
+          description: AWS target
+
+    SearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          type: string
+          example: "tell me about lcm 300"
+        session_id:
+          type: string
+          nullable: true
+          description: Optional session to continue (maps to today's session id)
+        history:
+          type: array
+          description: |
+            Recent Q&A turns for LLM context. Today's client keeps last 10 full
+            turns (no answer truncation). Prefer this turn shape so it matches
+            the UI session messages, not a separate invented format.
+          items:
+            $ref: "#/components/schemas/HistoryTurn"
+
+    HistoryTurn:
+      type: object
+      properties:
+        query:
+          type: string
+        answer:
+          type: string
+
+    SearchResponse:
+      type: object
+      required: [answer, sources, related_questions, cache_layer, latency_ms]
+      properties:
+        answer:
+          type: string
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/Source"
+        related_questions:
+          type: array
+          items:
+            type: string
+          description: Same as today's sanitized related questions (max 4)
+        cache_layer:
+          type: string
+          enum: [L1_redis, L2_opensearch, L3_llm, L2_chroma]
+          description: |
+            AWS target layers are L1/L2/L3. `L2_chroma` covers today's Chroma
+            semantic hit until OpenSearch replaces it.
+        latency_ms:
+          type: integer
+        session_id:
+          type: string
+          nullable: true
+        similarity_score:
+          type: number
+          description: Present on today's cache hits (`similarity_score`)
+        from_cache:
+          type: boolean
+          description: Convenience flag; true when cache_layer is not L3_llm
+
+    Source:
+      type: object
+      required: [title, url]
+      properties:
+        title:
+          type: string
+        url:
+          type: string
+        snippet:
+          type: string
+          description: Same as today's source objects
+
+    SignupRequest:
+      type: object
+      required: [email, password, firstName, lastName]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 4
+        firstName:
+          type: string
+        lastName:
+          type: string
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+
+    AuthUser:
+      type: object
+      properties:
+        id:
+          type: string
+          example: usr_1710000000000_abc12
+        email:
+          type: string
+        firstName:
+          type: string
+        lastName:
+          type: string
+
+    AuthResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        token:
+          type: string
+        user:
+          $ref: "#/components/schemas/AuthUser"
+
+    AdminAuthResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        token:
+          type: string
+        admin:
+          type: object
+          properties:
+            email:
+              type: string
+            role:
+              type: string
+              example: administrator
+
+    SessionMessage:
+      type: object
+      description: One Q&A turn inside a saved session (matches UI / Chroma today)
+      properties:
+        id:
+          type: string
+        query:
+          type: string
+        answer:
+          type: string
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/Source"
+        relatedQuestions:
+          type: array
+          items:
+            type: string
+        timestamp:
+          type: integer
+          description: Unix ms
+        responseTimeMs:
+          type: integer
+        fromCache:
+          type: boolean
+        similarityScore:
+          type: number
+        feedback:
+          type: string
+          nullable: true
+          enum: [liked, disliked]
+          description: UI thumbs up/down stored on the turn (no separate /feedback API today)
+
+    Session:
+      type: object
+      properties:
+        id:
+          type: string
+          example: sess_1710000000000_abc12
+        userId:
+          type: string
+        title:
+          type: string
+          example: Untitled project
+        createdAt:
+          type: integer
+          description: Unix ms (today's API uses numbers, not ISO strings)
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionMessage"
+
+    SessionInput:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        createdAt:
+          type: integer
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionMessage"
+
+    AdminStats:
+      type: object
+      description: Grounded in today's `/api/admin/stats` response
+      properties:
+        totalQueries:
+          type: integer
+        cacheHitCount:
+          type: integer
+        apiCallCount:
+          type: integer
+        cacheHitRate:
+          type: number
+          description: Percent 0-100 (today returns e.g. 42.5)
+        avgCacheTimeMs:
+          type: integer
+        avgApiTimeMs:
+          type: integer
+        speedupFactor:
+          oneOf:
+            - type: string
+            - type: number
+        repeatedQueryCount:
+          type: integer
+        layerBreakdown:
+          type: object
+          description: AWS target once Redis/OpenSearch exist
+          properties:
+            L1_redis:
+              type: integer
+            L2_opensearch:
+              type: integer
+            L3_llm:
+              type: integer
+        crawlerStatus:
+          type: object
+          additionalProperties: true
+          description: Present in today's admin stats
+
+    SearchHistoryItem:
+      type: object
+      properties:
+        id:
+          type: string
+        query:
+          type: string
+        answer:
+          type: string
+          description: First 500 chars of the answer
+        from_cache:
+          type: boolean
+        cache_layer:
+          type: string
+          enum: [L1_redis, L2_opensearch, L2_chroma, L3_llm]
+        similarity_score:
+          type: number
+        latency_ms:
+          type: integer
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/Source"
+        timestamp:
+          type: integer
+          description: Unix ms
+
+    SearchHistoryResponse:
+      type: object
+      properties:
+        user_id:
+          type: string
+        total:
+          type: integer
+          description: Total queries found for this user
+        limit:
+          type: integer
+          description: How many were returned
+        history:
+          type: array
+          items:
+            $ref: "#/components/schemas/SearchHistoryItem"
+
+    ProjectSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        message_count:
+          type: integer
+          description: Number of Q&A turns in this project
+        created_at:
+          type: integer
+          description: Unix ms
+
+    ProjectsResponse:
+      type: object
+      properties:
+        user_id:
+          type: string
+        total:
+          type: integer
+          description: Total projects found for this user
+        limit:
+          type: integer
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectSummary"
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string

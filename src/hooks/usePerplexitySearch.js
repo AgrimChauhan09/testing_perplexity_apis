@@ -32,7 +32,7 @@ function saveSessionsToStorage(sessions) {
   }
 }
 
-function truncateTitle(queryText, maxLength = 36) {
+function truncateTitle(queryText, maxLength = 120) {
   if (!queryText) return "New Search";
   const trimmed = queryText.trim();
   if (trimmed.length <= maxLength) return trimmed;
