@@ -8,3 +8,7 @@ dist/
 .hf_cache/
 server/query_logs.json
 server/qa_turns.json
+
+# Local test scripts — not needed in production
+server/test-docker-stack.js
+server/test-interfaces.js

@@ -10,6 +10,8 @@ import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import { createDirectLineMiddleware, sanitizeRelatedQuestions } from "./directlineMiddleware.js";
+import { vectorStore } from "./vectorStore.js";
+import { cache } from "./cache.js";
 
 dotenv.config();
 
@@ -21,13 +23,64 @@ const __dirname = path.dirname(__filename);
 const distPath = path.resolve(__dirname, "../dist");
 
 const app = express();
-app.use(cors());
+
+const PORT = process.env.PORT || process.env.SERVER_PORT || 3001;
+
+// Fail fast — never ship with hardcoded secrets
+if (!process.env.JWT_SECRET || !process.env.JWT_SECRET.trim()) {
+  throw new Error(
+    "[Backend] JWT_SECRET is missing from .env. Set a strong secret before starting the server."
+  );
+}
+if (!process.env.ADMIN_PASSWORD || !process.env.ADMIN_PASSWORD.trim()) {
+  throw new Error(
+    "[Backend] ADMIN_PASSWORD is missing from .env. Set a strong admin password before starting the server."
+  );
+}
+if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_EMAIL.trim()) {
+  throw new Error(
+    "[Backend] ADMIN_EMAIL is missing from .env. Set the admin email before starting the server."
+  );
+}
+
+const JWT_SECRET = process.env.JWT_SECRET.trim();
+
+const DEFAULT_CORS_ORIGINS = [
+  "http://localhost:5174", 
+  "http://127.0.0.1:5174",
+  "http://localhost:3001",
+  "http://127.0.0.1:3001",
+];
+const allowedCorsOrigins = (process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+const corsOrigins = allowedCorsOrigins.length > 0 ? allowedCorsOrigins : DEFAULT_CORS_ORIGINS;
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Allow same-origin / non-browser requests (no Origin header)
+      if (!origin || corsOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
+    credentials: true,
+  })
+);
 app.use(express.json({ limit: "10mb" }));
 app.use(createDirectLineMiddleware(process.env));
 app.use(express.static(distPath));
 
-const PORT = process.env.PORT || process.env.SERVER_PORT || 3001;
-const JWT_SECRET = process.env.JWT_SECRET || "ae_super_secret_jwt_key_2026";
+/** Internal routes — only callable from this machine (middleware → Express loopback). */
+function localhostOnly(req, res, next) {
+  const ip = req.ip || req.socket?.remoteAddress || "";
+  if (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1") {
+    return next();
+  }
+  return res.status(403).json({ error: "Forbidden" });
+}
 
 let chromaClient = null;
 let usersCollection = null;
@@ -111,9 +164,15 @@ async function initChroma() {
       embeddingFunction: miniLMEmbeddingFunction,
     });
 
+    // Wire the interface layer — from this point on, searchSemanticContext
+    // and indexTurnInChroma talk to Chroma through vectorStore, not directly.
+    vectorStore.init(sessionsCollection);
+
     console.log("[Backend] Connected to ChromaDB Cloud successfully.");
   } catch (err) {
     console.error("[Backend] Error initializing ChromaDB client (using memory fallback):", err.message);
+    // vectorStore stays in no-collection mode; memory fallback will handle searches.
+    vectorStore.init(null);
   }
 }
 
@@ -490,6 +549,98 @@ app.post("/api/sessions/save", authMiddleware, async (req, res) => {
   }
 });
 
+// --- Public GET: Search History by user_id ---
+// Source: ae_sessions (type=user_session) → messages[] inside each session document.
+// Each message has { query, answer, sources, fromCache, responseTimeMs, timestamp }.
+// This works because sessions are always saved with the real userId (not "guest").
+app.get("/api/search/history", async (req, res) => {
+  try {
+    const { user_id, limit } = req.query;
+    if (!user_id || !user_id.trim()) {
+      return res.status(400).json({ error: "user_id is required" });
+    }
+
+    const maxLimit = 100;
+    const parsedLimit = parseInt(limit, 10);
+    const take = (!isNaN(parsedLimit) && parsedLimit > 0)
+      ? Math.min(parsedLimit, maxLimit)
+      : 10;
+ 
+    // Fetch all sessions for this user — messages are stored in the session document
+    const sessions = await getUserSessions(user_id.trim());
+
+    // Flatten all messages across all sessions into a single history list
+    const allHistory = [];
+    for (const session of sessions) {
+      if (!Array.isArray(session.messages)) continue;
+      for (const msg of session.messages) {
+        if (!msg.query) continue;
+        allHistory.push({
+          id:               msg.id || `msg_${msg.timestamp || Date.now()}`,
+          session_id:       session.id,
+          session_title:    session.title || "Untitled project",
+          query:            msg.query,
+          answer:           msg.answer || "",
+          from_cache:       Boolean(msg.fromCache),
+          cache_layer:      msg.fromCache ? "L2_chroma" : "L3_llm",
+          similarity_score: msg.similarityScore || 0,
+          latency_ms:       msg.responseTimeMs || 0,
+          sources:          Array.isArray(msg.sources) ? msg.sources : [],
+          timestamp:        msg.timestamp || session.createdAt || 0,
+        });
+      }
+    }
+
+    // Sort newest first
+    allHistory.sort((a, b) => b.timestamp - a.timestamp);
+
+    return res.json({
+      user_id: user_id.trim(),
+      total:   allHistory.length,
+      limit:   take,
+      history: allHistory.slice(0, take),
+    });
+  } catch (err) {
+    console.error("Search history error:", err);
+    return res.status(500).json({ error: "Failed to fetch search history" });
+  }
+});
+
+// --- Public GET: Projects (Sessions) by user_id ---
+app.get("/api/projects", async (req, res) => {
+  try {
+    const { user_id, limit } = req.query;
+    if (!user_id || !user_id.trim()) {
+      return res.status(400).json({ error: "user_id is required" });
+    }
+
+    const maxLimit = 50;
+    const parsedLimit = parseInt(limit, 10);
+    const take = (!isNaN(parsedLimit) && parsedLimit > 0)
+      ? Math.min(parsedLimit, maxLimit)
+      : 5;
+
+    const allSessions = await getUserSessions(user_id.trim());
+
+    const projects = allSessions.slice(0, take).map((s) => ({
+      id: s.id,
+      title: s.title || "Untitled project",
+      message_count: Array.isArray(s.messages) ? s.messages.length : 0,
+      created_at: s.createdAt,
+    }));
+
+    return res.json({
+      user_id: user_id.trim(),
+      total: allSessions.length,
+      limit: take,
+      projects,
+    });
+  } catch (err) {
+    console.error("Projects fetch error:", err);
+    return res.status(500).json({ error: "Failed to fetch projects" });
+  }
+});
+
 // --- Context Mining & Semantic Context Retrieval ---
 // --- Query Telemetry & Admin Data Store ---
 const inMemoryQueryLogs = [];
@@ -579,8 +730,8 @@ function adminAuthMiddleware(req, res, next) {
 
 app.post("/api/admin/login", async (req, res) => {
   try {
-    const adminEmail = process.env.ADMIN_EMAIL || "admin@advancedenergy.com";
-    const adminPassword = process.env.ADMIN_PASSWORD || "admin123";
+    const adminEmail = process.env.ADMIN_EMAIL.trim().toLowerCase();
+    const adminPassword = process.env.ADMIN_PASSWORD;
     const { email, password } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ error: "Email and password are required" });
@@ -702,14 +853,42 @@ app.post("/api/admin/clean-duplicates", adminAuthMiddleware, async (req, res) =>
   try {
     let deletedCount = 0;
     if (sessionsCollection) {
-      const result = await sessionsCollection.get({ where: { sessionId: "crawler_updated" } });
-      if (result && result.ids && result.ids.length > 0) {
-        await sessionsCollection.delete({ ids: result.ids });
-        deletedCount = result.ids.length;
+      // Fetch ALL records in batches and filter client-side because ChromaDB
+      // doesn't support ID prefix filtering via `where`. We target:
+      //   - IDs starting with "crawler_turn_"  (old 5-min crawler dirty records)
+      //   - IDs tagged with sessionId "crawler_updated" (old legacy marker)
+      const batchSize = 500;
+      let offset = 0;
+      const toDelete = [];
+
+      while (true) {
+        const batch = await sessionsCollection.get({ limit: batchSize, offset });
+        if (!batch?.ids?.length) break;
+
+        batch.ids.forEach((id, i) => {
+          const meta = batch.metadatas?.[i] || {};
+          if (
+            id.startsWith("crawler_turn_") ||
+            meta.sessionId === "crawler_updated"
+          ) {
+            toDelete.push(id);
+          }
+        });
+
+        if (batch.ids.length < batchSize) break;
+        offset += batchSize;
+      }
+
+      if (toDelete.length > 0) {
+        // ChromaDB delete accepts up to ~500 IDs at once
+        for (let i = 0; i < toDelete.length; i += 500) {
+          await sessionsCollection.delete({ ids: toDelete.slice(i, i + 500) });
+        }
+        deletedCount = toDelete.length;
       }
     }
     return res.json({
-      message: `Cleaned up ${deletedCount} legacy duplicate crawler records from ChromaDB.`,
+      message: `Cleaned up ${deletedCount} legacy dirty crawler records from ChromaDB.`,
       deletedCount,
     });
   } catch (err) {
@@ -718,7 +897,7 @@ app.post("/api/admin/clean-duplicates", adminAuthMiddleware, async (req, res) =>
   }
 });
 
-app.post("/api/telemetry/log-query", async (req, res) => {
+app.post("/api/telemetry/log-query", localhostOnly, async (req, res) => {
   try {
     const data = req.body || {};
     await logQueryMetric(data);
@@ -786,70 +965,56 @@ export async function searchSemanticContext(queryText, userId = "guest", context
   const queryIntent = detectQueryIntent(rawQuery);
   const maxDistance = parseFloat(process.env.SEMANTIC_MAX_DISTANCE || "0.35");
 
-  // 1. Try ChromaDB Cloud Vector Search if available
-  if (sessionsCollection) {
-    try {
-      const queryEmbedding = await getEmbedding(expandedQuery);
-      if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== 384) {
-        throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${queryEmbedding ? queryEmbedding.length : 0}`);
-      }
-      const queryRes = await sessionsCollection.query({
-        queryEmbeddings: [queryEmbedding],
-        nResults: 10,
-      });
+  // 1. Vector store search (Chroma today → OpenSearch on AWS)
+  if (vectorStore.isReady) {
+    const queryEmbedding = await getEmbedding(expandedQuery);
+    if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== 384) {
+      throw new Error(`[Embedding Error] Expected 384 dimensions, got ${queryEmbedding?.length}`);
+    }
 
-      if (queryRes && queryRes.ids && queryRes.ids[0] && queryRes.ids[0].length > 0) {
-        const ids = queryRes.ids[0];
-        const distances = queryRes.distances ? queryRes.distances[0] : [];
-        const metadatas = queryRes.metadatas ? queryRes.metadatas[0] : [];
+    const hits = await vectorStore.search(queryEmbedding, 10);
 
-        for (let i = 0; i < ids.length; i++) {
-          const dist = distances[i] != null ? distances[i] : 0;
-          const meta = metadatas[i] || {};
+    for (const { id, distance: dist, metadata: meta } of hits) {
+      if (meta.type !== "qa_turn") continue;
+      if (dist > maxDistance) continue;
+      if (!meta.storedQuery || !meta.storedAnswer) continue;
+      if (meta.isError || meta.storedAnswer.toLowerCase().includes("error")) continue;
 
-          if (meta.type !== "qa_turn") continue;
-          if (dist > maxDistance) continue;
-          if (!meta.storedQuery || !meta.storedAnswer) continue;
-          if (meta.isError || meta.storedAnswer.toLowerCase().includes("error")) continue;
 
-          // Entity Validation: Ensure key product model numbers match exactly (e.g. LCM 300 vs LCM 500)
-          const storedEntities = extractEntities(meta.storedQuery + " " + meta.storedAnswer);
-          if (queryEntities.length > 0) {
-            const hasEntityMatch = queryEntities.some((eq) =>
-              storedEntities.some((se) => se === eq || se.includes(eq) || eq.includes(se))
-            );
-            if (!hasEntityMatch) {
-              console.log(`[Semantic Mining] ChromaDB Rejected entity mismatch: Query=[${queryEntities}] Stored=[${storedEntities}]`);
-              continue;
-            }
-          }
-
-          // Intent Validation
-          const storedIntent = detectQueryIntent(meta.storedQuery);
-          if (queryIntent === "price" && storedIntent !== "price") {
-            console.log(`[Semantic Mining] ChromaDB Rejected intent mismatch: Query=[${queryIntent}] Stored=[${storedIntent}]`);
-            continue;
-          }
-
-          let sources = [];
-          try { sources = meta.sourcesJson ? JSON.parse(meta.sourcesJson) : []; } catch (e) { }
-          let relatedQuestions = [];
-          try { relatedQuestions = meta.relatedQuestionsJson ? JSON.parse(meta.relatedQuestionsJson) : []; } catch (e) { }
-
-          console.log(`[Semantic Mining] ChromaDB HIT! Match found for "${rawQuery}" (Distance=${dist.toFixed(4)})`);
-          return {
-            query: meta.storedQuery,
-            answer: meta.storedAnswer,
-            sources,
-            relatedQuestions: sanitizeRelatedQuestions(relatedQuestions),
-            distance: dist,
-            similarity: 1 - dist,
-            fromCache: true,
-          };
+      // Entity validation — prevent LCM 300 answer being returned for LCM 500 query
+      const storedEntities = extractEntities(meta.storedQuery + " " + meta.storedAnswer);
+      if (queryEntities.length > 0) {
+        const hasEntityMatch = queryEntities.some((eq) =>
+          storedEntities.some((se) => se === eq || se.includes(eq) || eq.includes(se))
+        );
+        if (!hasEntityMatch) {
+          console.log(`[VectorStore] Rejected entity mismatch: Query=[${queryEntities}] Stored=[${storedEntities}]`);
+          continue;
         }
       }
-    } catch (e) {
-      console.warn("[Backend] ChromaDB vector query warning:", e.message);
+
+      // Intent validation — don't return a specs answer for a price query
+      const storedIntent = detectQueryIntent(meta.storedQuery);
+      if (queryIntent === "price" && storedIntent !== "price") {
+        console.log(`[VectorStore] Rejected intent mismatch: Query=[${queryIntent}] Stored=[${storedIntent}]`);
+        continue;
+      }
+
+      let sources = [];
+      try { sources = meta.sourcesJson ? JSON.parse(meta.sourcesJson) : []; } catch (_) {}
+      let relatedQuestions = [];
+      try { relatedQuestions = meta.relatedQuestionsJson ? JSON.parse(meta.relatedQuestionsJson) : []; } catch (_) {}
+
+      console.log(`[VectorStore] HIT for "${rawQuery}" (Distance=${dist.toFixed(4)})`);
+      return {
+        query: meta.storedQuery,
+        answer: meta.storedAnswer,
+        sources,
+        relatedQuestions: sanitizeRelatedQuestions(relatedQuestions),
+        distance: dist,
+        similarity: 1 - dist,
+        fromCache: true,
+      };
     }
   }
 
@@ -879,6 +1044,76 @@ export async function searchSemanticContext(queryText, userId = "guest", context
       similarity: sim,
       fromCache: true,
     };
+  }
+
+  // 3. Session Messages Fallback — scan sess_xxx documents (messages JSON array).
+  // Covers queries stored in session history but not yet indexed as turn_xxx records.
+  if (sessionsCollection) {
+    try {
+      const sessionResult = await sessionsCollection.get({
+        where: { type: "user_session" },
+        limit: 100,
+      });
+
+      if (sessionResult?.ids?.length) {
+        let bestMatch = null;
+        let bestSim = 0;
+
+        for (let i = 0; i < sessionResult.ids.length; i++) {
+          const doc = sessionResult.documents?.[i];
+          if (!doc) continue;
+
+          let messages = [];
+          try { messages = JSON.parse(doc); } catch (_) { continue; }
+          if (!Array.isArray(messages)) continue;
+
+          for (const msg of messages) {
+            if (!msg.query || !msg.answer) continue;
+
+            const sim = computeTextSimilarity(expandedQuery, msg.query);
+            if (sim < 0.35 || sim <= bestSim) continue;
+
+            const storedEntities = extractEntities(msg.query + " " + msg.answer);
+            if (queryEntities.length > 0) {
+              const hasEntityMatch = queryEntities.some((eq) =>
+                storedEntities.some((se) => se === eq || se.includes(eq) || eq.includes(se))
+              );
+              if (!hasEntityMatch) continue;
+            }
+
+            const storedIntent = detectQueryIntent(msg.query);
+            if (queryIntent === "price" && storedIntent !== "price") continue;
+
+            bestSim = sim;
+            bestMatch = msg;
+          }
+        }
+
+        if (bestMatch) {
+          console.log(`[Session Fallback] HIT in sess messages for "${rawQuery}" (Similarity=${bestSim.toFixed(2)})`);
+          // Index this as a turn_xxx so future queries hit L2 directly
+          indexTurnInChroma(
+            bestMatch.sessionId || "global",
+            userId,
+            bestMatch.query,
+            bestMatch.answer,
+            Array.isArray(bestMatch.sources) ? bestMatch.sources : [],
+            bestMatch.relatedQuestions || []
+          ).catch(() => {});
+          return {
+            query:            bestMatch.query,
+            answer:           bestMatch.answer,
+            sources:          Array.isArray(bestMatch.sources) ? bestMatch.sources : [],
+            relatedQuestions: sanitizeRelatedQuestions(bestMatch.relatedQuestions || []),
+            distance:         1 - bestSim,
+            similarity:       bestSim,
+            fromCache:        true,
+          };
+        }
+      }
+    } catch (e) {
+      console.warn("[Session Fallback] Error scanning session messages:", e.message);
+    }
   }
 
   return null;
@@ -918,39 +1153,35 @@ export async function indexTurnInChroma(sessionId, userId, queryText, answerText
     if (inMemoryQATurns.length > 100) inMemoryQATurns.pop();
   }
 
-  // Store in ChromaDB Cloud with deterministic ID (updates existing row instead of adding duplicates)
-  if (sessionsCollection) {
-    try {
-      const turnEmbedding = await getEmbedding(queryText);
-      if (!Array.isArray(turnEmbedding) || turnEmbedding.length !== 384) {
-        throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${turnEmbedding ? turnEmbedding.length : 0}`);
-      }
-      await sessionsCollection.upsert({
-        ids: [turnId],
-        embeddings: [turnEmbedding],
-        metadatas: [
-          {
-            type: "qa_turn",
-            sessionId: sessionId || "global",
-            userId: userId || "guest",
-            storedQuery: queryText,
-            storedAnswer: answerText.substring(0, 8000),
-            sourcesJson: JSON.stringify(sources),
-            relatedQuestionsJson: JSON.stringify(cleanRelated),
-            entitiesJson: JSON.stringify(entities),
-            createdAt: String(Date.now()),
-          },
-        ],
-        documents: [queryText],
-      });
-      console.log(`[Semantic Mining] Upserted deterministic turn into ChromaDB for Q: "${queryText.substring(0, 40)}" (ID: ${turnId})`);
-    } catch (e) {
-      console.error("[Backend] ChromaDB upsert turn error:", e.message);
+  // Persist to vector store (Chroma today → OpenSearch on AWS)
+  if (vectorStore.isReady) {
+    const turnEmbedding = await getEmbedding(queryText);
+    if (!Array.isArray(turnEmbedding) || turnEmbedding.length !== 384) {
+      throw new Error(`[Embedding Error] Expected 384 dimensions, got ${turnEmbedding?.length}`);
+    }
+    const ok = await vectorStore.upsert(
+      turnId,
+      turnEmbedding,
+      {
+        type: "qa_turn",
+        sessionId: sessionId || "global",
+        userId: userId || "guest",
+        storedQuery: queryText,
+        storedAnswer: answerText.substring(0, 8000),
+        sourcesJson: JSON.stringify(sources),
+        relatedQuestionsJson: JSON.stringify(cleanRelated),
+        entitiesJson: JSON.stringify(entities),
+        createdAt: String(Date.now()),
+      },
+      queryText
+    );
+    if (ok) {
+      console.log(`[VectorStore] Upserted turn "${queryText.substring(0, 40)}" (ID: ${turnId})`);
     }
   }
 }
 
-app.post("/api/context/semantic-search", async (req, res) => {
+app.post("/api/context/semantic-search", localhostOnly, async (req, res) => {
   try {
     const { query, userId, history } = req.body || {};
     const match = await searchSemanticContext(query, userId || "guest", history || []);
@@ -960,7 +1191,7 @@ app.post("/api/context/semantic-search", async (req, res) => {
   }
 });
 
-app.post("/api/context/index-turn", async (req, res) => {
+app.post("/api/context/index-turn", localhostOnly, async (req, res) => {
   try {
     const { sessionId, userId, query, answer, sources, relatedQuestions } = req.body || {};
     await indexTurnInChroma(sessionId, userId || "guest", query, answer, sources, relatedQuestions);
@@ -1001,22 +1232,8 @@ app.get("/{*splat}", (req, res) => {
   }
   return res.status(500).send("Built static index.html not found. Make sure to run 'npm run build' first.");
 });
-
-// ---------------------------------------------------------------------------
-// IMPORTANT: bind to $PORT immediately so Render's health check succeeds
-// within its timeout window. ChromaDB + the embedding pipeline are slow to
-// initialize (network calls, model download/load) — doing that BEFORE
-// app.listen() is what was causing Render's "i/o timeout" / instance-failed
-// restart loop. Everything that depends on Chroma already has a safe
-// in-memory fallback (see the `if (sessionsCollection)` checks above), so
-// it's safe to start serving traffic before Chroma finishes connecting.
-// ---------------------------------------------------------------------------
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`[Backend] Express server running on port ${PORT}`);
-
-  // Pre-warm the embedding pipeline in the background too — otherwise the
-  // FIRST real request that needs an embedding (login, search, telemetry)
-  // pays the full model-load cost itself and can time out on Render.
   getEmbeddingPipeline().catch((err) => {
     console.error("[Backend] Background embedding pipeline pre-warm failed:", err.message);
   });
