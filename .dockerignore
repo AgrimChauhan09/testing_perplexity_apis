@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.env
+.env.local
+.hf_cache
+*.log
+server/test-docker-stack.js
+server/test-interfaces.js
+server/query_logs.json
+server/qa_turns.json
+docs
