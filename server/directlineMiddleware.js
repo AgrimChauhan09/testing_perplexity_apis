@@ -1,15 +1,9 @@
-/**
- * Vite dev/preview middleware — keeps the Direct Line secret server-side.
- * Client calls POST /api/directline/token; Direct Line REST calls go via /api/directline-api.
- */
-
 import fs from "fs";
 import path from "path";
+export const CACHE_ENABLED = false;
 
 function cleanHeaderValue(val) {
   if (!val) return "";
-  // Keep only printable ASCII characters (32..126) — strips stray arrow
-  // symbols / smart quotes that sneak in from copy-paste.
   return val.replace(/[^\x20-\x7E]/g, "").trim();
 }
 
@@ -221,10 +215,21 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const lastUserMessage = messages.slice().reverse().find((m) => m.role === "user");
         const userQuery = lastUserMessage ? lastUserMessage.content : "";
         const historyMessages = messages.filter((m) => m !== lastUserMessage);
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "text/event-stream");
+        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Connection", "keep-alive");
+        res.write(": connected\n\n");
+        const heartbeat = setInterval(() => {
+          try { res.write(": keepalive\n\n"); } catch (_) {}
+        }, 15000);
+        const stopHeartbeat = () => clearInterval(heartbeat);
+        res.on("close", stopHeartbeat);
 
         // --- STEP 1: Context Mining / Semantic Context Retrieval Check ---
         const queryStartTime = Date.now();
-        if (userQuery) {
+        // ===== DEMO MODE: CACHE DISABLED, SEE CACHE_ENABLED FLAG =====
+        if (CACHE_ENABLED && userQuery) {
           const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
           try {
             const contextRes = await fetch(`http://127.0.0.1:${backendPort}/api/context/semantic-search`, {
@@ -265,10 +270,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   response_time_ms: responseTimeMs,
                 };
 
-                res.statusCode = 200;
-                res.setHeader("Content-Type", "text/event-stream");
-                res.setHeader("Cache-Control", "no-cache");
-                res.setHeader("Connection", "keep-alive");
+                stopHeartbeat();
                 res.write(`data: ${JSON.stringify(cachedPayload)}\n\n`);
                 res.write("data: [DONE]\n\n");
                 res.end();
@@ -297,13 +299,10 @@ export function createDirectLineMiddleware(initialEnv = {}) {
 
         // --- STEP 2: Fallback to Live Perplexity API ---
         if (!apiKey) {
-          res.statusCode = 401;
-          res.setHeader("Content-Type", "application/json");
-          res.end(
-            JSON.stringify({
-              error: "Missing VITE_PERPLEXITY_API_KEY or PERPLEXITY_API_KEY in .env file",
-            })
-          );
+          stopHeartbeat();
+          res.write(`data: ${JSON.stringify({ error: "Missing PERPLEXITY_API_KEY" })}\n\n`);
+          res.write("data: [DONE]\n\n");
+          res.end();
           return;
         }
 
@@ -319,18 +318,16 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const isStream = pRes.headers.get("content-type")?.includes("text/event-stream");
 
         if (!isStream) {
+          stopHeartbeat();
           const resText = await pRes.text();
-          res.statusCode = pRes.status;
-          res.setHeader("Content-Type", "application/json");
-          res.end(resText);
+          res.write(`data: ${resText}\n\n`);
+          res.write("data: [DONE]\n\n");
+          res.end();
           return;
         }
+        
 
-        // Stream response back to client and capture text for ChromaDB indexing
-        res.statusCode = pRes.status;
-        res.setHeader("Content-Type", "text/event-stream");
-        res.setHeader("Cache-Control", "no-cache");
-        res.setHeader("Connection", "keep-alive");
+        stopHeartbeat();
 
         const reader = pRes.body.getReader();
         const decoder = new TextDecoder();
@@ -382,17 +379,20 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           const rawRelated = lastParsedPayload?.related_questions || [];
           const relatedQuestions = sanitizeRelatedQuestions(rawRelated);
 
-          fetch(`http://127.0.0.1:${backendPort}/api/context/index-turn`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              query: userQuery,
-              answer: accumulatedText,
-              sources: turnSources,
-              relatedQuestions,
-              userId: "guest",
-            }),
-          }).catch((err) => console.warn("[Semantic Indexing] Error indexing turn:", err.message));
+          // ===== DEMO MODE: CACHE DISABLED, SEE CACHE_ENABLED FLAG =====
+          if (CACHE_ENABLED) {
+            fetch(`http://127.0.0.1:${backendPort}/api/context/index-turn`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                query: userQuery,
+                answer: accumulatedText,
+                sources: turnSources,
+                relatedQuestions,
+                userId: "guest",
+              }),
+            }).catch((err) => console.warn("[Semantic Indexing] Error indexing turn:", err.message));
+          }
 
           // Telemetry logging for API call
           fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
@@ -410,9 +410,16 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         }
       } catch (err) {
         console.error("[perplexity] Proxy request error:", err);
-        res.statusCode = 502;
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: err.message }));
+        if (!res.headersSent) {
+          res.statusCode = 502;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: err.message }));
+        } else {
+          try {
+            res.write(`data: ${JSON.stringify({ error: err.message })}\n\n`);
+            res.end();
+          } catch (_) {}
+        }
       }
       return;
     }

@@ -9,7 +9,7 @@ import { pipeline, env } from "@huggingface/transformers";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
-import { createDirectLineMiddleware, sanitizeRelatedQuestions } from "./directlineMiddleware.js";
+import { createDirectLineMiddleware, sanitizeRelatedQuestions, CACHE_ENABLED } from "./directlineMiddleware.js";
 import { vectorStore } from "./vectorStore.js";
 import { cache } from "./cache.js";
 
@@ -943,6 +943,9 @@ function computeTextSimilarity(str1, str2) {
 }
 
 export async function searchSemanticContext(queryText, userId = "guest", contextHistory = []) {
+  // ===== DEMO MODE: CACHE DISABLED, SEE CACHE_ENABLED FLAG =====
+  if (!CACHE_ENABLED) return null;
+
   const rawQuery = (queryText || "").trim();
   if (!rawQuery) return null;
 
@@ -1120,6 +1123,9 @@ export async function searchSemanticContext(queryText, userId = "guest", context
 }
 
 export async function indexTurnInChroma(sessionId, userId, queryText, answerText, sources = [], relatedQuestions = []) {
+  // ===== DEMO MODE: CACHE DISABLED, SEE CACHE_ENABLED FLAG =====
+  if (!CACHE_ENABLED) return;
+
   if (!queryText || !answerText || answerText.trim().length < 10) return;
   if (answerText.toLowerCase().includes("error")) return;
 
