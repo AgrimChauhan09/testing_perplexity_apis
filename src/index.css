@@ -5031,6 +5031,12 @@ main { overflow: visible; }
   letter-spacing: 0.02em;
 }
 
+.ae-metric-time {
+  background: rgba(107, 114, 128, 0.12);
+  color: #4b5563;
+  border: 1px solid rgba(107, 114, 128, 0.25);
+}
+
 .ae-metric-cache {
   background: rgba(16, 185, 129, 0.12);
   color: #059669;
