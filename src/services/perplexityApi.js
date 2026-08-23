@@ -40,8 +40,8 @@ function stripRawUrlsFromText(text) {
 
 /**
  * Reads a Perplexity SSE stream, calling onChunk(accumulatedText) as new
- * content tokens arrive, and returns the final raw response payload (the
- * last chunk carries the full citations / related_questions / usage data).
+ * content tokens arrive. Chunks are merged so citations / related_questions
+ * from the completion are not overwritten by a later timing-only event.
  */
 async function readPerplexitySSEStream(res, onChunk) {
   const reader = res.body.getReader();
@@ -70,7 +70,7 @@ async function readPerplexitySSEStream(res, onChunk) {
         continue; // ignore malformed lines
       }
 
-      lastPayload = payload;
+      lastPayload = lastPayload ? { ...lastPayload, ...payload } : payload;
       const delta = payload.choices?.[0]?.delta?.content;
       if (delta) {
         accumulated += delta;

@@ -11,7 +11,6 @@ import fs from "fs";
 import { fileURLToPath } from "url";
 import { createDirectLineMiddleware, sanitizeRelatedQuestions, CACHE_ENABLED } from "./directlineMiddleware.js";
 import { vectorStore } from "./vectorStore.js";
-import { cache } from "./cache.js";
 
 dotenv.config();
 

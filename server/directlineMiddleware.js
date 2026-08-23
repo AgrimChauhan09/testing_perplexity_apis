@@ -214,7 +214,6 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
         const lastUserMessage = messages.slice().reverse().find((m) => m.role === "user");
         const userQuery = lastUserMessage ? lastUserMessage.content : "";
-        const historyMessages = messages.filter((m) => m !== lastUserMessage);
         res.statusCode = 200;
         res.setHeader("Content-Type", "text/event-stream");
         res.setHeader("Cache-Control", "no-cache");
@@ -226,78 +225,9 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const stopHeartbeat = () => clearInterval(heartbeat);
         res.on("close", stopHeartbeat);
 
-        // --- STEP 1: Context Mining / Semantic Context Retrieval Check ---
         const queryStartTime = Date.now();
-        // ===== DEMO MODE: CACHE DISABLED, SEE CACHE_ENABLED FLAG =====
-        if (CACHE_ENABLED && userQuery) {
-          const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
-          try {
-            const contextRes = await fetch(`http://127.0.0.1:${backendPort}/api/context/semantic-search`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                query: userQuery,
-                userId: "guest",
-                history: historyMessages,
-              }),
-            });
 
-            if (contextRes.ok) {
-              const { match } = await contextRes.json();
-              if (match && match.answer) {
-                const responseTimeMs = Math.max(15, Date.now() - queryStartTime);
-                const similarityScore = match.similarity || 0.95;
-
-                console.log(`[Semantic Retrieval] Serving cached response for query: "${userQuery}" (${responseTimeMs}ms, Sim: ${similarityScore.toFixed(3)})`);
-
-                const cachedPayload = {
-                  id: `chatcmpl-cache-${Date.now()}`,
-                  object: "chat.completion",
-                  created: Math.floor(Date.now() / 1000),
-                  model: requestPayload.model || "sonar",
-                  choices: [
-                    {
-                      index: 0,
-                      message: { role: "assistant", content: match.answer },
-                      delta: { content: match.answer },
-                      finish_reason: "stop",
-                    },
-                  ],
-                  citations: (match.sources || []).map((s) => s.url || s),
-                  related_questions: sanitizeRelatedQuestions(match.relatedQuestions || []),
-                  from_cache: true,
-                  similarity_score: similarityScore,
-                  response_time_ms: responseTimeMs,
-                };
-
-                stopHeartbeat();
-                res.write(`data: ${JSON.stringify(cachedPayload)}\n\n`);
-                res.write("data: [DONE]\n\n");
-                res.end();
-
-                // Telemetry logging for cache hit ($0 API cost)
-                fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    query: userQuery,
-                    fromCache: true,
-                    similarityScore: similarityScore,
-                    responseTimeMs: responseTimeMs,
-                    sources: match.sources || [],
-                    answer: match.answer,
-                  }),
-                }).catch(() => { });
-
-                return;
-              }
-            }
-          } catch (e) {
-            console.warn("[Semantic Retrieval] Semantic search query warning:", e.message);
-          }
-        }
-
-        // --- STEP 2: Fallback to Live Perplexity API ---
+        // Always call Perplexity — do not serve answers from the semantic cache.
         if (!apiKey) {
           stopHeartbeat();
           res.write(`data: ${JSON.stringify({ error: "Missing PERPLEXITY_API_KEY" })}\n\n`);
@@ -333,6 +263,9 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const decoder = new TextDecoder();
         let accumulatedText = "";
         let lastParsedPayload = null;
+        let relatedQuestionsFromStream = [];
+        let citationsFromStream = [];
+        let sseLineBuffer = "";
 
         while (true) {
           const { done, value } = await reader.read();
@@ -340,9 +273,9 @@ export function createDirectLineMiddleware(initialEnv = {}) {
 
           res.write(Buffer.from(value));
 
-          // Extract text tokens from SSE data lines
-          const chunkStr = decoder.decode(value, { stream: true });
-          const lines = chunkStr.split("\n");
+          sseLineBuffer += decoder.decode(value, { stream: true });
+          const lines = sseLineBuffer.split("\n");
+          sseLineBuffer = lines.pop();
           for (const line of lines) {
             if (line.startsWith("data:")) {
               const raw = line.slice(5).trim();
@@ -350,6 +283,12 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                 try {
                   const payload = JSON.parse(raw);
                   lastParsedPayload = payload;
+                  if (Array.isArray(payload.related_questions) && payload.related_questions.length) {
+                    relatedQuestionsFromStream = payload.related_questions;
+                  }
+                  if (Array.isArray(payload.citations) && payload.citations.length) {
+                    citationsFromStream = payload.citations;
+                  }
                   const delta = payload.choices?.[0]?.delta?.content;
                   if (delta) accumulatedText += delta;
                 } catch (e) { }
@@ -361,13 +300,19 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
         const metaPayload = {
           response_time_ms: responseTimeMs,
-          from_cache: false,
-          similarity_score: 0,
         };
+        const related = relatedQuestionsFromStream.length
+          ? relatedQuestionsFromStream
+          : (Array.isArray(lastParsedPayload?.related_questions) ? lastParsedPayload.related_questions : []);
+        const cites = citationsFromStream.length
+          ? citationsFromStream
+          : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : []);
+        if (related.length) metaPayload.related_questions = related;
+        if (cites.length) metaPayload.citations = cites;
         res.write(`data: ${JSON.stringify(metaPayload)}\n\n`);
         res.end();
 
-        // --- STEP 3: Index New Turn into ChromaDB & Log Telemetry ---
+        // Log telemetry after a live Perplexity response
         if (userQuery && accumulatedText && accumulatedText.trim().length > 10) {
           const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
           const citations = lastParsedPayload?.citations || [];
@@ -376,25 +321,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             url: urlStr,
             snippet: "Official product documentation on advancedenergy.com",
           }));
-          const rawRelated = lastParsedPayload?.related_questions || [];
-          const relatedQuestions = sanitizeRelatedQuestions(rawRelated);
 
-          // ===== DEMO MODE: CACHE DISABLED, SEE CACHE_ENABLED FLAG =====
-          if (CACHE_ENABLED) {
-            fetch(`http://127.0.0.1:${backendPort}/api/context/index-turn`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                query: userQuery,
-                answer: accumulatedText,
-                sources: turnSources,
-                relatedQuestions,
-                userId: "guest",
-              }),
-            }).catch((err) => console.warn("[Semantic Indexing] Error indexing turn:", err.message));
-          }
-
-          // Telemetry logging for API call
           fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },

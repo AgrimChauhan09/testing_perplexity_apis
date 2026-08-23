@@ -302,18 +302,11 @@ export default function ConversationPanel({
                           </div>
                         )}
 
-                        {/* Response Time & Cache Proof Telemetry Badge */}
                         {turn.responseTimeMs != null && !turn.streaming && (
                           <div className="ae-turn-response-metrics">
-                            {turn.fromCache ? (
-                              <span className="ae-metric-pill ae-metric-cache" title="Answer retrieved from ChromaDB vector cache">
-                                ⚡ {(turn.responseTimeMs / 1000).toFixed(2)}s (Cache Hit)
-                              </span>
-                            ) : (
-                              <span className="ae-metric-pill ae-metric-api" title="Answer retrieved live from Perplexity API">
-                                ⏱️ {(turn.responseTimeMs / 1000).toFixed(2)}s (Perplexity API)
-                              </span>
-                            )}
+                            <span className="ae-metric-pill ae-metric-time">
+                              {(turn.responseTimeMs / 1000).toFixed(2)}s
+                            </span>
                           </div>
                         )}
 
