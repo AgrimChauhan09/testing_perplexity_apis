@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import AeIcon from "../AeIcon";
+import { GUEST_QUESTION_LIMIT } from "../../hooks/usePerplexitySearch";
 
 export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const [mode, setMode] = useState("signup"); // "signup" | "login"
@@ -104,7 +105,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
         <div className="ae-auth-modal-header">
           <h2>{mode === "signup" ? "Create an Account" : "Welcome Back"}</h2>
           <p className="ae-auth-subtext">
-            You've reached your free 2 guest questions limit. Sign in or create an account.
+            You've reached your free {GUEST_QUESTION_LIMIT} guest questions limit. Sign in or create an account.
           </p>
         </div>
 

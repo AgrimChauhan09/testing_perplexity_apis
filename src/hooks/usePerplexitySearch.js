@@ -7,7 +7,7 @@ const SHARE_SESSION_PARAM = "s";
 const SHARE_TURN_PARAM = "t";
 
 // Guest limit configuration
-export const GUEST_QUESTION_LIMIT = 2; 
+export const GUEST_QUESTION_LIMIT = 100; 
 const GUEST_COUNT_KEY = "ae_guest_question_count";
 const AUTH_TOKEN_KEY = "ae_auth_token";
 const USER_EMAIL_KEY = "ae_user_email";
