@@ -2,6 +2,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanAiResponseText, promoteFactLinesToLists } from "./cleanAiResponseText.js";
 
+test("preserves markdown links outside tables (Official sources)", () => {
+  const sample = [
+    "## Official sources",
+    "- [LPP300 Series product page](https://www.advancedenergy.com/en-us/products/ac-dc-dc-dc-power-supply-units/lpp-dc-input-power-supplies/lpp300-series/)",
+    "- [LPP300 series datasheet](https://www.advancedenergy.com/en-us/pdf/lpp300-series-datasheet.pdf)",
+  ].join("\n");
+
+  const cleaned = cleanAiResponseText(sample);
+  assert.match(cleaned, /\[LPP300 Series product page\]\(https:\/\/www\.advancedenergy\.com/);
+  assert.match(cleaned, /\[LPP300 series datasheet\]\(https:\/\/www\.advancedenergy\.com/);
+});
+
 test("unwraps table links and leftover model brackets", () => {
   const sample = [
     "| Model | Key ratings |",

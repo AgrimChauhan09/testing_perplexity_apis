@@ -43,11 +43,13 @@ function cleanTitleFromUrl(urlStr) {
   return "Advanced Energy Document";
 }
 
+import { unwrapMarkdownLinksInTables } from "../utils/cleanAiResponseText.js";
+
 function stripRawUrlsFromText(text) {
   if (!text) return "";
-  // Keep the label, drop the URL — otherwise tables show [eVerest RF Generator]
-  let cleaned = text.replace(/\[([^\]]+)\]\(\s*(?:https?:\/\/|www\.)[^)]+\)/g, "$1");
-  cleaned = cleaned.replace(/\(\s*https?:\/\/[^\s)]+\s*\)/g, "");
+  // Keep markdown links in body / Official sources; strip link syntax only in table cells
+  let cleaned = unwrapMarkdownLinksInTables(text);
+  // Remove bare URLs not part of [label](url)
   cleaned = cleaned.replace(/(?<!\]\()\bhttps?:\/\/[^\s<)]+/g, "");
   return cleaned.replace(/\n{3,}/g, "\n\n").trim();
 }
@@ -152,6 +154,7 @@ export async function askPerplexityApi(messagesHistory = [], newQuery = "", onCh
       "- Cite product detail pages (PDP) and datasheets / PDFs. Do NOT treat the homepage (advancedenergy.com or /en-us/) as a source for specs, compliance, or product selection.\n" +
       "- For medical / regulatory questions (IEC/EN 60601-1, 60601-1-11, MOPP, MOOP, CF-rated, FDA documentation), every concrete claim must come from a medical PSU product page or datasheet, not a generic marketing page.\n" +
       "- Outside tables, when naming a datasheet or product page, use a markdown link: [NCF series datasheet](https://www.advancedenergy.com/...). Never paste a raw URL as plain text.\n" +
+      "- End with a ## Official sources section: 2-4 bullet items, each a markdown link to the product page and/or datasheet PDF you used. Never plain text without a URL.\n" +
       "- If you cannot find a PDP or datasheet for a claim, say so and do not invent a homepage citation.\n\n" +
       "STRUCTURE & STYLE — write a long, Perplexity-style technical answer:\n" +
       "- Answer the latest user question only. Stay on that topic.\n" +

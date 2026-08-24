@@ -1399,7 +1399,15 @@ main { overflow: visible; }
   color: var(--ae-white);
 }
 
-.ae-stream-md { font-size: 14px; --smd-list-marker: #0f172a; }
+.ae-stream-md a {
+  color: #FE5000;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ae-stream-md a:hover {
+  color: #d94400;
+}
+
 .ae-stream-md .smd-list-item::marker { color: #0f172a; }
 .ae-bubble-bot .stream-md {
   --smd-text: var(--ae-text);

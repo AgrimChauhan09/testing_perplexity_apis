@@ -20,6 +20,7 @@ env.cacheDir = path.join(process.cwd(), ".hf_cache");
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distPath = path.resolve(__dirname, "../dist");
+const companySitesPath = path.resolve(__dirname, "../company-sites");
 
 const app = express();
 
@@ -70,6 +71,7 @@ app.use(
 );
 app.use(express.json({ limit: "10mb" }));
 app.use(createDirectLineMiddleware(process.env));
+app.use("/company-sites", express.static(companySitesPath));
 app.use(express.static(distPath));
 
 /** Internal routes — only callable from this machine (middleware → Express loopback). */
@@ -1243,6 +1245,9 @@ app.get("/{*splat}", (req, res) => {
 });
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`[Backend] Express server running on port ${PORT}`);
+  console.log(`[Backend] AE React app       → http://localhost:${PORT}/`);
+  console.log(`[Backend] Sir HTML (Miller)  → http://localhost:${PORT}/company-sites/miller.html`);
+  console.log(`[Backend] Sir HTML (SEI)     → http://localhost:${PORT}/company-sites/sei.html`);
   getEmbeddingPipeline().catch((err) => {
     console.error("[Backend] Background embedding pipeline pre-warm failed:", err.message);
   });

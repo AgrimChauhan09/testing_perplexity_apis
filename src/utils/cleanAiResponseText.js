@@ -25,9 +25,15 @@ const FOLLOW_UP_QUESTION_REGEX =
 const TIP_BLOCK_REGEX =
   /^\s*(?:>\s*)?(?:💡\s*)?\*?Tip:\*?\s*[^\n]+(?:\n\s*[^\n]+)*/gim;
 
-/** [Product name](https://...) → Product name. Stops leftover [brackets] in tables. */
-function unwrapMarkdownLinks(text) {
-  return text.replace(/\[([^\]]+)\]\(\s*(?:https?:\/\/|www\.)[^)]+\)/g, "$1");
+/** [Product name](https://...) → Product name inside table rows only. */
+export function unwrapMarkdownLinksInTables(text) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => {
+      if (!line.includes("|")) return line;
+      return line.replace(/\[([^\]]+)\]\(\s*(?:https?:\/\/|www\.)[^)]+\)/g, "$1");
+    })
+    .join("\n");
 }
 
 /** Strip leftover [Model] / [Model wrappers from table cells and orphan brackets. */
@@ -88,8 +94,8 @@ export function cleanAiResponseText(rawText) {
 
   let text = String(rawText);
 
-  // 0. Unwrap markdown links before any [text] cleanup
-  text = unwrapMarkdownLinks(text);
+  // 0. Unwrap markdown links only inside tables (keep links in Official sources, body text)
+  text = unwrapMarkdownLinksInTables(text);
 
   // 1. Remove Citation Footers at the bottom e.g. [1]: cite:1 ...
   text = text.replace(CITATION_FOOTER_REGEX, "");
