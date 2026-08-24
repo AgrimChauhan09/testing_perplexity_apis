@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { buildAePerplexityPayload, filterOfficialCitations } from "./aeSearchConfig.js";
 export const CACHE_ENABLED = false;
 
 function cleanHeaderValue(val) {
@@ -59,7 +60,7 @@ export function sanitizeRelatedQuestions(questions = []) {
     if (seen.has(normalized)) continue;
     seen.add(normalized);
     valid.push(q);
-    if (valid.length >= 4) break;
+    if (valid.length >= 6) break;
   }
 
   return valid;
@@ -236,13 +237,14 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           return;
         }
 
+        const perplexityPayload = buildAePerplexityPayload(requestPayload);
         const pRes = await fetch("https://api.perplexity.ai/chat/completions", {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json",
           },
-          body: bodyBuffer,
+          body: JSON.stringify(perplexityPayload),
         });
 
         const isStream = pRes.headers.get("content-type")?.includes("text/event-stream");
@@ -301,13 +303,17 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const metaPayload = {
           response_time_ms: responseTimeMs,
         };
-        const related = relatedQuestionsFromStream.length
-          ? relatedQuestionsFromStream
-          : (Array.isArray(lastParsedPayload?.related_questions) ? lastParsedPayload.related_questions : []);
-        const cites = citationsFromStream.length
-          ? citationsFromStream
-          : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : []);
-        if (related.length) metaPayload.related_questions = related;
+        const related = sanitizeRelatedQuestions(
+          relatedQuestionsFromStream.length
+            ? relatedQuestionsFromStream
+            : (Array.isArray(lastParsedPayload?.related_questions) ? lastParsedPayload.related_questions : [])
+        );
+        const cites = filterOfficialCitations(
+          citationsFromStream.length
+            ? citationsFromStream
+            : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : [])
+        );
+        metaPayload.related_questions = related;
         if (cites.length) metaPayload.citations = cites;
         res.write(`data: ${JSON.stringify(metaPayload)}\n\n`);
         res.end();
@@ -315,7 +321,11 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         // Log telemetry after a live Perplexity response
         if (userQuery && accumulatedText && accumulatedText.trim().length > 10) {
           const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
-          const citations = lastParsedPayload?.citations || [];
+          const citations = filterOfficialCitations(
+            citationsFromStream.length
+              ? citationsFromStream
+              : lastParsedPayload?.citations || []
+          );
           const turnSources = citations.map((urlStr) => ({
             title: urlStr,
             url: urlStr,

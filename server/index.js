@@ -346,6 +346,7 @@ export async function getUserSessions(userId) {
             userId: meta.userId || userId,
             title: meta.title || "Untitled project",
             createdAt: meta.createdAt ? Number(meta.createdAt) : Date.now(),
+            pinned: meta.pinned === true || meta.pinned === "true",
             messages,
           };
         }).filter(Boolean);
@@ -368,11 +369,13 @@ export async function saveSession(userId, sessionData) {
   const createdAt = sessionData.createdAt || Date.now();
   const messages = sessionData.messages || [];
 
+  const pinned = Boolean(sessionData.pinned);
   const formattedSession = {
     id: sessionId,
     userId,
     title,
     createdAt,
+    pinned,
     messages,
   };
 
@@ -400,6 +403,7 @@ export async function saveSession(userId, sessionData) {
             userId: userId,
             title: title.substring(0, 200),
             createdAt: String(createdAt),
+            pinned: pinned ? "true" : "false",
           },
         ],
         documents: [compactJson],

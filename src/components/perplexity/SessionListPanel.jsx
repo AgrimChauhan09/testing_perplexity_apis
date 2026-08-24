@@ -25,43 +25,60 @@ function ProjectGroup({
   isActiveProject,
   activeTurnCount,
   expanded,
+  showTurns = true,
+  menuId,
+  menuOpen,
+  onToggleMenu,
   onToggleExpand,
   onSelectTurn,
+  onSelectSession,
+  onPinSession,
+  onRenameSession,
   onDeleteSession,
 }) {
   const turns = session.messages || [];
   const lastTurn = turns[turns.length - 1];
   const lastTimestamp = lastTurn?.timestamp || session.createdAt;
 
+  const handleHeaderClick = () => {
+    if (showTurns) onToggleExpand();
+    else if (onSelectSession) onSelectSession(session.id);
+  };
+
   return (
-    <div className={`ae-project-group ${isActiveProject ? "ae-project-group-active" : ""}`}>
+    <div className={`ae-project-group ${isActiveProject ? "ae-project-group-active" : ""} ${menuOpen ? "ae-menu-open" : ""} ${session.pinned ? "ae-project-pinned" : ""}`}>
       <div
         className="ae-project-header"
-        onClick={onToggleExpand}
+        onClick={handleHeaderClick}
         role="button"
         tabIndex={0}
-        aria-expanded={expanded}
+        aria-expanded={showTurns ? expanded : undefined}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            onToggleExpand();
+            handleHeaderClick();
           }
         }}
       >
-        <svg
-          className={`ae-project-chevron ${expanded ? "ae-project-chevron-open" : ""}`}
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.5"
-          aria-hidden="true"
-        >
-          <path d="M9 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        {showTurns ? (
+          <svg
+            className={`ae-project-chevron ${expanded ? "ae-project-chevron-open" : ""}`}
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            aria-hidden="true"
+          >
+            <path d="M9 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          <AeIcon name="pin" size={12} className="ae-project-pin-icon" />
+        )}
         <div className="ae-project-header-content">
           <div className="ae-project-title" title={session.title}>
+            {session.pinned && showTurns ? <AeIcon name="pin" size={11} className="ae-project-pin-mark" /> : null}
             {session.title || "Untitled project"}
           </div>
           <div className="ae-session-meta">
@@ -71,23 +88,59 @@ function ProjectGroup({
             </span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (onDeleteSession) {
-              onDeleteSession(session.id, e);
-            }
-          }}
-          className="ae-session-delete-btn"
-          title="Delete project"
-          aria-label="Delete project"
-        >
-          <AeIcon name="trash" size={14} />
-        </button>
+        <div className="ae-project-menu">
+          <button
+            type="button"
+            className="ae-session-menu-btn"
+            title="More options"
+            aria-label="More options"
+            aria-expanded={menuOpen}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleMenu(menuId);
+            }}
+          >
+            <AeIcon name="more-horizontal" size={14} />
+          </button>
+          {menuOpen && (
+            <div className="ae-session-menu-pop" role="menu">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleMenu(null);
+                  onPinSession(session.id);
+                }}
+              >
+                {session.pinned ? "Unpin" : "Pin"}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleMenu(null);
+                  onRenameSession(session.id);
+                }}
+              >
+                Rename
+              </button>
+              <button
+                type="button"
+                className="ae-session-menu-danger"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleMenu(null);
+                  onDeleteSession(session.id, e);
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
-      {expanded && (
+      {showTurns && expanded && (
         <div className="ae-project-turns">
           {turns.map((turn, turnIndex) => {
             const isActiveTurn =
@@ -138,8 +191,11 @@ export default function SessionListPanel({
   collapsedProjectIds,
   onToggleProjectCollapsed,
   onSelectTurn,
+  onSelectSession,
   onCreateSession,
   onDeleteSession,
+  onRenameSession,
+  onTogglePinSession,
   collapsed = false,
   onToggleCollapse,
   token,
@@ -152,10 +208,31 @@ export default function SessionListPanel({
   const [isNaming, setIsNaming] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const nameInputRef = useRef(null);
+  const [openMenuId, setOpenMenuId] = useState(null);
+  const [renameTarget, setRenameTarget] = useState(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const renameInputRef = useRef(null);
 
   useEffect(() => {
     if (isNaming) nameInputRef.current?.focus();
   }, [isNaming]);
+
+  useEffect(() => {
+    if (renameTarget) {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }
+  }, [renameTarget]);
+
+  useEffect(() => {
+    if (!openMenuId) return undefined;
+    const close = (event) => {
+      if (event.target.closest?.(".ae-project-menu")) return;
+      setOpenMenuId(null);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [openMenuId]);
 
   const startNaming = () => {
     setNameDraft("");
@@ -182,6 +259,50 @@ export default function SessionListPanel({
       cancelNaming();
     }
   };
+
+  const openRenameModal = (sessionId) => {
+    const session = sessions.find((s) => s.id === sessionId);
+    if (!session) return;
+    setRenameTarget(session);
+    setRenameDraft(session.title || "");
+  };
+
+  const closeRenameModal = () => {
+    setRenameTarget(null);
+    setRenameDraft("");
+  };
+
+  const saveRename = () => {
+    const title = renameDraft.trim();
+    if (renameTarget && title) onRenameSession?.(renameTarget.id, title);
+    closeRenameModal();
+  };
+
+  const sortedSessions = [...sessions].sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    return (b.createdAt || 0) - (a.createdAt || 0);
+  });
+  const pinnedSessions = sessions.filter((s) => s.pinned);
+
+  const renderProject = (session, menuId, showTurns) => (
+    <ProjectGroup
+      key={menuId}
+      session={session}
+      isActiveProject={session.id === activeSessionId}
+      activeTurnCount={activeTurnCount}
+      expanded={isExpanded(session.id)}
+      showTurns={showTurns}
+      menuId={menuId}
+      menuOpen={openMenuId === menuId}
+      onToggleMenu={(id) => setOpenMenuId((curr) => (curr === id ? null : id))}
+      onToggleExpand={() => onToggleProjectCollapsed(session.id)}
+      onSelectTurn={onSelectTurn}
+      onSelectSession={onSelectSession}
+      onPinSession={onTogglePinSession}
+      onRenameSession={openRenameModal}
+      onDeleteSession={onDeleteSession}
+    />
+  );
 
   if (collapsed) {
     return (
@@ -270,6 +391,21 @@ export default function SessionListPanel({
         </button>
       </div>
 
+      {pinnedSessions.length > 0 && (
+        <div className="ae-pinned-wrap">
+          <div className="ae-sessions-section-label">
+            <div className="ae-sessions-title-wrap">
+              <AeIcon name="pin" size={14} className="ae-sessions-title-icon" />
+              <span>Pinned</span>
+            </div>
+            <span className="ae-sessions-count-badge">{pinnedSessions.length}</span>
+          </div>
+          <div className="ae-pinned-list">
+            {pinnedSessions.map((session) => renderProject(session, `pin-${session.id}`, false))}
+          </div>
+        </div>
+      )}
+
       <div className="ae-sessions-section-label">
         <div className="ae-sessions-title-wrap">
           <AeIcon name="chat" size={14} className="ae-sessions-title-icon" />
@@ -287,20 +423,42 @@ export default function SessionListPanel({
             <p className="ae-empty-subtext">Click "New project" or ask a question to start.</p>
           </div>
         ) : (
-          sessions.map((session) => (
-            <ProjectGroup
-              key={session.id}
-              session={session}
-              isActiveProject={session.id === activeSessionId}
-              activeTurnCount={activeTurnCount}
-              expanded={isExpanded(session.id)}
-              onToggleExpand={() => onToggleProjectCollapsed(session.id)}
-              onSelectTurn={onSelectTurn}
-              onDeleteSession={onDeleteSession}
-            />
-          ))
+          sortedSessions.map((session) => renderProject(session, session.id, true))
         )}
       </div>
+
+      {renameTarget && (
+        <div
+          className="ae-rename-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeRenameModal();
+          }}
+        >
+          <div className="ae-rename-modal-card" role="dialog" aria-labelledby="ae-rename-title">
+            <h3 id="ae-rename-title">Rename session</h3>
+            <input
+              ref={renameInputRef}
+              type="text"
+              maxLength={80}
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  saveRename();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  closeRenameModal();
+                }
+              }}
+            />
+            <div className="ae-rename-modal-actions">
+              <button type="button" onClick={closeRenameModal}>Cancel</button>
+              <button type="button" className="ae-rename-modal-save" onClick={saveRename}>Save</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* User Auth Footer Banner */}
       <div className="ae-sidebar-auth-footer">

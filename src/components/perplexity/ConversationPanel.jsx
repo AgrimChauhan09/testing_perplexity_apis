@@ -63,7 +63,7 @@ export default function ConversationPanel({
   };
 
   const messages = activeSession?.messages || [];
-  const isBlankState = !activeSession || messages.length === 0;
+  const isBlankState = !loading && (!activeSession || messages.length === 0);
 
   const prevLenRef = useRef(messages.length);
 
@@ -250,6 +250,25 @@ export default function ConversationPanel({
           </div>
         ) : (
           <div className="ae-messages-container">
+            {messages.length === 0 && loading && (
+              <div className="ae-conversation-turn">
+                <div className="ae-turn-ai">
+                  <div className="ae-turn-ai-content-wrap">
+                    <div className="ae-turn-avatar ae-avatar-ai ae-turn-avatar-inline">
+                      <AeIcon name="sparkles" size={16} />
+                    </div>
+                    <div className="ae-turn-ai-body">
+                      <div className="ae-turn-ai-header ae-stream-status">
+                        <span className="ae-stream-dots" aria-hidden="true">
+                          <span /><span /><span />
+                        </span>
+                        <span className="ae-turn-ai-author">Searching advancedenergy.com…</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
             {messages.map((turn, index) => {
               const isLatestTurn = index === messages.length - 1;
               const hasSources = turn.sources && turn.sources.length > 0;
@@ -274,7 +293,10 @@ export default function ConversationPanel({
                       </div>
                       <div className="ae-turn-ai-body">
                         {turn.streaming && !turn.answer?.trim() ? (
-                          <div className="ae-turn-ai-header">
+                          <div className="ae-turn-ai-header ae-stream-status">
+                            <span className="ae-stream-dots" aria-hidden="true">
+                              <span /><span /><span />
+                            </span>
                             <span className="ae-turn-ai-author">Searching advancedenergy.com…</span>
                           </div>
                         ) : (

@@ -18,8 +18,11 @@ export default function PerplexitySearchLayout({ searchState }) {
     loading,
     error,
     createSession,
+    selectSession,
     selectTurn,
     deleteSession,
+    renameSession,
+    togglePinSession,
     submitQuery,
     setTurnFeedback,
     getShareUrl,
@@ -101,7 +104,13 @@ export default function PerplexitySearchLayout({ searchState }) {
             createSession(title);
             setMobileTab("chat");
           }}
+          onSelectSession={(sessionId) => {
+            selectSession(sessionId);
+            setMobileTab("chat");
+          }}
           onDeleteSession={deleteSession}
+          onRenameSession={renameSession}
+          onTogglePinSession={togglePinSession}
           collapsed={leftCollapsed}
           onToggleCollapse={() => setLeftCollapsed((v) => !v)}
           token={token}

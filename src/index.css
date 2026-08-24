@@ -1399,7 +1399,8 @@ main { overflow: visible; }
   color: var(--ae-white);
 }
 
-.ae-stream-md { font-size: 14px; }
+.ae-stream-md { font-size: 14px; --smd-list-marker: #0f172a; }
+.ae-stream-md .smd-list-item::marker { color: #0f172a; }
 .ae-bubble-bot .stream-md {
   --smd-text: var(--ae-text);
   --smd-heading: var(--ae-main-900);
@@ -1408,6 +1409,7 @@ main { overflow: visible; }
   --smd-cursor: var(--ae-accent);
   --smd-border: var(--ae-gray-200);
   --smd-table-header-bg: #eef1f4;
+  --smd-list-marker: #0f172a;
 }
 
 /* Tables — Phase 1: scroll, no mid-word breaks */
@@ -3401,6 +3403,160 @@ main { overflow: visible; }
   background: #fee2e2;
 }
 
+.ae-pinned-wrap {
+  margin-bottom: 10px;
+}
+
+.ae-pinned-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.ae-project-pin-mark,
+.ae-project-pin-icon {
+  flex-shrink: 0;
+  color: var(--ae-accent);
+}
+
+.ae-project-menu {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.ae-project-group.ae-menu-open {
+  position: relative;
+  z-index: 30;
+}
+
+.ae-session-menu-btn {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--ae-gray-500);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: all 0.15s ease;
+}
+
+.ae-project-header:hover .ae-session-menu-btn,
+.ae-project-group-active .ae-session-menu-btn,
+.ae-project-group.ae-menu-open .ae-session-menu-btn {
+  opacity: 1;
+}
+
+.ae-session-menu-btn:hover {
+  color: var(--ae-main-900);
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.ae-session-menu-pop {
+  position: absolute;
+  right: 0;
+  top: 32px;
+  z-index: 40;
+  min-width: 148px;
+  padding: 6px;
+  background: #ffffff;
+  border: 1px solid #e8eaed;
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(16, 24, 40, 0.18);
+  isolation: isolate;
+}
+
+.ae-session-menu-pop button {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: #222;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ae-session-menu-pop button:hover {
+  background: #f4f5f7;
+}
+
+.ae-session-menu-danger {
+  color: #c0392b;
+}
+
+.ae-session-menu-danger:hover {
+  background: #fdecea;
+  color: #c0392b;
+}
+
+.ae-rename-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: rgba(12, 18, 32, 0.38);
+}
+
+.ae-rename-modal-card {
+  width: min(420px, calc(100% - 40px));
+  padding: 22px 22px 16px;
+  background: #ffffff;
+  border-radius: 16px;
+  box-shadow: 0 24px 48px rgba(16, 24, 40, 0.22);
+}
+
+.ae-rename-modal-card h3 {
+  margin: 0 0 14px;
+  font-size: 16px;
+  color: var(--ae-main-900);
+}
+
+.ae-rename-modal-card input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid #d9dde3;
+  border-radius: 10px;
+  font-size: 14px;
+  outline: none;
+}
+
+.ae-rename-modal-card input:focus {
+  border-color: var(--ae-accent);
+  box-shadow: 0 0 0 3px rgba(255, 102, 0, 0.12);
+}
+
+.ae-rename-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.ae-rename-modal-actions button {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid #e4e7ec;
+  border-radius: 8px;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.ae-rename-modal-save {
+  background: var(--ae-accent) !important;
+  border-color: var(--ae-accent) !important;
+  color: #ffffff;
+}
+
 /* Project groups (collapsible sessions) */
 .ae-project-group {
   border-radius: 8px;
@@ -3444,6 +3600,10 @@ main { overflow: visible; }
 }
 
 .ae-project-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
   font-size: 13px;
   font-weight: 700;
   color: var(--ae-main-900);
