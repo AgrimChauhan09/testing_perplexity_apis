@@ -113,7 +113,13 @@ export function usePerplexitySearch() {
         setSessions((prevLocal) => {
           const map = new Map();
           prevLocal.forEach((s) => map.set(s.id, s));
-          data.sessions.forEach((s) => map.set(s.id, s));
+          data.sessions.forEach((s) => {
+            const local = map.get(s.id);
+            map.set(s.id, {
+              ...s,
+              pinned: Boolean(s.pinned ?? local?.pinned),
+            });
+          });
           const merged = Array.from(map.values());
           merged.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
           return merged;
@@ -169,7 +175,7 @@ export function usePerplexitySearch() {
   }, []);
 
   const activeSessionFull = sessions.find((s) => s.id === activeSessionId) || null;
-  const activeSession = activeSessionFull
+  let activeSession = activeSessionFull
     ? {
         ...activeSessionFull,
         messages:
@@ -179,28 +185,49 @@ export function usePerplexitySearch() {
       }
     : null;
 
-  if (
-    activeSession &&
-    streamingTurn &&
-    streamingTurn.sessionId === activeSessionId &&
-    activeTurnCount == null
-  ) {
-    activeSession.messages = [
-      ...activeSession.messages,
-      {
-        id: streamingTurn.id,
-        query: streamingTurn.query,
-        answer: streamingTurn.text,
-        sources: [],
-        relatedQuestions: [],
-        streaming: true,
-        timestamp: streamingTurn.timestamp,
-      },
-    ];
+  if (streamingTurn && streamingTurn.sessionId === activeSessionId && activeTurnCount == null) {
+    const streamMsg = {
+      id: streamingTurn.id,
+      query: streamingTurn.query,
+      answer: streamingTurn.text,
+      sources: [],
+      relatedQuestions: [],
+      streaming: true,
+      timestamp: streamingTurn.timestamp,
+    };
+    if (activeSession) {
+      activeSession = {
+        ...activeSession,
+        messages: [...(activeSession.messages || []), streamMsg],
+      };
+    } else {
+      // First query: session is not in state yet — still show the live turn.
+      activeSession = {
+        id: streamingTurn.sessionId,
+        title: truncateTitle(streamingTurn.query),
+        createdAt: streamingTurn.timestamp,
+        messages: [streamMsg],
+        pinned: false,
+      };
+    }
   }
 
   const createSession = useCallback(
     (title) => {
+      const unused = sessions.find((s) => !(s.messages || []).length);
+      if (unused) {
+        const nextTitle = title?.trim();
+        if (nextTitle && nextTitle !== unused.title) {
+          const renamed = { ...unused, title: nextTitle };
+          setSessions((prev) => prev.map((s) => (s.id === unused.id ? renamed : s)));
+          saveSessionToBackend(renamed);
+        }
+        setActiveSessionId(unused.id);
+        setActiveTurnCount(null);
+        setError(null);
+        return unused.id;
+      }
+
       const newSessionId = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const newSession = {
         id: newSessionId,
@@ -208,6 +235,7 @@ export function usePerplexitySearch() {
         createdAt: Date.now(),
         directLineSession: null,
         messages: [],
+        pinned: false,
       };
       setSessions((prev) => [newSession, ...prev]);
       setActiveSessionId(newSessionId);
@@ -216,7 +244,7 @@ export function usePerplexitySearch() {
       saveSessionToBackend(newSession);
       return newSessionId;
     },
-    [saveSessionToBackend] 
+    [saveSessionToBackend, sessions]
   );
 
   const clearActiveSession = useCallback(() => {
@@ -253,6 +281,39 @@ export function usePerplexitySearch() {
       deleteSessionFromBackend(sessionId);
     },
     [deleteSessionFromBackend]
+  );
+
+  const renameSession = useCallback(
+    (sessionId, title) => {
+      const nextTitle = (title || "").trim();
+      if (!sessionId || !nextTitle) return;
+      setSessions((prev) => {
+        const updated = prev.map((session) => {
+          if (session.id !== sessionId) return session;
+          const next = { ...session, title: nextTitle };
+          saveSessionToBackend(next);
+          return next;
+        });
+        return updated;
+      });
+    },
+    [saveSessionToBackend]
+  );
+
+  const togglePinSession = useCallback(
+    (sessionId) => {
+      if (!sessionId) return;
+      setSessions((prev) => {
+        const updated = prev.map((session) => {
+          if (session.id !== sessionId) return session;
+          const next = { ...session, pinned: !session.pinned };
+          saveSessionToBackend(next);
+          return next;
+        });
+        return updated;
+      });
+    },
+    [saveSessionToBackend]
   );
 
   const getShareUrl = useCallback((sessionId, turnIndex) => {
@@ -317,13 +378,18 @@ export function usePerplexitySearch() {
           createdAt: Date.now(),
           directLineSession: null,
           messages: [],
+          pinned: false,
         };
+        // Insert immediately so the first query can stream instead of freezing.
+        setSessions((prev) => [existingSession, ...prev.filter((s) => s.id !== targetSessionId)]);
       } else if (isExistingEmpty) {
-        // Existing active session is empty -> reuse it and update title
         existingSession = {
           ...existingSession,
           title: truncateTitle(trimmed),
         };
+        setSessions((prev) =>
+          prev.map((s) => (s.id === targetSessionId ? existingSession : s))
+        );
       }
 
       const turnId = `msg_${Date.now()}`;
@@ -492,6 +558,8 @@ export function usePerplexitySearch() {
     selectSession,
     selectTurn,
     deleteSession,
+    renameSession,
+    togglePinSession,
     submitQuery,
     setTurnFeedback,
     getShareUrl,

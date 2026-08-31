@@ -1,0 +1,1410 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Stackpole Electronics, Inc. — Resistors</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@1,700&family=Roboto:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+/* Generic AI search widget — inject this CSS on any company site. */
+.se-overlay {
+  --se-accent: #f15a24;
+  --se-navy: #1c2740;
+  --se-line: #e8eaed;
+  --se-muted: #7a7f87;
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  background: #f4f5f7;
+  font-family: Roboto, Arial, Helvetica, sans-serif;
+  color: #1a1a1a;
+}
+
+.se-overlay[hidden] {
+  display: none;
+}
+
+.se-app {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.se-top {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 64px;
+  padding: 0 18px;
+  background: #0b1220;
+  color: #fff;
+}
+
+.se-top-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 190px;
+}
+
+.se-top-brand strong {
+  display: block;
+  font-size: 14px;
+}
+
+.se-top-brand small {
+  color: #ffb089;
+  font-size: 11px;
+}
+
+.se-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--se-accent);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+}
+
+.se-top-search {
+  flex: 1;
+  max-width: 520px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 8px 0 16px;
+  border-radius: 999px;
+  background: #fff;
+}
+
+.se-top-search input {
+  flex: 1;
+  border: 0;
+  outline: none;
+  font-size: 14px;
+}
+
+.se-top-search button {
+  border: 0;
+  background: none;
+  width: 36px;
+  height: 36px;
+  cursor: pointer;
+}
+
+.se-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.se-admin {
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: transparent;
+  color: #fff;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.se-admin:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: #fff;
+}
+
+.se-back {
+  border: 0;
+  background: var(--se-accent);
+  color: #fff;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.se-back:hover,
+.se-new:hover {
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18);
+  transform: translateY(-1px);
+}
+
+.se-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 280px 1fr 300px;
+  transition: grid-template-columns 0.28s ease;
+}
+
+.se-grid.se-left-collapsed {
+  grid-template-columns: 56px 1fr 300px;
+}
+
+.se-grid.se-right-collapsed {
+  grid-template-columns: 280px 1fr 56px;
+}
+
+.se-grid.se-left-collapsed.se-right-collapsed {
+  grid-template-columns: 56px 1fr 56px;
+}
+
+.se-left,
+.se-right,
+.se-center {
+  min-height: 0;
+}
+
+.se-left {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #f7f8fa;
+  border-right: 1px solid var(--se-line);
+  padding: 16px 12px;
+  overflow: hidden;
+}
+
+.se-left-top {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.se-new {
+  flex: 1;
+  height: 42px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--se-accent);
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.se-collapse {
+  width: 36px;
+  height: 42px;
+  border: 1px solid var(--se-line);
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  color: #555;
+  transition: transform 0.28s ease, box-shadow 0.2s ease;
+}
+
+.se-collapse:hover {
+  box-shadow: 0 4px 12px rgba(16, 24, 40, 0.1);
+}
+
+.se-left-collapsed [data-se="collapse"] {
+  transform: rotate(180deg);
+}
+
+.se-right-collapsed [data-se="collapse-right"] {
+  transform: rotate(180deg);
+}
+
+.se-left,
+.se-right {
+  transition: padding 0.28s ease;
+}
+
+.se-left-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.se-left-body [data-se="projects"] {
+  flex: 1 1 auto;
+}
+
+.se-left-collapsed .se-left-body,
+.se-left-collapsed .se-new {
+  display: none;
+}
+
+.se-right-collapsed .se-sources,
+.se-right-collapsed .se-right-head h3 {
+  display: none;
+}
+
+.se-right-collapsed .se-right-head {
+  justify-content: center;
+  padding: 12px 6px;
+}
+
+.se-projects-label {
+  margin: 18px 6px 10px;
+  font-size: 12px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--se-muted);
+}
+
+.se-pinned-wrap {
+  margin-bottom: 6px;
+}
+
+.se-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: rgba(12, 18, 32, 0.38);
+}
+
+.se-modal[hidden] {
+  display: none;
+}
+
+.se-modal-card {
+  width: min(420px, calc(100% - 40px));
+  padding: 22px 22px 16px;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 24px 48px rgba(16, 24, 40, 0.22);
+}
+
+.se-modal-card h3 {
+  margin: 0 0 14px;
+  font-size: 16px;
+}
+
+.se-modal-card input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid #d9dde3;
+  border-radius: 10px;
+  font-size: 14px;
+  outline: none;
+}
+
+.se-modal-card input:focus {
+  border-color: var(--se-accent);
+}
+
+.se-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.se-modal-actions button {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid #e4e7ec;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.se-modal-save {
+  background: var(--se-accent) !important;
+  border-color: var(--se-accent) !important;
+  color: #fff;
+}
+
+.se-project {
+  position: relative;
+  background: #fff;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 10px 10px 8px;
+  margin-bottom: 8px;
+  transition: box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.se-project:hover {
+  box-shadow: 0 8px 20px rgba(16, 24, 40, 0.08);
+}
+
+.se-project.se-menu-open {
+  z-index: 30;
+}
+
+.se-project.active {
+  background: #eef5ff;
+  border-color: #d6e4ff;
+}
+
+.se-project-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.se-project-main {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.se-project-main b {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.se-project-main span {
+  color: #888;
+  font-size: 12px;
+}
+
+.se-del {
+  border: 0;
+  background: none;
+  color: #9aa0a6;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.se-del:hover {
+  color: #c0392b;
+  background: #fff;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+}
+
+.se-project-menu {
+  position: relative;
+}
+
+.se-menu-btn {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: #6b7280;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.se-menu-btn:hover,
+.se-project.active .se-menu-btn {
+  background: #fff;
+  color: #111;
+}
+
+.se-menu-pop {
+  position: absolute;
+  right: 0;
+  top: 32px;
+  z-index: 40;
+  min-width: 148px;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid #e8eaed;
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(16, 24, 40, 0.18);
+  isolation: isolate;
+}
+
+.se-menu-pop button {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: #222;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.se-menu-pop button:hover {
+  background: #f4f5f7;
+}
+
+.se-menu-danger {
+  color: #c0392b;
+}
+
+.se-menu-danger:hover {
+  background: #fdecea;
+  color: #c0392b;
+}
+
+.se-pin-mark {
+  display: inline-block;
+  margin-right: 4px;
+  font-size: 11px;
+}
+
+.se-inline-link {
+  color: #1d4f91;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.se-inline-link:hover {
+  color: var(--se-accent);
+}
+
+.se-queries {
+  margin: 8px 0 2px 6px;
+  padding-left: 8px;
+}
+
+.se-query {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  color: #4b4f56;
+  font-size: 13px;
+  padding: 6px 8px;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  border-radius: 0 8px 8px 0;
+}
+
+.se-query.active {
+  border-left-color: var(--se-accent);
+  color: #111;
+  font-weight: 600;
+  background: #fff;
+}
+
+.se-center {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: #f4f5f7;
+  overflow: hidden;
+}
+
+.se-center-head {
+  width: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 16px 24px 8px;
+  box-sizing: border-box;
+  transition: max-width 0.28s ease;
+}
+
+.se-left-collapsed .se-center-head,
+.se-right-collapsed .se-center-head {
+  max-width: 1100px;
+}
+
+.se-left-collapsed.se-right-collapsed .se-center-head {
+  max-width: 1200px;
+}
+
+.se-center-head h2 {
+  font-size: 18px;
+}
+
+.se-stream {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 24px 16px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.se-hero {
+  max-width: 740px;
+  margin: 40px auto 0;
+  text-align: center;
+}
+
+.se-spark {
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: #111;
+  color: var(--se-accent);
+  font-size: 26px;
+  box-shadow: 0 0 24px color-mix(in srgb, var(--se-accent) 40%, transparent);
+}
+
+.se-hero h1 {
+  font-size: 34px;
+  margin-bottom: 10px;
+}
+
+.se-hero p {
+  color: #555;
+  line-height: 1.5;
+}
+
+.se-chips {
+  margin-top: 28px;
+  padding: 16px;
+  background: #fff;
+  border-radius: 14px;
+  text-align: left;
+  box-shadow: 0 6px 18px rgba(16, 24, 40, 0.05);
+}
+
+.se-chip-label {
+  font-size: 13px;
+  color: #666;
+  margin-bottom: 10px;
+}
+
+.se-chips button {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: #f6f7f9;
+  border-radius: 10px;
+  padding: 11px 12px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.se-chips button:hover {
+  background: #fff;
+  box-shadow: 0 8px 18px rgba(16, 24, 40, 0.08);
+  transform: translateY(-1px);
+}
+
+.se-turns {
+  width: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
+  transition: max-width 0.28s ease;
+}
+
+.se-left-collapsed .se-turns,
+.se-right-collapsed .se-turns {
+  max-width: 1100px;
+}
+
+.se-left-collapsed.se-right-collapsed .se-turns {
+  max-width: 1200px;
+}
+
+.se-turn {
+  margin-bottom: 28px;
+  width: 100%;
+}
+
+.se-q {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 12px 0 16px;
+  width: 100%;
+}
+
+.se-q p {
+  background: var(--se-navy);
+  color: #fff;
+  padding: 12px 18px;
+  border-radius: 20px 20px 4px 20px;
+  max-width: min(740px, 85%);
+  font-size: 15px;
+  line-height: 1.5;
+  word-break: break-word;
+  box-shadow: 0 4px 14px rgba(28, 39, 64, 0.1);
+}
+
+.se-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.se-avatar-user {
+  background: #e8eef8;
+}
+
+.se-avatar-ai {
+  background: var(--se-accent);
+  color: #fff;
+}
+
+.se-a-wrap {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  width: 100%;
+}
+
+.se-a {
+  flex: 1;
+  min-width: 0;
+  background: #fff;
+  border: 1px solid #eef0f3;
+  border-radius: 16px;
+  padding: 22px 26px 16px;
+  line-height: 1.75;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.05);
+}
+
+.se-a-body p {
+  margin: 0 0 12px;
+  font-size: 14.5px;
+  color: #1f2937;
+  line-height: 1.7;
+}
+
+.se-a-body h2 {
+  margin: 22px 0 10px;
+  font-size: 17px;
+  font-weight: 700;
+  color: #111827;
+  letter-spacing: -0.2px;
+}
+
+.se-a-body h3 {
+  margin: 18px 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.se-a-body h4 {
+  margin: 14px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.se-a-body strong {
+  font-weight: 600;
+  color: #111827;
+}
+
+.se-a-body em {
+  font-style: italic;
+  color: #4b5563;
+}
+
+.se-a-body code {
+  background: #f3f4f6;
+  color: #1f2937;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+}
+
+.se-code-block {
+  background: #1e293b;
+  color: #f8fafc;
+  padding: 14px 16px;
+  border-radius: 10px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 14px 0;
+}
+
+.se-code-block code {
+  background: none;
+  color: inherit;
+  padding: 0;
+}
+
+.se-a-body ul,
+.se-a-body ol {
+  padding-left: 22px;
+  margin: 8px 0 16px;
+}
+
+.se-a-body li {
+  margin: 6px 0;
+  font-size: 14.5px;
+  color: #1f2937;
+  line-height: 1.65;
+}
+
+.se-table-wrap {
+  overflow-x: auto;
+  margin: 14px 0 18px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+}
+
+.se-table {
+  width: 100%;
+  min-width: 480px;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.se-table th {
+  background: #f8fafc;
+  font-weight: 600;
+  color: #374151;
+  padding: 10px 14px;
+  border-bottom: 1px solid #e5e7eb;
+  white-space: nowrap;
+}
+
+.se-table td {
+  padding: 10px 14px;
+  color: #1f2937;
+  border-bottom: 1px solid #f3f4f6;
+  vertical-align: top;
+  line-height: 1.5;
+}
+
+.se-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.se-table tbody tr:hover td {
+  background: #f9fafb;
+}
+
+.se-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0 8px;
+}
+
+.se-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #e4e7ec;
+  background: #fff;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: #444;
+  cursor: pointer;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.se-pill:hover,
+.se-icon-btn:hover,
+.se-source-card:hover {
+  box-shadow: 0 8px 18px rgba(16, 24, 40, 0.1);
+  transform: translateY(-1px);
+}
+
+.se-pill-count {
+  background: #eef0f3;
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.se-pill-api {
+  background: #eaf3ff;
+  border-color: #c5dcff;
+  color: #1d4f91;
+}
+
+.se-pill-cache {
+  background: #eaf8ef;
+  border-color: #bfe6c9;
+  color: #1b6b3a;
+}
+
+.se-time-wrap {
+  margin-top: 8px;
+}
+
+.se-time-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #f1f3f5;
+  color: #3a3a3a;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+}
+
+.se-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #f0f2f5;
+}
+
+.se-icon-btn {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  background: none;
+  color: #71767b;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.18s ease, color 0.18s ease, transform 0.15s ease;
+}
+
+.se-icon-btn:hover {
+  background: #f0f2f5;
+  color: #1f2937;
+}
+
+.se-icon-btn.se-copied {
+  color: #10b981;
+  background: #e6f9f0;
+}
+
+.se-icon-btn.se-like-btn.active {
+  color: #2563eb;
+  background: #eff6ff;
+}
+
+.se-icon-btn.se-dislike-btn.active {
+  color: #ef4444;
+  background: #fef2f2;
+}
+
+.se-actions-spacer {
+  flex: 1;
+}
+
+.se-sources-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  background: none;
+  color: #555;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 4px 10px;
+  border-radius: 20px;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.se-sources-link:hover {
+  background: #f6f7f9;
+  border-color: #e5e7eb;
+}
+
+.se-sources-favicons {
+  display: inline-flex;
+  align-items: center;
+}
+
+.se-source-fav {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  margin-left: -6px;
+  background: #fff;
+  object-fit: cover;
+  display: inline-block;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.se-source-fav:first-child {
+  margin-left: 0;
+}
+
+.se-sources-count {
+  font-weight: 500;
+  color: #4b5563;
+  font-size: 13px;
+}
+
+.se-related {
+  margin: 10px 0 0 44px;
+  display: grid;
+  gap: 2px;
+}
+
+.se-related-q {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 8px 4px;
+  color: #333;
+  font-size: 14px;
+  line-height: 1.45;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.se-related-q span {
+  color: #8a8f96;
+  font-size: 16px;
+  line-height: 1.2;
+}
+
+.se-related-q:hover {
+  background: #f6f7f9;
+}
+
+.se-composer-wrap {
+  width: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 0 24px;
+  box-sizing: border-box;
+  transition: max-width 0.28s ease;
+}
+
+.se-left-collapsed .se-composer-wrap,
+.se-right-collapsed .se-composer-wrap {
+  max-width: 1100px;
+}
+
+.se-left-collapsed.se-right-collapsed .se-composer-wrap {
+  max-width: 1200px;
+}
+
+.se-composer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px 6px 14px;
+  border: 1px solid #e2e4e8;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.05);
+  box-sizing: border-box;
+}
+
+.se-composer input {
+  flex: 1;
+  border: 0;
+  outline: none;
+  height: 42px;
+  font-size: 15px;
+}
+
+.se-composer button {
+  width: 42px;
+  height: 42px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--se-accent);
+  color: #fff;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.se-composer button:hover {
+  opacity: 0.92;
+  transform: scale(1.03);
+}
+
+.se-foot {
+  text-align: center;
+  color: #8a8f96;
+  font-size: 12px;
+  padding: 8px 12px 12px;
+}
+
+.se-right {
+  background: #f7f8fa;
+  border-left: 1px solid var(--se-line);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.se-right-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 16px 8px;
+}
+
+.se-right-head h3 {
+  font-size: 12px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--se-muted);
+}
+
+.se-right-head span {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 6px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: #eceff3;
+  font-size: 11px;
+}
+
+.se-sources {
+  flex: 1;
+  overflow: auto;
+  padding: 8px 14px 20px;
+}
+
+.se-sources-empty {
+  margin-top: 56px;
+  text-align: center;
+  color: var(--se-muted);
+}
+
+.se-source-card {
+  display: block;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid #eef0f3;
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 12px;
+  color: inherit;
+  text-decoration: none;
+  box-shadow: 0 6px 16px rgba(16, 24, 40, 0.05);
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.se-source-top {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.se-source-index {
+  color: var(--se-accent);
+  font-weight: 700;
+}
+
+.se-source-domain {
+  color: var(--se-muted);
+}
+
+.se-source-title {
+  font-weight: 700;
+  margin-bottom: 6px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.se-source-snippet {
+  color: #666;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
+.se-source-open {
+  color: var(--se-accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+@media (max-width: 980px) {
+  .se-grid,
+  .se-grid.se-left-collapsed {
+    grid-template-columns: 1fr;
+  }
+  .se-left,
+  .se-right {
+    display: none;
+  }
+}
+
+    </style>
+    <style>
+      :root {
+        --sei-navy: #003366;
+        --sei-blue: #005596;
+        --sei-go: #3db5e6;
+        --sei-gold: #b08d3e;
+        --sei-red: #8b1a1a;
+        --sei-text: #333;
+        --sei-muted: #666;
+        --sei-line: #ddd;
+        --sei-foot: #f0f0f0;
+      }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html { scroll-behavior: smooth; }
+      body { font-family: Roboto, Arial, Helvetica, sans-serif; color: var(--sei-text); background: #fff; }
+      a { color: inherit; text-decoration: none; }
+      .topbar { background: #fff; border-bottom: 1px solid #eee; }
+      .topbar-inner {
+        max-width: 1180px; margin: 0 auto; padding: 14px 24px 8px;
+        display: grid; grid-template-columns: 220px 1fr auto; gap: 20px; align-items: start;
+      }
+      .logo { line-height: 1; }
+      .logo em {
+        display: block; font-family: "Playfair Display", Georgia, serif;
+        font-style: italic; font-weight: 700; font-size: 42px; color: var(--sei-red); letter-spacing: 1px;
+      }
+      .logo small { display: block; margin-top: 2px; font-size: 12px; color: #222; }
+      .search-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding-top: 8px; }
+      .search-box, .stock-box {
+        display: flex; align-items: center; height: 32px; border: 1px solid #bbb; background: #fff;
+      }
+      .search-box { flex: 1; min-width: 240px; cursor: pointer; }
+      .search-box input, .stock-box input {
+        flex: 1; border: 0; outline: none; padding: 0 10px; font-size: 13px; background: transparent;
+        pointer-events: none;
+      }
+      .go {
+        height: 32px; min-width: 46px; border: 0; background: var(--sei-go); color: #fff;
+        font-weight: 700; font-size: 13px; cursor: pointer;
+      }
+      .stock-box { width: 210px; }
+      .stock-box span {
+        padding: 0 8px; font-size: 12px; color: #555; white-space: nowrap; border-right: 1px solid #ddd;
+      }
+      .login { padding-top: 10px; font-size: 13px; color: var(--sei-navy); }
+      .nav-wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px 12px; display: flex; align-items: center; gap: 10px; }
+      .tabs { display: flex; gap: 8px; }
+      .tabs a {
+        padding: 7px 16px; border: 1px solid #ccc; border-radius: 6px; background: #fff;
+        color: var(--sei-navy); font-size: 14px; font-weight: 500;
+      }
+      .nav-tools { margin-left: auto; display: flex; align-items: center; gap: 14px; color: var(--sei-navy); font-size: 13px; }
+      .burger { width: 22px; display: grid; gap: 4px; }
+      .burger i { display: block; height: 2px; background: var(--sei-navy); }
+      .hero {
+        max-width: 1180px; margin: 0 auto; min-height: 280px; padding: 36px 24px 20px;
+        display: grid; grid-template-columns: 40px 1fr 280px 40px; align-items: center; gap: 12px;
+      }
+      .hero-arrow {
+        border: 0; background: none; font-size: 28px; color: #999; cursor: default;
+      }
+      .hero-copy { color: #888; font-size: 22px; line-height: 1.35; max-width: 520px; }
+      .hero-art {
+        min-height: 180px;
+        background:
+          url("https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=700&q=70")
+          right center / cover no-repeat;
+        opacity: 0.45;
+      }
+      .dots { display: flex; justify-content: center; gap: 8px; padding: 8px 0 28px; }
+      .dots i { width: 9px; height: 9px; border: 1px solid #bbb; border-radius: 50%; }
+      .tools { max-width: 1180px; margin: 0 auto; padding: 10px 24px 36px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 28px 24px; }
+      .tool { display: flex; gap: 12px; align-items: flex-start; }
+      .icon {
+        width: 52px; height: 52px; flex-shrink: 0; border-radius: 8px;
+        background: var(--sei-navy); color: #fff; display: grid; place-items: center; font-size: 20px;
+      }
+      .tool h3 { color: var(--sei-gold); font-size: 16px; font-weight: 700; margin-bottom: 4px; }
+      .tool p { color: var(--sei-muted); font-size: 13px; line-height: 1.4; }
+      .about { max-width: 1180px; margin: 0 auto; padding: 10px 24px 48px; }
+      .about h2 { color: var(--sei-blue); font-size: 22px; font-weight: 500; margin-bottom: 10px; }
+      .about p { color: var(--sei-muted); font-size: 14px; line-height: 1.6; max-width: 920px; }
+      .footer { background: var(--sei-foot); border-top: 1px solid #e4e4e4; padding: 28px 24px 20px; }
+      .footer-inner { max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: repeat(5, 1fr); gap: 20px; }
+      .footer h4 { font-size: 14px; margin-bottom: 10px; color: #222; }
+      .footer p, .footer a { display: block; font-size: 13px; color: #555; line-height: 1.7; }
+      .footer a.hi { color: var(--sei-blue); }
+      .copy { max-width: 1180px; margin: 16px auto 0; font-size: 13px; color: #111; font-weight: 700; }
+      @media (max-width: 900px) {
+        .topbar-inner, .hero, .tools, .footer-inner { grid-template-columns: 1fr; }
+        .hero-art, .stock-box, .nav-tools { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar" id="home">
+      <div class="topbar-inner">
+        <a class="logo" href="#home">
+          <em>SEI</em>
+          <small>Stackpole Electronics, Inc.</small>
+        </a>
+        <div class="search-row">
+          <label class="search-box se-open-search">
+            <input type="text" placeholder="Enter a PO Number, part number, series, technology, etc." readonly tabindex="-1" />
+            <button type="button" class="go">GO</button>
+          </label>
+          <label class="stock-box">
+            <span>Stock Check</span>
+            <input type="text" readonly tabindex="-1" />
+            <!-- <button type="button" class="go">GO</button> -->
+          </label>
+        </div>
+        <!-- <a class="login" href="#home">Login</a> -->
+      </div>
+      <div class="nav-wrap">
+        <nav class="tabs">
+          <a href="#tools">Resistors</a>
+          <a href="#tools">Capacitors</a>
+          <a href="#tools">Varistors</a>
+        </nav>
+        <div class="nav-tools">
+          <span class="burger" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>中文網站</span>
+        </div>
+      </div>
+    </header>
+
+    <section class="hero">
+      <button class="hero-arrow" type="button" aria-hidden="true">‹</button>
+      <p class="hero-copy">Why MELF Resistors have excellent environmental and electrical stability?</p>
+      <div class="hero-art" aria-hidden="true"></div>
+      <button class="hero-arrow" type="button" aria-hidden="true">›</button>
+    </section>
+    <div class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+
+    <section class="tools" id="tools">
+      <article class="tool">
+        <span class="icon">⌕</span>
+        <div>
+          <h3>Parametric Part Search</h3>
+          <p>Search for parts by type, value, size, tolerance etc.</p>
+        </div>
+      </article>
+      <article class="tool">
+        <span class="icon">◎</span>
+        <div>
+          <h3>Product Search</h3>
+          <p>Keyword search for product series by description, SEI product type, part size, wattages, etc.</p>
+        </div>
+      </article>
+      <article class="tool">
+        <span class="icon">☰</span>
+        <div>
+          <h3>Spec Finder</h3>
+          <p>Find datasheets by product series name.</p>
+        </div>
+      </article>
+      <article class="tool">
+        <span class="icon">X=Y</span>
+        <div>
+          <h3>Product Cross Reference</h3>
+          <p>Enter competitor part number or partial part number for SEI cross.</p>
+        </div>
+      </article>
+      <article class="tool">
+        <span class="icon">▦</span>
+        <div>
+          <h3>Stock Check</h3>
+          <p>Check Stackpole available inventory as well as distributor stock.</p>
+        </div>
+      </article>
+      <article class="tool">
+        <span class="icon">▤</span>
+        <div>
+          <h3>Resource Center</h3>
+          <p>Find application notes, news articles, and more to help with your projects.</p>
+        </div>
+      </article>
+    </section>
+
+    <section class="about">
+      <h2>Stackpole Electronics</h2>
+      <p>
+        Founded in 1928, Stackpole Electronics, Inc. is a leading manufacturer of resistive components
+        including surface mount and through-hole resistors, current sense, high voltage, and pulse
+        products, as well as varistors and related passive solutions.
+      </p>
+    </section>
+
+    <footer class="footer">
+      <p class="copy">© 2020 Stackpole Electronics, Inc.</p>
+      <div class="footer-inner">
+        <div>
+          <h4>Site Links</h4>
+          <a href="#home">Stackpole Web Portal</a>
+          <a href="#home">Company Info</a>
+          <a href="#home">Sales Network</a>
+        </div>
+        <div>
+          <h4>Documents</h4>
+          <a href="#home">Quality Certifications</a>
+          <a href="#home">REACH CoC</a>
+          <a href="#home">RoHS CoC</a>
+        </div>
+        <div>
+          <h4>Products</h4>
+          <a class="hi" href="#tools">- All Resistors</a>
+          <a href="#tools">Capacitors</a>
+          <a href="#tools">Varistors</a>
+        </div>
+        <div>
+          <h4>Tools</h4>
+          <a href="#tools">Parametric Search</a>
+          <a href="#tools">Stock Check</a>
+          <a href="#tools">Spec Finder</a>
+        </div>
+        <div>
+          <h4>Connect with us</h4>
+          <a class="hi" href="#home">in LinkedIn</a>
+        </div>
+      </div>
+    </footer>
+
+    <script
+      src="widget.js"
+      data-client-id="sei-electronics"
+      data-secret="sei_demo_secret_2026"
+      data-domains="seielect.com"
+      data-company="STACKPOLE SEI"
+      data-open=".se-open-search"
+      data-accent="#c8102e"
+      data-hero-title="Find the right resistor"
+      data-hero-subtitle="Search official Stackpole / SEI products, series, and datasheets on seielect.com."
+      data-placeholder="Ask anything about SEI resistors, RMCF, CSR, datasheets…"
+      data-suggestions="What resistor products does Stackpole offer?|What is the RMCF thick film chip resistor?|Tell me about SEI current sense resistors|What wirewound resistors does Stackpole make?"
+    ></script>
+    <script>
+      window.COMPANY_ADMIN = {
+        clientId: "sei-electronics",
+        brand: "Stackpole Electronics",
+        email: "admin@seielect.com",
+        password: "sei123",
+        tokenKey: "sei_admin_token",
+      };
+    </script>
+    <script src="admin-portal.js"></script>
+  </body>
+</html>

@@ -25,10 +25,77 @@ const FOLLOW_UP_QUESTION_REGEX =
 const TIP_BLOCK_REGEX =
   /^\s*(?:>\s*)?(?:💡\s*)?\*?Tip:\*?\s*[^\n]+(?:\n\s*[^\n]+)*/gim;
 
+/** [Product name](https://...) → Product name inside table rows only. */
+export function unwrapMarkdownLinksInTables(text) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => {
+      if (!line.includes("|")) return line;
+      return line.replace(/\[([^\]]+)\]\(\s*(?:https?:\/\/|www\.)[^)]+\)/g, "$1");
+    })
+    .join("\n");
+}
+
+/** Strip leftover [Model] / [Model wrappers from table cells and orphan brackets. */
+function cleanLeftoverBrackets(text) {
+  return text
+    .split("\n")
+    .map((line) => {
+      if (line.includes("|")) {
+        return line
+          .split("|")
+          .map((cell) => {
+            const lead = cell.match(/^\s*/)?.[0] ?? "";
+            const trail = cell.match(/\s*$/)?.[0] ?? "";
+            let inner = cell.trim();
+            if (!inner) return cell;
+            inner = inner.replace(/^\[([^\]]*)\]$/, "$1");
+            inner = inner.replace(/^\[+/, "").replace(/\]+$/, "");
+            return `${lead}${inner}${trail}`;
+          })
+          .join("|");
+      }
+      return line.replace(/\[([^\]\n]+)\](?!\()/g, "$1");
+    })
+    .join("\n");
+}
+
+/**
+ * Model often writes **Label:** paragraphs instead of markdown lists.
+ * Convert those (and **Name** is/are… fact lines) so stream-md can render bullets.
+ */
+export function promoteFactLinesToLists(text) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.includes("|")) return line;
+      if (/^[-*+]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed)) return line;
+      if (/^#{1,6}\s/.test(trimmed)) return line;
+      if (/^\*\*[^*]+\*\*\s*$/.test(trimmed)) return line;
+
+      const labeled =
+        /^\*\*[^*]{1,80}\*\*\s*[:—–-]\s+\S/.test(trimmed) ||
+        /^\*\*[^*]{1,80}:\*\*\s+\S/.test(trimmed);
+      const namedFact =
+        /^\*\*[^*]{1,60}\*\*\s+(is|are|has|have|provides|lists|was|were|offers|uses|supports|covers|includes)\b/i.test(
+          trimmed
+        );
+
+      if (labeled || namedFact) return `- ${trimmed}`;
+      return line;
+    })
+    .join("\n");
+}
+
 export function cleanAiResponseText(rawText) {
   if (!rawText) return "";
 
   let text = String(rawText);
+
+  // 0. Unwrap markdown links only inside tables (keep links in Official sources, body text)
+  text = unwrapMarkdownLinksInTables(text);
 
   // 1. Remove Citation Footers at the bottom e.g. [1]: cite:1 ...
   text = text.replace(CITATION_FOOTER_REGEX, "");
@@ -48,7 +115,10 @@ export function cleanAiResponseText(rawText) {
   // 6. Clean dangling unlinked [Datasheet] tags
   text = text.replace(/\[Datasheet\](?!\()/gi, "");
 
-  // 6. Clean up trailing horizontal rules, extra empty lines at end
+  // 7. Remove leftover [brackets] from table cells / orphan wraps
+  text = cleanLeftoverBrackets(text);
+
+  // 8. Clean up trailing horizontal rules, extra empty lines at end
   text = text
     .split("\n")
     .map((line) => line.trimEnd())

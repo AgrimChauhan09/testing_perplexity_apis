@@ -1,0 +1,1107 @@
+/**
+ * Company-sites widget. client_id + secret HTML mein hardcode.
+ * Localhost → local API. Warna AWS CloudFront.
+ */
+(function () {
+  const AWS_API = "https://d2u9tmjlemhxqx.cloudfront.net/api/perplexity/chat";
+
+  function defaultApiUrl() {
+    const host = location.hostname;
+    const port = location.port;
+    // Local backend only when npm run server is on port 3001
+    if ((host === "localhost" || host === "127.0.0.1") && port === "3001") {
+      return "/api/perplexity/chat";
+    }
+    if (host === "d2u9tmjlemhxqx.cloudfront.net") return "/api/perplexity/chat";
+    // Live Server, file://, or any other host → CloudFront (ECR backend)
+    return AWS_API;
+  }
+
+  const script = document.currentScript;
+  const cfg = {
+    clientId: script?.dataset.clientId || "advanced-energy",
+    clientSecret: script?.dataset.secret || script?.dataset.clientSecret || "",
+    company: script?.dataset.company || "Company",
+    apiUrl: script?.dataset.api || defaultApiUrl(),
+    open: script?.dataset.open || "#open-search",
+    accent: script?.dataset.accent || "#f15a24",
+    heroTitle: script?.dataset.heroTitle || "Where knowledge meets power",
+    heroSubtitle:
+      script?.dataset.heroSubtitle ||
+      "Search official products, datasheets, and technical documentation.",
+    placeholder:
+      script?.dataset.placeholder || "Ask a follow-up question…",
+    suggestions: (script?.dataset.suggestions || "")
+      .split("|")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    domains: (script?.dataset.domains || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase().replace(/^www\./, ""))
+      .filter(Boolean),
+  };
+
+  function escapeHtml(text) {
+    return String(text || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function hostname(url) {
+    try {
+      return new URL(url).hostname.replace(/^www\./, "");
+    } catch {
+      return "";
+    }
+  }
+
+  function isCompanySource(url) {
+    if (!cfg.domains.length) return true;
+    const host = hostname(url);
+    return cfg.domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  }
+
+  function sourceLabel(item, url) {
+    const given = typeof item === "object" ? item?.title : "";
+    if (given && given !== url && !/^https?:\/\//i.test(given)) return given;
+    try {
+      const path = new URL(url).pathname.replace(/\/$/, "");
+      const last = path.split("/").filter(Boolean).pop();
+      if (last) return decodeURIComponent(last).replace(/[-_]+/g, " ");
+    } catch {
+      /* use host */
+    }
+    return hostname(url) || url;
+  }
+
+  const ICON_COPY = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
+  const ICON_CHECK = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+  const ICON_SHARE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>`;
+  const ICON_PDF = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>`;
+  const ICON_REGENERATE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>`;
+  const ICON_THUMB_UP = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>`;
+  const ICON_THUMB_UP_FILLED = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>`;
+  const ICON_THUMB_DOWN = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"></path></svg>`;
+  const ICON_THUMB_DOWN_FILLED = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"></path></svg>`;
+
+  function cleanThirdPartyPhrasing(text) {
+    if (!text || typeof text !== "string") return text;
+    let cleaned = text;
+    const q = "(?:['’‘ʼ]s?|s['’‘ʼ])?";
+    cleaned = cleaned.replace(
+      new RegExp(
+        `\\b(?:On|According to)\\s+(?:Miller MMIC|Stackpole Electronics|SEI|Stackpole|Advanced Energy|their|the company|the official)(?:${q}|\\s+official)?\\s+(?:website|site|catalog|documentation|page|portfolio)?(?:,\\s*|\\s+)`,
+        "gi"
+      ),
+      ""
+    );
+    cleaned = cleaned.replace(
+      new RegExp(
+        `\\b(?:Miller MMIC|Stackpole Electronics|SEI|Stackpole|Advanced Energy)(?:${q}|\\s+official)?(?:\\s+(?:website|site|catalog|documentation|page))?\\s+(?:states?|notes?|specifies|indicates|reports|lists?)\\s+(?:(?:on|in)\\s+(?:their|its|the)\\s+(?:site|website|catalog|documentation)\\s+)?that\\s+`,
+        "gi"
+      ),
+      ""
+    );
+    cleaned = cleaned.replace(/\b(?:on\s+their\s+site|on\s+its\s+site|in\s+their\s+catalog|in\s+their\s+documentation|on\s+the\s+official\s+site)\b/gi, "");
+    cleaned = cleaned.replace(/\b(?:their\s+official\s+page\s+says\s+(?:that\s+)?|their\s+website\s+(?:lists|says)\s+(?:that\s+)?)/gi, "");
+    return cleaned;
+  }
+
+  function stripInlineCitations(text) {
+    const stripped = String(text || "").replace(/\[\d+\]/g, "");
+    return cleanThirdPartyPhrasing(stripped);
+  }
+
+  function renderSourceFavicons(sources) {
+    if (!sources || !sources.length) return "";
+    const domains = [
+      ...new Set(
+        sources
+          .map((s) => hostname(typeof s === "string" ? s : s?.url))
+          .filter(Boolean)
+      ),
+    ].slice(0, 3);
+    if (!domains.length && cfg.domains.length) domains.push(cfg.domains[0]);
+    return `<span class="se-sources-favicons">${domains
+      .map(
+        (d) =>
+          `<img class="se-source-fav" src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(
+            d
+          )}&sz=32" alt="${escapeHtml(d)}" onerror="this.style.display='none'" />`
+      )
+      .join("")}</span>`;
+  }
+
+  function sourceFromItem(item) {
+    const url = typeof item === "string" ? item : item?.url;
+    if (!url || !isCompanySource(url)) return null;
+    return {
+      url,
+      title: sourceLabel(item, url),
+      snippet: (typeof item === "object" && item?.snippet) || "Official product documentation",
+      domain: hostname(url),
+    };
+  }
+
+  function normalizeSources(items) {
+    const seen = new Set();
+    const out = [];
+    for (const item of items || []) {
+      const row = sourceFromItem(item);
+      if (!row || seen.has(row.url)) continue;
+      seen.add(row.url);
+      out.push(row);
+    }
+    return out;
+  }
+
+  const root = document.createElement("div");
+  root.className = "se-overlay";
+  root.hidden = true;
+  root.style.setProperty("--se-accent", cfg.accent);
+  root.innerHTML = `
+    <div class="se-app">
+      <header class="se-top">
+        <div class="se-top-brand">
+          <span class="se-mark">${escapeHtml(cfg.company.slice(0, 1))}</span>
+          <div>
+            <strong>${escapeHtml(cfg.company)}</strong>
+            <small>AI Search Engine</small>
+          </div>
+        </div>
+        <form class="se-top-search" data-se="header-form">
+          <input data-se="header-input" type="search" placeholder="Search products with ${escapeHtml(cfg.company)} AI" />
+          <button type="submit" aria-label="Search">⌕</button>
+        </form>
+        <div class="se-top-actions">
+          <button type="button" class="se-admin" data-open-admin>Admin Portal</button>
+          <button type="button" class="se-back" data-se="close">Back to site</button>
+        </div>
+      </header>
+      <div class="se-grid" data-se="grid">
+        <aside class="se-left">
+          <div class="se-left-top">
+            <button type="button" class="se-new" data-se="new">+ New project</button>
+            <button type="button" class="se-collapse" data-se="collapse" title="Collapse projects">«</button>
+          </div>
+          <div class="se-left-body" data-se="sidebar-lists">
+            <div class="se-pinned-wrap" data-se="pinned-wrap" hidden>
+              <div class="se-projects-label">Pinned</div>
+              <div data-se="pinned-list"></div>
+            </div>
+            <div class="se-projects-label">Sessions <span data-se="project-count">0</span></div>
+            <div data-se="projects"></div>
+          </div>
+        </aside>
+        <main class="se-center">
+          <div class="se-center-head"><h2 data-se="title">AI Search Engine</h2></div>
+          <div class="se-stream" data-se="stream">
+            <div class="se-hero" data-se="hero">
+              <div class="se-spark">✦</div>
+              <h1>${escapeHtml(cfg.heroTitle)}</h1>
+              <p>${escapeHtml(cfg.heroSubtitle)}</p>
+              <div class="se-chips" data-se="chips">
+                <div class="se-chip-label">Suggested searches:</div>
+                ${cfg.suggestions
+                  .map((q) => `<button type="button" data-q="${escapeHtml(q)}">${escapeHtml(q)}</button>`)
+                  .join("")}
+              </div>
+            </div>
+            <div class="se-turns" data-se="turns" hidden></div>
+          </div>
+          <div class="se-composer-wrap">
+            <form class="se-composer" data-se="form">
+              <input data-se="input" type="text" placeholder="${escapeHtml(cfg.placeholder)}" autocomplete="off" />
+              <button type="submit">➤</button>
+            </form>
+            <p class="se-foot">Results powered by ${escapeHtml(cfg.company)} AI Search Engine</p>
+          </div>
+        </main>
+        <aside class="se-right">
+          <div class="se-right-head">
+            <h3>Sources <span data-se="count">0</span></h3>
+            <button type="button" class="se-collapse se-collapse-right" data-se="collapse-right" title="Collapse sources">»</button>
+          </div>
+          <div class="se-sources" data-se="sources">
+            <div class="se-sources-empty" data-se="empty">
+              <div>⌕</div>
+              <p>No sources yet</p>
+              <small>Sources referenced in your search results will appear here.</small>
+            </div>
+          </div>
+        </aside>
+      </div>
+      <div class="se-modal" data-se="rename-modal" hidden>
+        <div class="se-modal-card">
+          <h3>Rename session</h3>
+          <input data-se="rename-input" type="text" maxlength="80" />
+          <div class="se-modal-actions">
+            <button type="button" data-se="rename-cancel">Cancel</button>
+            <button type="button" class="se-modal-save" data-se="rename-save">Save</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(root);
+
+  const $ = (name) => root.querySelector(`[data-se="${name}"]`);
+  const input = $("input");
+  const headerInput = $("header-input");
+  const hero = $("hero");
+  const turnsEl = $("turns");
+  const projectList = $("projects");
+  const projectCount = $("project-count");
+  const pinnedWrap = $("pinned-wrap");
+  const pinnedList = $("pinned-list");
+  const renameModal = $("rename-modal");
+  const renameInput = $("rename-input");
+  let renameTargetId = null;
+  const sourcesEl = $("sources");
+  const sourceCount = $("count");
+  const sourcesEmpty = $("empty");
+  const titleEl = $("title");
+  const grid = $("grid");
+
+  const storageKey = `se_projects_${cfg.clientId}_live`;
+  let projects = [];
+  let activeId = null;
+  let activeTurnId = null;
+  let loading = false;
+
+  function nowTitle(query) {
+    const t = (query || "Untitled project").trim();
+    return t.length > 48 ? `${t.slice(0, 48)}…` : t;
+  }
+
+  function loadProjects() {
+    try {
+      projects = JSON.parse(localStorage.getItem(storageKey) || "[]");
+    } catch {
+      projects = [];
+    }
+    // Clean any stuck streaming flags from prior sessions
+    projects.forEach((p) => {
+      (p.messages || []).forEach((m) => {
+        if (m.streaming) m.streaming = false;
+      });
+    });
+    if (!projects.length) {
+      projects = [{ id: `p_${Date.now()}`, title: "Untitled project", createdAt: Date.now(), messages: [], pinned: false }];
+    }
+    activeId = projects[0].id;
+  }
+
+  function saveProjects() {
+    localStorage.setItem(storageKey, JSON.stringify(projects));
+  }
+
+  function activeProject() {
+    return projects.find((p) => p.id === activeId) || projects[0];
+  }
+
+  function relativeTime(ts) {
+    const min = Math.floor((Date.now() - (ts || Date.now())) / 60000);
+    if (min < 1) return "Just now";
+    if (min < 60) return `${min}m ago`;
+    const h = Math.floor(min / 60);
+    if (h < 24) return `${h}h ago`;
+    return `${Math.floor(h / 24)}d ago`;
+  }
+
+  function applyInline(text) {
+    let s = String(text || "");
+    s = s.replace(
+      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a class="se-inline-link" href="$2" target="_blank" rel="noreferrer">$1</a>'
+    );
+    s = s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+    s = s.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<em>$2</em>$3");
+    s = s.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, "$1<em>$2</em>$3");
+    s = s.replace(/(^|[^"'>=])(https?:\/\/[^\s<]+)/g, (_, pre, url) => {
+      const clean = url.replace(/[),.;]+$/, "");
+      const tail = url.slice(clean.length);
+      return `${pre}<a class="se-inline-link" href="${clean}" target="_blank" rel="noreferrer">${clean}</a>${tail}`;
+    });
+    return s;
+  }
+
+  function isTableSep(line) {
+    const t = String(line || "").trim();
+    return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(t);
+  }
+
+  function isTableRow(line) {
+    const t = String(line || "").trim();
+    if (!t || isTableSep(t)) return false;
+    return (t.startsWith("|") && t.includes("|", 1)) || (t.includes("|") && !t.startsWith("#") && !t.startsWith("-") && !t.startsWith("*"));
+  }
+
+  function parseTableRow(line) {
+    const t = String(line || "").trim();
+    const cleaned = t.replace(/^\|/, "").replace(/\|$/, "");
+    return cleaned.split("|").map((cell) => applyInline(cell.trim()));
+  }
+
+  function renderMarkdown(text) {
+    const escaped = escapeHtml(text);
+    const lines = escaped.split(/\n/);
+    const html = [];
+    let i = 0;
+    let inUl = false;
+    let inOl = false;
+    let inCodeBlock = false;
+    let codeBuffer = [];
+
+    const closeLists = () => {
+      if (inUl) {
+        html.push("</ul>");
+        inUl = false;
+      }
+      if (inOl) {
+        html.push("</ol>");
+        inOl = false;
+      }
+    };
+
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      // Code blocks
+      if (trimmed.startsWith("```")) {
+        closeLists();
+        if (inCodeBlock) {
+          html.push(`<pre class="se-code-block"><code>${codeBuffer.join("\n")}</code></pre>`);
+          codeBuffer = [];
+          inCodeBlock = false;
+        } else {
+          inCodeBlock = true;
+        }
+        i += 1;
+        continue;
+      }
+
+      if (inCodeBlock) {
+        codeBuffer.push(line);
+        i += 1;
+        continue;
+      }
+
+      // Markdown Tables
+      if (isTableRow(line) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        closeLists();
+        const headers = parseTableRow(line);
+        i += 2;
+        html.push('<div class="se-table-wrap"><table class="se-table"><thead><tr>');
+        headers.forEach((h) => html.push(`<th>${h}</th>`));
+        html.push("</tr></thead><tbody>");
+        while (i < lines.length && isTableRow(lines[i]) && !isTableSep(lines[i])) {
+          html.push("<tr>");
+          parseTableRow(lines[i]).forEach((c) => html.push(`<td>${c}</td>`));
+          html.push("</tr>");
+          i += 1;
+        }
+        html.push("</tbody></table></div>");
+        continue;
+      }
+
+      const h1 = line.match(/^#\s+(.+)$/);
+      const h2 = line.match(/^##\s+(.+)$/);
+      const h3 = line.match(/^###\s+(.+)$/);
+      const h4 = line.match(/^####\s+(.+)$/);
+      const bullet = line.match(/^[-*]\s+(.+)$/);
+      const numbered = line.match(/^\d+\.\s+(.+)$/);
+
+      if (h1) {
+        closeLists();
+        html.push(`<h2>${applyInline(h1[1])}</h2>`);
+      } else if (h2) {
+        closeLists();
+        html.push(`<h2>${applyInline(h2[1])}</h2>`);
+      } else if (h3) {
+        closeLists();
+        html.push(`<h3>${applyInline(h3[1])}</h3>`);
+      } else if (h4) {
+        closeLists();
+        html.push(`<h4>${applyInline(h4[1])}</h4>`);
+      } else if (bullet) {
+        if (inOl) {
+          html.push("</ol>");
+          inOl = false;
+        }
+        if (!inUl) {
+          html.push("<ul>");
+          inUl = true;
+        }
+        html.push(`<li>${applyInline(bullet[1])}</li>`);
+      } else if (numbered) {
+        if (inUl) {
+          html.push("</ul>");
+          inUl = false;
+        }
+        if (!inOl) {
+          html.push("<ol>");
+          inOl = true;
+        }
+        html.push(`<li>${applyInline(numbered[1])}</li>`);
+      } else if (!trimmed) {
+        closeLists();
+      } else {
+        closeLists();
+        html.push(`<p>${applyInline(line)}</p>`);
+      }
+      i += 1;
+    }
+    closeLists();
+    if (inCodeBlock && codeBuffer.length) {
+      html.push(`<pre class="se-code-block"><code>${codeBuffer.join("\n")}</code></pre>`);
+    }
+    return html.join("");
+  }
+
+  function focusedSources() {
+    const messages = activeProject().messages || [];
+    const turn = messages.find((m) => m.id === activeTurnId) || messages[messages.length - 1];
+    return turn?.sources || [];
+  }
+
+  function sortedProjects() {
+    return [...projects].sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+  }
+
+  function closeProjectMenus() {
+    root.querySelectorAll(".se-menu-pop").forEach((el) => {
+      el.hidden = true;
+    });
+    root.querySelectorAll(".se-menu-open").forEach((el) => {
+      el.classList.remove("se-menu-open");
+    });
+  }
+
+  function openRenameModal(id) {
+    const project = projects.find((p) => p.id === id);
+    if (!project) return;
+    renameTargetId = id;
+    renameInput.value = project.title || "";
+    renameModal.hidden = false;
+    renameInput.focus();
+    renameInput.select();
+  }
+
+  function closeRenameModal() {
+    renameModal.hidden = true;
+    renameTargetId = null;
+  }
+
+  function saveRename() {
+    const project = projects.find((p) => p.id === renameTargetId);
+    const title = (renameInput.value || "").trim();
+    if (!project || !title) {
+      closeRenameModal();
+      return;
+    }
+    project.title = title;
+    saveProjects();
+    closeRenameModal();
+    renderProjects();
+    if (project.id === activeId) titleEl.textContent = title;
+  }
+
+  function pinProject(id) {
+    const project = projects.find((p) => p.id === id);
+    if (!project) return;
+    project.pinned = !project.pinned;
+    saveProjects();
+    renderProjects();
+  }
+
+  function projectRowHtml(p, menuKey, showQueries) {
+    const last = p.messages?.at(-1);
+    const open = p.id === activeId;
+    const queries =
+      showQueries && open
+        ? `<div class="se-queries">${p.messages
+            .map(
+              (m) =>
+                `<button type="button" class="se-query ${m.id === activeTurnId ? "active" : ""}" data-turn="${m.id}">${escapeHtml(m.query)}</button>`
+            )
+            .join("")}</div>`
+        : "";
+    return `<div class="se-project ${open ? "active" : ""} ${p.pinned ? "pinned" : ""}">
+      <div class="se-project-row">
+        <button type="button" class="se-project-main" data-id="${p.id}">
+          <b>${escapeHtml(p.title)}</b>
+          <span>${relativeTime(last?.timestamp || p.createdAt)} · ${p.messages.length} question${p.messages.length === 1 ? "" : "s"}</span>
+        </button>
+        <div class="se-project-menu">
+          <button type="button" class="se-menu-btn" data-menu="${menuKey}" title="More options">⋯</button>
+          <div class="se-menu-pop" hidden data-menu-pop="${menuKey}">
+            <button type="button" data-pin="${p.id}">${p.pinned ? "Unpin" : "Pin"}</button>
+            <button type="button" data-rename="${p.id}">Rename</button>
+            <button type="button" class="se-menu-danger" data-del="${p.id}">Delete</button>
+          </div>
+        </div>
+      </div>
+      ${queries}
+    </div>`;
+  }
+
+  function renderProjects() {
+    const pinned = projects.filter((p) => p.pinned);
+    projectCount.textContent = String(projects.length);
+    pinnedWrap.hidden = pinned.length === 0;
+    pinnedList.innerHTML = pinned.map((p) => projectRowHtml(p, `pin-${p.id}`, false)).join("");
+    projectList.innerHTML = sortedProjects()
+      .map((p) => projectRowHtml(p, p.id, true))
+      .join("");
+  }
+
+  function renderSources() {
+    const list = focusedSources();
+    sourceCount.textContent = String(list.length);
+    if (!list.length) {
+      sourcesEl.innerHTML = "";
+      sourcesEl.appendChild(sourcesEmpty);
+      return;
+    }
+    sourcesEl.innerHTML = list
+      .map((s, i) => {
+        if (!s.url) return "";
+        return `<a class="se-source-card" href="${s.url}" target="_blank" rel="noreferrer">
+          <div class="se-source-top">
+            <span class="se-source-index">[${i + 1}]</span>
+            <span class="se-source-domain">${escapeHtml(s.domain || hostname(s.url))}</span>
+          </div>
+          <div class="se-source-title">${escapeHtml(s.title || s.url)}</div>
+          <div class="se-source-snippet">${escapeHtml(s.snippet || "")}</div>
+          <div class="se-source-open">↗ Open Source</div>
+        </a>`;
+      })
+      .join("");
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard?.writeText) {
+      return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
+    }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return Promise.resolve(ok);
+    } catch {
+      return Promise.resolve(false);
+    }
+  }
+
+  function getShareUrl(turn) {
+    const url = new URL(location.href);
+    url.searchParams.set("s", activeId);
+    url.searchParams.set("t", turn.id);
+    return url.toString();
+  }
+
+  function applyShareFromUrl() {
+    const params = new URLSearchParams(location.search);
+    const sid = params.get("s");
+    const tid = params.get("t");
+    if (!sid) return false;
+    const project = projects.find((p) => p.id === sid);
+    if (!project) return false;
+    activeId = sid;
+    activeTurnId = tid && (project.messages || []).some((m) => m.id === tid)
+      ? tid
+      : (project.messages || []).at(-1)?.id || null;
+    return true;
+  }
+
+  function exportFileName(turn) {
+    return ((turn.query || "answer").slice(0, 60).replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") || "answer");
+  }
+
+  function buildExportHtml(turn) {
+    const sources = (turn.sources || [])
+      .filter((s) => s.url)
+      .map((s, i) => `<li><a href="${escapeHtml(s.url)}">[${i + 1}] ${escapeHtml(s.title || s.url)}</a></li>`)
+      .join("");
+    return `<div style="font-family:Arial,Helvetica,sans-serif;color:#111;line-height:1.6">
+      <p style="color:${cfg.accent};font-weight:700;font-size:12px;letter-spacing:.06em;text-transform:uppercase;margin:0 0 8px">${escapeHtml(cfg.company)} AI Search</p>
+      <h1 style="font-size:22px;margin:0 0 16px;padding-bottom:12px;border-bottom:2px solid ${cfg.accent}">${escapeHtml(turn.query)}</h1>
+      <div>${renderMarkdown(cleanThirdPartyPhrasing(turn.answer || ""))}</div>
+      ${sources ? `<div style="margin-top:28px;padding-top:14px;border-top:1px solid #e5e7eb"><h2 style="font-size:15px">Sources</h2><ol>${sources}</ol></div>` : ""}
+      <p style="margin-top:32px;font-size:12px;color:#94a3b8">Exported from ${escapeHtml(cfg.company)} AI Search Engine</p>
+    </div>`;
+  }
+
+  function loadHtml2Pdf() {
+    if (window.html2pdf) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.2/dist/html2pdf.bundle.min.js";
+      s.onload = resolve;
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+
+  async function downloadTurnPdf(turn) {
+    const host = document.createElement("div");
+    host.innerHTML = buildExportHtml(turn);
+    host.style.cssText = "position:fixed;left:-10000px;top:0;width:720px;background:#fff;padding:8px";
+    document.body.appendChild(host);
+    try {
+      await loadHtml2Pdf();
+      await window.html2pdf()
+        .set({
+          margin: 12,
+          filename: `${exportFileName(turn)}.pdf`,
+          image: { type: "jpeg", quality: 0.95 },
+          html2canvas: { scale: 2, useCORS: true },
+          jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+        })
+        .from(host.firstElementChild)
+        .save();
+    } catch (err) {
+      const w = window.open("", "_blank");
+      if (w) {
+        w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(turn.query)}</title></head><body>${buildExportHtml(turn)}<script>window.onload=function(){window.print()}<\/script></body></html>`);
+        w.document.close();
+      }
+    } finally {
+      host.remove();
+    }
+  }
+
+  function renderChat({ keepScroll = false } = {}) {
+    const project = activeProject();
+    const messages = project.messages || [];
+    const stream = $("stream");
+    const savedScroll = keepScroll ? stream.scrollTop : null;
+    titleEl.textContent = project.title || "AI Search Engine";
+    hero.hidden = messages.length > 0;
+    turnsEl.hidden = messages.length === 0;
+    turnsEl.innerHTML = messages
+      .map((m, index) => {
+        const body =
+          m.streaming && !m.answer
+            ? `<p>Searching…</p>`
+            : `<div class="se-a-body">${renderMarkdown(m.answer || "")}</div>`;
+        const srcCount = (m.sources || []).length;
+        const isLiked = m.feedback === "liked";
+        const isDisliked = m.feedback === "disliked";
+        const timeBadge =
+          !m.streaming && m.responseTimeMs != null
+            ? `<div class="se-time-wrap"><span class="se-time-pill" title="${m.fromCache ? "Cache Hit" : "API call"}">${(m.responseTimeMs / 1000).toFixed(2)}s</span></div>`
+            : "";
+        const footer = m.streaming
+          ? ""
+          : `<div class="se-actions">
+              <button type="button" class="se-icon-btn" data-share="${m.id}" title="Copy shareable link">${ICON_SHARE}</button>
+              <button type="button" class="se-icon-btn" data-pdf="${m.id}" title="Download as PDF">${ICON_PDF}</button>
+              <button type="button" class="se-icon-btn se-copy-btn" data-copy="${m.id}" title="Copy response">${ICON_COPY}</button>
+              <button type="button" class="se-icon-btn" data-rewrite="${m.id}" title="Regenerate response">${ICON_REGENERATE}</button>
+              <span class="se-actions-spacer"></span>
+              ${
+                srcCount
+                  ? `<button type="button" class="se-sources-link" data-open-sources="${m.id}">
+                      ${renderSourceFavicons(m.sources)}
+                      <span class="se-sources-count">${srcCount} source${srcCount === 1 ? "" : "s"}</span>
+                    </button>`
+                  : ""
+              }
+              <button type="button" class="se-icon-btn se-like-btn ${isLiked ? "active" : ""}" data-like="${m.id}" title="Good response">${isLiked ? ICON_THUMB_UP_FILLED : ICON_THUMB_UP}</button>
+              <button type="button" class="se-icon-btn se-dislike-btn ${isDisliked ? "active" : ""}" data-dislike="${m.id}" title="Bad response">${isDisliked ? ICON_THUMB_DOWN_FILLED : ICON_THUMB_DOWN}</button>
+            </div>`;
+        const showRelated = index === messages.length - 1 && !m.streaming && (m.related || []).length;
+        const related = showRelated
+            ? `<div class="se-related">
+                ${(m.related || [])
+                  .map(
+                    (q) =>
+                      `<button type="button" class="se-related-q" data-q="${escapeHtml(q)}"><span>↳</span>${escapeHtml(q)}</button>`
+                  )
+                  .join("")}
+              </div>`
+            : "";
+        return `<article class="se-turn" id="turn-${m.id}">
+          <div class="se-q"><p>${escapeHtml(m.query)}</p><span class="se-avatar se-avatar-user">☺</span></div>
+          <div class="se-a-wrap">
+            <span class="se-avatar se-avatar-ai">✦</span>
+            <div class="se-a">${body}${timeBadge}${footer}</div>
+          </div>
+          ${related}
+        </article>`;
+      })
+      .join("");
+    renderSources();
+    if (keepScroll) stream.scrollTop = savedScroll;
+    else stream.scrollTop = stream.scrollHeight;
+  }
+
+  function openSearch() {
+    root.hidden = false;
+    document.body.style.overflow = "hidden";
+    input.focus();
+  }
+
+  function closeSearch() {
+    root.hidden = true;
+    document.body.style.overflow = "";
+  }
+
+  function newProject() {
+    const unused = projects.find((p) => !(p.messages || []).length);
+    if (unused) {
+      activeId = unused.id;
+      activeTurnId = null;
+      renderProjects();
+      renderChat();
+      input.focus();
+      return;
+    }
+    const p = { id: `p_${Date.now()}`, title: "Untitled project", createdAt: Date.now(), messages: [], pinned: false };
+    projects.unshift(p);
+    activeId = p.id;
+    activeTurnId = null;
+    saveProjects();
+    renderProjects();
+    renderChat();
+    input.focus();
+  }
+
+  function deleteProject(id) {
+    projects = projects.filter((p) => p.id !== id);
+    if (!projects.length) {
+      newProject();
+      return;
+    }
+    if (activeId === id) {
+      activeId = projects[0].id;
+      activeTurnId = null;
+    }
+    saveProjects();
+    renderProjects();
+    renderChat();
+  }
+
+  async function submitQuery(rawQuery) {
+    const query = (rawQuery || "").trim();
+    if (!query || loading) return;
+    loading = true;
+    input.value = "";
+    headerInput.value = "";
+
+    const project = activeProject();
+    if (!project.messages.length) project.title = nowTitle(query);
+    const turn = {
+      id: `t_${Date.now()}`,
+      query,
+      answer: "",
+      sources: [],
+      related: [],
+      timestamp: Date.now(),
+      streaming: true,
+    };
+    project.messages.push(turn);
+    activeTurnId = turn.id;
+    saveProjects();
+    renderProjects();
+    renderChat();
+
+    const startedAt = Date.now();
+    let fromCache = false;
+    let serverTimeMs = null;
+    try {
+      const history = project.messages.slice(0, -1);
+      const messages = [];
+      history.slice(-10).forEach((m) => {
+        if (m.query) messages.push({ role: "user", content: m.query });
+        if (m.answer) messages.push({ role: "assistant", content: m.answer });
+      });
+      messages.push({ role: "user", content: query });
+
+      const response = await fetch(cfg.apiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          messages,
+          stream: true,
+          skip_cache: true,
+        }),
+      });
+      if (!response.ok) throw new Error((await response.text()) || `Search failed (${response.status})`);
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let citationPool = [];
+      let related = [];
+      let rawAnswer = "";
+      let lastPaint = 0;
+      const paint = () => {
+        const now = Date.now();
+        if (now - lastPaint < 80) return;
+        lastPaint = now;
+        renderChat();
+      };
+      const readChunk = async () => {
+        const chunk = await reader.read();
+        if (chunk.done) return;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const raw = line.replace(/^data:\s?/, "").trim();
+          if (!raw || raw === "[DONE]") continue;
+          let payload;
+          try {
+            payload = JSON.parse(raw);
+          } catch {
+            continue;
+          }
+          if (Array.isArray(payload.citations) && payload.citations.length) {
+            citationPool = citationPool.concat(payload.citations);
+          }
+          if (Array.isArray(payload.related_questions) && payload.related_questions.length) {
+            related = payload.related_questions;
+          }
+          const delta = payload.choices?.[0]?.delta?.content;
+          const snapshot = payload.choices?.[0]?.message?.content;
+          if (payload.from_cache) fromCache = true;
+          if (payload.response_time_ms != null) serverTimeMs = Number(payload.response_time_ms);
+          if (payload.from_cache && typeof snapshot === "string") {
+            rawAnswer = snapshot;
+            turn.answer = stripInlineCitations(snapshot);
+          } else if (typeof delta === "string") {
+            rawAnswer += delta;
+            turn.answer = stripInlineCitations(rawAnswer);
+          }
+          paint();
+        }
+        await readChunk();
+      };
+      await readChunk();
+      turn.sources = normalizeSources(citationPool);
+      turn.related = related;
+      turn.streaming = false;
+      turn.fromCache = fromCache;
+      turn.responseTimeMs = Number.isFinite(serverTimeMs) ? serverTimeMs : Date.now() - startedAt;
+      saveProjects();
+      renderChat();
+    } catch (err) {
+      turn.answer = err.message || "Search failed.";
+      turn.streaming = false;
+      turn.responseTimeMs = Date.now() - startedAt;
+      saveProjects();
+      renderChat();
+    } finally {
+      loading = false;
+    }
+  }
+
+  document.querySelectorAll(cfg.open).forEach((el) => {
+    el.addEventListener("click", (event) => {
+      event.preventDefault();
+      openSearch();
+    });
+    el.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      openSearch();
+    });
+  });
+  window.__seWidgetOpen = openSearch;
+  $("close").addEventListener("click", closeSearch);
+  $("new").addEventListener("click", newProject);
+  $("collapse").addEventListener("click", () => {
+    grid.classList.toggle("se-left-collapsed");
+  });
+  $("collapse-right").addEventListener("click", () => {
+    grid.classList.toggle("se-right-collapsed");
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || root.hidden) return;
+    if (!renameModal.hidden) {
+      closeRenameModal();
+      return;
+    }
+    closeSearch();
+  });
+  $("rename-cancel").addEventListener("click", closeRenameModal);
+  $("rename-save").addEventListener("click", saveRename);
+  renameInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      saveRename();
+    }
+  });
+  renameModal.addEventListener("click", (event) => {
+    if (event.target === renameModal) closeRenameModal();
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".se-project-menu")) closeProjectMenus();
+  });
+
+  $("sidebar-lists").addEventListener("click", (event) => {
+    const menuBtn = event.target.closest("[data-menu]");
+    if (menuBtn) {
+      event.preventDefault();
+      event.stopPropagation();
+      const pop = root.querySelector(`[data-menu-pop="${menuBtn.dataset.menu}"]`);
+      const wasOpen = pop && !pop.hidden;
+      closeProjectMenus();
+      if (pop && !wasOpen) {
+        pop.hidden = false;
+        pop.closest(".se-project")?.classList.add("se-menu-open");
+      }
+      return;
+    }
+    const pin = event.target.closest("[data-pin]");
+    if (pin) {
+      event.preventDefault();
+      pinProject(pin.dataset.pin);
+      return;
+    }
+    const rename = event.target.closest("[data-rename]");
+    if (rename) {
+      event.preventDefault();
+      openRenameModal(rename.dataset.rename);
+      return;
+    }
+    const del = event.target.closest("[data-del]");
+    if (del) {
+      event.preventDefault();
+      deleteProject(del.dataset.del);
+      return;
+    }
+    const turnBtn = event.target.closest("[data-turn]");
+    if (turnBtn) {
+      activeTurnId = turnBtn.dataset.turn;
+      renderProjects();
+      renderSources();
+      document.getElementById(`turn-${activeTurnId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    const btn = event.target.closest("[data-id]");
+    if (!btn) return;
+    activeId = btn.dataset.id;
+    activeTurnId = activeProject().messages.at(-1)?.id || null;
+    renderProjects();
+    renderChat();
+  });
+
+  turnsEl.addEventListener("click", (event) => {
+    const follow = event.target.closest(".se-related-q[data-q]");
+    if (follow) {
+      submitQuery(follow.dataset.q);
+      return;
+    }
+    const openSrc = event.target.closest("[data-open-sources]");
+    if (openSrc) {
+      activeTurnId = openSrc.dataset.openSources;
+      grid.classList.remove("se-right-collapsed");
+      renderProjects();
+      renderSources();
+      return;
+    }
+    const shareBtn = event.target.closest("[data-share]");
+    if (shareBtn) {
+      const turn = activeProject().messages.find((m) => m.id === shareBtn.dataset.share);
+      if (turn) {
+        copyText(getShareUrl(turn)).then((ok) => {
+          if (!ok) return;
+          shareBtn.innerHTML = ICON_CHECK;
+          shareBtn.classList.add("se-copied");
+          setTimeout(() => {
+            shareBtn.innerHTML = ICON_SHARE;
+            shareBtn.classList.remove("se-copied");
+          }, 2000);
+        });
+      }
+      return;
+    }
+    const pdfBtn = event.target.closest("[data-pdf]");
+    if (pdfBtn) {
+      const turn = activeProject().messages.find((m) => m.id === pdfBtn.dataset.pdf);
+      if (turn?.answer) downloadTurnPdf(turn);
+      return;
+    }
+    const copyBtn = event.target.closest("[data-copy]");
+    if (copyBtn) {
+      const turn = activeProject().messages.find((m) => m.id === copyBtn.dataset.copy);
+      if (turn?.answer) {
+        navigator.clipboard?.writeText(cleanThirdPartyPhrasing(turn.answer));
+        copyBtn.innerHTML = ICON_CHECK;
+        copyBtn.classList.add("se-copied");
+        setTimeout(() => {
+          copyBtn.innerHTML = ICON_COPY;
+          copyBtn.classList.remove("se-copied");
+        }, 2000);
+      }
+      return;
+    }
+    const rewriteBtn = event.target.closest("[data-rewrite]");
+    if (rewriteBtn) {
+      const turn = activeProject().messages.find((m) => m.id === rewriteBtn.dataset.rewrite);
+      if (turn) submitQuery(turn.query);
+      return;
+    }
+    const likeBtn = event.target.closest("[data-like]");
+    if (likeBtn) {
+      const turn = activeProject().messages.find((m) => m.id === likeBtn.dataset.like);
+      if (turn) {
+        turn.feedback = turn.feedback === "liked" ? null : "liked";
+        saveProjects();
+        renderChat({ keepScroll: true });
+      }
+      return;
+    }
+    const dislikeBtn = event.target.closest("[data-dislike]");
+    if (dislikeBtn) {
+      const turn = activeProject().messages.find((m) => m.id === dislikeBtn.dataset.dislike);
+      if (turn) {
+        turn.feedback = turn.feedback === "disliked" ? null : "disliked";
+        saveProjects();
+        renderChat({ keepScroll: true });
+      }
+    }
+  });
+
+  $("chips").addEventListener("click", (event) => {
+    const btn = event.target.closest("button[data-q]");
+    if (btn) submitQuery(btn.dataset.q);
+  });
+  $("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitQuery(input.value);
+  });
+  $("header-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitQuery(headerInput.value);
+  });
+
+  loadProjects();
+  const openedShare = applyShareFromUrl();
+  renderProjects();
+  renderChat();
+  if (openedShare) {
+    openSearch();
+    requestAnimationFrame(() => {
+      document.getElementById(`turn-${activeTurnId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+})();
