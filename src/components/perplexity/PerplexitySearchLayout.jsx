@@ -1,5 +1,4 @@
 import React, { useState } from "react";
-import { usePerplexitySearch } from "../../hooks/usePerplexitySearch";
 import SessionListPanel from "./SessionListPanel";
 import ConversationPanel from "./ConversationPanel";
 import SourcesListPanel from "./SourcesListPanel";
@@ -7,7 +6,10 @@ import AuthModal from "./AuthModal";
 import AeIcon from "../AeIcon";
 
 export default function PerplexitySearchLayout({ searchState }) {
-  const internalSearchState = usePerplexitySearch();
+  if (!searchState) {
+    throw new Error("PerplexitySearchLayout requires searchState from App");
+  }
+
   const {
     sessions,
     activeSession,
@@ -33,7 +35,7 @@ export default function PerplexitySearchLayout({ searchState }) {
     setShowAuthModal,
     handleAuthSuccess,
     logout,
-  } = searchState || internalSearchState;
+  } = searchState;
 
   const [mobileTab, setMobileTab] = useState("chat");
   const [leftCollapsed, setLeftCollapsed] = useState(false);

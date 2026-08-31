@@ -3,6 +3,20 @@
 
 const PERPLEXITY_DIRECT_URL = "https://api.perplexity.ai/chat/completions";
 const PERPLEXITY_PROXY_URL = "/api/perplexity/chat";
+const PERPLEXITY_REQUEST_TIMEOUT_MS = 120_000;
+
+function fetchWithTimeout(url, options = {}, timeoutMs = PERPLEXITY_REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const { signal: callerSignal, ...rest } = options;
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener("abort", () => controller.abort(), { once: true });
+  }
+  return fetch(url, { ...rest, signal: controller.signal }).finally(() => {
+    clearTimeout(timeoutId);
+  });
+}
 
 function isAeUrl(urlStr) {
   try {
@@ -84,6 +98,12 @@ async function readPerplexitySSEStream(res, onChunk) {
         payload = JSON.parse(raw);
       } catch {
         continue; // ignore malformed lines
+      }
+
+      if (payload?.error) {
+        throw new Error(
+          typeof payload.error === "string" ? payload.error : "Search request failed"
+        );
       }
 
       lastPayload = lastPayload ? { ...lastPayload, ...payload } : payload;
@@ -208,7 +228,7 @@ export async function askPerplexityApi(messagesHistory = [], newQuery = "", onCh
   // Try proxy first (server-side proxy avoids CORS and hides key if server has key),
   // fallback to direct Perplexity API endpoint if proxy returns 404
   try {
-    response = await fetch(PERPLEXITY_PROXY_URL, {
+    response = await fetchWithTimeout(PERPLEXITY_PROXY_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -221,6 +241,9 @@ export async function askPerplexityApi(messagesHistory = [], newQuery = "", onCh
       response = null; // Fallback to direct fetch below
     }
   } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new Error("Search timed out — the server took too long to respond. Please retry.");
+    }
     response = null;
   }
 
@@ -230,14 +253,21 @@ export async function askPerplexityApi(messagesHistory = [], newQuery = "", onCh
         "Perplexity API key missing. Please add VITE_PERPLEXITY_API_KEY or PERPLEXITY_API_KEY to your .env file."
       );
     }
-    response = await fetch(PERPLEXITY_DIRECT_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(payload),
-    });
+    try {
+      response = await fetchWithTimeout(PERPLEXITY_DIRECT_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        throw new Error("Search timed out — Perplexity took too long to respond. Please retry.");
+      }
+      throw err;
+    }
   }
 
   if (!response.ok) {

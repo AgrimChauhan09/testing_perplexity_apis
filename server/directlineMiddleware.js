@@ -41,6 +41,9 @@ function readEnvVar(key) {
   return "";
 }
 
+/** Perplexity upstream timeout — prevents infinite SSE keepalive on the client. */
+const PERPLEXITY_UPSTREAM_TIMEOUT_MS = 120_000;
+
 export function sanitizeRelatedQuestions(questions = []) {
   if (!Array.isArray(questions)) return [];
 
@@ -238,14 +241,28 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         }
 
         const perplexityPayload = buildAePerplexityPayload(requestPayload);
-        const pRes = await fetch("https://api.perplexity.ai/chat/completions", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(perplexityPayload),
-        });
+        let pRes;
+        try {
+          pRes = await fetch("https://api.perplexity.ai/chat/completions", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(perplexityPayload),
+            signal: AbortSignal.timeout(PERPLEXITY_UPSTREAM_TIMEOUT_MS),
+          });
+        } catch (fetchErr) {
+          stopHeartbeat();
+          const timedOut = fetchErr?.name === "TimeoutError" || fetchErr?.name === "AbortError";
+          const message = timedOut
+            ? "Perplexity API timed out — please retry your search."
+            : fetchErr?.message || "Perplexity API request failed";
+          res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
+          res.write("data: [DONE]\n\n");
+          res.end();
+          return;
+        }
 
         const isStream = pRes.headers.get("content-type")?.includes("text/event-stream");
 

@@ -5,7 +5,6 @@ import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { ChromaClient } from "chromadb";
-import { pipeline, env } from "@huggingface/transformers";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
@@ -13,9 +12,6 @@ import { createDirectLineMiddleware, sanitizeRelatedQuestions, CACHE_ENABLED } f
 import { vectorStore } from "./vectorStore.js";
 
 dotenv.config();
-
-// Ensure dedicated cache directory outside node_modules to avoid Windows file locks
-env.cacheDir = path.join(process.cwd(), ".hf_cache");
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,6 +21,15 @@ const companySitesPath = path.resolve(__dirname, "../company-sites");
 const app = express();
 
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3001;
+
+// Register health first so Render/uptime probes succeed before heavy init finishes.
+app.get("/api/health", (req, res) => {
+  res.json({
+    status: "ok",
+    chromaReady: Boolean(sessionsCollection),
+    uptimeSeconds: process.uptime(),
+  });
+});
 
 // Fail fast — never ship with hardcoded secrets
 if (!process.env.JWT_SECRET || !process.env.JWT_SECRET.trim()) {
@@ -98,6 +103,8 @@ async function getEmbeddingPipeline() {
 
   pipelineInitializingPromise = (async () => {
     console.log("[Embedding] Initializing HuggingFace feature-extraction pipeline (Xenova/all-MiniLM-L6-v2)...");
+    const { pipeline, env } = await import("@huggingface/transformers");
+    env.cacheDir = path.join(process.cwd(), ".hf_cache");
     extractorPipeline = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2");
     console.log("[Embedding] Model pipeline initialized successfully.");
     return extractorPipeline;
@@ -1223,15 +1230,6 @@ app.delete("/api/sessions/:id", authMiddleware, async (req, res) => {
   }
 });
 
-// Lightweight health check for Render / uptime monitors — does not depend on Chroma
-app.get("/api/health", (req, res) => {
-  res.json({
-    status: "ok",
-    chromaReady: Boolean(sessionsCollection),
-    uptimeSeconds: process.uptime(),
-  });
-});
-
 // SPA fallback — must stay last
 app.get("/{*splat}", (req, res) => {
   if (req.path.startsWith("/api")) {
@@ -1248,9 +1246,12 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log(`[Backend] AE React app       → http://localhost:${PORT}/`);
   console.log(`[Backend] Sir HTML (Miller)  → http://localhost:${PORT}/company-sites/miller.html`);
   console.log(`[Backend] Sir HTML (SEI)     → http://localhost:${PORT}/company-sites/sei.html`);
-  getEmbeddingPipeline().catch((err) => {
-    console.error("[Backend] Background embedding pipeline pre-warm failed:", err.message);
-  });
+
+  if (process.env.SKIP_EMBEDDING_WARMUP !== "true") {
+    getEmbeddingPipeline().catch((err) => {
+      console.error("[Backend] Background embedding pipeline pre-warm failed:", err.message);
+    });
+  }
 
   initChroma()
     .then(() => hydrateFromChroma())
