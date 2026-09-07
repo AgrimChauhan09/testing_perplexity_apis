@@ -3,6 +3,7 @@ import SessionListPanel from "./SessionListPanel";
 import ConversationPanel from "./ConversationPanel";
 import SourcesListPanel from "./SourcesListPanel";
 import AuthModal from "./AuthModal";
+import UpgradeModal from "./UpgradeModal";
 import AeIcon from "../AeIcon";
 
 export default function PerplexitySearchLayout({ searchState }) {
@@ -25,13 +26,23 @@ export default function PerplexitySearchLayout({ searchState }) {
     deleteSession,
     renameSession,
     togglePinSession,
+    moveTurnToProject,
     submitQuery,
     setTurnFeedback,
     getShareUrl,
     clearError,
     token,
     userEmail,
+    userPlan,
+    searchMode,
+    setSearchMode,
     showAuthModal,
+    showUpgradeModal,
+    setShowUpgradeModal,
+    upgradeGuestHint,
+    upgrading,
+    requestUpgrade,
+    demoUpgradeToPremium,
     setShowAuthModal,
     handleAuthSuccess,
     logout,
@@ -60,6 +71,14 @@ export default function PerplexitySearchLayout({ searchState }) {
         isOpen={showAuthModal}
         onClose={() => setShowAuthModal(false)}
         onAuthSuccess={handleAuthSuccess}
+      />
+
+      <UpgradeModal
+        isOpen={showUpgradeModal}
+        onClose={() => setShowUpgradeModal(false)}
+        onUpgrade={demoUpgradeToPremium}
+        loading={upgrading}
+        isGuest={upgradeGuestHint || !token}
       />
 
       {/* Mobile Panel Tabs */}
@@ -117,7 +136,9 @@ export default function PerplexitySearchLayout({ searchState }) {
           onToggleCollapse={() => setLeftCollapsed((v) => !v)}
           token={token}
           userEmail={userEmail}
+          userPlan={userPlan}
           onOpenAuth={() => setShowAuthModal(true)}
+          onRequestUpgrade={requestUpgrade}
           onLogout={logout}
         />
 
@@ -126,6 +147,12 @@ export default function PerplexitySearchLayout({ searchState }) {
           activeSessionId={activeSessionId}
           loading={loading}
           error={error}
+          searchMode={searchMode}
+          userPlan={userPlan}
+          isLoggedIn={Boolean(token)}
+          onSearchModeChange={setSearchMode}
+          onRequestUpgrade={requestUpgrade}
+          onMoveTurnToProject={moveTurnToProject}
           onSubmitQuery={(query) => {
             submitQuery(query);
             setMobileTab("chat");

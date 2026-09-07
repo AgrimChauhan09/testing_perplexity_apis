@@ -2,11 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildAePerplexityPayload,
+  buildAeAgentPayload,
+  buildAgentInputFromMessages,
   filterOfficialCitations,
   isWeakAeUrl,
   AE_SYSTEM_PROMPT,
+  AE_SYSTEM_PROMPT_V2,
+  resolveAeSystemPrompt,
+  normalizeSearchMode,
 } from "./aeSearchConfig.js";
-
 test("server prompt wins and model stays sonar unless the request sets it", () => {
   const payload = buildAePerplexityPayload({
     model: "sonar",
@@ -25,6 +29,22 @@ test("server prompt wins and model stays sonar unless the request sets it", () =
   assert.equal(payload.return_related_questions, true);
 });
 
+test("prompt v2 can be selected with AE_SYSTEM_PROMPT_VERSION", () => {
+  const previous = process.env.AE_SYSTEM_PROMPT_VERSION;
+  process.env.AE_SYSTEM_PROMPT_VERSION = "v2";
+  try {
+    assert.equal(resolveAeSystemPrompt(), AE_SYSTEM_PROMPT_V2);
+    const payload = buildAePerplexityPayload({
+      messages: [{ role: "user", content: "Test question" }],
+    });
+    assert.equal(payload.messages[0].content, AE_SYSTEM_PROMPT_V2);
+    assert.doesNotMatch(payload.messages[0].content, /## Official sources/);
+  } finally {
+    if (previous === undefined) delete process.env.AE_SYSTEM_PROMPT_VERSION;
+    else process.env.AE_SYSTEM_PROMPT_VERSION = previous;
+  }
+});
+
 test("homepage and third-party citations are dropped", () => {
   assert.equal(isWeakAeUrl("https://www.advancedenergy.com/en-us/"), true);
   assert.equal(isWeakAeUrl("https://www.advancedenergy.com/"), true);
@@ -37,4 +57,36 @@ test("homepage and third-party citations are dropped", () => {
     ]),
     ["https://www.advancedenergy.com/en-us/products/ncf/"]
   );
+});
+
+test("search mode normalizes to sonar or agent", () => {
+  assert.equal(normalizeSearchMode("sonar"), "sonar");
+  assert.equal(normalizeSearchMode("agent"), "agent");
+  assert.equal(normalizeSearchMode("deep_research"), "agent");
+  assert.equal(normalizeSearchMode(undefined), "sonar");
+});
+
+test("agent payload uses web_search tool with AE domain filter", () => {
+  const payload = buildAeAgentPayload({
+    messages: [
+      { role: "user", content: "LCM300 specs" },
+      { role: "assistant", content: "Previous answer" },
+      { role: "user", content: "What about medical compliance?" },
+    ],
+  });
+
+  assert.equal(payload.preset, "medium");
+  assert.match(payload.input, /Latest question: What about medical compliance\?/);
+  assert.match(payload.input, /User: LCM300 specs/);
+  assert.equal(payload.tools[0].type, "web_search");
+  assert.deepEqual(payload.tools[0].filters.search_domain_filter, ["advancedenergy.com"]);
+  assert.equal(payload.instructions, AE_SYSTEM_PROMPT);
+});
+
+test("agent input builder handles single-turn queries", () => {
+  const input = buildAgentInputFromMessages([
+    { role: "system", content: "ignored" },
+    { role: "user", content: "LPP300 output power?" },
+  ]);
+  assert.equal(input, "LPP300 output power?");
 });

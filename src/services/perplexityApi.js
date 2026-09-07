@@ -151,7 +151,16 @@ export function sanitizeRelatedQuestions(questions = []) {
  * @param {(partialText: string) => void} [onChunk] - called with the accumulated answer text as tokens stream in
  * @returns {Promise<{ text: string, sources: Array, products: Array, relatedQuestions: Array }>}
  */
-export async function askPerplexityApi(messagesHistory = [], newQuery = "", onChunk) {
+export async function askPerplexityApi(
+  messagesHistory = [],
+  newQuery = "",
+  onChunk,
+  options = {}
+) {
+  const searchMode = options.searchMode === "agent" ? "agent" : "sonar";
+  const userToken = options.userToken || "";
+  const requestTimeoutMs =
+    searchMode === "agent" ? 180_000 : PERPLEXITY_REQUEST_TIMEOUT_MS;
   const apiKey =
     import.meta.env.VITE_PERPLEXITY_API_KEY ||
     (typeof process !== "undefined" && process.env?.VITE_PERPLEXITY_API_KEY) ||
@@ -212,6 +221,7 @@ export async function askPerplexityApi(messagesHistory = [], newQuery = "", onCh
 
   const payload = {
     model: "sonar",
+    search_mode: searchMode,
     messages: fullMessages,
     search_domain_filter: ["advancedenergy.com"],
     return_citations: true,
@@ -228,14 +238,19 @@ export async function askPerplexityApi(messagesHistory = [], newQuery = "", onCh
   // Try proxy first (server-side proxy avoids CORS and hides key if server has key),
   // fallback to direct Perplexity API endpoint if proxy returns 404
   try {
-    response = await fetchWithTimeout(PERPLEXITY_PROXY_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+    response = await fetchWithTimeout(
+      PERPLEXITY_PROXY_URL,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(userToken ? { "X-AE-Auth": `Bearer ${userToken}` } : {}),
+          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify(payload),
       },
-      body: JSON.stringify(payload),
-    });
+      requestTimeoutMs
+    );
 
     if (response.status === 404) {
       response = null; // Fallback to direct fetch below
@@ -254,14 +269,18 @@ export async function askPerplexityApi(messagesHistory = [], newQuery = "", onCh
       );
     }
     try {
-      response = await fetchWithTimeout(PERPLEXITY_DIRECT_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
+      response = await fetchWithTimeout(
+        PERPLEXITY_DIRECT_URL,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(payload),
         },
-        body: JSON.stringify(payload),
-      });
+        requestTimeoutMs
+      );
     } catch (err) {
       if (err?.name === "AbortError") {
         throw new Error("Search timed out — Perplexity took too long to respond. Please retry.");
@@ -354,5 +373,6 @@ export async function askPerplexityApi(messagesHistory = [], newQuery = "", onCh
     fromCache,
     similarityScore,
     responseTimeMs,
+    searchMode: lastPayload?.search_mode || searchMode,
   };
 }

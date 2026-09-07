@@ -1,6 +1,17 @@
 import fs from "fs";
 import path from "path";
-import { buildAePerplexityPayload, filterOfficialCitations } from "./aeSearchConfig.js";
+import {
+  buildAePerplexityPayload,
+  buildAeAgentPayload,
+  filterOfficialCitations,
+  normalizeSearchMode,
+} from "./aeSearchConfig.js";
+import { agentAccessError, resolveRequestUserPlan } from "./planAccess.js";
+import {
+  createAgentStreamState,
+  parseAgentSseChunk,
+  toSonarDeltaFrame,
+} from "./aeAgentStream.js";
 export const CACHE_ENABLED = false;
 
 function cleanHeaderValue(val) {
@@ -43,6 +54,7 @@ function readEnvVar(key) {
 
 /** Perplexity upstream timeout — prevents infinite SSE keepalive on the client. */
 const PERPLEXITY_UPSTREAM_TIMEOUT_MS = 120_000;
+const AGENT_UPSTREAM_TIMEOUT_MS = 180_000;
 
 export function sanitizeRelatedQuestions(questions = []) {
   if (!Array.isArray(questions)) return [];
@@ -240,25 +252,71 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           return;
         }
 
-        const perplexityPayload = buildAePerplexityPayload(requestPayload);
+        const searchMode = normalizeSearchMode(
+          requestPayload.search_mode || requestPayload.searchMode
+        );
+        const userPlan = resolveRequestUserPlan(req);
+
+        if (searchMode === "agent") {
+          const accessError = agentAccessError(userPlan);
+          if (accessError) {
+            stopHeartbeat();
+            res.write(
+              `data: ${JSON.stringify({
+                error: accessError.message,
+                code: accessError.code,
+              })}\n\n`
+            );
+            res.write("data: [DONE]\n\n");
+            res.end();
+            return;
+          }
+        }
+
+        const upstreamUrl =
+          searchMode === "agent"
+            ? "https://api.perplexity.ai/v1/agent"
+            : "https://api.perplexity.ai/chat/completions";
+        const upstreamPayload =
+          searchMode === "agent"
+            ? buildAeAgentPayload(requestPayload)
+            : buildAePerplexityPayload(requestPayload);
+        const upstreamTimeout =
+          searchMode === "agent" ? AGENT_UPSTREAM_TIMEOUT_MS : PERPLEXITY_UPSTREAM_TIMEOUT_MS;
+
         let pRes;
         try {
-          pRes = await fetch("https://api.perplexity.ai/chat/completions", {
+          pRes = await fetch(upstreamUrl, {
             method: "POST",
             headers: {
               Authorization: `Bearer ${apiKey}`,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify(perplexityPayload),
-            signal: AbortSignal.timeout(PERPLEXITY_UPSTREAM_TIMEOUT_MS),
+            body: JSON.stringify(upstreamPayload),
+            signal: AbortSignal.timeout(upstreamTimeout),
           });
         } catch (fetchErr) {
           stopHeartbeat();
           const timedOut = fetchErr?.name === "TimeoutError" || fetchErr?.name === "AbortError";
           const message = timedOut
-            ? "Perplexity API timed out — please retry your search."
+            ? searchMode === "agent"
+              ? "Deep research timed out — please retry with a narrower question."
+              : "Perplexity API timed out — please retry your search."
             : fetchErr?.message || "Perplexity API request failed";
           res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
+          res.write("data: [DONE]\n\n");
+          res.end();
+          return;
+        }
+
+        if (!pRes.ok) {
+          stopHeartbeat();
+          const errorText = await pRes.text().catch(() => "");
+          res.write(
+            `data: ${JSON.stringify({
+              error: `Perplexity ${searchMode} API error (${pRes.status}): ${errorText || pRes.statusText}`,
+            })}\n\n`
+          );
           res.write("data: [DONE]\n\n");
           res.end();
           return;
@@ -269,12 +327,38 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         if (!isStream) {
           stopHeartbeat();
           const resText = await pRes.text();
-          res.write(`data: ${resText}\n\n`);
+          if (searchMode === "agent") {
+            try {
+              const parsed = JSON.parse(resText);
+              const text = parsed.output_text || parsed.output?.find?.((i) => i.type === "message")?.content?.[0]?.text || "";
+              const cites = filterOfficialCitations(
+                (parsed.output || []).flatMap((item) =>
+                  item.type === "search_results"
+                    ? (item.results || []).map((r) => r.url || r.link).filter(Boolean)
+                    : []
+                )
+              );
+              if (text) {
+                res.write(`data: ${JSON.stringify(toSonarDeltaFrame(text))}\n\n`);
+              }
+              const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
+              res.write(
+                `data: ${JSON.stringify({
+                  response_time_ms: responseTimeMs,
+                  search_mode: "agent",
+                  citations: cites,
+                })}\n\n`
+              );
+            } catch {
+              res.write(`data: ${resText}\n\n`);
+            }
+          } else {
+            res.write(`data: ${resText}\n\n`);
+          }
           res.write("data: [DONE]\n\n");
           res.end();
           return;
         }
-        
 
         stopHeartbeat();
 
@@ -285,40 +369,68 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         let relatedQuestionsFromStream = [];
         let citationsFromStream = [];
         let sseLineBuffer = "";
+        const agentState = searchMode === "agent" ? createAgentStreamState() : null;
 
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
 
-          res.write(Buffer.from(value));
+          if (searchMode !== "agent") {
+            res.write(Buffer.from(value));
+          }
 
           sseLineBuffer += decoder.decode(value, { stream: true });
           const lines = sseLineBuffer.split("\n");
           sseLineBuffer = lines.pop();
+
           for (const line of lines) {
-            if (line.startsWith("data:")) {
-              const raw = line.slice(5).trim();
-              if (raw && raw !== "[DONE]") {
-                try {
-                  const payload = JSON.parse(raw);
-                  lastParsedPayload = payload;
-                  if (Array.isArray(payload.related_questions) && payload.related_questions.length) {
-                    relatedQuestionsFromStream = payload.related_questions;
-                  }
-                  if (Array.isArray(payload.citations) && payload.citations.length) {
-                    citationsFromStream = payload.citations;
-                  }
-                  const delta = payload.choices?.[0]?.delta?.content;
-                  if (delta) accumulatedText += delta;
-                } catch (e) { }
+            if (!line.startsWith("data:")) continue;
+            const raw = line.slice(5).trim();
+            if (!raw || raw === "[DONE]") continue;
+
+            if (searchMode === "agent") {
+              parseAgentSseChunk(line, agentState);
+              if (agentState.error) {
+                res.write(`data: ${JSON.stringify({ error: agentState.error })}\n\n`);
+                continue;
               }
+              if (agentState.pendingDelta) {
+                accumulatedText = agentState.accumulatedText;
+                res.write(
+                  `data: ${JSON.stringify(toSonarDeltaFrame(agentState.pendingDelta))}\n\n`
+                );
+                agentState.pendingDelta = "";
+              }
+              if (agentState.citations.length) {
+                citationsFromStream = agentState.citations;
+              }
+              continue;
             }
+
+            try {
+              const payload = JSON.parse(raw);
+              lastParsedPayload = payload;
+              if (Array.isArray(payload.related_questions) && payload.related_questions.length) {
+                relatedQuestionsFromStream = payload.related_questions;
+              }
+              if (Array.isArray(payload.citations) && payload.citations.length) {
+                citationsFromStream = payload.citations;
+              }
+              const delta = payload.choices?.[0]?.delta?.content;
+              if (delta) accumulatedText += delta;
+            } catch (e) { }
           }
+        }
+
+        if (searchMode === "agent" && agentState) {
+          accumulatedText = agentState.accumulatedText || accumulatedText;
+          if (agentState.citations.length) citationsFromStream = agentState.citations;
         }
 
         const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
         const metaPayload = {
           response_time_ms: responseTimeMs,
+          search_mode: searchMode,
         };
         const related = sanitizeRelatedQuestions(
           relatedQuestionsFromStream.length

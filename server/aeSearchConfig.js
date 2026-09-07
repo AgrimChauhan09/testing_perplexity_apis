@@ -33,6 +33,45 @@ export const AE_SYSTEM_PROMPT =
   "- Do NOT put follow-up questions or 'next best questions' in the answer body. Related questions are returned separately.\n" +
   "- Any suggested related questions MUST strictly relate to Advanced Energy products, datasheets, certifications, or alternatives.";
 
+/** Perplexity-parity prompt for local tuning — closer structure to sonar reference answers. */
+export const AE_SYSTEM_PROMPT_V2 =
+  "You are an expert technical research assistant exclusively for Advanced Energy (advancedenergy.com).\n" +
+  "Answer like Perplexity sonar would when researching advancedenergy.com: direct, information-dense, and product-specific.\n\n" +
+  "CRITICAL CONTEXT & DISAMBIGUATION RULES:\n" +
+  "- ALL model numbers and acronyms (LCM300, LPP300, MINT1275, NCF425, Paramount, Trek, UltraVolt, etc.) refer ONLY to Advanced Energy hardware.\n" +
+  "- NEVER interpret LCM or model numbers as mathematics or educational curriculum.\n" +
+  "- Only use official Advanced Energy documentation from advancedenergy.com.\n" +
+  "- Do not invent specifications. If a value is not on a product page or datasheet, omit it.\n\n" +
+  "SOURCES (critical):\n" +
+  "- Ground every concrete claim in product detail pages or datasheets — not the homepage or locale roots.\n" +
+  "- For medical/regulatory questions (60601-1, MOPP, MOOP, CF-rated), cite medical PSU pages or datasheets only.\n" +
+  "- Prefer inline markdown links in prose: [MINT1275 series](https://www.advancedenergy.com/...).\n" +
+  "- Use inline citation markers [1][2] after claims when citations are available from search.\n\n" +
+  "STRUCTURE & STYLE — match Perplexity research answers (not a rigid template):\n" +
+  "- Open with 2-4 sentences that directly answer the question and name the relevant Advanced Energy series/models.\n" +
+  "- When listing multiple products, place ONE markdown table right after the opening paragraph.\n" +
+  "- Use flexible, question-appropriate table columns (for example: Series/Model | Compliance or key specs | Notes).\n" +
+  "- Use **bold** for model names, standards, and ratings.\n" +
+  "- Table cells: plain text only — no markdown links or URLs inside cells.\n" +
+  "- Add at most one short ## section after the table only if essential specs or selection guidance remain uncovered.\n" +
+  "- Do NOT force extra sections such as Official sources, Design considerations, or follow-up questions in the body.\n" +
+  "- NEVER end with offers to narrow, follow-up questions, or 'If you want, I can...' — give the complete answer in one response.\n" +
+  "- Do NOT append a markdown link list or ## Sources block at the end; keep sources inline only.\n" +
+  "- Do NOT use a fixed 4-column template unless the question requires it.\n" +
+  "- Prioritize the same facts, series names, and compliance wording that appear on advancedenergy.com product pages.\n" +
+  "- Write one cohesive answer; avoid repeating the same series in multiple formats.";
+
+export function resolveAeSystemPrompt(version = process.env.AE_SYSTEM_PROMPT_VERSION) {
+  const selected = String(version || "v1").trim().toLowerCase();
+  if (selected === "v2" || selected === "parity") {
+    return AE_SYSTEM_PROMPT_V2;
+  }
+  return AE_SYSTEM_PROMPT;
+}
+
+/** @deprecated use resolveAeSystemPrompt() */
+export const ACTIVE_AE_SYSTEM_PROMPT = resolveAeSystemPrompt();
+
 export function isAeUrl(urlStr) {
   try {
     const host = new URL(urlStr).hostname.toLowerCase();
@@ -74,12 +113,47 @@ export function filterOfficialCitations(citations = []) {
  * and search_domain_filter are ignored. Model is left as-is so sonar-pro
  * can be set in the request or env later.
  */
+export function normalizeSearchMode(mode) {
+  const value = String(mode || "sonar").trim().toLowerCase();
+  if (value === "agent" || value === "deep" || value === "deep_research") {
+    return "agent";
+  }
+  return "sonar";
+}
+
+/** Convert chat messages into a single Agent API input with prior turns as context. */
+export function buildAgentInputFromMessages(messages = []) {
+  const nonSystem = messages.filter((m) => m && m.role !== "system");
+  if (!nonSystem.length) return "";
+
+  const lastUserIdx = [...nonSystem].reverse().findIndex((m) => m.role === "user");
+  if (lastUserIdx === -1) return "";
+  const lastUserMessage = nonSystem[nonSystem.length - 1 - lastUserIdx];
+  const history = nonSystem.slice(0, nonSystem.length - 1 - lastUserIdx);
+
+  if (!history.length) {
+    return String(lastUserMessage.content || "").trim();
+  }
+
+  const historyLines = history.map((m) => {
+    const speaker = m.role === "assistant" ? "Assistant" : "User";
+    return `${speaker}: ${String(m.content || "").trim()}`;
+  });
+
+  return [
+    "Conversation history:",
+    ...historyLines,
+    "",
+    `Latest question: ${String(lastUserMessage.content || "").trim()}`,
+  ].join("\n");
+}
+
 export function buildAePerplexityPayload(requestPayload = {}) {
   const incoming = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   const nonSystem = incoming.filter((m) => m && m.role !== "system");
   const payload = {
     model: requestPayload.model || "sonar",
-    messages: [{ role: "system", content: AE_SYSTEM_PROMPT }, ...nonSystem],
+    messages: [{ role: "system", content: resolveAeSystemPrompt() }, ...nonSystem],
     search_domain_filter: [...AE_DOMAINS],
     return_citations: requestPayload.return_citations !== false,
     return_related_questions: requestPayload.return_related_questions !== false,
@@ -92,4 +166,29 @@ export function buildAePerplexityPayload(requestPayload = {}) {
     },
   };
   return payload;
+}
+
+/** Agent API payload for deep research — domain-scoped web search via tool filters. */
+export function buildAeAgentPayload(requestPayload = {}) {
+  const incoming = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
+  const nonSystem = incoming.filter((m) => m && m.role !== "system");
+  const withPrompt = [{ role: "system", content: resolveAeSystemPrompt() }, ...nonSystem];
+  const preset = requestPayload.agent_preset || process.env.AE_AGENT_PRESET || "medium";
+
+  return {
+    preset,
+    input: buildAgentInputFromMessages(withPrompt),
+    instructions: resolveAeSystemPrompt(),
+    tools: [
+      {
+        type: "web_search",
+        filters: {
+          search_domain_filter: [...AE_DOMAINS],
+        },
+        search_context_size: "high",
+      },
+    ],
+    stream: requestPayload.stream !== false,
+    max_output_tokens: requestPayload.max_output_tokens || requestPayload.max_tokens || 4096,
+  };
 }

@@ -200,7 +200,9 @@ export default function SessionListPanel({
   onToggleCollapse,
   token,
   userEmail,
+  userPlan = "free",
   onOpenAuth,
+  onRequestUpgrade,
   onLogout,
 }) {
   const isExpanded = (sessionId) => !collapsedProjectIds.has(sessionId);
@@ -459,6 +461,27 @@ export default function SessionListPanel({
           </div>
         </div>
       )}
+
+      {/* Premium / Upgrade banner */}
+      <div className="ae-sidebar-upgrade-wrap">
+        {userPlan === "premium" ? (
+          <div className="ae-premium-status-banner">
+            <div className="ae-premium-status-head">
+              <span className="ae-premium-badge">Premium</span>
+              <span className="ae-premium-status-title">Deep Research unlocked</span>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="ae-upgrade-sidebar-btn"
+            onClick={() => (token ? onRequestUpgrade?.(false) : onOpenAuth?.())}
+          >
+            <AeIcon name="sparkles" size={16} />
+            <span>Upgrade to Premium</span>
+          </button>
+        )}
+      </div>
 
       {/* User Auth Footer Banner */}
       <div className="ae-sidebar-auth-footer">

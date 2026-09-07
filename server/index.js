@@ -10,6 +10,14 @@ import fs from "fs";
 import { fileURLToPath } from "url";
 import { createDirectLineMiddleware, sanitizeRelatedQuestions, CACHE_ENABLED } from "./directlineMiddleware.js";
 import { vectorStore } from "./vectorStore.js";
+import {
+  getUserByEmail,
+  getUserById,
+  saveUser,
+  initUserStore,
+  publicUserFields,
+  normalizeUserPlan,
+} from "./userStore.js";
 
 dotenv.config();
 
@@ -163,6 +171,7 @@ async function initChroma() {
       name: "ae_users",
       embeddingFunction: miniLMEmbeddingFunction,
     });
+    initUserStore(usersCollection);
     sessionsCollection = await chromaClient.getOrCreateCollection({
       name: "ae_sessions",
       embeddingFunction: miniLMEmbeddingFunction,
@@ -179,6 +188,7 @@ async function initChroma() {
     console.log("[Backend] Connected to ChromaDB Cloud successfully.");
   } catch (err) {
     console.error("[Backend] Error initializing ChromaDB client (using memory fallback):", err.message);
+    initUserStore(null);
     // vectorStore stays in no-collection mode; memory fallback will handle searches.
     vectorStore.init(null);
   }
@@ -253,65 +263,22 @@ async function hydrateFromChroma() {
   }
 }
 
+function signUserToken(user) {
+  return jwt.sign(
+    {
+      id: user.id,
+      email: user.email,
+      firstName: user.firstName || "",
+      lastName: user.lastName || "",
+      plan: normalizeUserPlan(user.plan),
+    },
+    JWT_SECRET,
+    { expiresIn: "7d" }
+  );
+}
+
 // Fallback in-memory storage if ChromaDB cloud credentials fail
-const inMemoryUsers = new Map();
 const inMemorySessions = new Map();
-
-async function getUserByEmail(email) {
-  const normalizedEmail = email.toLowerCase().trim();
-  if (usersCollection) {
-    try {
-      const res = await usersCollection.get({
-        where: { email: normalizedEmail },
-      });
-      if (res && res.ids && res.ids.length > 0) {
-        const meta = res.metadatas[0];
-        return {
-          id: res.ids[0],
-          email: meta.email,
-          passwordHash: meta.passwordHash,
-          firstName: meta.firstName || "",
-          lastName: meta.lastName || "",
-          createdAt: meta.createdAt,
-        };
-      }
-    } catch (e) {
-      console.warn("[Backend] Chroma query user warning:", e.message);
-    }
-  }
-  return inMemoryUsers.get(normalizedEmail) || null;
-}
-
-async function saveUser(user) {
-  const normalizedEmail = user.email.toLowerCase().trim();
-  inMemoryUsers.set(normalizedEmail, user);
-  if (usersCollection) {
-    try {
-      const userEmbedding = await getEmbedding(normalizedEmail);
-      if (!Array.isArray(userEmbedding) || userEmbedding.length !== 384) {
-        throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${userEmbedding ? userEmbedding.length : 0}`);
-      }
-      await usersCollection.upsert({
-        ids: [user.id],
-        embeddings: [userEmbedding],
-        metadatas: [
-          {
-            type: "user",
-            email: normalizedEmail,
-            passwordHash: user.passwordHash,
-            firstName: user.firstName || "",
-            lastName: user.lastName || "",
-            createdAt: user.createdAt,
-          },
-        ],
-        documents: [normalizedEmail],
-      });
-      console.log(`[Backend] Saved user ${normalizedEmail} to ChromaDB successfully.`);
-    } catch (e) {
-      console.error("[Backend] Chroma upsert user error:", e.message);
-    }
-  }
-}
 
 function compactMessagesForStorage(messages = [], maxBytes = 14000) {
   let json = JSON.stringify(messages);
@@ -481,21 +448,18 @@ app.post("/api/auth/signup", async (req, res) => {
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       passwordHash,
+      plan: "free",
       createdAt: Date.now(),
     };
 
-    await saveUser(newUser);
+    await saveUser(newUser, getEmbedding);
 
-    const token = jwt.sign(
-      { id: userId, email: normalizedEmail, firstName: newUser.firstName, lastName: newUser.lastName },
-      JWT_SECRET,
-      { expiresIn: "7d" }
-    );
+    const token = signUserToken(newUser);
 
     return res.json({
       message: "Signup successful",
       token,
-      user: { id: userId, email: normalizedEmail, firstName: newUser.firstName, lastName: newUser.lastName },
+      user: publicUserFields(newUser),
     });
   } catch (err) {
     console.error("Signup error:", err);
@@ -520,20 +484,59 @@ app.post("/api/auth/login", async (req, res) => {
       return res.status(401).json({ error: "Invalid email or password" });
     }
 
-    const token = jwt.sign(
-      { id: user.id, email: user.email, firstName: user.firstName || "", lastName: user.lastName || "" },
-      JWT_SECRET,
-      { expiresIn: "7d" }
-    );
+    const token = signUserToken(user);
 
     return res.json({
       message: "Login successful",
       token,
-      user: { id: user.id, email: user.email, firstName: user.firstName || "", lastName: user.lastName || "" },
+      user: publicUserFields(user),
     });
   } catch (err) {
     console.error("Login error:", err);
     return res.status(500).json({ error: "Server error during login" });
+  }
+});
+
+app.get("/api/auth/me", authMiddleware, async (req, res) => {
+  try {
+    const user = await getUserById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ error: "User not found" });
+    }
+    return res.json({ user: publicUserFields(user) });
+  } catch (err) {
+    console.error("Auth me error:", err);
+    return res.status(500).json({ error: "Failed to fetch user profile" });
+  }
+});
+
+/** Demo-only premium upgrade — no payment provider wired yet. */
+app.post("/api/billing/demo-upgrade", authMiddleware, async (req, res) => {
+  try {
+    const user = await getUserById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ error: "User not found" });
+    }
+
+    const upgraded = await saveUser(
+      {
+        ...user,
+        plan: "premium",
+        planUpgradedAt: Date.now(),
+      },
+      getEmbedding
+    );
+
+    const token = signUserToken(upgraded);
+
+    return res.json({
+      message: "Upgraded to Premium (demo mode)",
+      token,
+      user: publicUserFields(upgraded),
+    });
+  } catch (err) {
+    console.error("Demo upgrade error:", err);
+    return res.status(500).json({ error: "Failed to upgrade account" });
   }
 });
 

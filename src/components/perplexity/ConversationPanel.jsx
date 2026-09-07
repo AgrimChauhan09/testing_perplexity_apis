@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from "react";
 import AeIcon from "../AeIcon";
 import Tooltip from "../Tooltip";
 import { StreamingMarkdown } from "../StreamingMarkdown";
+import SearchModelPicker from "./SearchModelPicker";
+import MoveToProjectModal from "./MoveToProjectModal";
 
 export default function ConversationPanel({
   activeSession,
@@ -13,11 +15,19 @@ export default function ConversationPanel({
   onFeedback,
   getShareUrl,
   onOpenSourcesPanel,
+  searchMode = "sonar",
+  userPlan = "free",
+  isLoggedIn = false,
+  onSearchModeChange,
+  onRequestUpgrade,
+  onMoveTurnToProject,
 }) {
   const [inputText, setInputText] = useState("");
   const [copiedTurnId, setCopiedTurnId] = useState(null);
   const [sharedTurnId, setSharedTurnId] = useState(null);
   const [toast, setToast] = useState(null); // { message, isError }
+  const [moveTarget, setMoveTarget] = useState(null);
+  const [moveSaving, setMoveSaving] = useState(false);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const toastTimerRef = useRef(null);
@@ -63,6 +73,14 @@ export default function ConversationPanel({
   };
 
   const messages = activeSession?.messages || [];
+  const effectiveSearchMode =
+    messages.length > 0 && messages[messages.length - 1]?.streaming
+      ? messages[messages.length - 1]?.searchMode || searchMode
+      : searchMode;
+  const loadingLabel =
+    effectiveSearchMode === "agent"
+      ? "Deep research in progress…"
+      : "Searching Advanced Energy docs…";
   const isBlankState = !loading && (!activeSession || messages.length === 0);
 
   const prevLenRef = useRef(messages.length);
@@ -179,6 +197,39 @@ export default function ConversationPanel({
     onSubmitQuery(turn.query, { isHeaderSearch: false });
   };
 
+  const openMoveToProject = (turn) => {
+    if (!turn?.answer?.trim()) return;
+    setMoveTarget(turn);
+  };
+
+  const closeMoveToProject = () => {
+    if (moveSaving) return;
+    setMoveTarget(null);
+  };
+
+  const handleMoveToProjectConfirm = async (projectName) => {
+    if (!moveTarget || !onMoveTurnToProject) return;
+    setMoveSaving(true);
+    try {
+      const result = await onMoveTurnToProject(moveTarget, projectName, activeSessionId);
+      if (!result?.ok) {
+        showToast(result?.error || "Could not save to project.", true);
+        return;
+      }
+      if (result.alreadySaved) {
+        showToast(`Project is already named “${result.title}”`);
+      } else {
+        showToast(`Project renamed to “${result.title}”`);
+      }
+      setMoveTarget(null);
+    } catch (err) {
+      console.error("[ConversationPanel] Move to project failed:", err);
+      showToast("Could not save to project.", true);
+    } finally {
+      setMoveSaving(false);
+    }
+  };
+
   // Related-question chips (shown after an answer) fill the follow-up box
   // instead of auto-submitting, so the user can review/edit before sending.
   const handleRelatedChipClick = (questionText) => {
@@ -262,7 +313,7 @@ export default function ConversationPanel({
                         <span className="ae-stream-dots" aria-hidden="true">
                           <span /><span /><span />
                         </span>
-                        <span className="ae-turn-ai-author">Searching advancedenergy.com…</span>
+                        <span className="ae-turn-ai-author">{loadingLabel}</span>
                       </div>
                     </div>
                   </div>
@@ -297,7 +348,7 @@ export default function ConversationPanel({
                             <span className="ae-stream-dots" aria-hidden="true">
                               <span /><span /><span />
                             </span>
-                            <span className="ae-turn-ai-author">Searching advancedenergy.com…</span>
+                            <span className="ae-turn-ai-author">{loadingLabel}</span>
                           </div>
                         ) : (
                           <StreamingMarkdown text={turn.answer} />
@@ -326,6 +377,11 @@ export default function ConversationPanel({
 
                         {turn.responseTimeMs != null && !turn.streaming && (
                           <div className="ae-turn-response-metrics">
+                            {turn.searchMode === "agent" ? (
+                              <span className="ae-metric-pill ae-metric-mode">Deep Research</span>
+                            ) : (
+                              <span className="ae-metric-pill ae-metric-mode">Basic</span>
+                            )}
                             <span className="ae-metric-pill ae-metric-time">
                               {(turn.responseTimeMs / 1000).toFixed(2)}s
                             </span>
@@ -376,6 +432,15 @@ export default function ConversationPanel({
                                 <AeIcon name="refresh" size={15} />
                               </button>
                             </Tooltip>
+                            <button
+                              type="button"
+                              className="ae-move-project-btn"
+                              disabled={loading || !onMoveTurnToProject}
+                              onClick={() => openMoveToProject(turn)}
+                            >
+                              <AeIcon name="chat" size={14} />
+                              <span>Move to Project</span>
+                            </button>
                             <span className="ae-answer-actions-spacer" />
                             {turn.feedback === "liked" && (
                               <span className="ae-feedback-badge ae-feedback-badge-liked">
@@ -504,28 +569,43 @@ export default function ConversationPanel({
               }
               disabled={loading}
             />
-            {inputText && (
-              <button
-                type="button"
-                className="ae-composer-clear-btn"
-                onClick={() => setInputText("")}
-                aria-label="Clear text input"
-              >
-                ✕
-              </button>
-            )}
-            <button
-              type="submit"
-              disabled={!inputText.trim() || loading}
-              className="ae-composer-send-btn"
-              aria-label="Submit query"
-            >
-              <AeIcon name="send" size={16} />
-            </button>
+            <div className="ae-composer-toolbar">
+              <div className="ae-composer-toolbar-right">
+                {inputText && (
+                  <button
+                    type="button"
+                    className="ae-composer-clear-btn"
+                    onClick={() => setInputText("")}
+                    aria-label="Clear text input"
+                  >
+                    ✕
+                  </button>
+                )}
+                <SearchModelPicker
+                  searchMode={searchMode}
+                  userPlan={userPlan}
+                  isLoggedIn={isLoggedIn}
+                  disabled={loading}
+                  onChange={onSearchModeChange}
+                  onRequestUpgrade={onRequestUpgrade}
+                  align="right"
+                />
+                <button
+                  type="submit"
+                  disabled={!inputText.trim() || loading}
+                  className="ae-composer-send-btn"
+                  aria-label="Submit query"
+                >
+                  <AeIcon name="send" size={16} />
+                </button>
+              </div>
+            </div>
           </div>
         </form>
         <div className="ae-composer-footer-note">
-          Results powered by Advanced Energy AI Search Engine
+          {searchMode === "agent"
+            ? "Deep Research mode — Agent API with Advanced Energy domain scope"
+            : "Basic mode — Sonar search on advancedenergy.com"}
         </div>
       </footer>
 
@@ -539,6 +619,14 @@ export default function ConversationPanel({
           <span>{toast.message}</span>
         </div>
       )}
+
+      <MoveToProjectModal
+        isOpen={Boolean(moveTarget)}
+        turnQuery={moveTarget?.query || ""}
+        onClose={closeMoveToProject}
+        onConfirm={handleMoveToProjectConfirm}
+        saving={moveSaving}
+      />
     </section>
   );
 }
