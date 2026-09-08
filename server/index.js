@@ -18,6 +18,12 @@ import {
   publicUserFields,
   normalizeUserPlan,
 } from "./userStore.js";
+import {
+  initProjectStore,
+  getUserProjects,
+  saveProject,
+  deleteUserProject,
+} from "./projectStore.js";
 
 dotenv.config();
 
@@ -180,6 +186,11 @@ async function initChroma() {
       name: "ae_query_logs",
       embeddingFunction: miniLMEmbeddingFunction,
     });
+    const workspaceProjectsCollection = await chromaClient.getOrCreateCollection({
+      name: "ae_projects",
+      embeddingFunction: miniLMEmbeddingFunction,
+    });
+    initProjectStore(workspaceProjectsCollection);
 
     // Wire the interface layer — from this point on, searchSemanticContext
     // and indexTurnInChroma talk to Chroma through vectorStore, not directly.
@@ -189,6 +200,7 @@ async function initChroma() {
   } catch (err) {
     console.error("[Backend] Error initializing ChromaDB client (using memory fallback):", err.message);
     initUserStore(null);
+    initProjectStore(null);
     // vectorStore stays in no-collection mode; memory fallback will handle searches.
     vectorStore.init(null);
   }
@@ -317,12 +329,14 @@ export async function getUserSessions(userId) {
           } catch (e) {
             messages = [];
           }
+          const projectId = meta.projectId && meta.projectId !== "" ? meta.projectId : undefined;
           return {
             id,
             userId: meta.userId || userId,
             title: meta.title || "Untitled project",
             createdAt: meta.createdAt ? Number(meta.createdAt) : Date.now(),
             pinned: meta.pinned === true || meta.pinned === "true",
+            ...(projectId ? { projectId } : {}),
             messages,
           };
         }).filter(Boolean);
@@ -346,6 +360,7 @@ export async function saveSession(userId, sessionData) {
   const messages = sessionData.messages || [];
 
   const pinned = Boolean(sessionData.pinned);
+  const projectId = sessionData.projectId ? String(sessionData.projectId) : "";
   const formattedSession = {
     id: sessionId,
     userId,
@@ -353,6 +368,7 @@ export async function saveSession(userId, sessionData) {
     createdAt,
     pinned,
     messages,
+    ...(projectId ? { projectId } : {}),
   };
 
   let userMap = inMemorySessions.get(userId);
@@ -380,6 +396,7 @@ export async function saveSession(userId, sessionData) {
             title: title.substring(0, 200),
             createdAt: String(createdAt),
             pinned: pinned ? "true" : "false",
+            projectId,
           },
         ],
         documents: [compactJson],
@@ -561,6 +578,41 @@ app.post("/api/sessions/save", authMiddleware, async (req, res) => {
   } catch (err) {
     console.error("Save session error:", err);
     return res.status(500).json({ error: "Failed to save session" });
+  }
+});
+
+app.get("/api/workspace-projects", authMiddleware, async (req, res) => {
+  try {
+    const projects = await getUserProjects(req.user.id);
+    return res.json({ projects });
+  } catch (err) {
+    console.error("Fetch workspace projects error:", err);
+    return res.status(500).json({ error: "Failed to fetch projects" });
+  }
+});
+
+app.post("/api/workspace-projects/save", authMiddleware, async (req, res) => {
+  try {
+    const { project } = req.body || {};
+    if (!project) {
+      return res.status(400).json({ error: "Project data required" });
+    }
+    const saved = await saveProject(req.user.id, project, getEmbedding);
+    return res.json({ message: "Project saved successfully", project: saved });
+  } catch (err) {
+    console.error("Save workspace project error:", err);
+    return res.status(500).json({ error: "Failed to save project" });
+  }
+});
+
+app.delete("/api/workspace-projects/:id", authMiddleware, async (req, res) => {
+  try {
+    const projectId = req.params.id;
+    await deleteUserProject(req.user.id, projectId);
+    return res.json({ message: "Project deleted successfully" });
+  } catch (err) {
+    console.error("Delete workspace project error:", err);
+    return res.status(500).json({ error: "Failed to delete project" });
   }
 });
 

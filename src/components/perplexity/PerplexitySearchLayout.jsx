@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import SessionListPanel from "./SessionListPanel";
 import ConversationPanel from "./ConversationPanel";
 import SourcesListPanel from "./SourcesListPanel";
+import ProjectViewPanel from "./ProjectViewPanel";
+import ProjectDetailsPanel from "./ProjectDetailsPanel";
 import AuthModal from "./AuthModal";
 import UpgradeModal from "./UpgradeModal";
 import AeIcon from "../AeIcon";
@@ -13,8 +15,11 @@ export default function PerplexitySearchLayout({ searchState }) {
 
   const {
     sessions,
+    projects,
     activeSession,
     activeSessionId,
+    activeProjectId,
+    activeProject,
     activeTurnCount,
     collapsedProjectIds,
     toggleProjectCollapsed,
@@ -26,7 +31,12 @@ export default function PerplexitySearchLayout({ searchState }) {
     deleteSession,
     renameSession,
     togglePinSession,
-    moveTurnToProject,
+    linkSessionToProject,
+    createProject,
+    createProjectAndAddSession,
+    openProject,
+    updateProject,
+    deleteProject,
     submitQuery,
     setTurnFeedback,
     getShareUrl,
@@ -51,6 +61,10 @@ export default function PerplexitySearchLayout({ searchState }) {
   const [mobileTab, setMobileTab] = useState("chat");
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
+
+  const showProjectView = Boolean(activeProjectId) && !activeSessionId;
+  const centerMobileLabel = showProjectView ? "Project" : "Conversation";
+  const centerMobileIcon = showProjectView ? "folder" : "sparkles";
 
   const gridClasses = [
     "ae-perplexity-grid",
@@ -89,16 +103,17 @@ export default function PerplexitySearchLayout({ searchState }) {
           onClick={() => setMobileTab("sessions")}
         >
           <AeIcon name="chat" size={14} />
-          <span>Projects ({sessions.length})</span>
+          <span>Sessions ({sessions.length})</span>
         </button>
         <button
           type="button"
           className={`ae-mobile-tab ${mobileTab === "chat" ? "ae-mobile-tab-active" : ""}`}
           onClick={() => setMobileTab("chat")}
         >
-          <AeIcon name="sparkles" size={14} />
-          <span>Conversation</span>
+          <AeIcon name={centerMobileIcon} size={14} />
+          <span>{centerMobileLabel}</span>
         </button>
+        {!showProjectView && (
         <button
           type="button"
           className={`ae-mobile-tab ${mobileTab === "sources" ? "ae-mobile-tab-active" : ""}`}
@@ -107,13 +122,16 @@ export default function PerplexitySearchLayout({ searchState }) {
           <AeIcon name="datasheet" size={14} />
           <span>Sources ({latestSources.length})</span>
         </button>
+        )}
       </div>
 
       {/* Main 3-Panel Grid */}
       <div className={gridClasses}>
         <SessionListPanel
           sessions={sessions}
+          projects={projects}
           activeSessionId={activeSessionId}
+          activeProjectId={activeProjectId}
           activeTurnCount={activeTurnCount}
           collapsedProjectIds={collapsedProjectIds}
           onToggleProjectCollapsed={toggleProjectCollapsed}
@@ -121,8 +139,8 @@ export default function PerplexitySearchLayout({ searchState }) {
             selectTurn(sessionId, turnIndex);
             setMobileTab("chat");
           }}
-          onCreateSession={(title) => {
-            createSession(title);
+          onCreateSession={() => {
+            createSession();
             setMobileTab("chat");
           }}
           onSelectSession={(sessionId) => {
@@ -132,6 +150,14 @@ export default function PerplexitySearchLayout({ searchState }) {
           onDeleteSession={deleteSession}
           onRenameSession={renameSession}
           onTogglePinSession={togglePinSession}
+          onLinkSessionToProject={linkSessionToProject}
+          onCreateProjectAndAddSession={createProjectAndAddSession}
+          onCreateProject={createProject}
+          onOpenProject={(projectId) => {
+            openProject(projectId);
+            setMobileTab("chat");
+          }}
+          onDeleteProject={deleteProject}
           collapsed={leftCollapsed}
           onToggleCollapse={() => setLeftCollapsed((v) => !v)}
           token={token}
@@ -142,6 +168,26 @@ export default function PerplexitySearchLayout({ searchState }) {
           onLogout={logout}
         />
 
+        {showProjectView ? (
+          <ProjectViewPanel
+            project={activeProject}
+            sessions={sessions}
+            loading={loading}
+            searchMode={searchMode}
+            userPlan={userPlan}
+            isLoggedIn={Boolean(token)}
+            onSelectSession={(sessionId) => {
+              selectSession(sessionId, { fromProject: true });
+              setMobileTab("chat");
+            }}
+            onSubmitQuery={(query, options) => {
+              submitQuery(query, options);
+              setMobileTab("chat");
+            }}
+            onSearchModeChange={setSearchMode}
+            onRequestUpgrade={requestUpgrade}
+          />
+        ) : (
         <ConversationPanel
           activeSession={activeSession}
           activeSessionId={activeSessionId}
@@ -152,7 +198,6 @@ export default function PerplexitySearchLayout({ searchState }) {
           isLoggedIn={Boolean(token)}
           onSearchModeChange={setSearchMode}
           onRequestUpgrade={requestUpgrade}
-          onMoveTurnToProject={moveTurnToProject}
           onSubmitQuery={(query) => {
             submitQuery(query);
             setMobileTab("chat");
@@ -165,13 +210,23 @@ export default function PerplexitySearchLayout({ searchState }) {
             setMobileTab("sources");
           }}
         />
+        )}
 
+        {showProjectView ? (
+          <ProjectDetailsPanel
+            project={activeProject}
+            collapsed={rightCollapsed}
+            onToggleCollapse={() => setRightCollapsed((v) => !v)}
+            onUpdateProject={updateProject}
+          />
+        ) : (
         <SourcesListPanel
           sources={latestSources}
           messages={activeMessages}
           collapsed={rightCollapsed}
           onToggleCollapse={() => setRightCollapsed((v) => !v)}
         />
+        )}
       </div>
     </div>
   );

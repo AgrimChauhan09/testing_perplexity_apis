@@ -1,5 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import AeIcon from "../AeIcon";
+import AddToProjectModal from "./AddToProjectModal";
+import CreateProjectModal from "./CreateProjectModal";
 
 function formatRelativeTime(timestamp) {
   if (!timestamp) return "";
@@ -35,6 +37,7 @@ function ProjectGroup({
   onPinSession,
   onRenameSession,
   onDeleteSession,
+  onAddToProject,
 }) {
   const turns = session.messages || [];
   const lastTurn = turns[turns.length - 1];
@@ -126,6 +129,16 @@ function ProjectGroup({
               </button>
               <button
                 type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleMenu(null);
+                  onAddToProject?.(session);
+                }}
+              >
+                Add to project
+              </button>
+              <button
+                type="button"
                 className="ae-session-menu-danger"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -186,7 +199,9 @@ function ProjectGroup({
 
 export default function SessionListPanel({
   sessions = [],
+  projects = [],
   activeSessionId,
+  activeProjectId,
   activeTurnCount,
   collapsedProjectIds,
   onToggleProjectCollapsed,
@@ -196,6 +211,11 @@ export default function SessionListPanel({
   onDeleteSession,
   onRenameSession,
   onTogglePinSession,
+  onLinkSessionToProject,
+  onCreateProjectAndAddSession,
+  onCreateProject,
+  onOpenProject,
+  onDeleteProject,
   collapsed = false,
   onToggleCollapse,
   token,
@@ -207,17 +227,17 @@ export default function SessionListPanel({
 }) {
   const isExpanded = (sessionId) => !collapsedProjectIds.has(sessionId);
 
-  const [isNaming, setIsNaming] = useState(false);
-  const [nameDraft, setNameDraft] = useState("");
-  const nameInputRef = useRef(null);
   const [openMenuId, setOpenMenuId] = useState(null);
   const [renameTarget, setRenameTarget] = useState(null);
   const [renameDraft, setRenameDraft] = useState("");
   const renameInputRef = useRef(null);
-
-  useEffect(() => {
-    if (isNaming) nameInputRef.current?.focus();
-  }, [isNaming]);
+  const [projectsSectionOpen, setProjectsSectionOpen] = useState(true);
+  const [sessionsSectionOpen, setSessionsSectionOpen] = useState(true);
+  const [addProjectSession, setAddProjectSession] = useState(null);
+  const [addProjectSaving, setAddProjectSaving] = useState(false);
+  const [addProjectToast, setAddProjectToast] = useState(null);
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [createProjectSaving, setCreateProjectSaving] = useState(false);
 
   useEffect(() => {
     if (renameTarget) {
@@ -236,30 +256,8 @@ export default function SessionListPanel({
     return () => document.removeEventListener("mousedown", close);
   }, [openMenuId]);
 
-  const startNaming = () => {
-    setNameDraft("");
-    setIsNaming(true);
-  };
-
-  const confirmNaming = () => {
-    onCreateSession(nameDraft.trim());
-    setIsNaming(false);
-    setNameDraft("");
-  };
-
-  const cancelNaming = () => {
-    setIsNaming(false);
-    setNameDraft("");
-  };
-
-  const handleNameKeyDown = (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      confirmNaming();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      cancelNaming();
-    }
+  const startNewSession = () => {
+    onCreateSession?.();
   };
 
   const openRenameModal = (sessionId) => {
@@ -279,6 +277,92 @@ export default function SessionListPanel({
     if (renameTarget && title) onRenameSession?.(renameTarget.id, title);
     closeRenameModal();
   };
+
+  const getSessionPreview = (session) => {
+    const firstQuery = session.messages?.[0]?.query;
+    if (firstQuery) return firstQuery;
+    return session.title || "Untitled session";
+  };
+
+  const openAddToProject = (session) => {
+    setAddProjectSession(session);
+  };
+
+  const closeAddToProject = () => {
+    if (addProjectSaving) return;
+    setAddProjectSession(null);
+  };
+
+  const showAddProjectToast = (message, isError = false) => {
+    setAddProjectToast({ message, isError });
+    setTimeout(() => setAddProjectToast(null), 2400);
+  };
+
+  const handleAddToExistingProject = async (projectId) => {
+    if (!addProjectSession) return;
+    setAddProjectSaving(true);
+    try {
+      const result = await onLinkSessionToProject?.(addProjectSession.id, projectId);
+      if (!result?.ok) {
+        showAddProjectToast(result?.error || "Could not add to project.", true);
+        return;
+      }
+      showAddProjectToast(
+        result.alreadyLinked
+          ? `Already in “${result.project.title}”`
+          : `Added to “${result.project.title}”`
+      );
+      setAddProjectSession(null);
+    } catch (err) {
+      console.error("[SessionListPanel] Add to project failed:", err);
+      showAddProjectToast("Could not add to project.", true);
+    } finally {
+      setAddProjectSaving(false);
+    }
+  };
+
+  const handleCreateProjectAndAdd = async (projectData) => {
+    if (!addProjectSession) return;
+    setAddProjectSaving(true);
+    try {
+      const result = await onCreateProjectAndAddSession?.(addProjectSession.id, projectData);
+      if (!result?.ok) {
+        showAddProjectToast(result?.error || "Could not create project.", true);
+        return;
+      }
+      showAddProjectToast(`Created project “${result.project.title}”`);
+      setAddProjectSession(null);
+      onOpenProject?.(result.project.id);
+    } catch (err) {
+      console.error("[SessionListPanel] Create project failed:", err);
+      showAddProjectToast("Could not create project.", true);
+    } finally {
+      setAddProjectSaving(false);
+    }
+  };
+
+  const handleCreateStandaloneProject = async (projectData) => {
+    setCreateProjectSaving(true);
+    try {
+      const result = await onCreateProject?.(projectData);
+      if (!result?.ok) {
+        showAddProjectToast(result?.error || "Could not create project.", true);
+        return;
+      }
+      setCreateProjectOpen(false);
+      showAddProjectToast(`Created project “${result.project.title}”`);
+      onOpenProject?.(result.project.id);
+    } catch (err) {
+      console.error("[SessionListPanel] Create project failed:", err);
+      showAddProjectToast("Could not create project.", true);
+    } finally {
+      setCreateProjectSaving(false);
+    }
+  };
+
+  const sortedProjects = [...projects].sort(
+    (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+  );
 
   const sortedSessions = [...sessions].sort((a, b) => {
     if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
@@ -303,6 +387,7 @@ export default function SessionListPanel({
       onPinSession={onTogglePinSession}
       onRenameSession={openRenameModal}
       onDeleteSession={onDeleteSession}
+      onAddToProject={openAddToProject}
     />
   );
 
@@ -326,7 +411,7 @@ export default function SessionListPanel({
             startNaming();
           }}
           className="ae-collapsed-icon-btn"
-          title="New Project"
+          title="New Session"
         >
           <AeIcon name="plus" size={16} />
         </button>
@@ -334,7 +419,7 @@ export default function SessionListPanel({
         <div
           onClick={onToggleCollapse}
           className="ae-collapsed-icon-btn"
-          title={`Projects (${sessions.length})`}
+          title={`Sessions (${sessions.length})`}
         >
           <AeIcon name="chat" size={16} />
           {sessions.length > 0 && (
@@ -348,39 +433,15 @@ export default function SessionListPanel({
   return (
     <aside className="ae-perplexity-sessions-panel">
       <div className="ae-sessions-header">
-        {isNaming ? (
-          <div className="ae-project-name-form">
-            <input
-              ref={nameInputRef}
-              type="text"
-              className="ae-project-name-input"
-              placeholder="Project name…"
-              value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              onKeyDown={handleNameKeyDown}
-              onBlur={cancelNaming}
-            />
-            <button
-              type="button"
-              className="ae-project-name-confirm"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={confirmNaming}
-              aria-label="Create project"
-            >
-              <AeIcon name="check" size={14} />
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={startNaming}
-            className="ae-btn-new-search"
-            aria-label="Start new project"
-          >
-            <AeIcon name="plus" size={16} />
-            <span>New project</span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={startNewSession}
+          className="ae-btn-new-session-icon"
+          title="New session"
+          aria-label="New session"
+        >
+          <AeIcon name="plus" size={18} />
+        </button>
 
         <button
           type="button"
@@ -408,26 +469,156 @@ export default function SessionListPanel({
         </div>
       )}
 
-      <div className="ae-sessions-section-label">
-        <div className="ae-sessions-title-wrap">
-          <AeIcon name="chat" size={14} className="ae-sessions-title-icon" />
+      <div className="ae-sidebar-section-header">
+        <button
+          type="button"
+          className="ae-sidebar-section-toggle ae-sidebar-section-toggle-main"
+          onClick={() => setProjectsSectionOpen((v) => !v)}
+          aria-expanded={projectsSectionOpen}
+        >
           <span>Projects</span>
-        </div>
-        {sessions.length > 0 && (
-          <span className="ae-sessions-count-badge">{sessions.length}</span>
-        )}
+          <AeIcon name="chevron-down" size={14} className={projectsSectionOpen ? "ae-section-chevron-open" : ""} />
+        </button>
+        <button
+          type="button"
+          className="ae-sidebar-section-action-btn"
+          title="Create project"
+          aria-label="Create project"
+          onClick={() => setCreateProjectOpen(true)}
+        >
+          <AeIcon name="plus" size={14} />
+        </button>
       </div>
+      {projectsSectionOpen && (
+        <div className="ae-projects-folder-list">
+          {sortedProjects.length === 0 ? (
+            <div className="ae-projects-folder-empty">No projects yet</div>
+          ) : (
+            sortedProjects.map((project) => {
+              const count = sessions.filter((s) => s.projectId === project.id).length;
+              const folderMenuId = `folder_${project.id}`;
+              const folderMenuOpen = openMenuId === folderMenuId;
+              return (
+                <div
+                  key={project.id}
+                  className={`ae-projects-folder-row ${activeProjectId === project.id && !activeSessionId ? "ae-projects-folder-item-active" : ""} ${folderMenuOpen ? "ae-menu-open" : ""}`}
+                >
+                  <button
+                    type="button"
+                    className="ae-projects-folder-item"
+                    onClick={() => onOpenProject?.(project.id)}
+                    title={project.title}
+                  >
+                    <AeIcon name="folder" size={15} />
+                    <span className="ae-projects-folder-title">{project.title}</span>
+                    {count > 0 ? <span className="ae-projects-folder-count">{count}</span> : null}
+                  </button>
+                  <div className="ae-project-menu ae-projects-folder-menu">
+                    <button
+                      type="button"
+                      className="ae-session-menu-btn"
+                      title="More options"
+                      aria-label="More options"
+                      aria-expanded={folderMenuOpen}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenMenuId((curr) => (curr === folderMenuId ? null : folderMenuId));
+                      }}
+                    >
+                      <AeIcon name="more-horizontal" size={14} />
+                    </button>
+                    {folderMenuOpen && (
+                      <div className="ae-session-menu-pop" role="menu">
+                        <button
+                          type="button"
+                          className="ae-session-menu-danger"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenMenuId(null);
+                            onDeleteProject?.(project.id, e);
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
 
+      <button
+        type="button"
+        className="ae-sidebar-section-toggle"
+        onClick={() => setSessionsSectionOpen((v) => !v)}
+        aria-expanded={sessionsSectionOpen}
+      >
+        <span>Sessions</span>
+        <AeIcon name="chevron-down" size={14} className={sessionsSectionOpen ? "ae-section-chevron-open" : ""} />
+        {sessions.length > 0 && (
+          <span className="ae-sessions-count-badge ae-sessions-count-inline">{sessions.length}</span>
+        )}
+      </button>
+
+      {sessionsSectionOpen && (
       <div className="ae-sessions-list">
         {sessions.length === 0 ? (
           <div className="ae-sessions-empty-state">
-            <p className="ae-empty-text">No projects yet.</p>
-            <p className="ae-empty-subtext">Click "New project" or ask a question to start.</p>
+            <p className="ae-empty-text">No sessions yet.</p>
+            <p className="ae-empty-subtext">Click + or ask a question to start.</p>
           </div>
         ) : (
-          sortedSessions.map((session) => renderProject(session, session.id, true))
+          sortedSessions.map((session) => (
+            <ProjectGroup
+              key={session.id}
+              session={{ ...session, title: getSessionPreview(session) }}
+              isActiveProject={session.id === activeSessionId}
+              activeTurnCount={activeTurnCount}
+              expanded={isExpanded(session.id)}
+              showTurns={true}
+              menuId={session.id}
+              menuOpen={openMenuId === session.id}
+              onToggleMenu={(id) => setOpenMenuId((curr) => (curr === id ? null : id))}
+              onToggleExpand={() => onToggleProjectCollapsed(session.id)}
+              onSelectTurn={onSelectTurn}
+              onSelectSession={onSelectSession}
+              onPinSession={onTogglePinSession}
+              onRenameSession={openRenameModal}
+              onDeleteSession={onDeleteSession}
+              onAddToProject={openAddToProject}
+            />
+          ))
         )}
       </div>
+      )}
+
+      {addProjectToast && (
+        <div className={`ae-sidebar-toast ${addProjectToast.isError ? "ae-sidebar-toast-error" : ""}`}>
+          {addProjectToast.message}
+        </div>
+      )}
+
+      <AddToProjectModal
+        isOpen={Boolean(addProjectSession)}
+        sessionTitle={addProjectSession ? getSessionPreview(addProjectSession) : ""}
+        projects={projects}
+        onClose={closeAddToProject}
+        onAddToExisting={handleAddToExistingProject}
+        onCreateAndAdd={handleCreateProjectAndAdd}
+        saving={addProjectSaving}
+      />
+
+      <CreateProjectModal
+        isOpen={createProjectOpen}
+        onClose={() => {
+          if (!createProjectSaving) setCreateProjectOpen(false);
+        }}
+        onCreate={handleCreateStandaloneProject}
+        saving={createProjectSaving}
+      />
 
       {renameTarget && (
         <div

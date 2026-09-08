@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { askPerplexityApi } from "../services/perplexityApi";
 import { parseProductResults } from "../utils/parseProductResults";
 
 const STORAGE_KEY = "ae_deep_search_sessions_v1";
+const PROJECTS_STORAGE_KEY = "ae_projects_v1";
 const SHARE_SESSION_PARAM = "s";
 const SHARE_TURN_PARAM = "t";
 
@@ -42,11 +43,56 @@ function saveSessionsToStorage(sessions) {
   }
 }
 
+function loadSavedProjects() {
+  try {
+    const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    console.error("[useDeepSearch] Error loading projects from localStorage:", e);
+    return [];
+  }
+}
+
+function saveProjectsToStorage(projects) {
+  try {
+    localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
+  } catch (e) {
+    console.error("[useDeepSearch] Error saving projects to localStorage:", e);
+  }
+}
+
 function truncateTitle(queryText, maxLength = 120) {
   if (!queryText) return "New Search";
   const trimmed = queryText.trim();
   if (trimmed.length <= maxLength) return trimmed;
   return trimmed.substring(0, maxLength).trim() + "…";
+}
+
+function buildProjectSessionIds(projects, sessions) {
+  return projects.map((project) => {
+    const linkedIds = sessions
+      .filter((s) => s.projectId === project.id)
+      .map((s) => s.id);
+    const sessionIds = [...new Set([...(project.sessionIds || []), ...linkedIds])];
+    return sessionIds.length ? { ...project, sessionIds } : project;
+  });
+}
+
+function reconcileSessionProjects(projects, sessions) {
+  const sessionToProject = new Map();
+  projects.forEach((project) => {
+    (project.sessionIds || []).forEach((sessionId) => {
+      sessionToProject.set(sessionId, project.id);
+    });
+  });
+
+  return sessions.map((session) => {
+    const projectId = session.projectId || sessionToProject.get(session.id);
+    if (!projectId) return session;
+    return { ...session, projectId };
+  });
 }
 
 function readShareParamsFromUrl() {
@@ -61,6 +107,11 @@ function readShareParamsFromUrl() {
 
 export function usePerplexitySearch() {
   const [sessions, setSessions] = useState(() => loadSavedSessions());
+  const [projects, setProjects] = useState(() => {
+    const savedProjects = loadSavedProjects();
+    const savedSessions = loadSavedSessions();
+    return buildProjectSessionIds(savedProjects, savedSessions);
+  });
   const [collapsedProjectIds, setCollapsedProjectIds] = useState(() => new Set());
   const [token, setToken] = useState(() => localStorage.getItem(AUTH_TOKEN_KEY) || "");
   const [userEmail, setUserEmail] = useState(() => localStorage.getItem(USER_EMAIL_KEY) || "");
@@ -96,6 +147,7 @@ export function usePerplexitySearch() {
     }
     return saved.length > 0 ? saved[0].id : null;
   });
+  const [activeProjectId, setActiveProjectId] = useState(null);
 
   const [activeTurnCount, setActiveTurnCount] = useState(() => {
     const shared = readShareParamsFromUrl();
@@ -109,11 +161,19 @@ export function usePerplexitySearch() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [streamingTurn, setStreamingTurn] = useState(null);
+  const projectsRef = useRef(projects);
+  const sessionsRef = useRef(sessions);
+  projectsRef.current = projects;
+  sessionsRef.current = sessions;
 
   // Sync sessions to localStorage whenever they change
   useEffect(() => {
     saveSessionsToStorage(sessions);
   }, [sessions]);
+
+  useEffect(() => {
+    saveProjectsToStorage(projects);
+  }, [projects]);
 
   // Fetch backend sessions when logged in
   const fetchBackendSessions = useCallback(async (authToken) => {
@@ -135,8 +195,10 @@ export function usePerplexitySearch() {
           data.sessions.forEach((s) => {
             const local = map.get(s.id);
             map.set(s.id, {
+              ...local,
               ...s,
               pinned: Boolean(s.pinned ?? local?.pinned),
+              projectId: s.projectId ?? local?.projectId,
             });
           });
           const merged = Array.from(map.values());
@@ -148,12 +210,6 @@ export function usePerplexitySearch() {
       console.error("[usePerplexitySearch] Error fetching backend sessions:", err);
     }
   }, []);
-
-  useEffect(() => {
-    if (token) {
-      fetchBackendSessions(token);
-    }
-  }, [token, fetchBackendSessions]);
 
   const refreshUserPlan = useCallback(async (authToken) => {
     const currentToken = authToken || localStorage.getItem(AUTH_TOKEN_KEY);
@@ -298,6 +354,144 @@ export function usePerplexitySearch() {
     }
   }, []);
 
+  const saveProjectToBackend = useCallback(async (projectToSave) => {
+    const currentToken = localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!currentToken || !projectToSave) return;
+    try {
+      await fetch("/api/workspace-projects/save", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${currentToken}`,
+        },
+        body: JSON.stringify({ project: projectToSave }),
+      });
+    } catch (e) {
+      console.error("[usePerplexitySearch] Failed to save project to backend:", e);
+    }
+  }, []);
+
+  const deleteProjectFromBackend = useCallback(async (projectId) => {
+    const currentToken = localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!currentToken || !projectId) return;
+    try {
+      await fetch(`/api/workspace-projects/${projectId}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${currentToken}`,
+        },
+      });
+    } catch (e) {
+      console.error("[usePerplexitySearch] Failed to delete project from backend:", e);
+    }
+  }, []);
+
+  const fetchBackendProjects = useCallback(async (authToken) => {
+    const currentToken = authToken || localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!currentToken) return;
+
+    try {
+      const [sessionsRes, projectsRes] = await Promise.all([
+        fetch("/api/sessions", {
+          headers: { Authorization: `Bearer ${currentToken}` },
+        }),
+        fetch("/api/workspace-projects", {
+          headers: { Authorization: `Bearer ${currentToken}` },
+        }),
+      ]);
+
+      let backendSessions = [];
+      let backendProjects = [];
+
+      if (sessionsRes.ok) {
+        const sessionsData = await sessionsRes.json();
+        backendSessions = Array.isArray(sessionsData.sessions) ? sessionsData.sessions : [];
+      }
+      if (projectsRes.ok) {
+        const projectsData = await projectsRes.json();
+        backendProjects = Array.isArray(projectsData.projects) ? projectsData.projects : [];
+      }
+
+      const projectMap = new Map();
+      projectsRef.current.forEach((p) => projectMap.set(p.id, p));
+      backendProjects.forEach((p) => {
+        const local = projectMap.get(p.id);
+        const sessionIds = Array.isArray(p.sessionIds) && p.sessionIds.length
+          ? p.sessionIds
+          : local?.sessionIds || [];
+        projectMap.set(p.id, {
+          ...local,
+          ...p,
+          description: p.description ?? local?.description ?? "",
+          summary: p.summary ?? local?.summary ?? "",
+          instructions: p.instructions ?? local?.instructions ?? "",
+          sessionIds,
+        });
+      });
+
+      const sessionMap = new Map();
+      sessionsRef.current.forEach((s) => sessionMap.set(s.id, s));
+      backendSessions.forEach((s) => {
+        const local = sessionMap.get(s.id);
+        sessionMap.set(s.id, {
+          ...local,
+          ...s,
+          pinned: Boolean(s.pinned ?? local?.pinned),
+          projectId: s.projectId ?? local?.projectId,
+        });
+      });
+
+      let mergedProjects = Array.from(projectMap.values());
+      let mergedSessions = Array.from(sessionMap.values());
+      mergedSessions = reconcileSessionProjects(mergedProjects, mergedSessions);
+      mergedProjects = buildProjectSessionIds(mergedProjects, mergedSessions);
+
+      mergedProjects.sort(
+        (a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)
+      );
+      mergedSessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+      setProjects(mergedProjects);
+      setSessions(mergedSessions);
+
+      // Backfill missing links in ChromaDB for older records
+      for (const project of mergedProjects) {
+        const backendProject = backendProjects.find((p) => p.id === project.id);
+        const backendSessionIds = backendProject?.sessionIds || [];
+        if ((project.sessionIds || []).length > backendSessionIds.length) {
+          saveProjectToBackend(project);
+        }
+      }
+      for (const session of mergedSessions) {
+        const backendSession = backendSessions.find((s) => s.id === session.id);
+        if (session.projectId && session.projectId !== backendSession?.projectId) {
+          saveSessionToBackend(session);
+        }
+      }
+    } catch (err) {
+      console.error("[usePerplexitySearch] Error syncing workspace from backend:", err);
+    }
+  }, [saveProjectToBackend, saveSessionToBackend]);
+
+  useEffect(() => {
+    if (token) {
+      fetchBackendProjects(token);
+    }
+  }, [token, fetchBackendProjects]);
+
+  const registerSessionWithProject = useCallback(
+    async (projectId, sessionId) => {
+      if (!projectId || !sessionId) return;
+      const project = projectsRef.current.find((p) => p.id === projectId);
+      if (!project) return;
+      const sessionIds = [...new Set([...(project.sessionIds || []), sessionId])];
+      const updatedProject = { ...project, sessionIds, updatedAt: Date.now() };
+      setProjects((prev) => prev.map((p) => (p.id === projectId ? updatedProject : p)));
+      await saveProjectToBackend(updatedProject);
+    },
+    [saveProjectToBackend]
+  );
+
   const activeSessionFull = sessions.find((s) => s.id === activeSessionId) || null;
   let activeSession = activeSessionFull
     ? {
@@ -338,15 +532,27 @@ export function usePerplexitySearch() {
   }
 
   const createSession = useCallback(
-    (title) => {
-      const unused = sessions.find((s) => !(s.messages || []).length);
+    (title, options = {}) => {
+      const projectId = options.projectId || null;
+
+      const unused = sessions.find(
+        (s) => !(s.messages || []).length && (projectId ? s.projectId === projectId : !s.projectId)
+      );
       if (unused) {
         const nextTitle = title?.trim();
+        const renamed = {
+          ...unused,
+          title: nextTitle && nextTitle !== unused.title ? nextTitle : unused.title,
+          projectId: projectId || unused.projectId,
+        };
         if (nextTitle && nextTitle !== unused.title) {
-          const renamed = { ...unused, title: nextTitle };
+          setSessions((prev) => prev.map((s) => (s.id === unused.id ? renamed : s)));
+          saveSessionToBackend(renamed);
+        } else if (projectId && unused.projectId !== projectId) {
           setSessions((prev) => prev.map((s) => (s.id === unused.id ? renamed : s)));
           saveSessionToBackend(renamed);
         }
+        setActiveProjectId(projectId);
         setActiveSessionId(unused.id);
         setActiveTurnCount(null);
         setError(null);
@@ -356,13 +562,15 @@ export function usePerplexitySearch() {
       const newSessionId = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const newSession = {
         id: newSessionId,
-        title: title?.trim() || "New Project",
+        title: title?.trim() || "New session",
         createdAt: Date.now(),
         directLineSession: null,
         messages: [],
         pinned: false,
+        ...(projectId ? { projectId } : {}),
       };
       setSessions((prev) => [newSession, ...prev]);
+      setActiveProjectId(projectId);
       setActiveSessionId(newSessionId);
       setActiveTurnCount(null);
       setError(null);
@@ -374,14 +582,18 @@ export function usePerplexitySearch() {
 
   const clearActiveSession = useCallback(() => {
     setActiveSessionId(null);
+    setActiveProjectId(null);
     setActiveTurnCount(null);
     setError(null);
   }, []);
 
-  const selectSession = useCallback((sessionId) => {
+  const selectSession = useCallback((sessionId, options = {}) => {
     setActiveSessionId(sessionId);
     setActiveTurnCount(null);
     setError(null);
+    if (!options.fromProject) {
+      setActiveProjectId(null);
+    }
   }, []);
 
   const selectTurn = useCallback((sessionId, turnIndex) => {
@@ -500,6 +712,8 @@ export function usePerplexitySearch() {
 
       let targetSessionId = activeSessionId;
       let existingSession = sessions.find((s) => s.id === targetSessionId);
+      const projectIdForSession =
+        options.projectId || activeProjectId || existingSession?.projectId || null;
       const isExistingEmpty = existingSession && (!existingSession.messages || existingSession.messages.length === 0);
 
       if (!targetSessionId || !existingSession) {
@@ -511,6 +725,7 @@ export function usePerplexitySearch() {
           directLineSession: null,
           messages: [],
           pinned: false,
+          ...(projectIdForSession ? { projectId: projectIdForSession } : {}),
         };
         // Insert immediately so the first query can stream instead of freezing.
         setSessions((prev) => [existingSession, ...prev.filter((s) => s.id !== targetSessionId)]);
@@ -577,7 +792,7 @@ export function usePerplexitySearch() {
           if (idx !== -1) {
             const updated = [...prev];
             const current = updated[idx];
-            const shouldRetitle = current.messages.length === 0 && current.title === "New Project";
+            const shouldRetitle = current.messages.length === 0 && /^New (Project|session)$/i.test(current.title || "");
             const sessionToUpdate = {
               ...current,
               title: shouldRetitle ? truncateTitle(trimmed) : current.title,
@@ -598,7 +813,7 @@ export function usePerplexitySearch() {
 
         if (!sessionToSave) {
           const current = sessions.find((s) => s.id === targetSessionId) || existingSession;
-          const shouldRetitle = current.messages?.length === 0 && current.title === "New Project";
+          const shouldRetitle = current.messages?.length === 0 && /^New (Project|session)$/i.test(current.title || "");
           sessionToSave = {
             ...current,
             title: shouldRetitle ? truncateTitle(trimmed) : current.title,
@@ -609,6 +824,9 @@ export function usePerplexitySearch() {
         // Logged-in user: save to ChromaDB immediately after getting answer
         if (isLoggedIn && sessionToSave) {
           await saveSessionToBackend(sessionToSave);
+          if (sessionToSave.projectId) {
+            await registerSessionWithProject(sessionToSave.projectId, sessionToSave.id);
+          }
         }
 
         setStreamingTurn(null);
@@ -620,7 +838,7 @@ export function usePerplexitySearch() {
         setLoading(false);
       }
     },
-    [activeSessionId, loading, saveSessionToBackend, searchMode, sessions, userPlan]
+    [activeProjectId, activeSessionId, loading, registerSessionWithProject, saveSessionToBackend, searchMode, sessions, userPlan]
   );
 
   const handleAuthSuccess = useCallback(
@@ -634,7 +852,8 @@ export function usePerplexitySearch() {
       localStorage.setItem(USER_PLAN_KEY, newPlan);
 
       // Migrate guest chat history (only non-empty sessions)
-      const localSessions = loadSavedSessions().filter((s) => s.messages && s.messages.length > 0);
+      const allLocalSessions = loadSavedSessions();
+      const localSessions = allLocalSessions.filter((s) => s.messages && s.messages.length > 0);
       if (localSessions.length > 0) {
         for (const sess of localSessions) {
           try {
@@ -652,11 +871,30 @@ export function usePerplexitySearch() {
         }
       }
 
+      // Migrate guest projects (with linked session ids)
+      const localProjects = buildProjectSessionIds(loadSavedProjects(), allLocalSessions);
+      if (localProjects.length > 0) {
+        for (const proj of localProjects) {
+          try {
+            await fetch("/api/workspace-projects/save", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${newToken}`,
+              },
+              body: JSON.stringify({ project: proj }),
+            });
+          } catch (e) {
+            console.error("[usePerplexitySearch] Migration error for project:", proj.id, e);
+          }
+        }
+      }
+
       // Clear guest question count
       localStorage.removeItem(GUEST_COUNT_KEY);
 
-      // Fetch fresh sessions from backend
-      await fetchBackendSessions(newToken);
+      // Fetch fresh sessions and projects from backend
+      await fetchBackendProjects(newToken);
       await refreshUserPlan(newToken);
 
       // Close modal
@@ -671,13 +909,14 @@ export function usePerplexitySearch() {
         }, 100);
       }
     },
-    [fetchBackendSessions, pendingQuery, refreshUserPlan, submitQuery]
+    [fetchBackendProjects, pendingQuery, refreshUserPlan, submitQuery]
   );
 
   const logout = useCallback(() => {
     localStorage.removeItem(AUTH_TOKEN_KEY);
     localStorage.removeItem(USER_EMAIL_KEY);
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(PROJECTS_STORAGE_KEY);
     localStorage.removeItem(GUEST_COUNT_KEY);
     localStorage.removeItem(USER_PLAN_KEY);
     localStorage.removeItem(SEARCH_MODE_KEY);
@@ -687,62 +926,173 @@ export function usePerplexitySearch() {
     setSearchModeState("sonar");
 
     setSessions([]);
+    setProjects([]);
+    setActiveSessionId(null);
+    setActiveProjectId(null);
+    setActiveTurnCount(null);
+    setError(null);
+  }, []);
+
+  const linkSessionToProject = useCallback(
+    async (sessionId, projectId) => {
+      const session = sessions.find((s) => s.id === sessionId);
+      const project = projects.find((p) => p.id === projectId);
+      if (!session || !project) {
+        return { ok: false, error: "Session or project not found." };
+      }
+      if (session.projectId === projectId) {
+        return { ok: true, project, alreadyLinked: true };
+      }
+
+      const updatedSession = { ...session, projectId };
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? updatedSession : s))
+      );
+      await saveSessionToBackend(updatedSession);
+      await registerSessionWithProject(projectId, sessionId);
+      return { ok: true, project, alreadyLinked: false };
+    },
+    [projects, registerSessionWithProject, saveSessionToBackend, sessions]
+  );
+
+  const createProject = useCallback(
+    async (projectData) => {
+      const title = (projectData?.title || "").trim();
+      if (!title) {
+        return { ok: false, error: "Project title is required." };
+      }
+
+      const duplicate = projects.some(
+        (p) => p.title.trim().toLowerCase() === title.toLowerCase()
+      );
+      if (duplicate) {
+        return { ok: false, error: "A project with this name already exists." };
+      }
+
+      const newProject = {
+        id: `proj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        title,
+        description: (projectData.description || "").trim(),
+        instructions: (projectData.instructions || "").trim(),
+        summary: (projectData.summary || "").trim(),
+        createdAt: Date.now(),
+      };
+
+      setProjects((prev) => [newProject, ...prev]);
+      await saveProjectToBackend(newProject);
+      return { ok: true, project: newProject };
+    },
+    [projects, saveProjectToBackend]
+  );
+
+  const createProjectAndAddSession = useCallback(
+    async (sessionId, projectData) => {
+      const title = (projectData?.title || "").trim();
+      if (!title) {
+        return { ok: false, error: "Project title is required." };
+      }
+      const session = sessions.find((s) => s.id === sessionId);
+      if (!session) {
+        return { ok: false, error: "Session not found." };
+      }
+
+      const duplicate = projects.some(
+        (p) => p.title.trim().toLowerCase() === title.toLowerCase()
+      );
+      if (duplicate) {
+        return { ok: false, error: "A project with this name already exists." };
+      }
+
+      const newProject = {
+        id: `proj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        title,
+        description: (projectData.description || "").trim(),
+        instructions: (projectData.instructions || "").trim(),
+        summary: (projectData.summary || "").trim(),
+        sessionIds: [sessionId],
+        createdAt: Date.now(),
+      };
+
+      setProjects((prev) => [newProject, ...prev]);
+      await saveProjectToBackend(newProject);
+
+      const updatedSession = { ...session, projectId: newProject.id };
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? updatedSession : s))
+      );
+      await saveSessionToBackend(updatedSession);
+
+      return { ok: true, project: newProject };
+    },
+    [projects, saveProjectToBackend, saveSessionToBackend, sessions]
+  );
+
+  const openProject = useCallback((projectId) => {
+    setActiveProjectId(projectId);
     setActiveSessionId(null);
     setActiveTurnCount(null);
     setError(null);
   }, []);
 
-  const moveTurnToProject = useCallback(
-    async (_turn, projectName, sourceSessionId) => {
-      const title = (projectName || "").trim();
-      if (!title) {
-        return { ok: false, error: "Project name is required." };
-      }
-      if (!sourceSessionId) {
-        return { ok: false, error: "No active session to rename." };
-      }
+  const closeProjectView = useCallback(() => {
+    setActiveProjectId(null);
+    setActiveSessionId(null);
+    setActiveTurnCount(null);
+    setError(null);
+  }, []);
 
-      const sourceSession = sessions.find((s) => s.id === sourceSessionId);
-      if (!sourceSession) {
-        return { ok: false, error: "Session not found." };
-      }
-
-      if (sourceSession.title.trim().toLowerCase() === title.toLowerCase()) {
-        return {
-          ok: true,
-          sessionId: sourceSessionId,
-          title: sourceSession.title,
-          alreadySaved: true,
-        };
-      }
-
-      const nameTaken = sessions.some(
-        (s) => s.id !== sourceSessionId && s.title.trim().toLowerCase() === title.toLowerCase()
-      );
-      if (nameTaken) {
-        return { ok: false, error: "A project with this name already exists." };
-      }
-
-      const updatedSession = { ...sourceSession, title };
-      setSessions((prev) =>
-        prev.map((s) => (s.id === sourceSessionId ? updatedSession : s))
-      );
-      await saveSessionToBackend(updatedSession);
-
-      return {
-        ok: true,
-        sessionId: sourceSessionId,
-        title,
-        alreadySaved: false,
-      };
+  const updateProject = useCallback(
+    (projectId, patch) => {
+      setProjects((prev) => {
+        const next = prev.map((p) => {
+          if (p.id !== projectId) return p;
+          return {
+            ...p,
+            ...patch,
+            sessionIds: patch.sessionIds ?? p.sessionIds ?? [],
+            updatedAt: Date.now(),
+          };
+        });
+        const updated = next.find((p) => p.id === projectId);
+        if (updated) saveProjectToBackend(updated);
+        return next;
+      });
     },
-    [saveSessionToBackend, sessions]
+    [saveProjectToBackend]
   );
+
+  const deleteProject = useCallback(
+    (projectId, e) => {
+      if (e && e.stopPropagation) e.stopPropagation();
+
+      setProjects((prev) => prev.filter((p) => p.id !== projectId));
+      setActiveProjectId((current) => (current === projectId ? null : current));
+      deleteProjectFromBackend(projectId);
+
+      setSessions((prev) =>
+        prev.map((session) => {
+          if (session.projectId !== projectId) return session;
+          const { projectId: _removed, ...unlinked } = session;
+          saveSessionToBackend(unlinked);
+          return unlinked;
+        })
+      );
+    },
+    [deleteProjectFromBackend, saveSessionToBackend]
+  );
+
+  const activeProject = (() => {
+    const projectId = activeProjectId || activeSession?.projectId;
+    return projectId ? projects.find((p) => p.id === projectId) || null : null;
+  })();
 
   return {
     sessions,
+    projects,
     activeSession,
     activeSessionId,
+    activeProjectId,
+    activeProject,
     activeTurnCount,
     collapsedProjectIds,
     toggleProjectCollapsed,
@@ -755,7 +1105,13 @@ export function usePerplexitySearch() {
     deleteSession,
     renameSession,
     togglePinSession,
-    moveTurnToProject,
+    linkSessionToProject,
+    createProject,
+    createProjectAndAddSession,
+    openProject,
+    closeProjectView,
+    updateProject,
+    deleteProject,
     submitQuery,
     setTurnFeedback,
     getShareUrl,

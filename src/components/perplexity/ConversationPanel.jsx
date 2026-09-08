@@ -3,7 +3,6 @@ import AeIcon from "../AeIcon";
 import Tooltip from "../Tooltip";
 import { StreamingMarkdown } from "../StreamingMarkdown";
 import SearchModelPicker from "./SearchModelPicker";
-import MoveToProjectModal from "./MoveToProjectModal";
 
 export default function ConversationPanel({
   activeSession,
@@ -20,14 +19,11 @@ export default function ConversationPanel({
   isLoggedIn = false,
   onSearchModeChange,
   onRequestUpgrade,
-  onMoveTurnToProject,
 }) {
   const [inputText, setInputText] = useState("");
   const [copiedTurnId, setCopiedTurnId] = useState(null);
   const [sharedTurnId, setSharedTurnId] = useState(null);
   const [toast, setToast] = useState(null); // { message, isError }
-  const [moveTarget, setMoveTarget] = useState(null);
-  const [moveSaving, setMoveSaving] = useState(false);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const toastTimerRef = useRef(null);
@@ -197,39 +193,6 @@ export default function ConversationPanel({
     onSubmitQuery(turn.query, { isHeaderSearch: false });
   };
 
-  const openMoveToProject = (turn) => {
-    if (!turn?.answer?.trim()) return;
-    setMoveTarget(turn);
-  };
-
-  const closeMoveToProject = () => {
-    if (moveSaving) return;
-    setMoveTarget(null);
-  };
-
-  const handleMoveToProjectConfirm = async (projectName) => {
-    if (!moveTarget || !onMoveTurnToProject) return;
-    setMoveSaving(true);
-    try {
-      const result = await onMoveTurnToProject(moveTarget, projectName, activeSessionId);
-      if (!result?.ok) {
-        showToast(result?.error || "Could not save to project.", true);
-        return;
-      }
-      if (result.alreadySaved) {
-        showToast(`Project is already named “${result.title}”`);
-      } else {
-        showToast(`Project renamed to “${result.title}”`);
-      }
-      setMoveTarget(null);
-    } catch (err) {
-      console.error("[ConversationPanel] Move to project failed:", err);
-      showToast("Could not save to project.", true);
-    } finally {
-      setMoveSaving(false);
-    }
-  };
-
   // Related-question chips (shown after an answer) fill the follow-up box
   // instead of auto-submitting, so the user can review/edit before sending.
   const handleRelatedChipClick = (questionText) => {
@@ -240,15 +203,6 @@ export default function ConversationPanel({
 
   return (
     <section className="ae-perplexity-center-panel">
-      {/* Top Header */}
-      <header className="ae-center-header">
-        <div className="ae-center-header-title-wrap">
-          <h2 className="ae-center-header-title">
-            {activeSession?.title || "AI Search Engine"}
-          </h2>
-        </div>
-      </header>
-
       {/* Main Conversation Stream / Blank State */}
       <div className="ae-conversation-stream">
         {isBlankState ? (
@@ -432,15 +386,6 @@ export default function ConversationPanel({
                                 <AeIcon name="refresh" size={15} />
                               </button>
                             </Tooltip>
-                            <button
-                              type="button"
-                              className="ae-move-project-btn"
-                              disabled={loading || !onMoveTurnToProject}
-                              onClick={() => openMoveToProject(turn)}
-                            >
-                              <AeIcon name="chat" size={14} />
-                              <span>Move to Project</span>
-                            </button>
                             <span className="ae-answer-actions-spacer" />
                             {turn.feedback === "liked" && (
                               <span className="ae-feedback-badge ae-feedback-badge-liked">
@@ -619,14 +564,6 @@ export default function ConversationPanel({
           <span>{toast.message}</span>
         </div>
       )}
-
-      <MoveToProjectModal
-        isOpen={Boolean(moveTarget)}
-        turnQuery={moveTarget?.query || ""}
-        onClose={closeMoveToProject}
-        onConfirm={handleMoveToProjectConfirm}
-        saving={moveSaving}
-      />
     </section>
   );
 }

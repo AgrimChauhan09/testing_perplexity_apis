@@ -19,6 +19,7 @@ export default function App() {
   const {
     activeSession,
     activeSessionId,
+    activeProjectId,
     loading,
     submitQuery,
     clearActiveSession,
@@ -62,8 +63,8 @@ export default function App() {
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
-  // True once search panel should be displayed (either explicitly opened or active session exists)
-  const hasSearched = isSearchOpen || Boolean(activeSessionId);
+  // True once search panel should be displayed (session, project, or explicitly opened)
+  const hasSearched = isSearchOpen || Boolean(activeSessionId) || Boolean(activeProjectId);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
