@@ -667,17 +667,7 @@ export default function SessionListPanel({
           const plan = normalizeUserPlan(userPlan);
           return plan === "pro" || plan === "max";
         })() ? (
-          <div className="ae-premium-status-banner">
-            {/* <div className="ae-premium-status-head">
-              <span className="ae-premium-badge">
-                {normalizeUserPlan(userPlan) === "max" ? "Max" : "Pro"}
-              </span>
-              <span className="ae-premium-status-title">
-                {normalizeUserPlan(userPlan) === "max"
-                  ? "Standard & Max unlocked"
-                  : "Standard & Pro unlocked"}
-              </span>
-            </div> */}
+          /* <div className="ae-premium-status-banner">
             <button
               type="button"
               className="ae-manage-subscription-btn"
@@ -685,7 +675,8 @@ export default function SessionListPanel({
             >
               Manage subscription
             </button>
-          </div>
+          </div> */
+          null
         ) : (
           <button
             type="button"
