@@ -3,10 +3,42 @@ import path from "path";
 import {
   buildAePerplexityPayload,
   buildAeAgentPayload,
+  buildOpenAiChatPayload,
   filterOfficialCitations,
   normalizeSearchMode,
 } from "./aeSearchConfig.js";
-import { agentAccessError, resolveRequestUserPlan } from "./planAccess.js";
+import {
+  missingLlmKeyMessage,
+  resolveChatCompletionsUrl,
+  resolveLlmApiKey,
+  resolveLlmModel,
+  resolveLlmProvider,
+  resolveProSearchUrl,
+  resolveStandardChatUrl,
+  resolveStandardModel,
+  resolveStandardSearchProvider,
+  resolveProSynthesisModel,
+  resolveSerperApiKey,
+  resolveSerperSearchUrl,
+  resolveTavilyApiKey,
+  resolveTavilySearchUrl,
+  validateChatCompletionsUrl,
+  buildWebSearchOptions,
+  validateOpenRouterWebSetup,
+} from "./llmProviderConfig.js";
+import { getUserById } from "./userStore.js";
+import {
+  agentAccessError,
+  proAccessError,
+  resolveRequestUserPlanForRequest,
+} from "./planAccess.js";
+import { streamProTierAnswer } from "./proSearchTier.js";
+import { fetchSerperSearchResults } from "./serperSearch.js";
+import { fetchTavilySearchResults } from "./tavilySearch.js";
+import {
+  sanitizeRelatedQuestions,
+  splitEmbeddedRelatedQuestions,
+} from "./answerRelatedQuestions.js";
 import {
   createAgentStreamState,
   parseAgentSseChunk,
@@ -54,32 +86,9 @@ function readEnvVar(key) {
 
 /** Perplexity upstream timeout — prevents infinite SSE keepalive on the client. */
 const PERPLEXITY_UPSTREAM_TIMEOUT_MS = 120_000;
-const AGENT_UPSTREAM_TIMEOUT_MS = 180_000;
+const AGENT_UPSTREAM_TIMEOUT_MS = 300_000;
 
-export function sanitizeRelatedQuestions(questions = []) {
-  if (!Array.isArray(questions)) return [];
-
-  const MATH_AND_OFFTOPIC_REGEX =
-    /\b(lcm of|least common multiple|in math|stand for in math|math term|math\b|mathematics|arithmetic|prime factor|greatest common|gcd\b|gcf\b|hcf\b|algebra|calculus|geometry|polynomial|divisible by|divided by|fraction|subtraction|multiplication|square root|logarithm)\b/i;
-
-  const valid = [];
-  const seen = new Set();
-
-  for (const item of questions) {
-    if (typeof item !== "string") continue;
-    const q = item.trim();
-    if (!q || q.length < 5) continue;
-    if (MATH_AND_OFFTOPIC_REGEX.test(q)) continue;
-
-    const normalized = q.toLowerCase();
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
-    valid.push(q);
-    if (valid.length >= 6) break;
-  }
-
-  return valid;
-}
+export { sanitizeRelatedQuestions } from "./answerRelatedQuestions.js";
 
 export function createDirectLineMiddleware(initialEnv = {}) {
   return async function directLineMiddleware(req, res, next) {
@@ -207,11 +216,8 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         return;
       }
 
-      let apiKey =
-        cleanHeaderValue(readEnvVar("VITE_PERPLEXITY_API_KEY")) ||
-        cleanHeaderValue(readEnvVar("PERPLEXITY_API_KEY")) ||
-        cleanHeaderValue(initialEnv.VITE_PERPLEXITY_API_KEY) ||
-        cleanHeaderValue(initialEnv.PERPLEXITY_API_KEY);
+      const llmProvider = resolveLlmProvider(readEnvVar, initialEnv);
+      let apiKey = cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, llmProvider));
 
       if (req.headers.authorization) {
         const clientAuth = cleanHeaderValue(
@@ -243,19 +249,31 @@ export function createDirectLineMiddleware(initialEnv = {}) {
 
         const queryStartTime = Date.now();
 
-        // Always call Perplexity — do not serve answers from the semantic cache.
-        if (!apiKey) {
-          stopHeartbeat();
-          res.write(`data: ${JSON.stringify({ error: "Missing PERPLEXITY_API_KEY" })}\n\n`);
-          res.write("data: [DONE]\n\n");
-          res.end();
-          return;
-        }
-
         const searchMode = normalizeSearchMode(
           requestPayload.search_mode || requestPayload.searchMode
         );
-        const userPlan = resolveRequestUserPlan(req);
+        const jwtSecret =
+          readEnvVar("JWT_SECRET") || initialEnv.JWT_SECRET || process.env.JWT_SECRET || "";
+        const userPlan = await resolveRequestUserPlanForRequest(req, {
+          jwtSecret,
+          getUserById,
+        });
+
+        if (searchMode === "pro") {
+          const accessError = proAccessError(userPlan);
+          if (accessError) {
+            stopHeartbeat();
+            res.write(
+              `data: ${JSON.stringify({
+                error: accessError.message,
+                code: accessError.code,
+              })}\n\n`
+            );
+            res.write("data: [DONE]\n\n");
+            res.end();
+            return;
+          }
+        }
 
         if (searchMode === "agent") {
           const accessError = agentAccessError(userPlan);
@@ -273,25 +291,283 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           }
         }
 
-        const upstreamUrl =
-          searchMode === "agent"
-            ? "https://api.perplexity.ai/v1/agent"
-            : "https://api.perplexity.ai/chat/completions";
-        const upstreamPayload =
-          searchMode === "agent"
-            ? buildAeAgentPayload(requestPayload)
-            : buildAePerplexityPayload(requestPayload);
+        if (searchMode === "pro") {
+          const perplexityApiKey = cleanHeaderValue(
+            resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")
+          );
+          const searchUrl = resolveProSearchUrl(readEnvVar, initialEnv);
+          const synthesisApiKey = cleanHeaderValue(
+            resolveLlmApiKey(readEnvVar, initialEnv, "openai")
+          );
+          const synthesisUrl = resolveStandardChatUrl(readEnvVar, initialEnv);
+          const synthesisModel =
+            resolveProSynthesisModel(readEnvVar, initialEnv) ||
+            resolveStandardModel(readEnvVar, initialEnv);
+          const maxSearchRaw =
+            readEnvVar("LLM_PRO_SEARCH_MAX_RESULTS") ||
+            initialEnv.LLM_PRO_SEARCH_MAX_RESULTS ||
+            "10";
+          const maxSearchResults = Math.min(20, Math.max(1, parseInt(maxSearchRaw, 10) || 10));
+
+          if (!perplexityApiKey) {
+            stopHeartbeat();
+            res.write(
+              `data: ${JSON.stringify({
+                error:
+                  "Pro requires PERPLEXITY_API_KEY (Search API) and SUPERDEV_API_KEY (Groq synthesis)",
+              })}\n\n`
+            );
+            res.write("data: [DONE]\n\n");
+            res.end();
+            return;
+          }
+          if (!synthesisApiKey || !synthesisUrl) {
+            stopHeartbeat();
+            res.write(
+              `data: ${JSON.stringify({
+                error: "Set SUPERDEV_API_KEY and LLM_STANDARD_CHAT_URL for Groq synthesis on Pro",
+              })}\n\n`
+            );
+            res.write("data: [DONE]\n\n");
+            res.end();
+            return;
+          }
+
+          const proResult = await streamProTierAnswer({
+            res,
+            requestPayload,
+            readEnvVar,
+            initialEnv,
+            queryStartTime,
+            stopHeartbeat,
+            perplexityApiKey,
+            synthesisApiKey,
+            synthesisUrl,
+            synthesisModel,
+            searchUrl,
+            maxSearchResults,
+            searchMode: "pro",
+            synthesisKind: "groq",
+          });
+
+          if (proResult?.userQuery && proResult.accumulatedText?.trim().length > 10) {
+            const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
+            const turnSources = (proResult.cites || []).map((urlStr) => ({
+              title: urlStr,
+              url: urlStr,
+              snippet: "Official product documentation on advancedenergy.com",
+            }));
+            fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                query: proResult.userQuery,
+                fromCache: false,
+                similarityScore: 0,
+                responseTimeMs: proResult.responseTimeMs,
+                sources: turnSources,
+                answer: proResult.accumulatedText,
+              }),
+            }).catch(() => {});
+          }
+          return;
+        }
+
+        let upstreamUrl;
+        let upstreamPayload;
+        let routeApiKey = apiKey;
+
+        if (searchMode === "agent") {
+          routeApiKey =
+            cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
+          upstreamUrl = "https://api.perplexity.ai/v1/agent";
+          upstreamPayload = buildAeAgentPayload(requestPayload);
+        } else if (searchMode === "standard") {
+          const standardSearchProvider = resolveStandardSearchProvider(readEnvVar, initialEnv);
+          const synthesisUrl = resolveStandardChatUrl(readEnvVar, initialEnv);
+          const urlError = validateChatCompletionsUrl(synthesisUrl);
+          if (urlError) {
+            stopHeartbeat();
+            res.write(`data: ${JSON.stringify({ error: urlError })}\n\n`);
+            res.write("data: [DONE]\n\n");
+            res.end();
+            return;
+          }
+          const synthesisApiKey =
+            cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "openai")) || apiKey;
+          const synthesisModel = resolveStandardModel(readEnvVar, initialEnv);
+
+          if (standardSearchProvider === "serper" || standardSearchProvider === "tavily") {
+            const useTavily = standardSearchProvider === "tavily";
+            const searchApiKey = cleanHeaderValue(
+              useTavily
+                ? resolveTavilyApiKey(readEnvVar, initialEnv)
+                : resolveSerperApiKey(readEnvVar, initialEnv)
+            );
+            if (!searchApiKey) {
+              stopHeartbeat();
+              res.write(
+                `data: ${JSON.stringify({
+                  error: useTavily
+                    ? "Standard (Tavily) requires TAVILY_API_KEY=tvly-… in .env."
+                    : "Standard (Serper) requires SERPER_API_KEY in .env — get one at serper.dev.",
+                })}\n\n`
+              );
+              res.write("data: [DONE]\n\n");
+              res.end();
+              return;
+            }
+            if (!synthesisApiKey) {
+              stopHeartbeat();
+              res.write(
+                `data: ${JSON.stringify({
+                  error:
+                    "Set SUPERDEV_API_KEY (Groq gsk-…) on LLM_STANDARD_CHAT_URL for grounded answer synthesis.",
+                })}\n\n`
+              );
+              res.write("data: [DONE]\n\n");
+              res.end();
+              return;
+            }
+            const searchUrl = useTavily
+              ? resolveTavilySearchUrl(readEnvVar, initialEnv)
+              : resolveSerperSearchUrl(readEnvVar, initialEnv);
+            const maxSearchRaw =
+              readEnvVar("LLM_STANDARD_SEARCH_MAX_RESULTS") ||
+              initialEnv.LLM_STANDARD_SEARCH_MAX_RESULTS ||
+              "8";
+            const maxSearchResults = Math.min(20, Math.max(1, parseInt(maxSearchRaw, 10) || 8));
+
+            const standardResult = await streamProTierAnswer({
+              res,
+              requestPayload,
+              readEnvVar,
+              initialEnv,
+              queryStartTime,
+              stopHeartbeat,
+              perplexityApiKey: searchApiKey,
+              synthesisApiKey,
+              synthesisUrl,
+              synthesisModel,
+              searchUrl,
+              maxSearchResults,
+              searchMode: "standard",
+              synthesisKind: "groq",
+              fetchSearchResults: useTavily ? fetchTavilySearchResults : fetchSerperSearchResults,
+            });
+
+            if (standardResult?.userQuery) {
+              const turnSources = (standardResult.cites || []).map((url) => ({
+                title: url.split("/").pop()?.replace(/[-_]/g, " ") || "Advanced Energy",
+                url,
+                snippet: "Official product documentation on advancedenergy.com",
+              }));
+              fetch("http://127.0.0.1:8000/api/semantic/store", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  query: standardResult.userQuery,
+                  responseTimeMs: standardResult.responseTimeMs,
+                  sources: turnSources,
+                  answer: standardResult.accumulatedText,
+                }),
+              }).catch(() => {});
+            }
+            return;
+          }
+
+          routeApiKey = synthesisApiKey;
+          upstreamUrl = synthesisUrl;
+          if (!routeApiKey) {
+            stopHeartbeat();
+            res.write(
+              `data: ${JSON.stringify({ error: missingLlmKeyMessage("openai") })}\n\n`
+            );
+            res.write("data: [DONE]\n\n");
+            res.end();
+            return;
+          }
+          upstreamPayload = buildOpenAiChatPayload(requestPayload, synthesisModel, {
+            mode: "off",
+            promptProfile: "groq",
+          });
+        } else if (llmProvider === "perplexity") {
+          routeApiKey =
+            cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
+          upstreamUrl = "https://api.perplexity.ai/chat/completions";
+          upstreamPayload = buildAePerplexityPayload(requestPayload);
+        } else {
+          routeApiKey =
+            cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "openai")) || apiKey;
+          upstreamUrl = resolveChatCompletionsUrl(readEnvVar, initialEnv, searchMode);
+          const urlError = validateChatCompletionsUrl(upstreamUrl);
+          if (urlError) {
+            stopHeartbeat();
+            res.write(`data: ${JSON.stringify({ error: urlError })}\n\n`);
+            res.write("data: [DONE]\n\n");
+            res.end();
+            return;
+          }
+          if (!routeApiKey) {
+            stopHeartbeat();
+            res.write(
+              `data: ${JSON.stringify({ error: missingLlmKeyMessage("openai") })}\n\n`
+            );
+            res.write("data: [DONE]\n\n");
+            res.end();
+            return;
+          }
+          const model = resolveLlmModel(readEnvVar, initialEnv, searchMode);
+          const webOptions = buildWebSearchOptions(readEnvVar, initialEnv, {
+            model,
+            chatUrl: upstreamUrl,
+          });
+          const webSetupError = validateOpenRouterWebSetup(webOptions, upstreamUrl);
+          if (webSetupError) {
+            stopHeartbeat();
+            res.write(`data: ${JSON.stringify({ error: webSetupError })}\n\n`);
+            res.write("data: [DONE]\n\n");
+            res.end();
+            return;
+          }
+          upstreamPayload = buildOpenAiChatPayload(requestPayload, model, webOptions);
+        }
+
+        if (!routeApiKey) {
+          stopHeartbeat();
+          res.write(
+            `data: ${JSON.stringify({ error: missingLlmKeyMessage(llmProvider) })}\n\n`
+          );
+          res.write("data: [DONE]\n\n");
+          res.end();
+          return;
+        }
+
+        apiKey = routeApiKey;
+        const usePerplexityAgentStream = searchMode === "agent";
         const upstreamTimeout =
           searchMode === "agent" ? AGENT_UPSTREAM_TIMEOUT_MS : PERPLEXITY_UPSTREAM_TIMEOUT_MS;
+
+        const upstreamHeaders = {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        };
+        if (/openrouter\.ai/i.test(upstreamUrl)) {
+          const referer =
+            readEnvVar("LLM_HTTP_REFERER") ||
+            initialEnv.LLM_HTTP_REFERER ||
+            "http://localhost:5174";
+          const title =
+            readEnvVar("LLM_HTTP_TITLE") || initialEnv.LLM_HTTP_TITLE || "AE Product Search";
+          upstreamHeaders["HTTP-Referer"] = referer;
+          upstreamHeaders["X-Title"] = title;
+        }
 
         let pRes;
         try {
           pRes = await fetch(upstreamUrl, {
             method: "POST",
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-              "Content-Type": "application/json",
-            },
+            headers: upstreamHeaders,
             body: JSON.stringify(upstreamPayload),
             signal: AbortSignal.timeout(upstreamTimeout),
           });
@@ -301,8 +577,8 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           const message = timedOut
             ? searchMode === "agent"
               ? "Deep research timed out — please retry with a narrower question."
-              : "Perplexity API timed out — please retry your search."
-            : fetchErr?.message || "Perplexity API request failed";
+              : "LLM API timed out — please retry your search."
+            : fetchErr?.message || "LLM API request failed";
           res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
           res.write("data: [DONE]\n\n");
           res.end();
@@ -314,7 +590,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           const errorText = await pRes.text().catch(() => "");
           res.write(
             `data: ${JSON.stringify({
-              error: `Perplexity ${searchMode} API error (${pRes.status}): ${errorText || pRes.statusText}`,
+              error: `LLM ${searchMode} API error (${pRes.status}): ${errorText || pRes.statusText}`,
             })}\n\n`
           );
           res.write("data: [DONE]\n\n");
@@ -327,7 +603,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         if (!isStream) {
           stopHeartbeat();
           const resText = await pRes.text();
-          if (searchMode === "agent") {
+          if (usePerplexityAgentStream) {
             try {
               const parsed = JSON.parse(resText);
               const text = parsed.output_text || parsed.output?.find?.((i) => i.type === "message")?.content?.[0]?.text || "";
@@ -369,13 +645,13 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         let relatedQuestionsFromStream = [];
         let citationsFromStream = [];
         let sseLineBuffer = "";
-        const agentState = searchMode === "agent" ? createAgentStreamState() : null;
+        const agentState = usePerplexityAgentStream ? createAgentStreamState() : null;
 
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
 
-          if (searchMode !== "agent") {
+          if (!usePerplexityAgentStream) {
             res.write(Buffer.from(value));
           }
 
@@ -388,7 +664,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             const raw = line.slice(5).trim();
             if (!raw || raw === "[DONE]") continue;
 
-            if (searchMode === "agent") {
+            if (usePerplexityAgentStream) {
               parseAgentSseChunk(line, agentState);
               if (agentState.error) {
                 res.write(`data: ${JSON.stringify({ error: agentState.error })}\n\n`);
@@ -422,7 +698,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           }
         }
 
-        if (searchMode === "agent" && agentState) {
+        if (usePerplexityAgentStream && agentState) {
           accumulatedText = agentState.accumulatedText || accumulatedText;
           if (agentState.citations.length) citationsFromStream = agentState.citations;
         }
@@ -432,11 +708,17 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           response_time_ms: responseTimeMs,
           search_mode: searchMode,
         };
-        const related = sanitizeRelatedQuestions(
+        let related = sanitizeRelatedQuestions(
           relatedQuestionsFromStream.length
             ? relatedQuestionsFromStream
             : (Array.isArray(lastParsedPayload?.related_questions) ? lastParsedPayload.related_questions : [])
         );
+        if (!related.length && accumulatedText) {
+          const split = splitEmbeddedRelatedQuestions(accumulatedText);
+          if (split.questions.length) {
+            related = sanitizeRelatedQuestions(split.questions);
+          }
+        }
         const cites = filterOfficialCitations(
           citationsFromStream.length
             ? citationsFromStream

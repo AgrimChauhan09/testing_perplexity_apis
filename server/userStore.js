@@ -9,7 +9,10 @@ export function initUserStore(collection) {
 }
 
 export function normalizeUserPlan(plan) {
-  return plan === "premium" ? "premium" : "free";
+  const v = String(plan || "free").trim().toLowerCase();
+  if (v === "max" || v === "premium") return "max";
+  if (v === "pro") return "pro";
+  return "free";
 }
 
 export function publicUserFields(user) {

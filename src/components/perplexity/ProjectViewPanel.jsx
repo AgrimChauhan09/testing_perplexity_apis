@@ -26,7 +26,7 @@ export default function ProjectViewPanel({
   project,
   sessions = [],
   loading = false,
-  searchMode = "sonar",
+  searchMode = "standard",
   userPlan = "free",
   isLoggedIn = false,
   onSelectSession,

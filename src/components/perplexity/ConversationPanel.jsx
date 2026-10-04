@@ -3,6 +3,7 @@ import AeIcon from "../AeIcon";
 import Tooltip from "../Tooltip";
 import { StreamingMarkdown } from "../StreamingMarkdown";
 import SearchModelPicker from "./SearchModelPicker";
+import { normalizeSearchMode, searchModeDisplayLabel } from "../../constants/searchModes";
 
 export default function ConversationPanel({
   activeSession,
@@ -14,7 +15,7 @@ export default function ConversationPanel({
   onFeedback,
   getShareUrl,
   onOpenSourcesPanel,
-  searchMode = "sonar",
+  searchMode = "standard",
   userPlan = "free",
   isLoggedIn = false,
   onSearchModeChange,
@@ -73,10 +74,13 @@ export default function ConversationPanel({
     messages.length > 0 && messages[messages.length - 1]?.streaming
       ? messages[messages.length - 1]?.searchMode || searchMode
       : searchMode;
+  const tier = normalizeSearchMode(effectiveSearchMode);
   const loadingLabel =
-    effectiveSearchMode === "agent"
-      ? "Deep research in progress…"
-      : "Searching Advanced Energy docs…";
+    tier === "agent"
+      ? "Max deep research in progress…"
+      : tier === "pro"
+        ? "Pro search — fetching live AE sources…"
+        : "Standard — generating answer…";
   const isBlankState = !loading && (!activeSession || messages.length === 0);
 
   const prevLenRef = useRef(messages.length);
@@ -331,11 +335,9 @@ export default function ConversationPanel({
 
                         {turn.responseTimeMs != null && !turn.streaming && (
                           <div className="ae-turn-response-metrics">
-                            {turn.searchMode === "agent" ? (
-                              <span className="ae-metric-pill ae-metric-mode">Deep Research</span>
-                            ) : (
-                              <span className="ae-metric-pill ae-metric-mode">Basic</span>
-                            )}
+                            <span className="ae-metric-pill ae-metric-mode">
+                              {searchModeDisplayLabel(turn.searchMode)}
+                            </span>
                             <span className="ae-metric-pill ae-metric-time">
                               {(turn.responseTimeMs / 1000).toFixed(2)}s
                             </span>
@@ -464,13 +466,13 @@ export default function ConversationPanel({
                 <>
                   <h4 className="ae-error-heading">API Key Configuration Needed</h4>
                   <p className="ae-error-desc">
-                    {error.message || "PERPLEXITY_API_KEY is not set in `.env`."}
+                    {error.message || "LLM API is not configured in `.env`."}
                   </p>
                   <div className="ae-error-code-box">
-                    <code>PERPLEXITY_API_KEY=pplx-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</code>
+                    <code>SUPERDEV_API_KEY=your-key{"\n"}LLM_CHAT_URL=https://your-provider/v1/chat/completions{"\n"}LLM_MODEL=your-model-id</code>
                   </div>
                   <p className="ae-error-subdesc">
-                    Open your <code>.env</code> file in the project root, paste your Perplexity API key, and retry your search.
+                    Open <code>.env</code>, set key + chat URL + model (change only these to test another API), then retry.
                   </p>
                 </>
               ) : (
@@ -548,9 +550,11 @@ export default function ConversationPanel({
           </div>
         </form>
         <div className="ae-composer-footer-note">
-          {searchMode === "agent"
-            ? "Deep Research mode — Agent API with Advanced Energy domain scope"
-            : "Basic mode — Sonar search on advancedenergy.com"}
+          {tier === "agent"
+            ? "Max — Deep Search (Agent API)"
+            : tier === "pro"
+              ? "Pro — Search API + Groq 120B"
+              : "Standard — Serper + Groq 120B"}
         </div>
       </footer>
 

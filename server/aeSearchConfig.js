@@ -69,6 +69,102 @@ export function resolveAeSystemPrompt(version = process.env.AE_SYSTEM_PROMPT_VER
   return AE_SYSTEM_PROMPT;
 }
 
+/** Accuracy rules for PSU / product spec answers (Standard & Pro Groq synthesis). */
+export const AE_ENGINEERING_SPEC_ACCURACY_RULES =
+  "\n\nENGINEERING SPEC ACCURACY (mandatory for specification questions):\n" +
+  "- Use exact values from the numbered search snippets / datasheet text — never write \"Not specified in the snippets\".\n" +
+  "- If a value is missing from the provided search results, write: \"Not specified in available Advanced Energy documentation.\"\n" +
+  "- Do NOT add output voltages, SKUs, or ratings from a different AE series (e.g. do not add 15 V to LPP300 unless an LPP300‑15 SKU appears in the snippets).\n" +
+  "- \"Minimum output current\" on catalog pages often means the lowest **maximum** current across models — NOT minimum load. State **minimum load: none required** when the datasheet says so.\n" +
+  "- Always separate **module/PSU dimensions** from **system/enclosure** sizes; never mix another product family's enclosure with the module under discussion.\n" +
+  "- Include **convection vs forced-air / airflow derating** when power ratings depend on cooling (e.g. 300 W with airflow vs 170 W convection).\n" +
+  "- For spec summaries cover when available: input range & frequency, power factor, efficiency, line/load regulation, trim range, protections (OVP/OCP/SCP), operating/storage temperature, humidity, EMI class, medical safety (60601-1, Type BF/MOPP as cited), leakage if medical.\n" +
+  "- Do not use generic /applications/ marketing pages (infusion pumps, vital signs, etc.) as evidence for product electrical specs.\n" +
+  "- For follow-up questions without a model name (e.g. \"output power?\"), use conversation history to identify the active series and answer in that context.\n";
+
+/** Required markdown outline for grounded spec answers. */
+export const AE_GROUNDED_SPEC_STRUCTURE_RULES =
+  "\n\nGROUNDED ANSWER STRUCTURE (professional Perplexity-style — use applicable sections only):\n" +
+  "1. Opening paragraph (2–4 sentences, no heading) naming the exact series and purpose.\n" +
+  "2. ## Key specifications — compact table (Spec | Detail) OR bullet list with **bold labels**.\n" +
+  "3. ## Models and output ratings — table of catalog models, nominal Vout, max current/power, derated rows if in snippets.\n" +
+  "4. ## Electrical ratings — input, output, regulation, protections, power factor, efficiency.\n" +
+  "5. ## Mechanical and environmental — module dimensions, mounting, operating/storage temp, humidity, cooling, MTBF if published.\n" +
+  "6. ## Safety and EMI — standards, medical type (BF/MOPP), EMI class.\n" +
+  "7. ## Typical applications — short bullets (only if grounded in snippets).\n" +
+  "8. ## Design considerations — selection/thermal/input-voltage notes for engineers.\n" +
+  "9. ## Related questions — last section only (4–6 bullets).\n" +
+  "- NEVER add ## Official sources, source bullet lists, or plain-text URLs — the server injects verified product/datasheet links.\n" +
+  "- NEVER use horizontal rules (---). One blank line between sections; no blank lines inside tables.\n" +
+  "- Table cells: plain text only (no markdown links inside cells).\n";
+
+/** Extra rules when synthesizing from Perplexity Search API snippets (not Sonar). */
+export const GROUNDED_SEARCH_SYNTHESIS_RULES =
+  "\n\nGROUNDED SEARCH SYNTHESIS (Search API results — you are NOT Sonar):\n" +
+  "- The user message lists numbered results [1], [2], … each with URL and snippet. Use ONLY those facts.\n" +
+  AE_ENGINEERING_SPEC_ACCURACY_RULES +
+  AE_GROUNDED_SPEC_STRUCTURE_RULES +
+  "- NEVER use 【】, †, footnote indices, or empty source lines.\n" +
+  "- Stay on the user's product/series; do not cite unrelated series unless the user asked to compare.\n" +
+  "- Do not paste raw snippet dumps; synthesize readable prose.\n";
+
+/** AE prompt + related questions + grounded search rules (Standard & Pro Groq synthesis). */
+export function resolveAeSystemPromptForGroundedGroq(version = process.env.AE_SYSTEM_PROMPT_VERSION) {
+  return resolveAeSystemPromptForGroq(version) + GROUNDED_SEARCH_SYNTHESIS_RULES;
+}
+
+/** Max tier — Perplexity Agent API (deep research). Always use v1-style long-form structure. */
+export const AE_AGENT_DEEP_RESEARCH_RULES =
+  "\n\nDEEP SEARCH (Max tier — Agent API research loop):\n" +
+  "- This is deep research, not a chat blurb. Write a long, information-dense report grounded in advancedenergy.com product pages and PDF datasheets.\n" +
+  "- Typical product/spec questions should span roughly 900–1800 words when the sources support it — never stop after one short paragraph and a single table.\n" +
+  "- Required sections when they apply to the question (omit only what is irrelevant):\n" +
+  "  • Opening 2–4 sentences answering the question directly\n" +
+  "  • ## Key specifications (markdown table: Spec | Detail)\n" +
+  "  • ## Models / ordering / output ratings (table of SKUs, voltages, currents, power)\n" +
+  "  • ## Features and integration (PMBus, fans, signals, parallel operation, options)\n" +
+  "  • ## Safety, compliance, and isolation (IEC/UL, MOPP/MOOP, medical/industrial scope)\n" +
+  "  • ## Thermal, derating, and mechanical (dimensions, weight, cooling notes)\n" +
+  "  • ## Design and selection notes (how to choose, configuration caveats)\n" +
+  "- Add ## Comparison or ## Applications only when the user asks or when sources clearly support a useful comparison to another AE series.\n" +
+  "- Pull numbers (power, voltage, efficiency, temperature, isolation) from datasheets; do not invent values.\n" +
+  "- Use markdown links in prose and under ## Official sources (product page + datasheet PDFs + certs when used).\n" +
+  "- End with ## Official sources then ## Related questions (4–6 AE follow-ups).\n";
+
+export function resolveAeSystemPromptForAgent(version = process.env.AE_SYSTEM_PROMPT_VERSION) {
+  const selected = String(version || "v1").trim().toLowerCase();
+  const baseVersion = selected === "v2" || selected === "parity" ? "v1" : version;
+  const base = resolveAeSystemPrompt(baseVersion);
+  const withRelated = base.replace(
+    "- Do NOT put follow-up questions or 'next best questions' in the answer body. Related questions are returned separately.\n" +
+      "- Any suggested related questions MUST strictly relate to Advanced Energy products, datasheets, certifications, or alternatives.",
+    "RELATED QUESTIONS (required final section):\n" +
+      "- After ## Official sources, add ## Related questions as the very last section.\n" +
+      "- List exactly 4-6 markdown bullets (`- `), each a short, specific Advanced Energy follow-up for THIS answer."
+  );
+  return withRelated + AE_AGENT_DEEP_RESEARCH_RULES;
+}
+
+/** Same AE v1 prompt as Perplexity, with embedded ## Related questions for Groq (Standard). */
+export function resolveAeSystemPromptForGroq(version = process.env.AE_SYSTEM_PROMPT_VERSION) {
+  const base = resolveAeSystemPrompt(version);
+  if (base === AE_SYSTEM_PROMPT_V2) {
+    return (
+      base +
+      "\n\nRELATED QUESTIONS (required):\n" +
+      "- End with ## Related questions (last section): 4-6 `- ` bullets, each a short AE product/datasheet follow-up for this topic."
+    );
+  }
+  return base.replace(
+    "- Do NOT put follow-up questions or 'next best questions' in the answer body. Related questions are returned separately.\n" +
+      "- Any suggested related questions MUST strictly relate to Advanced Energy products, datasheets, certifications, or alternatives.",
+    "RELATED QUESTIONS (Perplexity-style — required final section):\n" +
+      "- After ## Official sources, add ## Related questions as the very last section.\n" +
+      "- List exactly 4-6 markdown bullets (`- `), each a short, specific follow-up about Advanced Energy products, datasheets, compliance, or alternatives for THIS answer.\n" +
+      "- Do not ask math or off-topic questions. Do not put follow-ups anywhere except under ## Related questions."
+  );
+}
+
 /** @deprecated use resolveAeSystemPrompt() */
 export const ACTIVE_AE_SYSTEM_PROMPT = resolveAeSystemPrompt();
 
@@ -114,11 +210,34 @@ export function filterOfficialCitations(citations = []) {
  * can be set in the request or env later.
  */
 export function normalizeSearchMode(mode) {
-  const value = String(mode || "sonar").trim().toLowerCase();
-  if (value === "agent" || value === "deep" || value === "deep_research") {
+  const value = String(mode || "standard").trim().toLowerCase();
+  if (
+    value === "agent" ||
+    value === "premium" ||
+    value === "deep" ||
+    value === "deep_research"
+  ) {
     return "agent";
   }
-  return "sonar";
+  if (value === "pro" || value === "sonar" || value === "basic") {
+    return "pro";
+  }
+  if (value === "standard" || value === "free") {
+    return "standard";
+  }
+  return "standard";
+}
+
+export function searchModeDisplayLabel(mode) {
+  const normalized = normalizeSearchMode(mode);
+  if (normalized === "agent") return "Premium";
+  if (normalized === "pro") return "Pro";
+  return "Standard";
+}
+
+function parsePositiveInt(raw, fallback) {
+  const n = parseInt(String(raw ?? "").trim(), 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
 /** Convert chat messages into a single Agent API input with prior turns as context. */
@@ -130,9 +249,10 @@ export function buildAgentInputFromMessages(messages = []) {
   if (lastUserIdx === -1) return "";
   const lastUserMessage = nonSystem[nonSystem.length - 1 - lastUserIdx];
   const history = nonSystem.slice(0, nonSystem.length - 1 - lastUserIdx);
+  const latestQuestion = String(lastUserMessage.content || "").trim();
 
   if (!history.length) {
-    return String(lastUserMessage.content || "").trim();
+    return latestQuestion;
   }
 
   const historyLines = history.map((m) => {
@@ -144,7 +264,9 @@ export function buildAgentInputFromMessages(messages = []) {
     "Conversation history:",
     ...historyLines,
     "",
-    `Latest question: ${String(lastUserMessage.content || "").trim()}`,
+    `Latest question: ${latestQuestion}`,
+    "",
+    "Answer the latest question with a full Deep Search report (long form, multiple spec sections, datasheet detail).",
   ].join("\n");
 }
 
@@ -168,17 +290,87 @@ export function buildAePerplexityPayload(requestPayload = {}) {
   return payload;
 }
 
-/** Agent API payload for deep research — domain-scoped web search via tool filters. */
-export function buildAeAgentPayload(requestPayload = {}) {
+/** OpenAI-compatible chat/completions — optional Groq Compound or OpenRouter web search. */
+export function buildOpenAiChatPayload(
+  requestPayload = {},
+  model = "gpt-4o-mini",
+  webOptions = null
+) {
   const incoming = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   const nonSystem = incoming.filter((m) => m && m.role !== "system");
-  const withPrompt = [{ role: "system", content: resolveAeSystemPrompt() }, ...nonSystem];
-  const preset = requestPayload.agent_preset || process.env.AE_AGENT_PRESET || "medium";
+  const resolvedModel = model || requestPayload.model;
+  const useGroqFollowUps = webOptions?.promptProfile === "groq";
+  const systemContent = useGroqFollowUps
+    ? resolveAeSystemPromptForGroq()
+    : resolveAeSystemPrompt();
+  const payload = {
+    model: resolvedModel,
+    messages: [{ role: "system", content: systemContent }, ...nonSystem],
+    temperature: requestPayload.temperature ?? 0.2,
+    stream: requestPayload.stream !== false,
+    max_tokens: requestPayload.max_tokens || 4096,
+  };
 
-  return {
+  if (!webOptions || webOptions.mode === "off") {
+    return payload;
+  }
+
+  const domains = Array.isArray(webOptions.includeDomains)
+    ? webOptions.includeDomains.filter(Boolean)
+    : [];
+
+  if (webOptions.mode === "groq" && webOptions.isGroqCompound) {
+    payload.compound_custom = {
+      tools: { enabled_tools: ["web_search"] },
+    };
+    if (domains.length) {
+      payload.search_settings = { include_domains: domains };
+    }
+  }
+
+  if (webOptions.mode === "openrouter" && webOptions.isOpenRouterUrl) {
+    const parameters = {
+      engine: webOptions.engine || "parallel",
+      max_results: webOptions.maxResults || 8,
+      search_context_size: webOptions.searchContextSize || "medium",
+    };
+    if (webOptions.maxTotalResults) {
+      parameters.max_total_results = webOptions.maxTotalResults;
+    }
+    if (webOptions.engine === "parallel" && webOptions.parallelMode) {
+      parameters.mode = webOptions.parallelMode;
+    }
+    if (domains.length) {
+      parameters.allowed_domains = domains;
+    }
+    payload.tools = [{ type: "openrouter:web_search", parameters }];
+  }
+
+  return payload;
+}
+
+/** Agent API payload for deep research — domain-scoped web search via tool filters. */
+export function buildAeAgentPayload(requestPayload = {}, env = process.env) {
+  const incoming = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
+  const nonSystem = incoming.filter((m) => m && m.role !== "system");
+  const withPrompt = [{ role: "system", content: resolveAeSystemPromptForAgent() }, ...nonSystem];
+  const presetRaw = String(
+    requestPayload.agent_preset || env.AE_AGENT_PRESET || "high"
+  )
+    .trim()
+    .toLowerCase();
+  const preset = presetRaw || "high";
+
+  const maxOutput = parsePositiveInt(
+    requestPayload.max_output_tokens ?? env.AE_AGENT_MAX_OUTPUT_TOKENS,
+    16_384
+  );
+  const maxSteps = parsePositiveInt(requestPayload.max_steps ?? env.AE_AGENT_MAX_STEPS, 0);
+
+  const payload = {
     preset,
     input: buildAgentInputFromMessages(withPrompt),
-    instructions: resolveAeSystemPrompt(),
+    instructions: resolveAeSystemPromptForAgent(),
     tools: [
       {
         type: "web_search",
@@ -189,6 +381,15 @@ export function buildAeAgentPayload(requestPayload = {}) {
       },
     ],
     stream: requestPayload.stream !== false,
-    max_output_tokens: requestPayload.max_output_tokens || requestPayload.max_tokens || 4096,
+    max_output_tokens:
+      requestPayload.max_output_tokens ||
+      requestPayload.max_tokens ||
+      maxOutput,
   };
+
+  if (maxSteps > 0) {
+    payload.max_steps = Math.min(100, maxSteps);
+  }
+
+  return payload;
 }

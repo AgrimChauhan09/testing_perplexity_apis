@@ -1,11 +1,32 @@
 // src/services/perplexityApi.js
-// Client service for querying Perplexity API with Advanced Energy domain filtering
+// Client service — proxies to server; optional direct OpenAI-compatible fallback
 
-const PERPLEXITY_DIRECT_URL = "https://api.perplexity.ai/chat/completions";
-const PERPLEXITY_PROXY_URL = "/api/perplexity/chat";
-const PERPLEXITY_REQUEST_TIMEOUT_MS = 120_000;
+const CHAT_PROXY_URL = "/api/perplexity/chat";
+const REQUEST_TIMEOUT_MS = 120_000;
 
-function fetchWithTimeout(url, options = {}, timeoutMs = PERPLEXITY_REQUEST_TIMEOUT_MS) {
+function readViteEnv(key) {
+  return (
+    import.meta.env[key] ||
+    (typeof process !== "undefined" && process.env?.[key]) ||
+    ""
+  );
+}
+
+function resolveClientApiKey() {
+  return (
+    readViteEnv("VITE_OPENROUTER_API_KEY") ||
+    readViteEnv("VITE_SUPERDEV_API_KEY") ||
+    readViteEnv("VITE_LLM_API_KEY") ||
+    readViteEnv("VITE_PERPLEXITY_API_KEY") ||
+    ""
+  );
+}
+
+function resolveDirectChatUrl() {
+  return readViteEnv("VITE_LLM_CHAT_URL") || readViteEnv("VITE_PERPLEXITY_CHAT_URL") || "";
+}
+
+function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   const { signal: callerSignal, ...rest } = options;
@@ -58,13 +79,19 @@ function cleanTitleFromUrl(urlStr) {
 }
 
 import { unwrapMarkdownLinksInTables } from "../utils/cleanAiResponseText.js";
+import { splitEmbeddedRelatedQuestions } from "../utils/extractRelatedQuestions.js";
+import { sanitizeGroundedAnswerText } from "../utils/sanitizeGroundedAnswer.js";
 
 function stripRawUrlsFromText(text) {
   if (!text) return "";
+  let cleaned = sanitizeGroundedAnswerText(text);
   // Keep markdown links in body / Official sources; strip link syntax only in table cells
-  let cleaned = unwrapMarkdownLinksInTables(text);
-  // Remove bare URLs not part of [label](url)
+  cleaned = unwrapMarkdownLinksInTables(cleaned);
+  // Remove bare URLs outside markdown links (keep ## Official sources bullets intact when linked)
   cleaned = cleaned.replace(/(?<!\]\()\bhttps?:\/\/[^\s<)]+/g, "");
+  // Drop orphan " – ).pdf" tails from broken model source lines
+  cleaned = cleaned.replace(/^(\s*[-*]\s+.+?)\s*–\s*\)?\.pdf\s*$/gim, "$1");
+  cleaned = cleaned.replace(/^(\s*[-*]\s+.+?)\s*–\s*$/gim, "$1");
   return cleaned.replace(/\n{3,}/g, "\n\n").trim();
 }
 
@@ -107,10 +134,15 @@ async function readPerplexitySSEStream(res, onChunk) {
       }
 
       lastPayload = lastPayload ? { ...lastPayload, ...payload } : payload;
+      if (typeof payload.display_text === "string" && payload.display_text.trim()) {
+        accumulated = payload.display_text;
+        onChunk?.(stripRawUrlsFromText(accumulated));
+        continue;
+      }
       const delta = payload.choices?.[0]?.delta?.content;
       if (delta) {
         accumulated += delta;
-        onChunk?.(accumulated);
+        onChunk?.(stripRawUrlsFromText(accumulated));
       }
     }
   }
@@ -157,14 +189,13 @@ export async function askPerplexityApi(
   onChunk,
   options = {}
 ) {
-  const searchMode = options.searchMode === "agent" ? "agent" : "sonar";
+  const rawMode = String(options.searchMode || "standard").toLowerCase();
+  let searchMode = "standard";
+  if (rawMode === "agent" || rawMode === "premium") searchMode = "agent";
+  else if (rawMode === "pro" || rawMode === "sonar" || rawMode === "basic") searchMode = "pro";
   const userToken = options.userToken || "";
-  const requestTimeoutMs =
-    searchMode === "agent" ? 180_000 : PERPLEXITY_REQUEST_TIMEOUT_MS;
-  const apiKey =
-    import.meta.env.VITE_PERPLEXITY_API_KEY ||
-    (typeof process !== "undefined" && process.env?.VITE_PERPLEXITY_API_KEY) ||
-    "";
+  const requestTimeoutMs = searchMode === "agent" ? 300_000 : REQUEST_TIMEOUT_MS;
+  const apiKey = resolveClientApiKey();
 
   // System message forcing Advanced Energy domain scoping & context
   const systemMessage = {
@@ -202,16 +233,19 @@ export async function askPerplexityApi(
   };
 
   // Convert previous turns into standard OpenAI/Perplexity role messages
-  // Sliding window optimization: Keep recent 10 turns (20 messages) for API context efficiency
+  // Sliding window — keep recent turns small so Standard/Pro/Max can switch in the same chat
   const historyMessages = [];
   if (Array.isArray(messagesHistory)) {
-    const recentHistory = messagesHistory.slice(-10);
+    const recentHistory = messagesHistory.slice(-6);
     recentHistory.forEach((turn) => {
       if (turn.query) {
         historyMessages.push({ role: "user", content: turn.query });
       }
       if (turn.answer) {
-        historyMessages.push({ role: "assistant", content: turn.answer });
+        let answer = String(turn.answer);
+        answer = answer.replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();
+        if (answer.length > 2400) answer = `${answer.slice(0, 2399)}…`;
+        historyMessages.push({ role: "assistant", content: answer });
       }
     });
   }
@@ -220,16 +254,11 @@ export async function askPerplexityApi(
   const fullMessages = [systemMessage, ...historyMessages, userMessage];
 
   const payload = {
-    model: "sonar",
     search_mode: searchMode,
     messages: fullMessages,
-    search_domain_filter: ["advancedenergy.com"],
-    return_citations: true,
-    return_related_questions: true,
-    temperature: 0.2,
     stream: true,
     max_tokens: 4096,
-    web_search_options: { search_context_size: "high" },
+    temperature: 0.2,
   };
 
   let response = null;
@@ -239,7 +268,7 @@ export async function askPerplexityApi(
   // fallback to direct Perplexity API endpoint if proxy returns 404
   try {
     response = await fetchWithTimeout(
-      PERPLEXITY_PROXY_URL,
+      CHAT_PROXY_URL,
       {
         method: "POST",
         headers: {
@@ -263,14 +292,15 @@ export async function askPerplexityApi(
   }
 
   if (!response) {
-    if (!apiKey) {
+    const directUrl = resolveDirectChatUrl();
+    if (!apiKey || !directUrl) {
       throw new Error(
-        "Perplexity API key missing. Please add VITE_PERPLEXITY_API_KEY or PERPLEXITY_API_KEY to your .env file."
+        "LLM API not configured. Set SUPERDEV_API_KEY (or LLM_API_KEY) and LLM_CHAT_URL in .env, or VITE_* copies for direct browser calls."
       );
     }
     try {
       response = await fetchWithTimeout(
-        PERPLEXITY_DIRECT_URL,
+        directUrl,
         {
           method: "POST",
           headers: {
@@ -283,7 +313,7 @@ export async function askPerplexityApi(
       );
     } catch (err) {
       if (err?.name === "AbortError") {
-        throw new Error("Search timed out — Perplexity took too long to respond. Please retry.");
+        throw new Error("Search timed out — the model API took too long to respond. Please retry.");
       }
       throw err;
     }
@@ -292,7 +322,7 @@ export async function askPerplexityApi(
   if (!response.ok) {
     errorDetail = await response.text().catch(() => "");
     throw new Error(
-      `Perplexity API error (${response.status}): ${errorDetail || response.statusText}`
+      `LLM API error (${response.status}): ${errorDetail || response.statusText}`
     );
   }
 
@@ -304,15 +334,18 @@ export async function askPerplexityApi(
   if (isStream) {
     const { accumulated, lastPayload: finalPayload } = await readPerplexitySSEStream(
       response,
-      (partialText) => onChunk?.(stripRawUrlsFromText(partialText))
+      (partialText) => onChunk?.(partialText)
     );
-    rawAnswer = accumulated || "No response received from Perplexity API.";
+    rawAnswer =
+      (typeof finalPayload?.display_text === "string" && finalPayload.display_text.trim()) ||
+      accumulated ||
+      "No response received from the LLM API.";
     lastPayload = finalPayload;
   } else {
     // Non-streaming fallback (e.g. an older proxy that buffers the response).
     const data = await response.json();
     const choice = data.choices?.[0];
-    rawAnswer = choice?.message?.content || "No response received from Perplexity API.";
+    rawAnswer = choice?.message?.content || "No response received from the LLM API.";
     lastPayload = data;
     onChunk?.(stripRawUrlsFromText(rawAnswer));
   }
@@ -355,12 +388,19 @@ export async function askPerplexityApi(
     .filter((s) => isAeUrl(s.url) && !isWeakAeUrl(s.url))
     .slice(0, MAX_SOURCES);
 
-  const cleanAnswerText = stripRawUrlsFromText(rawAnswer);
+  const splitRelated = splitEmbeddedRelatedQuestions(rawAnswer);
+  let answerForDisplay = splitRelated.answerText || rawAnswer;
 
   const rawRelated = Array.isArray(lastPayload?.related_questions)
     ? lastPayload.related_questions
     : [];
-  const relatedQuestions = sanitizeRelatedQuestions(rawRelated);
+  let relatedQuestions = sanitizeRelatedQuestions(rawRelated);
+  if (!relatedQuestions.length && splitRelated.questions.length) {
+    relatedQuestions = sanitizeRelatedQuestions(splitRelated.questions);
+  }
+
+  const cleanAnswerText = stripRawUrlsFromText(answerForDisplay);
+  onChunk?.(cleanAnswerText || rawAnswer);
 
   const fromCache = Boolean(lastPayload?.from_cache);
   const similarityScore = lastPayload?.similarity_score != null ? lastPayload.similarity_score : (fromCache ? 0.95 : 0);

@@ -9,6 +9,8 @@ import {
   AE_SYSTEM_PROMPT,
   AE_SYSTEM_PROMPT_V2,
   resolveAeSystemPrompt,
+  resolveAeSystemPromptForGroq,
+  resolveAeSystemPromptForAgent,
   normalizeSearchMode,
 } from "./aeSearchConfig.js";
 test("server prompt wins and model stays sonar unless the request sets it", () => {
@@ -59,11 +61,15 @@ test("homepage and third-party citations are dropped", () => {
   );
 });
 
-test("search mode normalizes to sonar or agent", () => {
-  assert.equal(normalizeSearchMode("sonar"), "sonar");
+test("search mode normalizes to standard, pro, or agent", () => {
+  assert.equal(normalizeSearchMode("standard"), "standard");
+  assert.equal(normalizeSearchMode("sonar"), "pro");
+  assert.equal(normalizeSearchMode("basic"), "pro");
+  assert.equal(normalizeSearchMode("pro"), "pro");
   assert.equal(normalizeSearchMode("agent"), "agent");
+  assert.equal(normalizeSearchMode("premium"), "agent");
   assert.equal(normalizeSearchMode("deep_research"), "agent");
-  assert.equal(normalizeSearchMode(undefined), "sonar");
+  assert.equal(normalizeSearchMode(undefined), "standard");
 });
 
 test("agent payload uses web_search tool with AE domain filter", () => {
@@ -75,12 +81,21 @@ test("agent payload uses web_search tool with AE domain filter", () => {
     ],
   });
 
-  assert.equal(payload.preset, "medium");
+  assert.equal(payload.preset, "high");
   assert.match(payload.input, /Latest question: What about medical compliance\?/);
   assert.match(payload.input, /User: LCM300 specs/);
+  assert.match(payload.input, /full Deep Search report/);
   assert.equal(payload.tools[0].type, "web_search");
   assert.deepEqual(payload.tools[0].filters.search_domain_filter, ["advancedenergy.com"]);
-  assert.equal(payload.instructions, AE_SYSTEM_PROMPT);
+  assert.equal(payload.instructions, resolveAeSystemPromptForAgent());
+  assert.ok(payload.max_output_tokens >= 16_384);
+});
+
+test("agent instructions require long-form deep research sections", () => {
+  const instructions = resolveAeSystemPromptForAgent();
+  assert.match(instructions, /DEEP SEARCH \(Max tier/);
+  assert.match(instructions, /900–1800 words/);
+  assert.match(instructions, /## Key specifications/);
 });
 
 test("agent input builder handles single-turn queries", () => {

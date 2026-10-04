@@ -1,23 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import AeIcon from "../AeIcon";
-
-const MODEL_OPTIONS = [
-  {
-    id: "sonar",
-    label: "Basic",
-    subtitle: "Sonar — fast product search",
-    premium: false,
-  },
-  {
-    id: "agent",
-    label: "Deep Research",
-    subtitle: "Agent API — premium deep analysis",
-    premium: true,
-  },
-];
+import {
+  canAccessSearchMode,
+  normalizeSearchMode,
+  SEARCH_TIER_OPTIONS,
+} from "../../constants/searchModes";
+import { normalizeUserPlan } from "../../constants/userPlan";
 
 export default function SearchModelPicker({
-  searchMode = "sonar",
+  searchMode = "standard",
   userPlan = "free",
   isLoggedIn = false,
   disabled = false,
@@ -27,8 +18,10 @@ export default function SearchModelPicker({
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
-  const isPremium = userPlan === "premium";
-  const activeOption = MODEL_OPTIONS.find((opt) => opt.id === searchMode) || MODEL_OPTIONS[0];
+  const plan = normalizeUserPlan(userPlan);
+  const normalizedMode = normalizeSearchMode(searchMode);
+  const activeOption =
+    SEARCH_TIER_OPTIONS.find((opt) => opt.id === normalizedMode) || SEARCH_TIER_OPTIONS[0];
 
   useEffect(() => {
     if (!open) return undefined;
@@ -40,7 +33,7 @@ export default function SearchModelPicker({
   }, [open]);
 
   const handleSelect = (option) => {
-    if (option.premium && !isPremium) {
+    if (!canAccessSearchMode(option.id, plan)) {
       setOpen(false);
       onRequestUpgrade?.(!isLoggedIn);
       return;
@@ -67,9 +60,9 @@ export default function SearchModelPicker({
       {open && (
         <div className="ae-model-picker-menu" role="listbox" aria-label="Search model">
           <div className="ae-model-picker-menu-head">Choose search mode</div>
-          {MODEL_OPTIONS.map((option) => {
-            const locked = option.premium && !isPremium;
-            const selected = option.id === searchMode;
+          {SEARCH_TIER_OPTIONS.map((option) => {
+            const locked = !canAccessSearchMode(option.id, plan);
+            const selected = option.id === normalizedMode;
             return (
               <button
                 key={option.id}

@@ -32,7 +32,7 @@ test("unwraps table links and leftover model brackets", () => {
 
 test("promotes bold-label paragraphs into markdown bullets", () => {
   const sample = [
-    "**What these generators are used for**",
+    "## What these generators are used for",
     "",
     "**Etch and deposition:** Advanced Energy positions its RF plasma power products for etch.",
     "**Plasma process control:** The company emphasizes fast setpoint response.",
@@ -43,5 +43,5 @@ test("promotes bold-label paragraphs into markdown bullets", () => {
   assert.match(cleaned, /^- \*\*Etch and deposition:\*\*/m);
   assert.match(cleaned, /^- \*\*Plasma process control:\*\*/m);
   assert.match(cleaned, /^- \*\*eVerest\*\* is/m);
-  assert.match(cleaned, /^\*\*What these generators are used for\*\*$/m);
+  assert.match(cleaned, /^## What these generators are used for/m);
 });

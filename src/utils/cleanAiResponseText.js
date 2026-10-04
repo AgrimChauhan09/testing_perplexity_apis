@@ -36,11 +36,29 @@ export function unwrapMarkdownLinksInTables(text) {
     .join("\n");
 }
 
+function isOfficialSourcesSectionLine(line = "") {
+  return /^##\s*Official sources\s*$/i.test(String(line).trim());
+}
+
+function isMarkdownSectionHeading(line = "") {
+  return /^#{1,6}\s+\S/.test(String(line).trim());
+}
+
 /** Strip leftover [Model] / [Model wrappers from table cells and orphan brackets. */
 function cleanLeftoverBrackets(text) {
+  let inOfficialSources = false;
   return text
     .split("\n")
     .map((line) => {
+      if (isOfficialSourcesSectionLine(line)) {
+        inOfficialSources = true;
+        return line;
+      }
+      if (inOfficialSources && isMarkdownSectionHeading(line) && !isOfficialSourcesSectionLine(line)) {
+        inOfficialSources = false;
+      }
+      if (inOfficialSources) return line;
+
       if (line.includes("|")) {
         return line
           .split("|")
@@ -65,14 +83,19 @@ function cleanLeftoverBrackets(text) {
  * Convert those (and **Name** is/are… fact lines) so stream-md can render bullets.
  */
 export function promoteFactLinesToLists(text) {
+  let seenSectionHeading = false;
   return String(text || "")
     .split("\n")
     .map((line) => {
       const trimmed = line.trim();
       if (!trimmed) return line;
+      if (/^#{1,6}\s/.test(trimmed)) {
+        seenSectionHeading = true;
+        return line;
+      }
+      if (!seenSectionHeading) return line;
       if (trimmed.includes("|")) return line;
       if (/^[-*+]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed)) return line;
-      if (/^#{1,6}\s/.test(trimmed)) return line;
       if (/^\*\*[^*]+\*\*\s*$/.test(trimmed)) return line;
 
       const labeled =
@@ -93,6 +116,9 @@ export function cleanAiResponseText(rawText) {
   if (!rawText) return "";
 
   let text = String(rawText);
+
+  text = text.replace(/^\s*---\s*$/gm, "");
+  text = text.replace(/\n---\s*\n/g, "\n\n");
 
   // 0. Unwrap markdown links only inside tables (keep links in Official sources, body text)
   text = unwrapMarkdownLinksInTables(text);

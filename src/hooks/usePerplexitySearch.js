@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { askPerplexityApi } from "../services/perplexityApi";
 import { parseProductResults } from "../utils/parseProductResults";
+import { canAccessSearchMode, normalizeSearchMode } from "../constants/searchModes";
+import { normalizeUserPlan, planIncludesMax, planIncludesPro } from "../constants/userPlan";
 
 const STORAGE_KEY = "ae_deep_search_sessions_v1";
 const PROJECTS_STORAGE_KEY = "ae_projects_v1";
@@ -12,16 +14,10 @@ export const GUEST_QUESTION_LIMIT = 100;
 const GUEST_COUNT_KEY = "ae_guest_question_count";
 const AUTH_TOKEN_KEY = "ae_auth_token";
 const USER_EMAIL_KEY = "ae_user_email";
+const USER_FIRST_NAME_KEY = "ae_user_first_name";
+const USER_LAST_NAME_KEY = "ae_user_last_name";
 const USER_PLAN_KEY = "ae_user_plan";
 const SEARCH_MODE_KEY = "ae_search_mode";
-
-function normalizeSearchMode(mode) {
-  return mode === "agent" ? "agent" : "sonar";
-}
-
-function normalizeUserPlan(plan) {
-  return plan === "premium" ? "premium" : "free";
-}
 
 function loadSavedSessions() {
   try {
@@ -115,16 +111,25 @@ export function usePerplexitySearch() {
   const [collapsedProjectIds, setCollapsedProjectIds] = useState(() => new Set());
   const [token, setToken] = useState(() => localStorage.getItem(AUTH_TOKEN_KEY) || "");
   const [userEmail, setUserEmail] = useState(() => localStorage.getItem(USER_EMAIL_KEY) || "");
-  const [userPlan, setUserPlan] = useState(() =>
-    normalizeUserPlan(localStorage.getItem(USER_PLAN_KEY) || "free")
+  const [userFirstName, setUserFirstName] = useState(
+    () => localStorage.getItem(USER_FIRST_NAME_KEY) || ""
   );
+  const [userLastName, setUserLastName] = useState(
+    () => localStorage.getItem(USER_LAST_NAME_KEY) || ""
+  );
+  const [userPlan, setUserPlan] = useState(() => {
+    const storedToken = localStorage.getItem(AUTH_TOKEN_KEY);
+    if (!storedToken) return "free";
+    return normalizeUserPlan(localStorage.getItem(USER_PLAN_KEY) || "free");
+  });
   const [searchMode, setSearchModeState] = useState(() =>
-    normalizeSearchMode(localStorage.getItem(SEARCH_MODE_KEY) || "sonar")
+    normalizeSearchMode(localStorage.getItem(SEARCH_MODE_KEY) || "standard")
   );
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [upgradeGuestHint, setUpgradeGuestHint] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
+  const [upgradingPlan, setUpgradingPlan] = useState(null);
   const [pendingQuery, setPendingQuery] = useState(null);
 
   const toggleProjectCollapsed = useCallback((sessionId) => {
@@ -211,11 +216,31 @@ export function usePerplexitySearch() {
     }
   }, []);
 
+  const applyUserProfile = useCallback((user) => {
+    if (!user) return;
+    const plan = normalizeUserPlan(user.plan);
+    const email = user.email || "";
+    const firstName = user.firstName || "";
+    const lastName = user.lastName || "";
+    setUserPlan(plan);
+    setUserEmail(email);
+    setUserFirstName(firstName);
+    setUserLastName(lastName);
+    localStorage.setItem(USER_PLAN_KEY, plan);
+    localStorage.setItem(USER_EMAIL_KEY, email);
+    localStorage.setItem(USER_FIRST_NAME_KEY, firstName);
+    localStorage.setItem(USER_LAST_NAME_KEY, lastName);
+  }, []);
+
   const refreshUserPlan = useCallback(async (authToken) => {
     const currentToken = authToken || localStorage.getItem(AUTH_TOKEN_KEY);
     if (!currentToken) {
       setUserPlan("free");
+      setUserFirstName("");
+      setUserLastName("");
       localStorage.setItem(USER_PLAN_KEY, "free");
+      localStorage.removeItem(USER_FIRST_NAME_KEY);
+      localStorage.removeItem(USER_LAST_NAME_KEY);
       return "free";
     }
 
@@ -223,17 +248,19 @@ export function usePerplexitySearch() {
       const res = await fetch("/api/auth/me", {
         headers: { Authorization: `Bearer ${currentToken}` },
       });
-      if (!res.ok) return normalizeUserPlan(userPlan);
+      if (!res.ok) {
+        setUserPlan("free");
+        localStorage.setItem(USER_PLAN_KEY, "free");
+        return "free";
+      }
       const data = await res.json();
-      const plan = normalizeUserPlan(data.user?.plan);
-      setUserPlan(plan);
-      localStorage.setItem(USER_PLAN_KEY, plan);
-      return plan;
+      applyUserProfile(data.user);
+      return normalizeUserPlan(data.user?.plan);
     } catch (err) {
       console.error("[usePerplexitySearch] Failed to refresh user plan:", err);
       return normalizeUserPlan(userPlan);
     }
-  }, [userPlan]);
+  }, [applyUserProfile, userPlan]);
 
   useEffect(() => {
     if (token) refreshUserPlan(token);
@@ -244,16 +271,21 @@ export function usePerplexitySearch() {
   }, [token, refreshUserPlan]);
 
   useEffect(() => {
-    if (userPlan !== "premium" && searchMode === "agent") {
-      setSearchModeState("sonar");
-      localStorage.setItem(SEARCH_MODE_KEY, "sonar");
+    if (!canAccessSearchMode(searchMode, userPlan)) {
+      const fallback = planIncludesMax(userPlan)
+        ? "agent"
+        : planIncludesPro(userPlan)
+          ? "pro"
+          : "standard";
+      setSearchModeState(fallback);
+      localStorage.setItem(SEARCH_MODE_KEY, fallback);
     }
   }, [userPlan, searchMode]);
 
   const setSearchMode = useCallback(
     (mode) => {
       const nextMode = normalizeSearchMode(mode);
-      if (nextMode === "agent" && userPlan !== "premium") {
+      if (!canAccessSearchMode(nextMode, userPlan)) {
         setUpgradeGuestHint(!token);
         setShowUpgradeModal(true);
         return;
@@ -277,7 +309,7 @@ export function usePerplexitySearch() {
     [token]
   );
 
-  const demoUpgradeToPremium = useCallback(async () => {
+  const demoUpgradePlan = useCallback(async (targetPlan = "pro") => {
     const currentToken = localStorage.getItem(AUTH_TOKEN_KEY);
     if (!currentToken) {
       setUpgradeGuestHint(true);
@@ -286,13 +318,17 @@ export function usePerplexitySearch() {
       return;
     }
 
+    const planKey = targetPlan === "max" ? "max" : "pro";
     setUpgrading(true);
+    setUpgradingPlan(planKey);
     try {
       const res = await fetch("/api/billing/demo-upgrade", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${currentToken}`,
+          "Content-Type": "application/json",
         },
+        body: JSON.stringify({ plan: planKey }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -306,13 +342,15 @@ export function usePerplexitySearch() {
       setUserPlan(plan);
       localStorage.setItem(USER_PLAN_KEY, plan);
       setShowUpgradeModal(false);
-      setSearchModeState("agent");
-      localStorage.setItem(SEARCH_MODE_KEY, "agent");
+      const nextMode = plan === "max" ? "agent" : "pro";
+      setSearchModeState(nextMode);
+      localStorage.setItem(SEARCH_MODE_KEY, nextMode);
     } catch (err) {
       console.error("[usePerplexitySearch] Demo upgrade failed:", err);
       setError(err);
     } finally {
       setUpgrading(false);
+      setUpgradingPlan(null);
     }
   }, []);
 
@@ -688,7 +726,7 @@ export function usePerplexitySearch() {
       const isLoggedIn = !!token;
       const activeSearchMode = normalizeSearchMode(options.searchMode || searchMode);
 
-      if (activeSearchMode === "agent" && userPlan !== "premium") {
+      if (!canAccessSearchMode(activeSearchMode, userPlan)) {
         setUpgradeGuestHint(!isLoggedIn);
         setShowUpgradeModal(true);
         return;
@@ -844,12 +882,9 @@ export function usePerplexitySearch() {
   const handleAuthSuccess = useCallback(
     async (authData) => {
       const newToken = authData.token;
-      const newEmail = authData.user?.email || "";
-      const newPlan = normalizeUserPlan(authData.user?.plan);
       setToken(newToken);
-      setUserEmail(newEmail);
-      setUserPlan(newPlan);
-      localStorage.setItem(USER_PLAN_KEY, newPlan);
+      localStorage.setItem(AUTH_TOKEN_KEY, newToken);
+      applyUserProfile(authData.user);
 
       // Migrate guest chat history (only non-empty sessions)
       const allLocalSessions = loadSavedSessions();
@@ -909,7 +944,7 @@ export function usePerplexitySearch() {
         }, 100);
       }
     },
-    [fetchBackendProjects, pendingQuery, refreshUserPlan, submitQuery]
+    [applyUserProfile, fetchBackendProjects, pendingQuery, refreshUserPlan, submitQuery]
   );
 
   const logout = useCallback(() => {
@@ -919,11 +954,15 @@ export function usePerplexitySearch() {
     localStorage.removeItem(PROJECTS_STORAGE_KEY);
     localStorage.removeItem(GUEST_COUNT_KEY);
     localStorage.removeItem(USER_PLAN_KEY);
+    localStorage.removeItem(USER_FIRST_NAME_KEY);
+    localStorage.removeItem(USER_LAST_NAME_KEY);
     localStorage.removeItem(SEARCH_MODE_KEY);
     setToken("");
     setUserEmail("");
+    setUserFirstName("");
+    setUserLastName("");
     setUserPlan("free");
-    setSearchModeState("sonar");
+    setSearchModeState("standard");
 
     setSessions([]);
     setProjects([]);
@@ -1117,6 +1156,8 @@ export function usePerplexitySearch() {
     getShareUrl,
     token,
     userEmail,
+    userFirstName,
+    userLastName,
     userPlan,
     searchMode,
     setSearchMode,
@@ -1125,8 +1166,9 @@ export function usePerplexitySearch() {
     setShowUpgradeModal,
     upgradeGuestHint,
     upgrading,
+    upgradingPlan,
     requestUpgrade,
-    demoUpgradeToPremium,
+    demoUpgradePlan,
     setShowAuthModal,
     handleAuthSuccess,
     logout,

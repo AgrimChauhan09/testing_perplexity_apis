@@ -1,4 +1,10 @@
 import React, { useState, useRef, useEffect } from "react";
+import {
+  normalizeUserPlan,
+  planDisplayLabel,
+  userDisplayName,
+  userInitials,
+} from "../../constants/userPlan";
 import AeIcon from "../AeIcon";
 import AddToProjectModal from "./AddToProjectModal";
 import CreateProjectModal from "./CreateProjectModal";
@@ -220,6 +226,8 @@ export default function SessionListPanel({
   onToggleCollapse,
   token,
   userEmail,
+  userFirstName = "",
+  userLastName = "",
   userPlan = "free",
   onOpenAuth,
   onRequestUpgrade,
@@ -653,14 +661,30 @@ export default function SessionListPanel({
         </div>
       )}
 
-      {/* Premium / Upgrade banner */}
+      {/* Plan / Upgrade banner */}
       <div className="ae-sidebar-upgrade-wrap">
-        {userPlan === "premium" ? (
+        {(() => {
+          const plan = normalizeUserPlan(userPlan);
+          return plan === "pro" || plan === "max";
+        })() ? (
           <div className="ae-premium-status-banner">
-            <div className="ae-premium-status-head">
-              <span className="ae-premium-badge">Premium</span>
-              <span className="ae-premium-status-title">Deep Research unlocked</span>
-            </div>
+            {/* <div className="ae-premium-status-head">
+              <span className="ae-premium-badge">
+                {normalizeUserPlan(userPlan) === "max" ? "Max" : "Pro"}
+              </span>
+              <span className="ae-premium-status-title">
+                {normalizeUserPlan(userPlan) === "max"
+                  ? "Standard & Max unlocked"
+                  : "Standard & Pro unlocked"}
+              </span>
+            </div> */}
+            <button
+              type="button"
+              className="ae-manage-subscription-btn"
+              onClick={() => onRequestUpgrade?.(false)}
+            >
+              Manage subscription
+            </button>
           </div>
         ) : (
           <button
@@ -669,7 +693,7 @@ export default function SessionListPanel({
             onClick={() => (token ? onRequestUpgrade?.(false) : onOpenAuth?.())}
           >
             <AeIcon name="sparkles" size={16} />
-            <span>Upgrade to Premium</span>
+            <span>Upgrade plan</span>
           </button>
         )}
       </div>
@@ -678,11 +702,18 @@ export default function SessionListPanel({
       <div className="ae-sidebar-auth-footer">
         {token ? (
           <div className="ae-auth-user-info">
-            <div className="ae-auth-user-details">
-              <AeIcon name="user" size={14} />
-              <span className="ae-user-email-text" title={userEmail}>
-                {userEmail || "Logged In"}
-              </span>
+            <div className="ae-user-profile">
+              <div className="ae-user-avatar" aria-hidden="true">
+                {userInitials(userFirstName, userLastName, userEmail)}
+              </div>
+              <div className="ae-user-profile-text">
+                <span className="ae-user-display-name" title={userDisplayName(userFirstName, userLastName, userEmail)}>
+                  {userDisplayName(userFirstName, userLastName, userEmail)}
+                </span>
+                <span className="ae-user-plan-label">
+                  {planDisplayLabel(normalizeUserPlan(userPlan))}
+                </span>
+              </div>
             </div>
             <button
               type="button"

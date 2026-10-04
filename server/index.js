@@ -527,7 +527,7 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
   }
 });
 
-/** Demo-only premium upgrade — no payment provider wired yet. */
+/** Demo-only plan upgrade — no payment provider wired yet. Body: { plan: "pro" | "max" }. */
 app.post("/api/billing/demo-upgrade", authMiddleware, async (req, res) => {
   try {
     const user = await getUserById(req.user.id);
@@ -535,10 +535,18 @@ app.post("/api/billing/demo-upgrade", authMiddleware, async (req, res) => {
       return res.status(404).json({ error: "User not found" });
     }
 
+    const requested = normalizeUserPlan(req.body?.plan);
+    if (requested !== "pro" && requested !== "max") {
+      return res.status(400).json({ error: 'plan must be "pro" or "max"' });
+    }
+
+    const current = normalizeUserPlan(user.plan);
+    const nextPlan = current === "max" && requested === "pro" ? "max" : requested;
+
     const upgraded = await saveUser(
       {
         ...user,
-        plan: "premium",
+        plan: nextPlan,
         planUpgradedAt: Date.now(),
       },
       getEmbedding
@@ -546,8 +554,9 @@ app.post("/api/billing/demo-upgrade", authMiddleware, async (req, res) => {
 
     const token = signUserToken(upgraded);
 
+    const label = nextPlan === "max" ? "Max" : "Pro";
     return res.json({
-      message: "Upgraded to Premium (demo mode)",
+      message: `Upgraded to ${label} (demo mode)`,
       token,
       user: publicUserFields(upgraded),
     });

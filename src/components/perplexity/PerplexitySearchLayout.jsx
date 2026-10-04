@@ -43,6 +43,8 @@ export default function PerplexitySearchLayout({ searchState }) {
     clearError,
     token,
     userEmail,
+    userFirstName,
+    userLastName,
     userPlan,
     searchMode,
     setSearchMode,
@@ -51,8 +53,9 @@ export default function PerplexitySearchLayout({ searchState }) {
     setShowUpgradeModal,
     upgradeGuestHint,
     upgrading,
+    upgradingPlan,
     requestUpgrade,
-    demoUpgradeToPremium,
+    demoUpgradePlan,
     setShowAuthModal,
     handleAuthSuccess,
     logout,
@@ -90,9 +93,15 @@ export default function PerplexitySearchLayout({ searchState }) {
       <UpgradeModal
         isOpen={showUpgradeModal}
         onClose={() => setShowUpgradeModal(false)}
-        onUpgrade={demoUpgradeToPremium}
+        onUpgrade={demoUpgradePlan}
+        onSignIn={() => {
+          setShowUpgradeModal(false);
+          setShowAuthModal(true);
+        }}
         loading={upgrading}
+        upgradingPlan={upgradingPlan}
         isGuest={upgradeGuestHint || !token}
+        userPlan={userPlan}
       />
 
       {/* Mobile Panel Tabs */}
@@ -162,6 +171,8 @@ export default function PerplexitySearchLayout({ searchState }) {
           onToggleCollapse={() => setLeftCollapsed((v) => !v)}
           token={token}
           userEmail={userEmail}
+          userFirstName={userFirstName}
+          userLastName={userLastName}
           userPlan={userPlan}
           onOpenAuth={() => setShowAuthModal(true)}
           onRequestUpgrade={requestUpgrade}
