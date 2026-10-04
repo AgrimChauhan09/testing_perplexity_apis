@@ -1,0 +1,27 @@
+# Answer comparison settings
+threshold: 70.0  # PASS if context_similarity_score >= threshold (0-100)
+
+# API settings for test runner (override via env vars)
+api:
+  perplexity_model: sonar
+  perplexity_domain_filter: advancedenergy.com
+  ae_base_url: https://perplexity-le1g.onrender.com
+  request_delay_seconds: 1.0
+
+# Comparison method: llm_judge (default) or embedding
+comparison:
+  method: llm_judge
+  chunking_enabled: true
+  prefer_sentence_chunks: true
+  max_chunk_chars: 500
+  min_chunk_chars: 40
+
+# LLM-as-judge — context semantic similarity, not token matching
+judge:
+  provider: perplexity
+  model: sonar
+
+# Embedding fallback (when comparison.method = embedding)
+model:
+  name: sentence-transformers/all-MiniLM-L6-v2
+  lazy_load: true

@@ -1,14 +1,49 @@
+# Dependencies
 node_modules/
-dist/
-.env
-.env.local
-.env.*.local
-*.log
-.DS_Store
-.hf_cache/
-server/query_logs.json
-server/qa_turns.json
+**/node_modules/
 
-# Local test scripts — not needed in production
-server/test-docker-stack.js
-server/test-interfaces.js
+# Production builds
+dist/
+**/dist/
+
+# Environment variables & secrets
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!.env.template
+!**/.env.example
+!**/.env.template
+
+# Python
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+**/.pytest_cache/
+.venv/
+venv/
+**/.venv/
+**/venv/
+*.egg-info/
+reports/
+**/reports/
+
+# Cache & logs
+.hf_cache/
+**/.hf_cache/
+*.log
+**/*.log
+.DS_Store
+Thumbs.db
+
+# Server runtime logs & test scripts
+**/server/query_logs.json
+**/server/qa_turns.json
+**/server/test-docker-stack.js
+**/server/test-interfaces.js
+
+# Git backup
+.git_backup*/
