@@ -553,12 +553,17 @@ export function usePerplexitySearch() {
       searchMode: streamingTurn.searchMode || searchMode,
     };
     if (activeSession) {
+      const hasPersistedTurn = (activeSession.messages || []).some(
+        (message) => message.id === streamingTurn.id
+      );
       activeSession = {
         ...activeSession,
-        messages: [...(activeSession.messages || []), streamMsg],
+        messages: hasPersistedTurn
+          ? activeSession.messages || []
+          : [...(activeSession.messages || []), streamMsg],
       };
     } else {
-      // First query: session is not in state yet — still show the live turn.
+      // First query: session is not in state yet - still show the live turn.
       activeSession = {
         id: streamingTurn.sessionId,
         title: truncateTitle(streamingTurn.query),
@@ -859,6 +864,8 @@ export function usePerplexitySearch() {
           };
         }
 
+        setStreamingTurn(null);
+
         // Logged-in user: save to ChromaDB immediately after getting answer
         if (isLoggedIn && sessionToSave) {
           await saveSessionToBackend(sessionToSave);
@@ -866,8 +873,6 @@ export function usePerplexitySearch() {
             await registerSessionWithProject(sessionToSave.projectId, sessionToSave.id);
           }
         }
-
-        setStreamingTurn(null);
       } catch (err) {
         console.error("[usePerplexitySearch] Search failed:", err);
         setError(err);
