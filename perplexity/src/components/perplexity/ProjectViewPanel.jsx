@@ -33,6 +33,8 @@ export default function ProjectViewPanel({
   onSubmitQuery,
   onSearchModeChange,
   onRequestUpgrade,
+  toolMode = null,
+  onToolModeChange,
 }) {
   const [inputText, setInputText] = useState("");
   const [sessionFilter, setSessionFilter] = useState("all");
@@ -138,16 +140,18 @@ export default function ProjectViewPanel({
               disabled={loading}
             />
             <div className="ae-composer-toolbar">
+              <SearchModelPicker
+                searchMode={searchMode}
+                userPlan={userPlan}
+                isLoggedIn={isLoggedIn}
+                disabled={loading}
+                onChange={onSearchModeChange}
+                onRequestUpgrade={onRequestUpgrade}
+                toolMode={toolMode}
+                onToolModeChange={onToolModeChange}
+                align="right"
+              />
               <div className="ae-composer-toolbar-right">
-                <SearchModelPicker
-                  searchMode={searchMode}
-                  userPlan={userPlan}
-                  isLoggedIn={isLoggedIn}
-                  disabled={loading}
-                  onChange={onSearchModeChange}
-                  onRequestUpgrade={onRequestUpgrade}
-                  align="right"
-                />
                 <button
                   type="submit"
                   disabled={!inputText.trim() || loading}

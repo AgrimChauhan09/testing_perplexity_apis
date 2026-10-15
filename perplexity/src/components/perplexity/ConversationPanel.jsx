@@ -20,6 +20,8 @@ export default function ConversationPanel({
   isLoggedIn = false,
   onSearchModeChange,
   onRequestUpgrade,
+  toolMode = null,
+  onToolModeChange,
 }) {
   const [inputText, setInputText] = useState("");
   const [copiedTurnId, setCopiedTurnId] = useState(null);
@@ -517,6 +519,17 @@ export default function ConversationPanel({
               disabled={loading}
             />
             <div className="ae-composer-toolbar">
+              <SearchModelPicker
+                searchMode={searchMode}
+                userPlan={userPlan}
+                isLoggedIn={isLoggedIn}
+                disabled={loading}
+                onChange={onSearchModeChange}
+                onRequestUpgrade={onRequestUpgrade}
+                toolMode={toolMode}
+                onToolModeChange={onToolModeChange}
+                align="right"
+              />
               <div className="ae-composer-toolbar-right">
                 {inputText && (
                   <button
@@ -528,15 +541,6 @@ export default function ConversationPanel({
                     ✕
                   </button>
                 )}
-                <SearchModelPicker
-                  searchMode={searchMode}
-                  userPlan={userPlan}
-                  isLoggedIn={isLoggedIn}
-                  disabled={loading}
-                  onChange={onSearchModeChange}
-                  onRequestUpgrade={onRequestUpgrade}
-                  align="right"
-                />
                 <button
                   type="submit"
                   disabled={!inputText.trim() || loading}

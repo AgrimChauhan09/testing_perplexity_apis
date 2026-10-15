@@ -48,6 +48,8 @@ export default function PerplexitySearchLayout({ searchState }) {
     userPlan,
     searchMode,
     setSearchMode,
+    toolMode,
+    setToolMode,
     showAuthModal,
     showUpgradeModal,
     setShowUpgradeModal,
@@ -196,6 +198,8 @@ export default function PerplexitySearchLayout({ searchState }) {
               setMobileTab("chat");
             }}
             onSearchModeChange={setSearchMode}
+            toolMode={toolMode}
+            onToolModeChange={setToolMode}
             onRequestUpgrade={requestUpgrade}
           />
         ) : (
@@ -208,6 +212,8 @@ export default function PerplexitySearchLayout({ searchState }) {
           userPlan={userPlan}
           isLoggedIn={Boolean(token)}
           onSearchModeChange={setSearchMode}
+          toolMode={toolMode}
+          onToolModeChange={setToolMode}
           onRequestUpgrade={requestUpgrade}
           onSubmitQuery={(query) => {
             submitQuery(query);

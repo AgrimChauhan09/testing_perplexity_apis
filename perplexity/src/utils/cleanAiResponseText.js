@@ -78,6 +78,39 @@ function cleanLeftoverBrackets(text) {
     .join("\n");
 }
 
+/** Convert common inline LaTeX from model output to readable plain text. */
+function normalizeInlineMath(text) {
+  let output = String(text || "");
+  output = output.replace(/\[\s*([^\]\n]+)\s*\]/g, (match, inner) =>
+    /\\?frac|\\(?:text|mathrm|times|cdot)|(?:\d|[A-Za-z])\s*=/.test(inner) ? inner : match
+  );
+  output = output
+    .replace(/\\\[|\\\]/g, "")
+    .replace(/\\\(|\\\)/g, "")
+    .replace(/\$\$?([^$]+)\$\$?/g, "$1")
+    .replace(/\\?(?:text|mathrm|mathbf)\s*\{([^{}]*)\}/g, "$1")
+    // Operator commands require their LaTeX backslash. Without it, strings
+    // such as "available", "voltage", and "single" can be corrupted.
+    .replace(/\\(?:times|cdot)\b/g, "×")
+    .replace(/\\(approx|sim)\b/g, "≈")
+    .replace(/\\(geq|ge)\b/g, "≥")
+    .replace(/\\(leq|le)\b/g, "≤")
+    .replace(/\\pm\b/g, "±")
+    .replace(/\\,/g, " ")
+    .replace(/\\left|\\right/g, "")
+    .replace(/\\([{}])/g, "$1");
+
+  // Handle nested/common fractions over a few passes, including streams where
+  // a renderer has already dropped the LaTeX backslash before `frac`.
+  for (let pass = 0; pass < 4; pass += 1) {
+    const next = output.replace(/\\?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, "($1)/($2)");
+    if (next === output) break;
+    output = next;
+  }
+
+  return output.replace(/\\([a-zA-Z]+)\b/g, "$1").replace(/[ \t]{2,}/g, " ");
+}
+
 /**
  * Model often writes **Label:** paragraphs instead of markdown lists.
  * Convert those (and **Name** is/are… fact lines) so stream-md can render bullets.
@@ -116,6 +149,10 @@ export function cleanAiResponseText(rawText) {
   if (!rawText) return "";
 
   let text = String(rawText);
+
+  // Math support isn't enabled in the markdown renderer. Prevent raw LaTeX
+  // delimiters/commands from appearing literally in answers.
+  text = normalizeInlineMath(text);
 
   text = text.replace(/^\s*---\s*$/gm, "");
   text = text.replace(/\n---\s*\n/g, "\n\n");

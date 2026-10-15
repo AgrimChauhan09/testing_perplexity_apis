@@ -31,7 +31,12 @@ export const AE_SYSTEM_PROMPT =
   "- Use bullets or numbered lists with **bold labels** and concrete numbers (voltage, power, isolation, leakage, temperature, certifications).\n" +
   "- For replacement / EOL questions, recommend a form-fit-function path with named AE series when the sources support it.\n" +
   "- Do NOT put follow-up questions or 'next best questions' in the answer body. Related questions are returned separately.\n" +
-  "- Any suggested related questions MUST strictly relate to Advanced Energy products, datasheets, certifications, or alternatives.";
+  "- Any suggested related questions MUST strictly relate to Advanced Energy products, datasheets, certifications, or alternatives.\n\n" +
+  "RESPONSE QUALITY (mandatory):\n" +
+  "- Proofread spelling, grammar, malformed symbols, and broken words before responding. Never replace letter sequences inside ordinary words with mathematical symbols.\n" +
+  "- Use plain readable text for equations (for example, I = P / V = 288 W / 24 V = 12 A); do not output raw LaTeX commands or delimiters.\n" +
+  "- Use only facts supported by retrieved sources. If sources disagree or omit a value, state the uncertainty clearly rather than guessing.\n" +
+  "- Keep the answer focused on the user's actual question; avoid repetitive caveats and filler.";
 
 /** Perplexity-parity prompt for local tuning — closer structure to sonar reference answers. */
 export const AE_SYSTEM_PROMPT_V2 =
@@ -59,7 +64,8 @@ export const AE_SYSTEM_PROMPT_V2 =
   "- Do NOT append a markdown link list or ## Sources block at the end; keep sources inline only.\n" +
   "- Do NOT use a fixed 4-column template unless the question requires it.\n" +
   "- Prioritize the same facts, series names, and compliance wording that appear on advancedenergy.com product pages.\n" +
-  "- Write one cohesive answer; avoid repeating the same series in multiple formats.";
+  "- Write one cohesive answer; avoid repeating the same series in multiple formats.\n" +
+  "- Proofread spelling, grammar, and symbols. Use readable plain-text equations and never emit raw LaTeX. Use only source-supported facts; clearly state when evidence is missing or conflicting.";
 
 export function resolveAeSystemPrompt(version = process.env.AE_SYSTEM_PROMPT_VERSION) {
   const selected = String(version || "v1").trim().toLowerCase();
@@ -273,10 +279,23 @@ export function buildAgentInputFromMessages(messages = []) {
 export function buildAePerplexityPayload(requestPayload = {}) {
   const incoming = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   const nonSystem = incoming.filter((m) => m && m.role !== "system");
+  const toolMode = requestPayload.tool_mode;
+  const toolPrompt = toolMode === "cross_reference"
+    ? "You are an electronic component cross-reference expert. The user will provide a part number. You must only return exact drop-in replacements, functionally equivalent parts, and similar-functionality parts from the Advanced Energy catalog. Format the output clearly with part numbers, match type, and brief specs. Do not include conversational filler.\n\n" +
+      "REQUIRED VALIDATION WORKFLOW:\n" +
+      "1. Identify the source part from its exact manufacturer part number and verify its input type (AC-DC or DC-DC), input range, output count/topology, output voltage/current/power, isolation, package, and relevant suffixes using the original manufacturer's product page or datasheet. Do not infer these from a similar model number or a search snippet alone. If primary-source details cannot be verified, say so and do not propose an electrical match.\n" +
+      "2. Search Advanced Energy's official catalog and datasheets for candidates. Recommend only Advanced Energy/Artesyn catalog parts, and ground candidate specifications in official advancedenergy.com pages or datasheets. Never map an AC-DC source to a DC-DC family (or vice versa), or single output to dual/± output, unless the verified requirements genuinely match.\n" +
+      "3. Label each result as Exact drop-in replacement, Functionally equivalent candidate, or Similar-functionality candidate. Use Exact drop-in only when documented electrical, mechanical/footprint, pinout, thermal, isolation, and compliance requirements all match. Otherwise explicitly say not verified as drop-in. If no suitable sourced AE part is found, say no verified AE equivalent was identified; do not force a catalog match.\n" +
+      "Present a compact table with AE part/family, match type, verified specifications, and key mismatch/unknown. Briefly state the source-part facts used. Cite original-manufacturer references for source-part facts and official AE product pages/datasheets for candidate facts. Proofread spelling and symbols; do not output raw LaTeX or malformed words."
+    : toolMode === "product_recommendation"
+      ? "You are a technical product recommender. Based on the user's technical requirements and specifications, suggest the most suitable products. Include key specs and reasons for the recommendation. Keep it highly technical and concise. Recommend only Advanced Energy catalog products documented on advancedenergy.com. Do not invent specifications; cite official product pages or datasheets and identify any requirements that cannot be verified. Proofread spelling and symbols, and use readable plain-text equations rather than raw LaTeX."
+      : resolveAeSystemPrompt();
   const payload = {
     model: requestPayload.model || "sonar",
-    messages: [{ role: "system", content: resolveAeSystemPrompt() }, ...nonSystem],
-    search_domain_filter: [...AE_DOMAINS],
+    messages: [{ role: "system", content: toolPrompt }, ...nonSystem],
+    // Cross-reference needs source-part manufacturer facts too. The system
+    // prompt still restricts recommended candidates to official AE products.
+    ...(toolMode === "cross_reference" ? {} : { search_domain_filter: [...AE_DOMAINS] }),
     return_citations: requestPayload.return_citations !== false,
     return_related_questions: requestPayload.return_related_questions !== false,
     temperature: requestPayload.temperature ?? 0.2,

@@ -115,6 +115,7 @@ export function buildProSynthesisPayload(
         ? `Follow-up about ${topicLabel}. Stay on topic.\n`
         : "") +
       "Use ONLY the numbered live search results from advancedenergy.com below.\n" +
+      "Before writing, check spelling, grammar, symbol rendering, and consistency between every model number and its quoted ratings. Never output raw LaTeX; write equations in plain text. If the sources do not support a requested exact model or rating, say what is verified and what remains unverified.\n" +
       "Write a professional engineer-facing spec answer: exact numbers from snippets, structured ## sections (Key specifications, Models and output ratings, Electrical ratings, Mechanical and environmental, Safety and EMI, Design considerations as applicable).\n" +
       "Do NOT write \"Not specified in snippets\". Use catalog SKUs exactly as in snippets (e.g. LPP300S12K). Never invent LPP300-12 style names. Never call convection derating \"minimum output power\". Minimum load: state \"none required\" when documented.\n" +
       "Include convection vs 400 LFM airflow derating (e.g. 300 W vs 170 W vs 125 W) when power is discussed.\n" +

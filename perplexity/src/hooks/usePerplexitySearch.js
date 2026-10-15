@@ -125,6 +125,7 @@ export function usePerplexitySearch() {
   const [searchMode, setSearchModeState] = useState(() =>
     normalizeSearchMode(localStorage.getItem(SEARCH_MODE_KEY) || "standard")
   );
+  const [toolMode, setToolMode] = useState(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [upgradeGuestHint, setUpgradeGuestHint] = useState(false);
@@ -810,6 +811,7 @@ export function usePerplexitySearch() {
           },
           {
             searchMode: activeSearchMode,
+            toolMode: options.toolMode ?? toolMode,
             userToken: token || "",
           }
         );
@@ -881,7 +883,7 @@ export function usePerplexitySearch() {
         setLoading(false);
       }
     },
-    [activeProjectId, activeSessionId, loading, registerSessionWithProject, saveSessionToBackend, searchMode, sessions, userPlan]
+    [activeProjectId, activeSessionId, loading, registerSessionWithProject, saveSessionToBackend, searchMode, sessions, toolMode, userPlan]
   );
 
   const handleAuthSuccess = useCallback(
@@ -1166,6 +1168,8 @@ export function usePerplexitySearch() {
     userPlan,
     searchMode,
     setSearchMode,
+    toolMode,
+    setToolMode,
     showAuthModal,
     showUpgradeModal,
     setShowUpgradeModal,

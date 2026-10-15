@@ -252,6 +252,9 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const searchMode = normalizeSearchMode(
           requestPayload.search_mode || requestPayload.searchMode
         );
+        const toolMode = ["cross_reference", "product_recommendation"].includes(requestPayload.tool_mode)
+          ? requestPayload.tool_mode
+          : null;
         const jwtSecret =
           readEnvVar("JWT_SECRET") || initialEnv.JWT_SECRET || process.env.JWT_SECRET || "";
         const userPlan = await resolveRequestUserPlanForRequest(req, {
@@ -259,7 +262,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           getUserById,
         });
 
-        if (searchMode === "pro") {
+        if (!toolMode && searchMode === "pro") {
           const accessError = proAccessError(userPlan);
           if (accessError) {
             stopHeartbeat();
@@ -275,7 +278,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           }
         }
 
-        if (searchMode === "agent") {
+        if (!toolMode && searchMode === "agent") {
           const accessError = agentAccessError(userPlan);
           if (accessError) {
             stopHeartbeat();
@@ -377,7 +380,12 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         let upstreamPayload;
         let routeApiKey = apiKey;
 
-        if (searchMode === "agent") {
+        if (toolMode) {
+          routeApiKey =
+            cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
+          upstreamUrl = "https://api.perplexity.ai/chat/completions";
+          upstreamPayload = buildAePerplexityPayload(requestPayload);
+        } else if (searchMode === "agent") {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/v1/agent";
