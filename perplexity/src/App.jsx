@@ -24,6 +24,8 @@ export default function App() {
     submitQuery,
     clearActiveSession,
     createSession,
+    toolMode,
+    setToolMode,
   } = searchState;
 
   const [isAdminView, setIsAdminView] = useState(() => {
@@ -115,6 +117,8 @@ export default function App() {
           onOpenAdmin={openAdminView}
           loading={loading}
           hasSearched={hasSearched}
+          toolMode={toolMode}
+          onToolModeChange={setToolMode}
         />
         <main className="ae-model2-main">
           {hasSearched ? (

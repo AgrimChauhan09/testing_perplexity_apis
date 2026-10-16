@@ -4,6 +4,7 @@ import AeIcon from "../AeIcon";
 export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
   const [stats, setStats] = useState(null);
   const [queries, setQueries] = useState([]);
+  const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -44,25 +45,28 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
 
     try {
       const headers = { Authorization: `Bearer ${adminToken}` };
-      const [statsRes, queriesRes] = await Promise.all([
+      const [statsRes, queriesRes, ticketsRes] = await Promise.all([
         fetch("/api/admin/stats", { headers }),
         fetch("/api/admin/queries", { headers }),
+        fetch("/api/admin/tickets", { headers }),
       ]);
 
-      if (statsRes.status === 401 || queriesRes.status === 401) {
+      if (statsRes.status === 401 || queriesRes.status === 401 || ticketsRes.status === 401) {
         onLogout();
         return;
       }
 
-      if (!statsRes.ok || !queriesRes.ok) {
+      if (!statsRes.ok || !queriesRes.ok || !ticketsRes.ok) {
         throw new Error("Failed to load admin analytics data");
       }
 
       const statsData = await statsRes.json();
       const queriesData = await queriesRes.json();
+      const ticketsData = await ticketsRes.json();
 
       setStats(statsData.stats || null);
       setQueries(queriesData.queries || []);
+      setTickets(ticketsData.tickets || []);
     } catch (err) {
       console.error("[AdminPortal] Fetch error:", err);
       setError(err.message);
@@ -70,6 +74,21 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
       setLoading(false);
     }
   }, [adminToken, onLogout]);
+
+  const updateTicketStatus = async (ticketId, status) => {
+    try {
+      const res = await fetch(`/api/admin/tickets/${encodeURIComponent(ticketId)}`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not update ticket");
+      setTickets((prev) => prev.map((ticket) => ticket.ticketId === ticketId ? data.ticket : ticket));
+    } catch (err) {
+      setError(err.message);
+    }
+  };
 
   useEffect(() => {
     fetchAdminData();
@@ -183,6 +202,38 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
             </div>
           </div>
         )}
+
+        <section className="ae-admin-table-section ae-ticket-table-section">
+          <div className="ae-admin-table-header">
+            <div className="ae-table-title-wrap">
+              <h2>Support Tickets</h2>
+              <span className="ae-table-count-badge">{tickets.length} Tickets</span>
+            </div>
+            <span className="ae-ticket-section-note">Created by the support chatbot</span>
+          </div>
+          <div className="ae-admin-table-container">
+            {loading ? (
+              <div className="ae-admin-loading">Loading support tickets...</div>
+            ) : tickets.length === 0 ? (
+              <div className="ae-admin-empty">No support tickets yet.</div>
+            ) : (
+              <table className="ae-admin-table ae-ticket-table">
+                <thead><tr><th>Ticket</th><th>Issue</th><th>Contact</th><th>Created</th><th>Status</th></tr></thead>
+                <tbody>{tickets.map((ticket) => (
+                  <tr key={ticket.ticketId}>
+                    <td><strong>{ticket.ticketId}</strong></td>
+                    <td><div className="ae-ticket-subject">{ticket.subject}</div><div className="ae-ticket-description">{ticket.description}</div></td>
+                    <td>{ticket.contactEmail}</td>
+                    <td>{new Date(ticket.createdAt).toLocaleString()}</td>
+                    <td><select className={`ae-ticket-status ae-ticket-status-${ticket.status.toLowerCase().replaceAll(" ", "-")}`} value={ticket.status} onChange={(event) => updateTicketStatus(ticket.ticketId, event.target.value)}>
+                      <option>Open</option><option>In Progress</option><option>Resolved</option>
+                    </select></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            )}
+          </div>
+        </section>
 
         {/* Query Analytics Section */}
         <section className="ae-admin-table-section">

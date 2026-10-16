@@ -255,7 +255,7 @@ export async function askPerplexityApi(
 
   const payload = {
     search_mode: searchMode,
-    tool_mode: ["cross_reference", "product_recommendation"].includes(options.toolMode)
+    tool_mode: ["cross_reference", "product_recommendation", "market_pricing"].includes(options.toolMode)
       ? options.toolMode
       : null,
     messages: fullMessages,

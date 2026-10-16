@@ -1,6 +1,24 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { LOGO_HEADER } from "../constants/brand";
 import AeIcon from "./AeIcon";
+
+const NEW_FEATURE_ITEMS = [
+  {
+    id: "product_recommendation",
+    label: "Product recommendation",
+    description: "Get AE products matched to your requirements",
+  },
+  {
+    id: "cross_reference",
+    label: "Cross reference",
+    description: "Find AE equivalents for competitor parts",
+  },
+  {
+    id: "market_pricing",
+    label: "Market-based pricing",
+    description: "Find cross references with live supplier pricing",
+  },
+];
 
 const NAV_ITEMS = [
   { label: "Products", hasCaret: true },
@@ -19,12 +37,38 @@ export default function Navbar({
   onOpenAdmin,
   loading,
   hasSearched,
+  toolMode = null,
+  onToolModeChange,
 }) {
   const [searchVal, setSearchVal] = useState(query);
+  const [featureMenuOpen, setFeatureMenuOpen] = useState(false);
+  const featureMenuRef = useRef(null);
 
   useEffect(() => {
     setSearchVal(query);
   }, [query]);
+
+  useEffect(() => {
+    if (!featureMenuOpen) return undefined;
+    const handleClick = (event) => {
+      if (!featureMenuRef.current?.contains(event.target)) setFeatureMenuOpen(false);
+    };
+    const handleKey = (event) => {
+      if (event.key === "Escape") setFeatureMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleClick);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleClick);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [featureMenuOpen]);
+
+  const handleSelectFeature = (featureId) => {
+    onToolModeChange?.(toolMode === featureId ? null : featureId);
+    setFeatureMenuOpen(false);
+    onOpenSearch?.();
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -118,6 +162,45 @@ export default function Navbar({
           </form>
 
           <nav className="ae-nav-links" aria-label="Main navigation">
+            <div className="ae-nav-dropdown" ref={featureMenuRef}>
+              <button
+                type="button"
+                className={`ae-nav-link ae-nav-dropdown-btn ${toolMode ? "ae-nav-link-active" : ""}`}
+                onClick={() => setFeatureMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={featureMenuOpen}
+              >
+                New Feature
+                <AeIcon
+                  name="chevron-down"
+                  size={10}
+                  className={`ae-nav-caret ${featureMenuOpen ? "ae-nav-caret-open" : ""}`}
+                />
+              </button>
+              {featureMenuOpen && (
+                <div className="ae-nav-dropdown-menu" role="menu" aria-label="New features">
+                  {NEW_FEATURE_ITEMS.map((feature) => {
+                    const active = toolMode === feature.id;
+                    return (
+                      <button
+                        key={feature.id}
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={active}
+                        className={`ae-nav-dropdown-item ${active ? "ae-nav-dropdown-item-active" : ""}`}
+                        onClick={() => handleSelectFeature(feature.id)}
+                      >
+                        <span className="ae-nav-dropdown-item-text">
+                          <span className="ae-nav-dropdown-item-title">{feature.label}</span>
+                          <span className="ae-nav-dropdown-item-sub">{feature.description}</span>
+                        </span>
+                        {active && <AeIcon name="check" size={12} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
             {NAV_ITEMS.map((item) => (
               <a key={item.label} href="#" className="ae-nav-link">
                 {item.label}

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, memo } from "react";
 import { useChat } from "../hooks/useChat";
 import { BotMessageContent } from "./BotMessageContent";
-import { LOGO_CHAT_LOCAL, CHAT_AVATAR, SALESFORCE_AGENT_URL } from "../constants/brand";
+import { LOGO_CHAT_LOCAL, CHAT_AVATAR } from "../constants/brand";
 
 // ── AE logo mark (header + bot avatar) ───────────────────────────────────────
 function ChatLogoMark({ variant = "avatar" }) {
@@ -27,14 +27,13 @@ function TypingDots() {
 }
 
 // ── Talk to a Human ───────────────────────────────────────────────────────────
-function TalkToHuman() {
+function TalkToHuman({ onRaiseTicket }) {
   return (
     <div className="ae-talk-human">
       <span className="ae-talk-human-label">Need more help?</span>
-      <a
-        href={SALESFORCE_AGENT_URL}
-        target="_blank"
-        rel="noopener noreferrer"
+      <button
+        type="button"
+        onClick={onRaiseTicket}
         className="ae-talk-human-btn"
       >
         <span className="ae-talk-human-icon" aria-hidden="true">
@@ -49,13 +48,13 @@ function TalkToHuman() {
             <path d="M7 17L17 7M17 7H9M17 7v8" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </span>
-      </a>
+      </button>
     </div>
   );
 }
 
 // ── Single message bubble ─────────────────────────────────────────────────────
-const ChatMessage = memo(function ChatMessage({ msg }) {
+const ChatMessage = memo(function ChatMessage({ msg, onRaiseTicket }) {
   const isUser = msg.role === "user";
   const showHumanLink =
     !isUser &&
@@ -73,7 +72,7 @@ const ChatMessage = memo(function ChatMessage({ msg }) {
             : <BotMessageContent msg={msg} />
           }
         </div>
-        {showHumanLink && <TalkToHuman />}
+        {showHumanLink && <TalkToHuman onRaiseTicket={onRaiseTicket} />}
       </div>
     </div>
   );
@@ -83,7 +82,8 @@ const ChatMessage = memo(function ChatMessage({ msg }) {
   prev.msg.streaming === next.msg.streaming &&
   prev.msg.streamPhase === next.msg.streamPhase &&
   prev.msg.statusLabel === next.msg.statusLabel &&
-  prev.msg.isError === next.msg.isError
+  prev.msg.isError === next.msg.isError &&
+  prev.onRaiseTicket === next.onRaiseTicket
 );
 
 // ── Main ChatWidget ───────────────────────────────────────────────────────────
@@ -91,6 +91,11 @@ export default function ChatWidget() {
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [input, setInput] = useState("");
+  const [ticketOpen, setTicketOpen] = useState(false);
+  const [ticketSubject, setTicketSubject] = useState("");
+  const [ticketEmail, setTicketEmail] = useState("");
+  const [ticketDescription, setTicketDescription] = useState("");
+  const [ticketState, setTicketState] = useState({ loading: false, error: "", success: "" });
   const messagesRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -143,6 +148,37 @@ export default function ChatWidget() {
   };
 
   const handleMinimize = () => setMinimized((m) => !m);
+
+  const openTicketForm = () => {
+    const lastUserMessage = [...messages].reverse().find((message) => message.role === "user")?.text || "";
+    setTicketSubject(lastUserMessage.slice(0, 160));
+    setTicketDescription(lastUserMessage);
+    setTicketState({ loading: false, error: "", success: "" });
+    setTicketOpen(true);
+  };
+
+  const submitTicket = async (event) => {
+    event.preventDefault();
+    setTicketState({ loading: true, error: "", success: "" });
+    try {
+      const response = await fetch("/api/tickets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject: ticketSubject || "Support request",
+          contactEmail: ticketEmail,
+          description: ticketDescription,
+          source: "chat_widget_ticket_form",
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Could not create support ticket.");
+      setTicketState({ loading: false, error: "", success: `Ticket ${data.ticket?.ticketId} is open. Our support team will contact you at ${ticketEmail}.` });
+      setTicketDescription("");
+    } catch (error) {
+      setTicketState({ loading: false, error: error.message, success: "" });
+    }
+  };
 
   return (
     <>
@@ -211,7 +247,7 @@ export default function ChatWidget() {
                 )}
 
                 {messages.map((msg) => (
-                  <ChatMessage key={msg.id} msg={msg} />
+                  <ChatMessage key={msg.id} msg={msg} onRaiseTicket={openTicketForm} />
                 ))}
 
                 {status === "thinking" && messages.at(-1)?.role !== "assistant" && (
@@ -230,6 +266,26 @@ export default function ChatWidget() {
                   </div>
                 )}
               </div>
+
+              {ticketOpen && (
+                <div className="ae-ticket-form-wrap">
+                  <div className="ae-ticket-form-head">
+                    <div><strong>Raise a support ticket</strong><span>Our human support team will follow up.</span></div>
+                    <button type="button" onClick={() => setTicketOpen(false)} aria-label="Close ticket form">×</button>
+                  </div>
+                  {ticketState.success ? (
+                    <div className="ae-ticket-success">✓ {ticketState.success}</div>
+                  ) : (
+                    <form className="ae-ticket-form" onSubmit={submitTicket}>
+                      <input value={ticketSubject} onChange={(event) => setTicketSubject(event.target.value)} placeholder="Subject" maxLength="160" />
+                      <input type="email" value={ticketEmail} onChange={(event) => setTicketEmail(event.target.value)} placeholder="Your work email" required />
+                      <textarea value={ticketDescription} onChange={(event) => setTicketDescription(event.target.value)} placeholder="Describe the issue, order number, or technical requirement" minLength="10" maxLength="5000" required />
+                      {ticketState.error && <div className="ae-ticket-form-error">{ticketState.error}</div>}
+                      <button type="submit" disabled={ticketState.loading}>{ticketState.loading ? "Creating ticket…" : "Create ticket"}</button>
+                    </form>
+                  )}
+                </div>
+              )}
 
               {/* Input bar */}
               <div className="ae-chat-input-bar">

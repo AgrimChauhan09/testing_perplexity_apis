@@ -2,9 +2,9 @@ export const AE = "https://www.advancedenergy.com";
 
 export const HUMAN_CONTACT_URL = `${AE}/en-us/contact-us/`;
 
-/** Opens in new tab from DEA widget → Salesforce Agent full chat */
+/** Opens in a new tab from the widget to the configured human-support channel. */
 export const SALESFORCE_AGENT_URL =
-  import.meta.env.VITE_SALESFORCE_AGENT_URL || "http://localhost:3000";
+  import.meta.env.VITE_SALESFORCE_AGENT_URL || HUMAN_CONTACT_URL;
 
 // Salesforce Embedded Messaging logo (from live AE site branding config)
 export const LOGO_CHAT =

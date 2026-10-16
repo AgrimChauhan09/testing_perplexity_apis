@@ -7,6 +7,12 @@ import {
 } from "../../constants/searchModes";
 import { normalizeUserPlan } from "../../constants/userPlan";
 
+const TOOL_MODE_LABELS = {
+  product_recommendation: "Product recommendation",
+  cross_reference: "Cross reference",
+  market_pricing: "Market-based pricing",
+};
+
 export default function SearchModelPicker({
   searchMode = "standard",
   userPlan = "free",
@@ -44,31 +50,23 @@ export default function SearchModelPicker({
     setOpen(false);
   };
 
-  const toggleToolMode = (mode) => {
-    onToolModeChange?.(toolMode === mode ? null : mode);
-  };
+  const activeToolLabel = TOOL_MODE_LABELS[toolMode];
 
   return (
     <div className="ae-composer-tools">
       <div className="ae-composer-tools-left">
-        <button
-          type="button"
-          className={`ae-tool-mode-btn ${toolMode === "product_recommendation" ? "ae-tool-mode-btn-active" : ""}`}
-          onClick={() => toggleToolMode("product_recommendation")}
-          disabled={disabled}
-          aria-pressed={toolMode === "product_recommendation"}
-        >
-          Product recommendation
-        </button>
-        <button
-          type="button"
-          className={`ae-tool-mode-btn ${toolMode === "cross_reference" ? "ae-tool-mode-btn-active" : ""}`}
-          onClick={() => toggleToolMode("cross_reference")}
-          disabled={disabled}
-          aria-pressed={toolMode === "cross_reference"}
-        >
-          Cross reference
-        </button>
+        {activeToolLabel && (
+          <button
+            type="button"
+            className="ae-tool-mode-btn ae-tool-mode-btn-active"
+            onClick={() => onToolModeChange?.(null)}
+            disabled={disabled}
+            title="Turn off this feature"
+          >
+            {activeToolLabel}
+            <span className="ae-tool-mode-clear" aria-hidden="true">✕</span>
+          </button>
+        )}
       </div>
 
       <div className={`ae-model-picker ${align === "right" ? "ae-model-picker-right" : ""}`} ref={rootRef}>

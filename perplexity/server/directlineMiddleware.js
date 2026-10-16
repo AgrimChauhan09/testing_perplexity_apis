@@ -252,7 +252,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const searchMode = normalizeSearchMode(
           requestPayload.search_mode || requestPayload.searchMode
         );
-        const toolMode = ["cross_reference", "product_recommendation"].includes(requestPayload.tool_mode)
+        const toolMode = ["cross_reference", "product_recommendation", "market_pricing"].includes(requestPayload.tool_mode)
           ? requestPayload.tool_mode
           : null;
         const jwtSecret =
@@ -381,6 +381,9 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         let routeApiKey = apiKey;
 
         if (toolMode) {
+          // Market pricing intentionally uses only Advanced Energy's public
+          // catalog and quote paths. Third-party distributor calls (Mouser,
+          // DigiKey, Octopart/Nexar) are disabled for this release.
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/chat/completions";

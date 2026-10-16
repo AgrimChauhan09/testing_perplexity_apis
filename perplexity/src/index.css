@@ -161,7 +161,7 @@ main { overflow: visible; }
   min-height: 88px;
 }
 
-.ae-logo { flex-shrink: 0; display: flex; align-items: center; }
+.ae-logo { flex-shrink: 0; display: flex; align-items: center; margin-left: -50px; }
 .ae-logo-img { height: 48px; width: auto; }
 
 .ae-search-wrap {
@@ -205,6 +205,7 @@ main { overflow: visible; }
   gap: 0;
   flex-wrap: nowrap;
   margin-left: auto;
+  margin-right: 28px;
 }
 .ae-nav-link {
   display: flex; align-items: center; gap: 4px;
@@ -215,7 +216,52 @@ main { overflow: visible; }
   transition: color .15s;
 }
 .ae-nav-link:hover { color: var(--ae-accent); }
-.ae-nav-caret { color: var(--ae-main-400); flex-shrink: 0; }
+.ae-nav-caret { color: var(--ae-main-400); flex-shrink: 0; transition: transform .15s; }
+.ae-nav-caret-open { transform: rotate(180deg); }
+.ae-nav-link-active { color: var(--ae-accent); }
+
+.ae-nav-dropdown { position: relative; }
+.ae-nav-dropdown-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+.ae-nav-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 1000;
+  min-width: 260px;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid var(--ae-gray-200);
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ae-nav-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ae-main-800);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+.ae-nav-dropdown-item:hover { background: var(--ae-gray-100, #f3f4f6); }
+.ae-nav-dropdown-item-active { background: rgba(255, 102, 0, 0.08); color: var(--ae-accent-dark); }
+.ae-nav-dropdown-item-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ae-nav-dropdown-item-title { font-size: 13px; font-weight: 700; }
+.ae-nav-dropdown-item-sub { font-size: 11px; font-weight: 500; color: var(--ae-gray-500, #6b7280); }
 
 /* ══════════════════════════════════════════════════════════════════
    HERO — AE polygon clip + drop shadow wrapper
@@ -1015,6 +1061,7 @@ main { overflow: visible; }
   background: var(--ae-white);
   border: 1px solid rgba(0,0,0,.1);
   max-height: 700px;
+  height: min(700px, calc(100dvh - 56px));
   animation: ae-chat-open .2s ease;
 }
 .ae-chat-minimized { max-height: none; height: auto; }
@@ -1071,7 +1118,7 @@ main { overflow: visible; }
   padding: 16px 14px;
   display: flex; flex-direction: column; gap: 12px;
   min-height: 0;
-  max-height: 520px;
+  max-height: none;
   background: var(--ae-gray-50);
 }
 .ae-chat-messages::-webkit-scrollbar { width: 4px; }
@@ -1513,6 +1560,8 @@ main { overflow: visible; }
   font-size: 12px;
   font-weight: 700;
   text-decoration: none;
+  font-family: inherit;
+  cursor: pointer;
   transition: background .18s, border-color .18s, box-shadow .18s, transform .15s;
 }
 .ae-talk-human-btn:hover {
@@ -1542,6 +1591,16 @@ main { overflow: visible; }
   opacity: 1;
   transform: translate(1px, -1px);
 }
+
+.ae-ticket-form-wrap { flex: 0 0 auto; max-height: min(310px, 45dvh); margin: 0 14px 10px; border: 1px solid #fed7aa; border-radius: 10px; overflow-y: auto; background: #fffaf5; }
+.ae-ticket-form-head { display: flex; align-items: flex-start; justify-content: space-between; padding: 11px 12px; border-bottom: 1px solid #fed7aa; color: #7c2d12; }
+.ae-ticket-form-head strong { display: block; font-size: 13px; }.ae-ticket-form-head span { display: block; margin-top: 2px; color: #9a3412; font-size: 11px; }
+.ae-ticket-form-head button { padding: 0 3px; color: #9a3412; font-size: 22px; line-height: 16px; }
+.ae-ticket-form { display: flex; flex-direction: column; gap: 8px; padding: 11px; }
+.ae-ticket-form input, .ae-ticket-form textarea { width: 100%; border: 1px solid #fed7aa; border-radius: 6px; padding: 8px 9px; background: #fff; color: #1f2937; font: inherit; font-size: 12px; outline: none; }
+.ae-ticket-form textarea { min-height: 62px; resize: vertical; }.ae-ticket-form input:focus, .ae-ticket-form textarea:focus { border-color: #fe5000; box-shadow: 0 0 0 2px rgba(254,80,0,.13); }
+.ae-ticket-form > button { border-radius: 6px; padding: 8px 10px; background: #fe5000; color: #fff; font: inherit; font-size: 12px; font-weight: 800; }.ae-ticket-form > button:disabled { opacity: .65; cursor: wait; }
+.ae-ticket-form-error { color: #b91c1c; font-size: 11px; }.ae-ticket-success { padding: 14px 12px; color: #166534; font-size: 12px; line-height: 1.45; }
 
 /* ══════════════════════════════════════════════════════════════════
    RESPONSIVE
@@ -4678,6 +4737,12 @@ main { overflow: visible; }
   color: var(--ae-accent-dark);
 }
 
+.ae-tool-mode-clear {
+  margin-left: 6px;
+  font-size: 10px;
+  opacity: 0.7;
+}
+
 .ae-tool-mode-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
@@ -7102,6 +7167,13 @@ main { overflow: visible; }
   overflow: hidden;
 }
 
+.ae-ticket-table-section { margin-bottom: 32px; }
+.ae-ticket-section-note { color: #9ca3af; font-size: 12px; }
+.ae-ticket-subject { color: #fff; font-weight: 700; margin-bottom: 3px; }
+.ae-ticket-description { max-width: 440px; color: #9ca3af; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ae-ticket-status { min-width: 118px; border: 1px solid rgba(255,255,255,.16); border-radius: 6px; padding: 6px 8px; background: #1f2937; color: #e5e7eb; font: inherit; font-size: 12px; font-weight: 700; }
+.ae-ticket-status-open { color: #fbbf24; }.ae-ticket-status-in-progress { color: #38bdf8; }.ae-ticket-status-resolved { color: #34d399; }
+
 .ae-admin-table-header {
   display: flex;
   justify-content: space-between;
@@ -7461,6 +7533,54 @@ main { overflow: visible; }
 .ae-spin {
   animation: ae-spin 1s linear infinite;
 }
+
+/* ==========================================================================
+   Market-based pricing: part -> compatible crosses -> price comparison
+   ========================================================================== */
+.ae-market-pricing-panel { overflow: auto; height: 100%; padding: clamp(24px, 4vw, 52px); background: linear-gradient(155deg, #f8fafc 0%, #ffffff 42%, #fff7ed 100%); }
+.ae-market-pricing-hero { max-width: 760px; margin: 0 auto 24px; }
+.ae-market-pricing-kicker, .ae-market-eyebrow { display: inline-flex; align-items: center; gap: 7px; color: #c2410c; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.ae-market-pricing-hero h1 { margin: 8px 0; color: #111827; font-size: clamp(26px, 3vw, 38px); line-height: 1.12; letter-spacing: -.03em; }
+.ae-market-pricing-hero p { max-width: 660px; color: #526172; font-size: 16px; }
+.ae-market-pricing-search, .ae-market-pricing-results { max-width: 760px; margin: 0 auto; }
+.ae-market-pricing-search { padding: 20px; border: 1px solid #e5e7eb; border-radius: 15px; background: #fff; box-shadow: 0 10px 30px rgba(15, 23, 42, .07); }
+.ae-market-pricing-search label { display: block; margin-bottom: 7px; color: #334155; font-size: 13px; font-weight: 800; }
+.ae-market-pricing-input-row { display: flex; gap: 10px; }
+.ae-market-pricing-input-row input { min-width: 0; flex: 1; border: 1px solid #cbd5e1; border-radius: 8px; padding: 11px 12px; color: #0f172a; font: inherit; font-weight: 700; outline: none; }
+.ae-market-pricing-input-row input:focus { border-color: #fe5000; box-shadow: 0 0 0 3px rgba(254,80,0,.12); }
+.ae-market-pricing-input-row button { border-radius: 8px; padding: 0 17px; color: white; background: #fe5000; font-weight: 800; }
+.ae-market-pricing-input-row button:disabled { cursor: not-allowed; opacity: .6; }
+.ae-market-pricing-examples { margin-top: 10px; color: #64748b; font-size: 12px; }
+.ae-market-pricing-examples button { margin-left: 7px; color: #c2410c; font-size: inherit; font-weight: 800; text-decoration: underline; }
+.ae-market-pricing-error, .ae-market-pricing-empty { max-width: 760px; margin: 18px auto; padding: 13px 15px; border-radius: 9px; font-size: 14px; }
+.ae-market-pricing-error { border: 1px solid #fecaca; background: #fef2f2; color: #b91c1c; }
+.ae-market-pricing-empty { border: 1px solid #fed7aa; background: #fff7ed; color: #9a3412; }
+.ae-market-pricing-results { margin-top: 22px; }
+.ae-market-source-card { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 15px 17px; border: 1px solid #dbe4ef; border-radius: 11px; background: #fff; color: #526172; }
+.ae-market-source-card strong { color: #0f172a; font-size: 19px; }
+.ae-market-source-card .ae-market-eyebrow { width: 100%; }
+.ae-market-lifecycle { margin-left: auto; border-radius: 99px; padding: 3px 8px; background: #dcfce7; color: #166534; font-size: 11px; font-weight: 800; }
+.ae-market-cross-heading, .ae-market-comparison-title { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin: 25px 0 12px; }
+.ae-market-cross-heading h2, .ae-market-comparison-title h2 { color: #0f172a; font-size: 20px; line-height: 1.2; }
+.ae-market-cross-heading > span { color: #64748b; font-size: 12px; }
+.ae-market-cross-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.ae-market-cross-card { position: relative; display: flex; min-height: 187px; flex-direction: column; align-items: flex-start; border: 1px solid #dbe4ef; border-radius: 11px; padding: 15px; background: #fff; color: #334155; text-align: left; transition: transform .15s, box-shadow .15s, border-color .15s; }
+.ae-market-cross-card:hover, .ae-market-cross-card-selected { transform: translateY(-2px); border-color: #fe5000; box-shadow: 0 9px 22px rgba(254,80,0,.12); }
+.ae-market-match { margin-bottom: 10px; border-radius: 99px; padding: 3px 7px; background: #eff6ff; color: #1d4ed8; font-size: 10px; font-weight: 800; }
+.ae-market-cross-card strong { color: #0f172a; font-size: 18px; }
+.ae-market-maker { color: #64748b; font-size: 12px; }
+.ae-market-compatibility { margin-top: 11px; color: #15803d; font-size: 12px; font-weight: 800; }
+.ae-market-range { margin-top: 1px; color: #0f172a; font-size: 16px; font-weight: 800; }
+.ae-market-view { display: inline-flex; align-items: center; gap: 5px; margin-top: auto; color: #c2410c; font-size: 12px; font-weight: 800; }
+.ae-market-comparison { margin-top: 18px; border: 1px solid #fed7aa; border-radius: 13px; padding: 19px; background: #fffaf5; }
+.ae-market-comparison-title { margin: 0 0 10px; }
+.ae-market-comparison-title > strong { color: #c2410c; font-size: 21px; }
+.ae-market-note { margin-bottom: 14px; color: #475569; font-size: 13px; }
+.ae-market-offers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+.ae-market-offer { display: flex; flex-direction: column; gap: 2px; padding: 12px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; color: #64748b; font-size: 12px; }
+.ae-market-offer strong { color: #0f172a; font-size: 18px; }.ae-market-offer small { color: #15803d; font-size: 11px; font-weight: 700; }
+.ae-market-disclaimer { margin-top: 13px; color: #64748b; font-size: 11px; line-height: 1.45; }
+@media (max-width: 680px) { .ae-market-pricing-panel { padding: 23px 16px; }.ae-market-cross-grid, .ae-market-offers { grid-template-columns: 1fr; }.ae-market-cross-heading { align-items: flex-start; flex-direction: column; }.ae-market-pricing-input-row { flex-direction: column; }.ae-market-pricing-input-row button { min-height: 42px; }.ae-market-cross-card { min-height: 0; }.ae-market-view { margin-top: 14px; } }
 
 
 

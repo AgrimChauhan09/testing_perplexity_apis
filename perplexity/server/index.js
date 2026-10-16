@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { ChromaClient } from "chromadb";
+import { createTicket, initTicketStore, listTickets, updateTicket } from "./ticketStore.js";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
@@ -441,6 +442,102 @@ function authMiddleware(req, res, next) {
   }
 }
 
+// Public support-chat sessions are deliberately short-lived and contain no
+// credentials. A ticket itself is persisted in MongoDB only after the visitor
+// provides an issue description plus a contact email.
+const publicSupportSessions = new Map();
+const SUPPORT_ESCALATION_PATTERN = /\b(order|delay|delayed|technical|support|help|complaint|complain|broken|fault|return|refund|ticket|human|agent)\b/i;
+
+function sendSupportSse(res, payload) {
+  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+function cleanupPublicSupportSessions() {
+  const cutoff = Date.now() - 2 * 60 * 60 * 1000;
+  for (const [id, session] of publicSupportSessions) {
+    if (session.updatedAt < cutoff) publicSupportSessions.delete(id);
+  }
+}
+
+function supportReply(session, text) {
+  const message = String(text || "").trim();
+  if (session.stage === "collecting_details") {
+    const email = message.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] || "";
+    const description = message.replace(email, "").replace(/^\s*[|,:-]\s*/, "").trim();
+    return { email, description };
+  }
+  if (SUPPORT_ESCALATION_PATTERN.test(message)) {
+    session.stage = "collecting_details";
+    session.subject = message.slice(0, 160);
+    return null;
+  }
+  return "I can help with Advanced Energy products, documentation, orders, and technical support. If you need a human agent, describe the issue and I will create a support ticket for you.";
+}
+
+app.post("/api/public/conversation/start", (req, res) => {
+  cleanupPublicSupportSessions();
+  const sessionId = `support_${crypto.randomUUID()}`;
+  publicSupportSessions.set(sessionId, { stage: "ready", subject: "Support request", updatedAt: Date.now() });
+  return res.json({
+    session_id: sessionId,
+    greeting: "Hi — I’m the Advanced Energy support assistant. Tell me what you need help with. If I can’t resolve it, I’ll create a ticket for our support team.",
+  });
+});
+
+app.post("/api/public/conversation/ask", async (req, res) => {
+  const sessionId = String(req.body?.session_id || "");
+  const message = String(req.body?.message || "").trim();
+  const session = publicSupportSessions.get(sessionId);
+  if (!session || !message) return res.status(400).json({ error: "A valid support session and message are required." });
+
+  res.status(200);
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  session.updatedAt = Date.now();
+
+  try {
+    const details = supportReply(session, message);
+    if (details && session.stage === "collecting_details") {
+      if (!details.email || details.description.length < 10) {
+        sendSupportSse(res, { type: "message", text: "To raise the ticket, please reply with your email and a short issue description. Example: `name@company.com | Order SO-123 is delayed by two weeks`" });
+      } else {
+        const ticket = await createTicket({
+          subject: session.subject,
+          description: details.description,
+          contactEmail: details.email,
+          source: "chat_widget",
+        });
+        session.stage = "ready";
+        sendSupportSse(res, { type: "message", text: `Your support ticket **${ticket.ticketId}** has been created with status **Open**. Our team will contact you at ${ticket.contactEmail}.` });
+      }
+    } else if (!details) {
+      sendSupportSse(res, { type: "message", text: "I’ll raise this with our support team. Please reply with your email and a short issue description in this format: `name@company.com | describe the problem`." });
+    } else {
+      sendSupportSse(res, { type: "message", text: details });
+    }
+  } catch (err) {
+    console.error("[support-chat] ticket workflow failed:", err);
+    sendSupportSse(res, { type: "error", text: "I couldn’t create the ticket right now. Please try again shortly." });
+  }
+  res.write("data: [DONE]\n\n");
+  return res.end();
+});
+
+app.delete("/api/public/conversation/:sessionId", (req, res) => {
+  publicSupportSessions.delete(req.params.sessionId);
+  return res.status(204).end();
+});
+
+app.post("/api/tickets", async (req, res) => {
+  try {
+    const ticket = await createTicket({ ...req.body, source: "public_api" });
+    return res.status(201).json({ ticket });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
 app.post("/api/auth/signup", async (req, res) => {
   try {
     const { email, password, firstName, lastName } = req.body || {};
@@ -830,6 +927,26 @@ app.post("/api/admin/login", async (req, res) => {
   } catch (err) {
     console.error("Admin login error:", err);
     return res.status(500).json({ error: "Server error during admin login" });
+  }
+});
+
+app.get("/api/admin/tickets", adminAuthMiddleware, async (req, res) => {
+  try {
+    const tickets = await listTickets();
+    return res.json({ tickets });
+  } catch (err) {
+    console.error("Fetch admin tickets error:", err);
+    return res.status(500).json({ error: "Failed to fetch support tickets" });
+  }
+});
+
+app.patch("/api/admin/tickets/:ticketId", adminAuthMiddleware, async (req, res) => {
+  try {
+    const ticket = await updateTicket(req.params.ticketId, req.body || {}, req.admin.email);
+    return res.json({ ticket });
+  } catch (err) {
+    const notFound = err.message === "Ticket not found.";
+    return res.status(notFound ? 404 : 400).json({ error: err.message });
   }
 });
 
@@ -1326,4 +1443,8 @@ app.listen(PORT, "0.0.0.0", () => {
     .catch((err) => {
       console.error("[Backend] Background ChromaDB init failed:", err.message);
     });
+
+  initTicketStore().catch((err) => {
+    console.error("[tickets] MongoDB initialization failed; tickets will use memory until MongoDB is available:", err.message);
+  });
 });
