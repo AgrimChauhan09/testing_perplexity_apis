@@ -1,9 +1,10 @@
 import {
   AE_DOMAINS,
-  filterOfficialCitations,
   resolveAeSystemPrompt,
+  resolveAeSystemPromptForAgent,
   resolveAeSystemPromptForGroundedGroq,
 } from "./aeSearchConfig.js";
+import { filterOfficialCitations, getClientConfig } from "./clientConfig.js";
 import { sanitizeGroundedAnswerText } from "./answerSanitizer.js";
 import { toSonarDeltaFrame } from "./aeAgentStream.js";
 import {
@@ -63,9 +64,33 @@ export async function fetchPerplexitySearchResults({
   return results;
 }
 
+function clientName(clientConfig) {
+  return clientConfig?.defaultSource?.title || clientConfig?.clientId || "the company";
+}
+
+/** Same Advanced Energy answer structure, scoped to the requesting company's official site. */
+export function groundedPromptForClient(clientConfig, { agent = false } = {}) {
+  const base = agent ? resolveAeSystemPromptForAgent() : resolveAeSystemPromptForGroundedGroq();
+  if (!clientConfig || clientConfig.clientId === "advanced-energy") return base;
+  const name = clientName(clientConfig);
+  const domain = clientConfig.domains?.[0] || "the official website";
+  return (
+    base
+      .replace(/advancedenergy\.com/gi, domain)
+      .replace(/Advanced Energy/g, name)
+      .replace(/\bAE\b/g, name) +
+    `\n\nCOMPANY SCOPE:\n` +
+    `- This request is for ${name}. Use only official pages on ${domain}.\n` +
+    `- Ignore Advanced Energy, Artesyn, and power-supply examples unless those exact products appear in the retrieved ${domain} sources.\n` +
+    `- Keep the long, information-dense answer style. Use a markdown table when comparing products, manufacturers, programs, or specifications.\n` +
+    `- Include a section only when the retrieved sources support it.\n`
+  );
+}
+
 export function formatSearchResultsBlock(results = [], options = {}) {
+  const clientConfig = options.clientConfig || getClientConfig();
   if (!results.length) {
-    return "No official Advanced Energy pages were returned for this query.";
+    return `No official ${clientName(clientConfig)} pages were returned for this query.`;
   }
   const maxSnippet = options.maxSnippetChars ?? 320;
   return results
@@ -88,12 +113,14 @@ export function buildProSynthesisPayload(
   options = {}
 ) {
   const { budget = null, synthesizer = "groq" } = options;
+  const clientConfig = options.clientConfig || getClientConfig();
   const incoming = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   const nonSystem = incoming.filter((m) => m && m.role !== "system");
-  const system =
-    synthesizer === "perplexity"
+  const system = clientConfig.clientId === "advanced-energy"
+    ? (synthesizer === "perplexity"
       ? resolveAeSystemPrompt()
-      : resolveAeSystemPromptForGroundedGroq();
+      : resolveAeSystemPromptForGroundedGroq())
+    : groundedPromptForClient(clientConfig);
   const lastUser = nonSystem[nonSystem.length - 1];
   const history = trimHistoryForGroq(nonSystem.slice(0, -1), budget || {});
   const question = lastUser ? String(lastUser.content || "").trim() : "";
@@ -114,12 +141,12 @@ export function buildProSynthesisPayload(
       (isFollowUp && topicLabel
         ? `Follow-up about ${topicLabel}. Stay on topic.\n`
         : "") +
-      "Use ONLY the numbered live search results from advancedenergy.com below.\n" +
-      "Before writing, check spelling, grammar, symbol rendering, and consistency between every model number and its quoted ratings. Never output raw LaTeX; write equations in plain text. If the sources do not support a requested exact model or rating, say what is verified and what remains unverified.\n" +
-      "Write a professional engineer-facing spec answer: exact numbers from snippets, structured ## sections (Key specifications, Models and output ratings, Electrical ratings, Mechanical and environmental, Safety and EMI, Design considerations as applicable).\n" +
-      "Do NOT write \"Not specified in snippets\". Use catalog SKUs exactly as in snippets (e.g. LPP300S12K). Never invent LPP300-12 style names. Never call convection derating \"minimum output power\". Minimum load: state \"none required\" when documented.\n" +
-      "Include convection vs 400 LFM airflow derating (e.g. 300 W vs 170 W vs 125 W) when power is discussed.\n" +
-      "Do NOT add ## Official sources or any link/source bullet list — the server adds datasheet and product-page links only.\n" +
+      `Use ONLY the numbered live search results from ${clientConfig.domains[0]} below.\n` +
+      "Before writing, check spelling, grammar, symbol rendering, and consistency between every name and its quoted facts. Never output raw LaTeX. If a requested fact is not in the sources, say what is verified and what remains unverified.\n" +
+      "Write a long, professional answer in the same style as a grounded product answer: exact facts from the snippets, with ## sections only where they apply.\n" +
+      "Use a markdown table when the answer compares multiple products, manufacturers, programs, specifications, or options.\n" +
+      "Do NOT write \"Not specified in snippets\". Do not invent model names, stock, prices, or lifecycle claims.\n" +
+      "Do NOT add ## Official sources or any link/source bullet list — the server adds verified source links separately.\n" +
       "End with ## Related questions (4–6 bullets). No --- horizontal rules. No bare URLs in the body.\n";
   }
 
@@ -141,16 +168,16 @@ export function buildProSynthesisPayload(
   return payload;
 }
 
-export function citationsFromSearchResults(results = [], query = "") {
+export function citationsFromSearchResults(results = [], query = "", clientConfig = getClientConfig()) {
   const ranked = rankSearchResultsForQuery(results, query);
   const urls = ranked
     .map((r) => r.url || r.link)
     .filter((u) => u && !isGenericApplicationUrl(u));
-  return filterOfficialCitations(urls);
+  return filterOfficialCitations(urls, clientConfig).map((source) => source.url);
 }
 
 /** Pro tier — Search API only (no Groq / Sonar synthesis). */
-export function relatedQuestionsFromSearchResults(results = [], query = "") {
+export function relatedQuestionsFromSearchResults(results = [], query = "", clientConfig = getClientConfig()) {
   const q = String(query || "").trim();
   const productHint = q.length > 8 ? q : "this product";
   const questions = [];
@@ -159,7 +186,7 @@ export function relatedQuestionsFromSearchResults(results = [], query = "") {
     const title = String(item.title || item.name || "").trim();
     if (!title || title.length < 4) continue;
     const shortTitle = title.replace(/\s*[|\-–—].*$/, "").trim().slice(0, 80);
-    const candidate = `What specifications does Advanced Energy document for ${shortTitle}?`;
+    const candidate = `What does ${clientName(clientConfig)} document for ${shortTitle}?`;
     const key = candidate.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -167,8 +194,8 @@ export function relatedQuestionsFromSearchResults(results = [], query = "") {
     if (questions.length >= 5) break;
   }
   if (questions.length < 3) {
-    questions.push(`Compare ${productHint} with similar Advanced Energy power supplies`);
-    questions.push(`Where can I find the datasheet for ${productHint} on advancedenergy.com?`);
+    questions.push(`What official ${clientName(clientConfig)} documentation is available for ${productHint}?`);
+    questions.push(`Where can I find the official source for ${productHint} on ${clientConfig.domains[0]}?`);
   }
   return sanitizeRelatedQuestions(questions).slice(0, 6);
 }
@@ -296,6 +323,7 @@ export async function streamProTierAnswer({
   searchMode = "pro",
   synthesisKind = "groq",
   fetchSearchResults = fetchPerplexitySearchResults,
+  clientConfig = getClientConfig(),
 }) {
   const useGroqSynthesis = synthesisKind !== "perplexity";
   const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
@@ -316,6 +344,7 @@ export async function streamProTierAnswer({
       query: searchQuery,
       apiKey: perplexityApiKey,
       searchUrl,
+      domains: clientConfig.domains,
       maxResults: maxSearchResults,
     });
   } catch (err) {
@@ -333,6 +362,7 @@ export async function streamProTierAnswer({
       : snippetLimitFromBudget(budget);
   const searchBlock = formatSearchResultsBlock(searchResults, {
     maxSnippetChars: snippetCap,
+    clientConfig,
   });
   let synthPayload = buildProSynthesisPayload(requestPayload, searchBlock, synthesisModel, {
     budget,
@@ -340,6 +370,7 @@ export async function streamProTierAnswer({
     topicHint,
     isFollowUp,
     isNarrowFollowUp: narrowFollowUp,
+    clientConfig,
   });
   if (useGroqSynthesis) {
     synthPayload = fitGroqSynthesisPayload(synthPayload, budget);
@@ -448,15 +479,16 @@ export async function streamProTierAnswer({
       relatedQuestions: related,
       query: searchQuery || userQuery,
       narrowFollowUp,
+      companyName: clientName(clientConfig),
     });
   }
 
   const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
   let cites = narrowFollowUp
     ? []
-    : citationsFromSearchResults(searchResults, searchQuery || userQuery);
+    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig);
   if (!useGroqSynthesis && Array.isArray(lastParsedPayload?.citations) && lastParsedPayload.citations.length) {
-    cites = filterOfficialCitations(lastParsedPayload.citations);
+    cites = filterOfficialCitations(lastParsedPayload.citations, clientConfig).map((source) => source.url);
   }
   const metaPayload = {
     response_time_ms: responseTimeMs,

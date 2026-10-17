@@ -39,6 +39,7 @@
       .split(",")
       .map((s) => s.trim().toLowerCase().replace(/^www\./, ""))
       .filter(Boolean),
+    tiers: script?.dataset.tiers === "1" || script?.dataset.tiers === "true",
   };
 
   function escapeHtml(text) {
@@ -92,14 +93,14 @@
     const q = "(?:['’‘ʼ]s?|s['’‘ʼ])?";
     cleaned = cleaned.replace(
       new RegExp(
-        `\\b(?:On|According to)\\s+(?:Miller MMIC|Stackpole Electronics|SEI|Stackpole|Advanced Energy|their|the company|the official)(?:${q}|\\s+official)?\\s+(?:website|site|catalog|documentation|page|portfolio)?(?:,\\s*|\\s+)`,
+        `\\b(?:On|According to)\\s+(?:Miller MMIC|Stackpole Electronics|SEI|Stackpole|Rochester Electronics|Rochester|Advanced Energy|their|the company|the official)(?:${q}|\\s+official)?\\s+(?:website|site|catalog|documentation|page|portfolio)?(?:,\\s*|\\s+)`,
         "gi"
       ),
       ""
     );
     cleaned = cleaned.replace(
       new RegExp(
-        `\\b(?:Miller MMIC|Stackpole Electronics|SEI|Stackpole|Advanced Energy)(?:${q}|\\s+official)?(?:\\s+(?:website|site|catalog|documentation|page))?\\s+(?:states?|notes?|specifies|indicates|reports|lists?)\\s+(?:(?:on|in)\\s+(?:their|its|the)\\s+(?:site|website|catalog|documentation)\\s+)?that\\s+`,
+        `\\b(?:Miller MMIC|Stackpole Electronics|SEI|Stackpole|Rochester Electronics|Rochester|Advanced Energy)(?:${q}|\\s+official)?(?:\\s+(?:website|site|catalog|documentation|page))?\\s+(?:states?|notes?|specifies|indicates|reports|lists?)\\s+(?:(?:on|in)\\s+(?:their|its|the)\\s+(?:site|website|catalog|documentation)\\s+)?that\\s+`,
         "gi"
       ),
       ""
@@ -112,6 +113,24 @@
   function stripInlineCitations(text) {
     const stripped = String(text || "").replace(/\[\d+\]/g, "");
     return cleanThirdPartyPhrasing(stripped);
+  }
+
+  function splitRelatedSection(text) {
+    const source = String(text || "");
+    const match = source.match(/(?:^|\n)##\s*Related questions\s*\n([\s\S]*)$/i);
+    if (!match) return { answer: source.trim(), questions: [] };
+    const questions = [];
+    for (const line of match[1].split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (/^#{1,6}\s/.test(trimmed)) break;
+      const bullet = trimmed.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
+      if (bullet) questions.push(bullet[1].replace(/\*\*/g, "").trim());
+    }
+    return {
+      answer: source.slice(0, match.index).trimEnd(),
+      questions,
+    };
   }
 
   function renderSourceFavicons(sources) {
@@ -799,6 +818,10 @@
   async function submitQuery(rawQuery) {
     const query = (rawQuery || "").trim();
     if (!query || loading) return;
+    if (cfg.tiers && typeof window.__seBeforeSearch === "function" && window.__seBeforeSearch() === false) {
+      return;
+    }
+    const tier = cfg.tiers && typeof window.__seTierState === "function" ? window.__seTierState() : null;
     loading = true;
     input.value = "";
     headerInput.value = "";
@@ -834,13 +857,17 @@
 
       const response = await fetch(cfg.apiUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(tier?.token ? { "X-AE-Auth": `Bearer ${tier.token}` } : {}),
+        },
         body: JSON.stringify({
           client_id: cfg.clientId,
           client_secret: cfg.clientSecret,
           messages,
           stream: true,
           skip_cache: true,
+          ...(tier?.mode ? { search_mode: tier.mode } : {}),
         }),
       });
       if (!response.ok) throw new Error((await response.text()) || `Search failed (${response.status})`);
@@ -873,6 +900,13 @@
           } catch {
             continue;
           }
+          if (payload.error) {
+            turn.answer =
+              typeof payload.error === "string" ? payload.error : "Search failed.";
+            if (payload.code === "PRO_REQUIRED" || payload.code === "MAX_REQUIRED") {
+              window.__seRequestUpgrade?.(false);
+            }
+          }
           if (Array.isArray(payload.citations) && payload.citations.length) {
             citationPool = citationPool.concat(payload.citations);
           }
@@ -883,20 +917,25 @@
           const snapshot = payload.choices?.[0]?.message?.content;
           if (payload.from_cache) fromCache = true;
           if (payload.response_time_ms != null) serverTimeMs = Number(payload.response_time_ms);
-          if (payload.from_cache && typeof snapshot === "string") {
+          if (typeof payload.display_text === "string" && payload.display_text.trim()) {
+            rawAnswer = payload.display_text;
+          } else if (payload.from_cache && typeof snapshot === "string") {
             rawAnswer = snapshot;
-            turn.answer = stripInlineCitations(snapshot);
           } else if (typeof delta === "string") {
             rawAnswer += delta;
-            turn.answer = stripInlineCitations(rawAnswer);
+          }
+          if (rawAnswer) {
+            turn.answer = stripInlineCitations(splitRelatedSection(rawAnswer).answer);
           }
           paint();
         }
         await readChunk();
       };
       await readChunk();
+      const split = splitRelatedSection(rawAnswer);
+      turn.answer = stripInlineCitations(split.answer);
       turn.sources = normalizeSources(citationPool);
-      turn.related = related;
+      turn.related = related.length ? related : split.questions;
       turn.streaming = false;
       turn.fromCache = fromCache;
       turn.responseTimeMs = Number.isFinite(serverTimeMs) ? serverTimeMs : Date.now() - startedAt;
@@ -939,6 +978,7 @@
       closeRenameModal();
       return;
     }
+    if (window.__seCloseTierModal?.()) return;
     closeSearch();
   });
   $("rename-cancel").addEventListener("click", closeRenameModal);
