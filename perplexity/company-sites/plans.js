@@ -15,6 +15,7 @@
     const port = location.port;
     if ((host === "localhost" || host === "127.0.0.1") && port === "3001") return "/api/perplexity/chat";
     if (host === "d2u9tmjlemhxqx.cloudfront.net") return "/api/perplexity/chat";
+    if (host.endsWith(".onrender.com")) return "/api/perplexity/chat";
     return "https://d2u9tmjlemhxqx.cloudfront.net/api/perplexity/chat";
   }
 
