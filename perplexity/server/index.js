@@ -26,6 +26,7 @@ import {
   deleteUserProject,
 } from "./projectStore.js";
 import { getClientChromaOptions, getSeparateAdminCredentials } from "./clientConfig.js";
+import { configuredMarketProviders, getMarketAvailability } from "./marketPricingProviders.js";
 
 dotenv.config();
 
@@ -94,6 +95,25 @@ app.use(express.json({ limit: "10mb" }));
 app.use(createDirectLineMiddleware(process.env));
 app.use("/company-sites", express.static(companySitesPath));
 app.use(express.static(distPath));
+
+// Supplier credentials never leave the server. This endpoint powers the live
+// pricing/availability widget shown alongside the AI's AE cross-reference.
+app.get("/api/market-pricing/lookup", async (req, res) => {
+  const partNumber = String(req.query.partNumber || "").trim();
+  if (!partNumber || partNumber.length > 120) {
+    return res.status(400).json({ error: "A valid manufacturer part number is required." });
+  }
+  try {
+    const result = await getMarketAvailability(partNumber, process.env);
+    return res.json(result);
+  } catch (error) {
+    console.error("[Market pricing] lookup failed:", error);
+    return res.status(502).json({
+      error: "Live supplier lookup could not be completed.",
+      enabledProviders: configuredMarketProviders(process.env),
+    });
+  }
+});
 
 /** Internal routes — only callable from this machine (middleware → Express loopback). */
 function localhostOnly(req, res, next) {

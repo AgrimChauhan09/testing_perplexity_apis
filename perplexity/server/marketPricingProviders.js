@@ -1,132 +1,115 @@
-/*
-  THIRD-PARTY DISTRIBUTOR PRICING — DISABLED FOR NOW
-
-  Reason: the current Market-based pricing feature must use only Advanced
-  Energy/Artesyn catalog and official Advanced Energy quote paths. This module
-  is intentionally not imported anywhere, so it cannot make network calls.
-
-  To restore later:
-  1. Remove this wrapping comment.
-  2. Import getDistributorPricingContext / formatDistributorPricingContext in
-     directlineMiddleware.js.
-  3. Enable the corresponding environment variables in .env.
-
-  The implementation below is preserved as a reference for Mouser + DigiKey.
-
 import { Buffer } from "node:buffer";
 
 const MAX_RESULTS = 5;
-const clean = (value) => String(value || "").trim();
-const normalizedOffers = (offers) => offers
-  .filter((offer) => offer && Number.isFinite(Number(offer.price)))
-  .slice(0, MAX_RESULTS);
+const TIMEOUT = 8000;
+const clean = (value) => String(value ?? "").trim();
+const part = (value) => clean(value).replace(/\s+/g, "");
+const price = (value) => {
+  const parsed = typeof value === "number" ? value : Number(String(value ?? "").replace(/[^0-9.-]/g, ""));
+  return Number.isFinite(parsed) ? parsed : null;
+};
 
-async function fetchMouserOffers(partNumber, env) {
-  const apiKey = clean(env.MOUSER_API_KEY);
-  if (!apiKey) return [];
-  const response = await fetch(
-    `https://api.mouser.com/api/v1/search/keyword?apiKey=${encodeURIComponent(apiKey)}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ SearchByKeywordRequest: {
-        keyword: partNumber, records: MAX_RESULTS, startingRecord: 0,
-        searchOptions: "", responseGroup: "None",
-      } }),
-      signal: AbortSignal.timeout(7000),
-    }
-  );
-  if (!response.ok) throw new Error(`Mouser returned ${response.status}`);
-  const payload = await response.json();
-  return normalizedOffers((payload.SearchResults?.Parts || []).flatMap((part) =>
-    (part.PriceBreaks || []).map((priceBreak) => ({
-      distributor: "Mouser",
-      manufacturerPartNumber: part.ManufacturerPartNumber,
-      manufacturer: part.Manufacturer,
-      quantity: Number(priceBreak.Quantity || 1),
-      price: Number(priceBreak.Price),
-      currency: priceBreak.Currency || "USD",
-      availability: part.Availability || "Availability not published",
-      url: part.ProductDetailUrl || "",
-    }))
-  ));
+function uniqueOffers(offers) {
+  const seen = new Set();
+  return offers.filter((offer) => {
+    if (!offer || !Number.isFinite(offer.price)) return false;
+    const key = [offer.distributor, offer.manufacturerPartNumber, offer.quantity, offer.price].join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, MAX_RESULTS);
 }
 
-async function getDigiKeyAccessToken(env) {
-  const clientId = clean(env.DIGIKEY_CLIENT_ID);
-  const clientSecret = clean(env.DIGIKEY_CLIENT_SECRET);
-  if (!clientId || !clientSecret) return "";
+async function mouser(query, env) {
+  const key = clean(env.MOUSER_API_KEY);
+  if (!key) return [];
+  const response = await fetch(`https://api.mouser.com/api/v1/search/keyword?apiKey=${encodeURIComponent(key)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(TIMEOUT),
+    body: JSON.stringify({ SearchByKeywordRequest: { keyword: query, records: MAX_RESULTS, startingRecord: 0, searchOptions: "", responseGroup: "None" } }),
+  });
+  if (!response.ok) throw new Error(`Mouser returned ${response.status}`);
+  const data = await response.json();
+  return uniqueOffers((data.SearchResults?.Parts || []).flatMap((item) => (item.PriceBreaks || []).map((tier) => ({
+    distributor: "Mouser", manufacturerPartNumber: clean(item.ManufacturerPartNumber), manufacturer: clean(item.Manufacturer),
+    quantity: Number(tier.Quantity || 1), price: price(tier.Price), currency: clean(tier.Currency) || "USD",
+    availability: clean(item.Availability) || "Availability not published", url: clean(item.ProductDetailUrl), source: "supplier_api",
+  }))));
+}
+
+async function digiKeyToken(env) {
+  const id = clean(env.DIGIKEY_CLIENT_ID), secret = clean(env.DIGIKEY_CLIENT_SECRET);
+  if (!id || !secret) return "";
   const response = await fetch("https://api.digikey.com/v1/oauth2/token", {
-    method: "POST",
-    headers: {
-      Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
+    method: "POST", signal: AbortSignal.timeout(TIMEOUT),
+    headers: { Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString("base64")}`, "Content-Type": "application/x-www-form-urlencoded" },
     body: "grant_type=client_credentials",
-    signal: AbortSignal.timeout(7000),
   });
   if (!response.ok) throw new Error(`DigiKey auth returned ${response.status}`);
   return clean((await response.json()).access_token);
 }
 
-async function fetchDigiKeyOffers(partNumber, env) {
-  const clientId = clean(env.DIGIKEY_CLIENT_ID);
-  const token = await getDigiKeyAccessToken(env);
-  if (!clientId || !token) return [];
+async function digiKey(query, env) {
+  const id = clean(env.DIGIKEY_CLIENT_ID), token = await digiKeyToken(env);
+  if (!id || !token) return [];
   const response = await fetch("https://api.digikey.com/products/v4/search/keyword", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "X-DIGIKEY-Client-Id": clientId,
-      "X-DIGIKEY-Locale-Site": clean(env.DIGIKEY_SITE) || "US",
-      "X-DIGIKEY-Locale-Language": "en",
-      "X-DIGIKEY-Locale-Currency": clean(env.MARKET_PRICING_CURRENCY) || "USD",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ Keywords: partNumber, RecordCount: MAX_RESULTS, RecordStartPosition: 0 }),
-    signal: AbortSignal.timeout(7000),
+    method: "POST", signal: AbortSignal.timeout(TIMEOUT),
+    headers: { Authorization: `Bearer ${token}`, "X-DIGIKEY-Client-Id": id, "X-DIGIKEY-Locale-Site": clean(env.DIGIKEY_SITE) || "US", "X-DIGIKEY-Locale-Language": "en", "X-DIGIKEY-Locale-Currency": clean(env.MARKET_PRICING_CURRENCY) || "USD", "Content-Type": "application/json" },
+    body: JSON.stringify({ Keywords: query, RecordCount: MAX_RESULTS, RecordStartPosition: 0 }),
   });
   if (!response.ok) throw new Error(`DigiKey returned ${response.status}`);
-  const payload = await response.json();
-  return normalizedOffers((payload.Products || []).flatMap((part) =>
-    (part.StandardPricing || []).map((priceBreak) => ({
-      distributor: "DigiKey",
-      manufacturerPartNumber: part.ManufacturerProductNumber,
-      manufacturer: part.Manufacturer?.Name || "",
-      quantity: Number(priceBreak.BreakQuantity || 1),
-      price: Number(priceBreak.UnitPrice),
-      currency: clean(env.MARKET_PRICING_CURRENCY) || "USD",
-      availability: part.QuantityAvailable != null ? `${part.QuantityAvailable} available` : "Availability not published",
-      url: part.ProductUrl || "",
-    }))
-  ));
+  const data = await response.json();
+  return uniqueOffers((data.Products || []).flatMap((item) => (item.StandardPricing || []).map((tier) => ({
+    distributor: "DigiKey", manufacturerPartNumber: clean(item.ManufacturerProductNumber), manufacturer: clean(item.Manufacturer?.Name),
+    quantity: Number(tier.BreakQuantity || 1), price: price(tier.UnitPrice), currency: clean(env.MARKET_PRICING_CURRENCY) || "USD",
+    availability: item.QuantityAvailable != null ? `${item.QuantityAvailable} available` : "Availability not published", url: clean(item.ProductUrl), source: "supplier_api",
+  }))));
 }
 
-export async function getDistributorPricingContext(partNumber, env = process.env) {
-  const query = clean(partNumber);
-  if (!query) return { offers: [], providerErrors: [], enabledProviders: [] };
+// The public AE stock dialog is dynamically rendered and varies by deployment.
+// Configure its approved JSON endpoint when known; the HTML mode is deliberately
+// best effort and never invents a quantity if the page contains no stock row.
+function stockUrl(query, env) {
+  const template = clean(env.AE_STOCK_ENDPOINT_TEMPLATE || env.AE_STOCK_URL_TEMPLATE);
+  return template ? template.replace("{partNumber}", encodeURIComponent(query)) : "";
+}
+function text(html) { return clean(html).replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " "); }
+async function aeStock(query, env) {
+  const url = stockUrl(query, env);
+  if (!url) return [];
+  const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT), headers: { Accept: "application/json, text/html;q=0.9", "User-Agent": "AE-Market-Pricing/1.0" } });
+  if (!response.ok) throw new Error(`Advanced Energy stock source returned ${response.status}`);
+  if ((response.headers.get("content-type") || "").includes("application/json")) {
+    const data = await response.json(), items = Array.isArray(data) ? data : data.items || data.results || data.stock || [];
+    return items.slice(0, MAX_RESULTS).map((item) => ({ distributor: clean(item.distributor) || "Advanced Energy", manufacturerPartNumber: clean(item.partNumber || item.mpn) || query, availability: clean(item.availability) || (item.quantity != null ? `${item.quantity} available` : "Availability not published"), url: clean(item.url) || url, source: "ae_stock_endpoint" }));
+  }
+  const rows = (await response.text()).match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) || [];
+  return rows.map(text).filter((row) => row.toLowerCase().includes(query.toLowerCase())).map((row) => {
+    const quantity = row.match(/(?:availability|in stock)\s*:?\s*(\d[\d,]*)/i)?.[1];
+    return quantity ? { distributor: "Advanced Energy", manufacturerPartNumber: query, availability: `${quantity.replace(/,/g, "")} available`, url, source: "ae_stock_page" } : null;
+  }).filter(Boolean).slice(0, MAX_RESULTS);
+}
+
+export function configuredMarketProviders(env = process.env) {
+  return [
+    clean(env.MOUSER_API_KEY) && "Mouser",
+    clean(env.DIGIKEY_CLIENT_ID) && clean(env.DIGIKEY_CLIENT_SECRET) && "DigiKey",
+    (clean(env.AE_STOCK_ENDPOINT_TEMPLATE) || clean(env.AE_STOCK_URL_TEMPLATE)) && "Advanced Energy stock",
+  ].filter(Boolean);
+}
+
+export async function getMarketAvailability(partNumber, env = process.env) {
+  const query = part(partNumber);
+  if (!query) return { partNumber: "", offers: [], stock: [], providerErrors: [], enabledProviders: [] };
   const tasks = [
-    ["Mouser", env.MOUSER_API_KEY ? fetchMouserOffers(query, env) : null],
-    ["DigiKey", env.DIGIKEY_CLIENT_ID && env.DIGIKEY_CLIENT_SECRET ? fetchDigiKeyOffers(query, env) : null],
+    ["Mouser", clean(env.MOUSER_API_KEY) ? mouser(query, env) : null],
+    ["DigiKey", clean(env.DIGIKEY_CLIENT_ID) && clean(env.DIGIKEY_CLIENT_SECRET) ? digiKey(query, env) : null],
+    ["Advanced Energy stock", stockUrl(query, env) ? aeStock(query, env) : null],
   ].filter(([, task]) => task);
   const settled = await Promise.allSettled(tasks.map(([, task]) => task));
-  const offers = settled.flatMap((result) => result.status === "fulfilled" ? result.value : []);
-  const providerErrors = settled.flatMap((result, index) =>
-    result.status === "rejected" ? [`${tasks[index][0]}: ${result.reason?.message || "request failed"}`] : []
-  );
-  return { offers, providerErrors, enabledProviders: tasks.map(([name]) => name) };
+  const items = settled.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+  return {
+    partNumber: query, offers: uniqueOffers(items.filter((item) => Number.isFinite(item.price))), stock: items.filter((item) => !Number.isFinite(item.price)),
+    providerErrors: settled.flatMap((result, index) => result.status === "rejected" ? [`${tasks[index][0]}: ${result.reason?.message || "request failed"}`] : []),
+    enabledProviders: tasks.map(([name]) => name), checkedAt: new Date().toISOString(),
+  };
 }
-
-export function formatDistributorPricingContext(context) {
-  if (!context.enabledProviders.length) {
-    return "No live distributor API is configured. Do not invent prices; state that live pricing needs supplier API credentials.";
-  }
-  if (!context.offers.length) {
-    return `Live supplier lookup ran against ${context.enabledProviders.join(" and ")} but returned no price breaks. Do not invent prices.`;
-  }
-  return [
-    "LIVE DISTRIBUTOR DATA (quote exactly; do not fabricate missing values):",
-    ...context.offers.map((offer) => `${offer.distributor} | MPN ${offer.manufacturerPartNumber || "unknown"} | qty ${offer.quantity} | ${offer.currency} ${offer.price} each | ${offer.availability}${offer.url ? ` | ${offer.url}` : ""}`),
-  ].join("\\n");
-}
-*/

@@ -7580,6 +7580,11 @@ main { overflow: visible; }
 .ae-market-offer { display: flex; flex-direction: column; gap: 2px; padding: 12px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; color: #64748b; font-size: 12px; }
 .ae-market-offer strong { color: #0f172a; font-size: 18px; }.ae-market-offer small { color: #15803d; font-size: 11px; font-weight: 700; }
 .ae-market-disclaimer { margin-top: 13px; color: #64748b; font-size: 11px; line-height: 1.45; }
+.ae-market-widget, .ae-market-widget-status { margin: 16px 0 8px; border: 1px solid #fed7aa; border-radius: 10px; padding: 13px; background: #fffaf5; color: #475569; font-size: 12px; }
+.ae-market-widget-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-bottom: 9px; color: #0f172a; }
+.ae-market-widget-heading strong { font-size: 14px; }.ae-market-widget-heading small { color: #64748b; }
+.ae-market-widget-table-wrap { overflow-x: auto; }.ae-market-widget table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }
+.ae-market-widget th, .ae-market-widget td { border-top: 1px solid #fed7aa; padding: 7px 8px; }.ae-market-widget th { color: #9a3412; font-size: 10px; text-transform: uppercase; }.ae-market-widget a { color: #c2410c; font-weight: 800; }.ae-market-widget p { margin: 10px 0 0; color: #64748b; font-size: 11px; line-height: 1.4; }
 @media (max-width: 680px) { .ae-market-pricing-panel { padding: 23px 16px; }.ae-market-cross-grid, .ae-market-offers { grid-template-columns: 1fr; }.ae-market-cross-heading { align-items: flex-start; flex-direction: column; }.ae-market-pricing-input-row { flex-direction: column; }.ae-market-pricing-input-row button { min-height: 42px; }.ae-market-cross-card { min-height: 0; }.ae-market-view { margin-top: 14px; } }
 
 
