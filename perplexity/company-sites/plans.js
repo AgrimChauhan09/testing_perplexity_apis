@@ -267,9 +267,10 @@
     .se-tier-card li { display: flex; gap: 8px; font-size: 13px; line-height: 1.4; }
     .se-tier-card li em { color: var(--se-accent); font-style: normal; font-weight: 700; }
     .se-tier-note { text-align: center; color: #6b7280; font-size: 12px; margin: 16px 0 0; }
+    .se-modal.se-tier-auth { position: fixed; inset: 0; z-index: 100000; padding: 16px; overflow: auto; }
     .se-tier-auth-card {
-      width: min(440px, calc(100% - 28px)); max-height: calc(100vh - 32px); overflow-y: auto;
-      background: #fff; border: 1px solid #e5e7eb; border-radius: 22px; padding: 34px 30px 26px;
+      width: min(400px, 100%); max-height: calc(100vh - 32px); overflow-y: auto;
+      background: #fff; border: 1px solid #e5e7eb; border-radius: 18px; padding: 18px 22px 14px;
       box-shadow: 0 30px 70px rgba(16, 24, 40, .22); animation: se-auth-in .22s ease-out;
     }
     @keyframes se-auth-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
@@ -278,26 +279,26 @@
     }
     .se-tier-auth-card .se-tier-x:hover { background: #f1f5f9; color: #334155; }
     .se-auth-badge {
-      width: 46px; height: 46px; margin: 0 auto 14px; border-radius: 14px; display: grid; place-items: center;
+      width: 36px; height: 36px; margin: 0 auto 8px; border-radius: 11px; display: grid; place-items: center;
       background: color-mix(in srgb, var(--se-accent) 12%, #fff); color: var(--se-accent);
       border: 1px solid color-mix(in srgb, var(--se-accent) 28%, #fff);
     }
-    .se-tier-auth-card h2 { font-size: 28px; font-weight: 800; color: #111827; letter-spacing: -.02em; margin: 0 0 8px; }
-    .se-auth-sub { text-align: center; color: #475569; font-size: 14px; line-height: 1.55; margin: 0 auto 22px; max-width: 330px; }
+    .se-tier-auth-card h2 { font-size: 22px; font-weight: 800; color: #111827; letter-spacing: -.02em; margin: 0 0 4px; }
+    .se-auth-sub { text-align: center; color: #475569; font-size: 13px; line-height: 1.4; margin: 0 auto 12px; max-width: 320px; }
     .se-tier-switch {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 22px;
-      background: #f1f5f9; border-radius: 14px;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; margin-bottom: 12px;
+      background: #f1f5f9; border-radius: 12px;
     }
     .se-tier-switch button {
-      height: 44px; border: 0; border-radius: 11px; background: transparent; color: #475569;
-      font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; transition: background .18s ease, color .18s ease, box-shadow .18s ease;
+      height: 36px; border: 0; border-radius: 9px; background: transparent; color: #475569;
+      font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .18s ease, color .18s ease, box-shadow .18s ease;
     }
     .se-tier-switch button.on { background: #fff; color: #111827; font-weight: 800; box-shadow: 0 2px 8px rgba(15, 23, 42, .1); }
-    .se-tier-auth-card form { display: flex; flex-direction: column; gap: 16px; }
-    .se-auth-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
-    .se-auth-field label { font-size: 14px; font-weight: 700; color: #334155; }
+    .se-tier-auth-card form { display: flex; flex-direction: column; gap: 10px; }
+    .se-auth-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .se-auth-field label { font-size: 13px; font-weight: 700; color: #334155; }
     .se-tier-auth-card input {
-      width: 100%; box-sizing: border-box; height: 48px; padding: 0 16px; font: inherit; font-size: 15px; color: #111827;
+      width: 100%; box-sizing: border-box; height: 40px; padding: 0 14px; font: inherit; font-size: 14px; color: #111827;
       background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 12px; outline: none;
       transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
     }
@@ -311,16 +312,16 @@
     .se-tier-error { color: #b91c1c; font-size: 13px; margin: -4px 0 0; }
     .se-tier-error:empty { display: none; }
     .se-tier-auth-card .se-tier-cta {
-      height: 54px; margin-top: 6px; border-radius: 12px; font-size: 16px; font-weight: 800;
+      height: 42px; margin-top: 2px; border-radius: 10px; font-size: 15px; font-weight: 800;
       box-shadow: 0 10px 22px color-mix(in srgb, var(--se-accent) 30%, transparent);
     }
     .se-tier-auth-card .se-tier-cta:disabled { opacity: .7; cursor: progress; }
-    .se-auth-alt { text-align: center; color: #475569; font-size: 14px; margin: 18px 0 0; }
+    .se-auth-alt { text-align: center; color: #475569; font-size: 13px; margin: 10px 0 0; }
     .se-auth-alt button {
       border: 0; background: none; padding: 0; font: inherit; font-weight: 800; color: var(--se-accent);
       text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
     }
-    .se-auth-demo { text-align: center; color: #94a3b8; font-size: 12px; margin: 10px 0 0; }
+    .se-auth-demo { text-align: center; color: #94a3b8; font-size: 12px; margin: 4px 0 0; }
     @media (max-width: 480px) {
       .se-tier-auth-card { padding: 28px 18px 20px; }
       .se-tier-names { grid-template-columns: 1fr; }
@@ -373,7 +374,7 @@
   app.appendChild(pricing);
 
   const authModal = document.createElement("div");
-  authModal.className = "se-modal";
+  authModal.className = "se-modal se-tier-auth";
   authModal.hidden = true;
   authModal.innerHTML = `
     <div class="se-tier-auth-card" role="dialog" aria-modal="true" aria-labelledby="se-auth-title">
