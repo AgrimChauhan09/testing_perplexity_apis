@@ -13,6 +13,7 @@
       return "/api/perplexity/chat";
     }
     if (host === "d2u9tmjlemhxqx.cloudfront.net") return "/api/perplexity/chat";
+    if (host.endsWith(".onrender.com")) return "/api/perplexity/chat";
     // Live Server, file://, or any other host → CloudFront (ECR backend)
     return AWS_API;
   }
