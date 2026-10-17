@@ -4,6 +4,7 @@ import Tooltip from "../Tooltip";
 import { StreamingMarkdown } from "../StreamingMarkdown";
 import SearchModelPicker from "./SearchModelPicker";
 import { normalizeSearchMode, searchModeDisplayLabel } from "../../constants/searchModes";
+import MarketAvailabilityWidget from "../MarketAvailabilityWidget";
 
 export default function ConversationPanel({
   activeSession,
@@ -312,6 +313,9 @@ export default function ConversationPanel({
                           </div>
                         ) : (
                           <StreamingMarkdown text={turn.answer} />
+                        )}
+                        {!turn.streaming && turn.toolMode === "market_pricing" && (
+                          <MarketAvailabilityWidget query={turn.query} />
                         )}
                         {turn.streaming && turn.answer?.trim() && (
                           <span className="ae-stream-cursor" aria-hidden="true" />

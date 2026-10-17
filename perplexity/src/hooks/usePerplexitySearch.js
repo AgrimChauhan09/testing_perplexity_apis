@@ -552,6 +552,7 @@ export function usePerplexitySearch() {
       streaming: true,
       timestamp: streamingTurn.timestamp,
       searchMode: streamingTurn.searchMode || searchMode,
+      toolMode: streamingTurn.toolMode || null,
     };
     if (activeSession) {
       const hasPersistedTurn = (activeSession.messages || []).some(
@@ -795,6 +796,7 @@ export function usePerplexitySearch() {
         text: "",
         timestamp: startedAt,
         searchMode: activeSearchMode,
+        toolMode: options.toolMode ?? toolMode,
       });
 
       try {
@@ -828,6 +830,7 @@ export function usePerplexitySearch() {
           fromCache: Boolean(res.fromCache),
           similarityScore: res.similarityScore || (res.fromCache ? 0.95 : 0),
           searchMode: res.searchMode || activeSearchMode,
+          toolMode: options.toolMode ?? toolMode,
         };
 
         let sessionToSave = null;
