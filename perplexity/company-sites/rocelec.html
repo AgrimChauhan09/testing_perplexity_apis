@@ -378,6 +378,24 @@
   font-size: 12px;
 }
 
+.se-project-toggle {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #6b7280;
+  cursor: pointer;
+  font-size: 17px;
+  line-height: 1;
+  transition: transform .18s ease, background .18s ease;
+}
+
+.se-project-toggle:hover { background: #fff; color: #111827; }
+.se-project-toggle[aria-expanded="true"] { transform: rotate(180deg); }
+
 .se-del {
   border: 0;
   background: none;
@@ -1217,12 +1235,23 @@
         display: flex; align-items: center; justify-content: space-between;
         margin: 18px 8px 8px; font-size: 11px; font-weight: 700; letter-spacing: .08em; color: #4b5563;
       }
-      .se-ae-layout .se-projects-label span {
+      .se-ae-layout .se-sessions-toggle {
+        width: calc(100% - 16px); border: 0; background: transparent; cursor: pointer; text-align: left;
+      }
+      .se-ae-layout .se-sessions-toggle > span:first-child { margin-right: auto; }
+      .se-ae-layout .se-sessions-toggle > b { margin-left: 9px; color: #70839d; font-size: 17px; line-height: 1; transition: transform .18s ease; }
+      .se-ae-layout .se-sessions-toggle[aria-expanded="false"] > b { transform: rotate(180deg); }
+      .se-ae-layout .se-projects-label [data-se="project-count"] {
         min-width: 22px; padding: 1px 7px; border-radius: 999px; background: #eef0f4;
         text-align: center; font-size: 11px; color: #374151;
       }
-      .se-ae-layout .se-project { border-radius: 10px; }
+      .se-ae-layout .se-project { border-radius: 10px; margin-bottom: 6px; }
       .se-ae-layout .se-project.active { background: #fdf2f5; border-color: #f1c9d5; }
+      .se-ae-layout .se-project-main b { font-size: 13px; line-height: 1.25; }
+      .se-ae-layout .se-project-main span { font-size: 11px; }
+      .se-ae-layout .se-project-toggle { color: #8e2344; }
+      .se-ae-layout .se-queries { margin: 7px 0 1px 3px; padding-left: 5px; max-height: 232px; overflow: auto; }
+      .se-ae-layout .se-query { font-size: 12px; line-height: 1.28; padding: 7px 8px; }
       .se-ae-layout .se-query.active { background: #fdf2f5; border-left-color: var(--se-accent); }
       .se-ae-layout .se-center { background: #fff; }
       .se-ae-layout .se-center-head { display: none; }

@@ -19,6 +19,8 @@ import {
 import {
   fitGroqSynthesisPayload,
   parseBudgetFromEnv,
+  parseGroqCapacityError,
+  shrinkGroqPayloadForCapacity,
   snippetLimitFromBudget,
   trimHistoryForGroq,
   truncateText,
@@ -362,7 +364,17 @@ export async function streamProTierAnswer({
     return;
   }
 
-  const budget = parseBudgetFromEnv(readEnvVar || (() => ""), initialEnv || {});
+  const configuredBudget = parseBudgetFromEnv(readEnvVar || (() => ""), initialEnv || {});
+  // White-label widgets used to send a much longer browser-side history than
+  // the React AE client. Keep their synthesis payload and completion reserve
+  // conservative so a few detailed turns cannot exhaust Groq's window/TPM.
+  const budget = clientConfig.clientId === "advanced-energy"
+    ? configuredBudget
+    : {
+        ...configuredBudget,
+        maxInputChars: Math.min(configuredBudget.maxInputChars, 16_000),
+        maxHistoryMessages: Math.min(configuredBudget.maxHistoryMessages, 6),
+      };
   const snippetCap =
     searchMode === "pro" || searchMode === "standard"
       ? Math.max(snippetLimitFromBudget(budget), 640)
@@ -381,7 +393,9 @@ export async function streamProTierAnswer({
   });
   if (useGroqSynthesis) {
     synthPayload = fitGroqSynthesisPayload(synthPayload, budget);
-    const maxOut = budget.maxOutputTokens ?? 4096;
+    const maxOut = clientConfig.clientId === "advanced-energy"
+      ? (budget.maxOutputTokens ?? 4096)
+      : Math.min(budget.maxOutputTokens ?? 4096, 2048);
     const cap = narrowFollowUp ? Math.min(384, maxOut) : maxOut;
     synthPayload.max_tokens = Math.min(synthPayload.max_tokens || 4096, cap);
   }
@@ -406,18 +420,49 @@ export async function streamProTierAnswer({
   }
 
   if (!pRes.ok) {
-    stopHeartbeat();
     const errText = await pRes.text().catch(() => "");
-    let userError = `Synthesis error (${pRes.status}): ${errText || pRes.statusText}`;
-    if (pRes.status === 413 || /too large|rate_limit_exceeded|tokens per minute/i.test(errText)) {
-      userError = useGroqSynthesis
-        ? "This conversation is too long for the Groq model limit in one request. Try again or start a new session."
-        : "This conversation is too long for Pro synthesis. Try a shorter follow-up or start a new session.";
+    const overCapacity =
+      useGroqSynthesis &&
+      (pRes.status === 413 || /too large|rate_limit_exceeded|tokens per minute/i.test(errText));
+    if (overCapacity) {
+      const info = parseGroqCapacityError(errText);
+      console.warn(
+        `[Groq] capacity limit on ${clientConfig.clientId}; retrying smaller payload`,
+        info
+      );
+      if (info.waitMs) await new Promise((resolve) => setTimeout(resolve, info.waitMs));
+      try {
+        pRes = await fetch(synthesisUrl, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${synthesisApiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(shrinkGroqPayloadForCapacity(synthPayload, info)),
+          signal: AbortSignal.timeout(120_000),
+        });
+      } catch (err) {
+        stopHeartbeat();
+        res.write(`data: ${JSON.stringify({ error: err.message || "Synthesis request failed" })}\n\n`);
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
     }
-    res.write(`data: ${JSON.stringify({ error: userError })}\n\n`);
-    res.write("data: [DONE]\n\n");
-    res.end();
-    return;
+    if (!pRes.ok) {
+      stopHeartbeat();
+      const retryText = overCapacity ? await pRes.text().catch(() => "") : errText;
+      res.write(
+        `data: ${JSON.stringify({
+          error: overCapacity
+            ? "The answer service is busy. Ask this question again in a few seconds."
+            : `Synthesis error (${pRes.status}): ${retryText || pRes.statusText}`,
+        })}\n\n`
+      );
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
   }
 
   stopHeartbeat();

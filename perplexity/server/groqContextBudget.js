@@ -122,3 +122,35 @@ export function fitGroqSynthesisPayload(payload = {}, budget = {}) {
 export function snippetLimitFromBudget(budget = {}) {
   return budget.snippetChars ?? DEFAULT_SNIPPET_CHARS;
 }
+
+/** Groq 413 / TPM responses. "Requested" is this call; "Used" is the current minute. */
+export function parseGroqCapacityError(errText = "") {
+  const text = String(errText);
+  const number = (label) => {
+    const match = new RegExp(`${label}\\s+(\\d+)`, "i").exec(text);
+    return match ? Number(match[1]) : null;
+  };
+  const wait = /try again in\s+([0-9.]+)\s*s/i.exec(text);
+  return {
+    limit: number("Limit"),
+    requested: number("Requested"),
+    used: number("Used"),
+    waitMs: wait ? Math.min(15_000, Math.ceil(Number(wait[1]) * 1000)) : 0,
+  };
+}
+
+/** One smaller retry so a long company chat does not die on a TPM burst. */
+export function shrinkGroqPayloadForCapacity(payload = {}, info = {}) {
+  const fitted = fitGroqSynthesisPayload(payload, {
+    maxInputChars: 10_000,
+    maxAssistantChars: 400,
+    maxUserHistoryChars: 300,
+    maxHistoryMessages: 2,
+    maxSearchBlockChars: 2_200,
+  });
+  const limit = info.limit || 8_000;
+  const used = info.used || 0;
+  const room = Math.max(512, limit - used);
+  fitted.max_tokens = Math.min(fitted.max_tokens || 1024, 1024, room);
+  return fitted;
+}

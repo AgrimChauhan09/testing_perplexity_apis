@@ -211,7 +211,9 @@
               <div class="se-projects-label">Pinned</div>
               <div data-se="pinned-list"></div>
             </div>
-            <div class="se-projects-label">Sessions <span data-se="project-count">0</span></div>
+            <button type="button" class="se-projects-label se-sessions-toggle" data-se="sessions-toggle" aria-expanded="true">
+              <span>Sessions</span><span data-se="project-count">0</span><b aria-hidden="true">⌃</b>
+            </button>
             <div data-se="projects"></div>
           </div>
         </aside>
@@ -290,6 +292,16 @@
   let activeId = null;
   let activeTurnId = null;
   let loading = false;
+  const expandedProjectIds = new Set();
+  let sessionsSectionOpen = true;
+
+  // Keep company-site conversations comfortably below the Groq input window.
+  // The backend performs a second budget pass; this prevents oversized raw
+  // browser history from reaching search/query construction in the first place.
+  function compactHistoryText(value, maxChars) {
+    const text = String(value || "").replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();
+    return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
+  }
 
   function nowTitle(query) {
     const t = (query || "Untitled project").trim();
@@ -312,6 +324,7 @@
       projects = [{ id: `p_${Date.now()}`, title: "Untitled project", createdAt: Date.now(), messages: [], pinned: false }];
     }
     activeId = projects[0].id;
+    expandedProjectIds.add(activeId);
   }
 
   function saveProjects() {
@@ -545,8 +558,9 @@
   function projectRowHtml(p, menuKey, showQueries) {
     const last = p.messages?.at(-1);
     const open = p.id === activeId;
+    const expanded = expandedProjectIds.has(p.id);
     const queries =
-      showQueries && open
+      showQueries && open && expanded
         ? `<div class="se-queries">${p.messages
             .map(
               (m) =>
@@ -556,6 +570,7 @@
         : "";
     return `<div class="se-project ${open ? "active" : ""} ${p.pinned ? "pinned" : ""}">
       <div class="se-project-row">
+        ${showQueries && open && p.messages.length ? `<button type="button" class="se-project-toggle" data-toggle-project="${p.id}" aria-label="${expanded ? "Collapse" : "Expand"} session questions" aria-expanded="${expanded}">⌄</button>` : ""}
         <button type="button" class="se-project-main" data-id="${p.id}">
           <b>${escapeHtml(p.title)}</b>
           <span>${relativeTime(last?.timestamp || p.createdAt)} · ${p.messages.length} question${p.messages.length === 1 ? "" : "s"}</span>
@@ -578,6 +593,7 @@
     projectCount.textContent = String(projects.length);
     pinnedWrap.hidden = pinned.length === 0;
     pinnedList.innerHTML = pinned.map((p) => projectRowHtml(p, `pin-${p.id}`, false)).join("");
+    projectList.hidden = !sessionsSectionOpen;
     projectList.innerHTML = sortedProjects()
       .map((p) => projectRowHtml(p, p.id, true))
       .join("");
@@ -850,9 +866,9 @@
     try {
       const history = project.messages.slice(0, -1);
       const messages = [];
-      history.slice(-10).forEach((m) => {
-        if (m.query) messages.push({ role: "user", content: m.query });
-        if (m.answer) messages.push({ role: "assistant", content: m.answer });
+      history.slice(-3).forEach((m) => {
+        if (m.query) messages.push({ role: "user", content: compactHistoryText(m.query, 600) });
+        if (m.answer) messages.push({ role: "assistant", content: compactHistoryText(m.answer, 1200) });
       });
       messages.push({ role: "user", content: query });
 
@@ -888,20 +904,14 @@
         lastPaint = now;
         renderChat();
       };
-      const readChunk = async () => {
-        const chunk = await reader.read();
-        if (chunk.done) return;
-        buffer += decoder.decode(chunk.value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          const raw = line.replace(/^data:\s?/, "").trim();
-          if (!raw || raw === "[DONE]") continue;
+      const consumeFrame = (line) => {
+          const raw = String(line || "").replace(/^data:\s?/, "").trim();
+          if (!raw || raw === "[DONE]") return;
           let payload;
           try {
             payload = JSON.parse(raw);
           } catch {
-            continue;
+            return;
           }
           if (payload.error) {
             turn.answer =
@@ -917,12 +927,12 @@
             related = payload.related_questions;
           }
           const delta = payload.choices?.[0]?.delta?.content;
-          const snapshot = payload.choices?.[0]?.message?.content;
+          const snapshot = payload.choices?.[0]?.message?.content || payload.choices?.[0]?.text || payload.output_text;
           if (payload.from_cache) fromCache = true;
           if (payload.response_time_ms != null) serverTimeMs = Number(payload.response_time_ms);
           if (typeof payload.display_text === "string" && payload.display_text.trim()) {
             rawAnswer = payload.display_text;
-          } else if (payload.from_cache && typeof snapshot === "string") {
+          } else if (typeof snapshot === "string" && snapshot.trim()) {
             rawAnswer = snapshot;
           } else if (typeof delta === "string") {
             rawAnswer += delta;
@@ -931,12 +941,23 @@
             turn.answer = stripInlineCitations(splitRelatedSection(rawAnswer).answer);
           }
           paint();
-        }
-        await readChunk();
       };
-      await readChunk();
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        lines.forEach(consumeFrame);
+      }
+      // SSE producers are allowed to finish without a trailing newline. Process
+      // that final frame so a completed answer can never be saved as blank.
+      consumeFrame(buffer);
       const split = splitRelatedSection(rawAnswer);
-      turn.answer = stripInlineCitations(split.answer);
+      if (rawAnswer) turn.answer = stripInlineCitations(split.answer);
+      if (!turn.answer.trim()) {
+        turn.answer = "The search service completed without returning answer text. Please retry this question.";
+      }
       turn.sources = normalizeSources(citationPool);
       turn.related = related.length ? related : split.questions;
       turn.streaming = false;
@@ -969,6 +990,11 @@
   window.__seWidgetOpen = openSearch;
   $("close").addEventListener("click", closeSearch);
   $("new").addEventListener("click", newProject);
+  $("sessions-toggle").addEventListener("click", () => {
+    sessionsSectionOpen = !sessionsSectionOpen;
+    $("sessions-toggle").setAttribute("aria-expanded", String(sessionsSectionOpen));
+    renderProjects();
+  });
   $("collapse").addEventListener("click", () => {
     grid.classList.toggle("se-left-collapsed");
   });
@@ -1031,6 +1057,14 @@
       deleteProject(del.dataset.del);
       return;
     }
+    const toggle = event.target.closest("[data-toggle-project]");
+    if (toggle) {
+      const id = toggle.dataset.toggleProject;
+      if (expandedProjectIds.has(id)) expandedProjectIds.delete(id);
+      else expandedProjectIds.add(id);
+      renderProjects();
+      return;
+    }
     const turnBtn = event.target.closest("[data-turn]");
     if (turnBtn) {
       activeTurnId = turnBtn.dataset.turn;
@@ -1043,6 +1077,7 @@
     if (!btn) return;
     activeId = btn.dataset.id;
     activeTurnId = activeProject().messages.at(-1)?.id || null;
+    expandedProjectIds.add(activeId);
     renderProjects();
     renderChat();
   });
