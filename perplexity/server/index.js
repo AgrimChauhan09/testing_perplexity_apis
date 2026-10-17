@@ -231,7 +231,7 @@ const companyQueryLogStores = new Map();
 
 function companyQueryLogStore(clientId) {
   if (!companyQueryLogStores.has(clientId)) {
-    companyQueryLogStores.set(clientId, { logs: [], collection: null });
+    companyQueryLogStores.set(clientId, { logs: [], collection: null, sessions: null });
   }
   return companyQueryLogStores.get(clientId);
 }
@@ -253,13 +253,21 @@ async function initCompanyChroma(clientId) {
       name: opts.queryLogsCollection,
       embeddingFunction: miniLMEmbeddingFunction,
     });
+    store.sessions = await client.getOrCreateCollection({
+      name: opts.sessionsCollection,
+      embeddingFunction: miniLMEmbeddingFunction,
+    });
     const res = await store.collection.get({ limit: 300 });
     const logs = (res?.ids || []).map((id, i) => queryLogFromChroma(id, res.metadatas?.[i]));
     logs.sort((a, b) => b.timestamp - a.timestamp);
     store.logs = logs.slice(0, 500);
-    console.log(`[Backend] ${clientId} Chroma connected (${opts.database || "default db"}), ${store.logs.length} query logs.`);
+    console.log(
+      `[Backend] ${clientId} Chroma connected (${opts.database || "default db"}): ` +
+      `${opts.queryLogsCollection} (${store.logs.length} logs), ${opts.sessionsCollection}.`
+    );
   } catch (err) {
     store.collection = null;
+    store.sessions = null;
     console.error(`[Backend] ${clientId} Chroma init failed (memory only):`, err.message);
   }
 }
@@ -909,6 +917,25 @@ export async function logQueryMetric(data) {
         ],
         documents: [entry.query],
       });
+      if (companyStore?.sessions) {
+        const fullAnswer = String(data.answer || "").slice(0, 12000);
+        await companyStore.sessions.upsert({
+          ids: [entry.id.replace(/^qlog_/, "turn_")],
+          embeddings: [logEmbedding],
+          metadatas: [
+            {
+              type: "qa_turn",
+              query: entry.query,
+              sessionId: entry.sessionId,
+              userId: entry.userId,
+              responseTimeMs: entry.responseTimeMs,
+              timestamp: entry.timestamp,
+              sourcesJson: JSON.stringify(entry.sources).slice(0, 4000),
+            },
+          ],
+          documents: [`Q: ${entry.query}\n\nA: ${fullAnswer}`],
+        });
+      }
     } catch (e) {
       console.error("[Backend] Chroma upsert query log error:", e.message);
     }

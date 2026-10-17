@@ -316,6 +316,7 @@ export function getClientChromaOptions(clientId) {
     tenant: process.env[`CHROMA_TENANT_${suffix}`] || undefined,
     database: process.env[`CHROMA_DATABASE_${suffix}`] || undefined,
     queryLogsCollection: config.chromaQueryLogs || `${config.clientId}_query_logs`,
+    sessionsCollection: config.chromaSessions || `${config.clientId}_sessions`,
   };
 }
 

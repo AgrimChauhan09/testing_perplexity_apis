@@ -92,14 +92,49 @@ export function formatTopicLabel(topicHint = "") {
   return t.toUpperCase();
 }
 
+const COMPANY_FOLLOW_UP_PRONOUN =
+  /\b(it|its|it's|they|them|their|this|that|these|those|same|above|there|which one|the first|the second)\b/i;
+const COMPANY_FOLLOW_UP_LEAD =
+  /^(and|also|what about|how about|then|so|ok|okay|but|why|how|does|do|is|are|can|could|which|more|tell me more|explain)\b/i;
+
+/** Short or pronoun-led question that only makes sense with the previous turn. */
+export function isCompanyFollowUp(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 140) return false;
+  const words = q.split(/\s+/).length;
+  return COMPANY_FOLLOW_UP_PRONOUN.test(q) || words <= 3 || (words <= 7 && COMPANY_FOLLOW_UP_LEAD.test(q));
+}
+
+/** Non-AE clients: carry the earlier question(s) into the site search so follow-ups stay on topic. */
+function resolveCompanySearchQuery(messages, userQuery) {
+  const priorUsers = (Array.isArray(messages) ? messages : [])
+    .filter((m) => m && m.role === "user")
+    .map((m) => String(m.content || "").trim())
+    .filter(Boolean)
+    .slice(0, -1);
+  if (!priorUsers.length || !isCompanyFollowUp(userQuery)) {
+    return { userQuery, searchQuery: userQuery, topicHint: "", isFollowUp: false, isNarrowFollowUp: false };
+  }
+  const context = [];
+  for (let i = priorUsers.length - 1; i >= 0 && context.length < 3; i--) {
+    context.unshift(priorUsers[i]);
+    if (!isCompanyFollowUp(priorUsers[i])) break;
+  }
+  const searchQuery = `${context.join(" ")} ${userQuery}`.replace(/\s+/g, " ").trim().slice(0, 300);
+  return { userQuery, searchQuery, topicHint: "", isFollowUp: true, isNarrowFollowUp: false };
+}
+
 /**
  * Search API query + display query for grounded Standard/Pro turns.
  * Follow-ups inherit product context from prior user/assistant messages.
  */
-export function resolveGroundedSearchQuery(messages = []) {
+export function resolveGroundedSearchQuery(messages = [], options = {}) {
   const userQuery = extractLastUserQuery(messages);
   if (!userQuery) {
     return { userQuery: "", searchQuery: "", topicHint: "", isFollowUp: false };
+  }
+  if (options.advancedEnergy === false) {
+    return resolveCompanySearchQuery(messages, userQuery);
   }
 
   const hintsInQuestion = extractProductHintsFromQuery(userQuery);

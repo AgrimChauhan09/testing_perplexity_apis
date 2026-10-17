@@ -129,6 +129,8 @@
   let pendingPlan = null;
   let formError = "";
   let upgradeError = "";
+  let authSubmitting = false;
+  const companyName = widget.dataset.company || "our";
 
   function save() {
     auth.mode = searchMode;
@@ -225,7 +227,6 @@
       border: 1px solid color-mix(in srgb, var(--se-accent) 28%, #fff);
       box-shadow: 0 24px 60px rgba(16,24,40,.18);
     }
-    .se-tier-auth-card { width: min(420px, calc(100% - 28px)); background: #fff; }
     .se-tier-x {
       position: absolute; top: 12px; right: 12px; width: 32px; height: 32px; border-radius: 8px;
       border: 1px solid #e5e7eb; background: #fff; cursor: pointer;
@@ -266,16 +267,64 @@
     .se-tier-card li { display: flex; gap: 8px; font-size: 13px; line-height: 1.4; }
     .se-tier-card li em { color: var(--se-accent); font-style: normal; font-weight: 700; }
     .se-tier-note { text-align: center; color: #6b7280; font-size: 12px; margin: 16px 0 0; }
-    .se-tier-auth-card form { display: flex; flex-direction: column; gap: 10px; }
-    .se-tier-switch { display: flex; gap: 8px; margin-bottom: 8px; }
-    .se-tier-switch button { flex: 1; height: 36px; border-radius: 8px; border: 1px solid #e5e7eb; background: #fff; cursor: pointer; font-weight: 700; }
-    .se-tier-switch button.on { background: #111; color: #fff; border-color: #111; }
-    .se-tier-auth-card input {
-      height: 40px; border: 1px solid #e5e7eb; border-radius: 8px; padding: 0 12px; font: inherit;
+    .se-tier-auth-card {
+      width: min(440px, calc(100% - 28px)); max-height: calc(100vh - 32px); overflow-y: auto;
+      background: #fff; border: 1px solid #e5e7eb; border-radius: 22px; padding: 34px 30px 26px;
+      box-shadow: 0 30px 70px rgba(16, 24, 40, .22); animation: se-auth-in .22s ease-out;
     }
-    .se-tier-auth-card .se-tier-cta { margin-top: 4px; }
-    .se-tier-error { color: #b91c1c; font-size: 13px; min-height: 1.2em; }
-    .se-tier-names { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    @keyframes se-auth-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+    .se-tier-auth-card .se-tier-x {
+      top: 18px; right: 18px; border: 0; background: transparent; color: #94a3b8; font-size: 18px; border-radius: 50%;
+    }
+    .se-tier-auth-card .se-tier-x:hover { background: #f1f5f9; color: #334155; }
+    .se-auth-badge {
+      width: 46px; height: 46px; margin: 0 auto 14px; border-radius: 14px; display: grid; place-items: center;
+      background: color-mix(in srgb, var(--se-accent) 12%, #fff); color: var(--se-accent);
+      border: 1px solid color-mix(in srgb, var(--se-accent) 28%, #fff);
+    }
+    .se-tier-auth-card h2 { font-size: 28px; font-weight: 800; color: #111827; letter-spacing: -.02em; margin: 0 0 8px; }
+    .se-auth-sub { text-align: center; color: #475569; font-size: 14px; line-height: 1.55; margin: 0 auto 22px; max-width: 330px; }
+    .se-tier-switch {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 22px;
+      background: #f1f5f9; border-radius: 14px;
+    }
+    .se-tier-switch button {
+      height: 44px; border: 0; border-radius: 11px; background: transparent; color: #475569;
+      font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; transition: background .18s ease, color .18s ease, box-shadow .18s ease;
+    }
+    .se-tier-switch button.on { background: #fff; color: #111827; font-weight: 800; box-shadow: 0 2px 8px rgba(15, 23, 42, .1); }
+    .se-tier-auth-card form { display: flex; flex-direction: column; gap: 16px; }
+    .se-auth-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+    .se-auth-field label { font-size: 14px; font-weight: 700; color: #334155; }
+    .se-tier-auth-card input {
+      width: 100%; box-sizing: border-box; height: 48px; padding: 0 16px; font: inherit; font-size: 15px; color: #111827;
+      background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 12px; outline: none;
+      transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+    }
+    .se-tier-auth-card input::placeholder { color: #94a3b8; }
+    .se-tier-auth-card input:focus {
+      background: #fff; border-color: var(--se-accent);
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--se-accent) 14%, transparent);
+    }
+    .se-tier-names { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .se-tier-names[hidden] { display: none; }
+    .se-tier-error { color: #b91c1c; font-size: 13px; margin: -4px 0 0; }
+    .se-tier-error:empty { display: none; }
+    .se-tier-auth-card .se-tier-cta {
+      height: 54px; margin-top: 6px; border-radius: 12px; font-size: 16px; font-weight: 800;
+      box-shadow: 0 10px 22px color-mix(in srgb, var(--se-accent) 30%, transparent);
+    }
+    .se-tier-auth-card .se-tier-cta:disabled { opacity: .7; cursor: progress; }
+    .se-auth-alt { text-align: center; color: #475569; font-size: 14px; margin: 18px 0 0; }
+    .se-auth-alt button {
+      border: 0; background: none; padding: 0; font: inherit; font-weight: 800; color: var(--se-accent);
+      text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+    }
+    .se-auth-demo { text-align: center; color: #94a3b8; font-size: 12px; margin: 10px 0 0; }
+    @media (max-width: 480px) {
+      .se-tier-auth-card { padding: 28px 18px 20px; }
+      .se-tier-names { grid-template-columns: 1fr; }
+    }
     @media (max-width: 900px) { .se-tier-grid { grid-template-columns: 1fr; } }
   `;
   document.head.appendChild(style);
@@ -329,22 +378,39 @@
   authModal.innerHTML = `
     <div class="se-tier-auth-card" role="dialog" aria-modal="true" aria-labelledby="se-auth-title">
       <button type="button" class="se-tier-x" data-tier="close-auth" aria-label="Close">✕</button>
-      <h2 id="se-auth-title">Sign in</h2>
-      <p class="se-tier-lead">Demo mode — no payment required.</p>
-      <div class="se-tier-switch">
-        <button type="button" data-tier="view" data-view="login" class="on">Sign in</button>
-        <button type="button" data-tier="view" data-view="signup">Create account</button>
+      <div class="se-auth-badge" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
       </div>
-      <form data-tier="auth-form">
+      <h2 id="se-auth-title">Welcome Back</h2>
+      <p class="se-auth-sub" data-tier="auth-sub"></p>
+      <div class="se-tier-switch" role="tablist">
+        <button type="button" role="tab" data-tier="view" data-view="signup">Sign Up</button>
+        <button type="button" role="tab" data-tier="view" data-view="login" class="on">Sign In</button>
+      </div>
+      <form data-tier="auth-form" novalidate>
         <div class="se-tier-names" data-tier="names" hidden>
-          <input name="firstName" placeholder="First name" autocomplete="given-name" />
-          <input name="lastName" placeholder="Last name" autocomplete="family-name" />
+          <div class="se-auth-field">
+            <label for="se-auth-first">First Name</label>
+            <input id="se-auth-first" name="firstName" placeholder="First name" autocomplete="given-name" />
+          </div>
+          <div class="se-auth-field">
+            <label for="se-auth-last">Last Name</label>
+            <input id="se-auth-last" name="lastName" placeholder="Last name" autocomplete="family-name" />
+          </div>
         </div>
-        <input name="email" type="email" placeholder="Email" autocomplete="username" required />
-        <input name="password" type="password" placeholder="Password" autocomplete="current-password" required />
-        <p class="se-tier-error" data-tier="form-error"></p>
-        <button type="submit" class="se-tier-cta upgrade" data-tier="auth-submit">Sign in</button>
+        <div class="se-auth-field">
+          <label for="se-auth-email">Email Address</label>
+          <input id="se-auth-email" name="email" type="email" placeholder="you@company.com" autocomplete="username" required />
+        </div>
+        <div class="se-auth-field">
+          <label for="se-auth-password">Password</label>
+          <input id="se-auth-password" name="password" type="password" placeholder="••••••••" autocomplete="current-password" required />
+        </div>
+        <p class="se-tier-error" data-tier="form-error" role="alert"></p>
+        <button type="submit" class="se-tier-cta upgrade" data-tier="auth-submit">Sign In &amp; Continue</button>
       </form>
+      <p class="se-auth-alt" data-tier="auth-alt"></p>
+      <p class="se-auth-demo">Demo mode — no payment required.</p>
     </div>
   `;
   app.appendChild(authModal);
@@ -429,8 +495,23 @@
     authModal.querySelectorAll("[data-tier='view']").forEach((btn) => {
       btn.classList.toggle("on", btn.dataset.view === authView);
     });
-    authModal.querySelector("#se-auth-title").textContent = authView === "signup" ? "Create account" : "Sign in";
-    authModal.querySelector("[data-tier='auth-submit']").textContent = authView === "signup" ? "Create account" : "Sign in";
+    const signup = authView === "signup";
+    authModal.querySelector("#se-auth-title").textContent = signup ? "Create an Account" : "Welcome Back";
+    authModal.querySelector("[data-tier='auth-sub']").textContent = pendingPlan
+      ? `Sign in or create an account to upgrade to ${planLabel(pendingPlan)}.`
+      : signup
+        ? `Create your ${companyName} account to save your plan and unlock Pro and Max search.`
+        : `Sign in to continue with ${companyName} search and your plan.`;
+    const submitBtn = authModal.querySelector("[data-tier='auth-submit']");
+    submitBtn.disabled = authSubmitting;
+    submitBtn.textContent = authSubmitting
+      ? (signup ? "Creating account…" : "Signing in…")
+      : (signup ? "Sign Up & Continue" : "Sign In & Continue");
+    authModal.querySelector("[data-tier='auth-alt']").innerHTML = signup
+      ? 'Already have an account? <button type="button" data-tier="view" data-view="login">Sign In</button>'
+      : 'Don\'t have an account? <button type="button" data-tier="view" data-view="signup">Sign Up</button>';
+    const passwordInput = authModal.querySelector("#se-auth-password");
+    passwordInput.autocomplete = signup ? "new-password" : "current-password";
     authModal.querySelector("[data-tier='form-error']").textContent = formError;
 
     if (siteLogin) siteLogin.textContent = auth.token ? planLabel(auth.plan) : "Login";
@@ -447,6 +528,9 @@
     formError = "";
     authModal.hidden = false;
     render();
+    setTimeout(() => {
+      authModal.querySelector(authView === "signup" ? "#se-auth-first" : "#se-auth-email")?.focus();
+    }, 60);
   }
 
   window.__seBeforeSearch = function () {
@@ -456,7 +540,7 @@
   };
 
   window.__seTierState = function () {
-    return { mode: searchMode, token: auth.token || "" };
+    return { mode: searchMode, token: auth.token || "", email: auth.email || "" };
   };
 
   window.__seRequestUpgrade = function () {
@@ -540,15 +624,17 @@
   authModal.addEventListener("click", (event) => {
     if (event.target === authModal || event.target.closest("[data-tier='close-auth']")) {
       authModal.hidden = true;
+      pendingPlan = null;
     }
   });
 
-  authModal.querySelector(".se-tier-switch").addEventListener("click", (event) => {
-    const btn = event.target.closest("[data-view]");
-    if (!btn) return;
+  authModal.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-tier='view']");
+    if (!btn || authSubmitting) return;
     authView = btn.dataset.view;
     formError = "";
     render();
+    authModal.querySelector(authView === "signup" ? "#se-auth-first" : "#se-auth-email")?.focus();
   });
 
   async function upgrade(planKey) {
@@ -596,11 +682,22 @@
     const firstName = form.firstName.value.trim();
     const lastName = form.lastName.value.trim();
     if (authView === "signup" && (!firstName || !lastName)) {
-      formError = "First name and last name are required";
+      formError = "First name and last name are required.";
+      render();
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      formError = "Enter a valid email address.";
+      render();
+      return;
+    }
+    if (!password || (authView === "signup" && password.length < 4)) {
+      formError = authView === "signup" ? "Password must be at least 4 characters." : "Enter your password.";
       render();
       return;
     }
     formError = "";
+    authSubmitting = true;
     render();
     try {
       const path = authView === "signup" ? "/api/auth/signup" : "/api/auth/login";
@@ -618,11 +715,13 @@
       auth.firstName = user.firstName || firstName;
       auth.lastName = user.lastName || lastName;
       auth.plan = normalizePlan(user.plan);
+      authSubmitting = false;
       authModal.hidden = true;
       form.reset();
       render();
       if (pendingPlan && pendingPlan !== "free") await upgrade(pendingPlan);
     } catch (err) {
+      authSubmitting = false;
       formError = err.message || "Sign in failed";
       render();
     }

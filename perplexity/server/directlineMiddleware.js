@@ -252,6 +252,11 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const isAdvancedEnergy = clientConfig.clientId === "advanced-energy";
         const officialUrls = (citations) =>
           filterOfficialCitations(citations, clientConfig).map((source) => source.url);
+        const telemetryIdentity = {
+          clientId: clientConfig.clientId,
+          ...(requestPayload.session_id ? { sessionId: String(requestPayload.session_id).slice(0, 120) } : {}),
+          ...(requestPayload.user_id ? { userId: String(requestPayload.user_id).slice(0, 200) } : {}),
+        };
 
         const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
         const lastUserMessage = messages.slice().reverse().find((m) => m.role === "user");
@@ -385,7 +390,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                clientId: clientConfig.clientId,
+                ...telemetryIdentity,
                 query: proResult.userQuery,
                 fromCache: false,
                 similarityScore: 0,
@@ -500,7 +505,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                  clientId: clientConfig.clientId,
+                  ...telemetryIdentity,
                   query: standardResult.userQuery,
                   fromCache: false,
                   similarityScore: 0,
@@ -802,7 +807,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              clientId: clientConfig.clientId,
+              ...telemetryIdentity,
               query: userQuery,
               fromCache: false,
               similarityScore: 0,

@@ -137,9 +137,14 @@ export function buildProSynthesisPayload(
       "Answer ONLY what was asked — 2 to 4 short sentences, plain prose (no ## headings, no tables, no bullet lists, no design/safety/mechanical sections, no related questions, no source lists).\n" +
       "Give exact numbers from the snippets. For output power include forced-air vs convection ratings when relevant.\n";
   } else {
+    const companyFollowUp =
+      clientConfig.clientId !== "advanced-energy" && options.isFollowUp && history.length;
     bodyInstructions =
       (isFollowUp && topicLabel
         ? `Follow-up about ${topicLabel}. Stay on topic.\n`
+        : "") +
+      (companyFollowUp
+        ? "This is a follow-up. Resolve words like it, its, this, they, and that from the earlier conversation, stay on that topic, and do not repeat the earlier answer.\n"
         : "") +
       `Use ONLY the numbered live search results from ${clientConfig.domains[0]} below.\n` +
       "Before writing, check spelling, grammar, symbol rendering, and consistency between every name and its quoted facts. Never output raw LaTeX. If a requested fact is not in the sources, say what is verified and what remains unverified.\n" +
@@ -328,7 +333,9 @@ export async function streamProTierAnswer({
   const useGroqSynthesis = synthesisKind !== "perplexity";
   const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   const { userQuery, searchQuery, topicHint, isFollowUp, isNarrowFollowUp } =
-    resolveGroundedSearchQuery(messages);
+    resolveGroundedSearchQuery(messages, {
+      advancedEnergy: clientConfig.clientId === "advanced-energy",
+    });
   const narrowFollowUp = isNarrowFollowUp;
   if (!userQuery) {
     stopHeartbeat();

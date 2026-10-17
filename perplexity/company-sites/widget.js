@@ -866,6 +866,8 @@
           client_id: cfg.clientId,
           client_secret: cfg.clientSecret,
           messages,
+          session_id: project.id,
+          ...(tier?.email ? { user_id: tier.email } : {}),
           stream: true,
           skip_cache: true,
           ...(tier?.mode ? { search_mode: tier.mode } : {}),
