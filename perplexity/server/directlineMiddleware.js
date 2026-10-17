@@ -4,7 +4,6 @@ import {
   buildAePerplexityPayload,
   buildAeAgentPayload,
   buildOpenAiChatPayload,
-  filterOfficialCitations,
   normalizeSearchMode,
 } from "./aeSearchConfig.js";
 import {
@@ -32,7 +31,7 @@ import {
   proAccessError,
   resolveRequestUserPlanForRequest,
 } from "./planAccess.js";
-import { streamProTierAnswer } from "./proSearchTier.js";
+import { groundedPromptForClient, streamProTierAnswer } from "./proSearchTier.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
 import { fetchTavilySearchResults } from "./tavilySearch.js";
 import {
@@ -44,7 +43,24 @@ import {
   parseAgentSseChunk,
   toSonarDeltaFrame,
 } from "./aeAgentStream.js";
+import {
+  buildAgentPayload,
+  buildPerplexityPayload,
+  filterOfficialCitations,
+  getClientConfig,
+} from "./clientConfig.js";
 export const CACHE_ENABLED = false;
+
+function withClientPrompt(payload, clientConfig, options = {}) {
+  const prompt = groundedPromptForClient(clientConfig, options);
+  if (Array.isArray(payload.messages)) {
+    payload.messages = payload.messages.map((message, index) =>
+      index === 0 && message?.role === "system" ? { ...message, content: prompt } : message
+    );
+  }
+  if (payload.instructions) payload.instructions = prompt;
+  return payload;
+}
 
 function cleanHeaderValue(val) {
   if (!val) return "";
@@ -232,6 +248,10 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         try {
           requestPayload = JSON.parse(bodyBuffer.toString("utf-8"));
         } catch (e) { }
+        const clientConfig = getClientConfig(requestPayload.client_id || requestPayload.clientId);
+        const isAdvancedEnergy = clientConfig.clientId === "advanced-energy";
+        const officialUrls = (citations) =>
+          filterOfficialCitations(citations, clientConfig).map((source) => source.url);
 
         const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
         const lastUserMessage = messages.slice().reverse().find((m) => m.role === "user");
@@ -351,6 +371,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             maxSearchResults,
             searchMode: "pro",
             synthesisKind: "groq",
+            clientConfig,
           });
 
           if (proResult?.userQuery && proResult.accumulatedText?.trim().length > 10) {
@@ -387,12 +408,16 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/chat/completions";
-          upstreamPayload = buildAePerplexityPayload(requestPayload);
+          upstreamPayload = isAdvancedEnergy
+            ? buildAePerplexityPayload(requestPayload)
+            : withClientPrompt(buildPerplexityPayload(requestPayload, clientConfig), clientConfig);
         } else if (searchMode === "agent") {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/v1/agent";
-          upstreamPayload = buildAeAgentPayload(requestPayload);
+          upstreamPayload = isAdvancedEnergy
+            ? buildAeAgentPayload(requestPayload)
+            : withClientPrompt(buildAgentPayload(requestPayload, clientConfig), clientConfig, { agent: true });
         } else if (searchMode === "standard") {
           const standardSearchProvider = resolveStandardSearchProvider(readEnvVar, initialEnv);
           const synthesisUrl = resolveStandardChatUrl(readEnvVar, initialEnv);
@@ -465,6 +490,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               searchMode: "standard",
               synthesisKind: "groq",
               fetchSearchResults: useTavily ? fetchTavilySearchResults : fetchSerperSearchResults,
+              clientConfig,
             });
 
             if (standardResult?.userQuery) {
@@ -506,7 +532,9 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/chat/completions";
-          upstreamPayload = buildAePerplexityPayload(requestPayload);
+          upstreamPayload = isAdvancedEnergy
+            ? buildAePerplexityPayload(requestPayload)
+            : withClientPrompt(buildPerplexityPayload(requestPayload, clientConfig), clientConfig);
         } else {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "openai")) || apiKey;
@@ -618,7 +646,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             try {
               const parsed = JSON.parse(resText);
               const text = parsed.output_text || parsed.output?.find?.((i) => i.type === "message")?.content?.[0]?.text || "";
-              const cites = filterOfficialCitations(
+              const cites = officialUrls(
                 (parsed.output || []).flatMap((item) =>
                   item.type === "search_results"
                     ? (item.results || []).map((r) => r.url || r.link).filter(Boolean)
@@ -730,7 +758,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             related = sanitizeRelatedQuestions(split.questions);
           }
         }
-        const cites = filterOfficialCitations(
+        const cites = officialUrls(
           citationsFromStream.length
             ? citationsFromStream
             : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : [])
@@ -743,7 +771,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         // Log telemetry after a live Perplexity response
         if (userQuery && accumulatedText && accumulatedText.trim().length > 10) {
           const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
-          const citations = filterOfficialCitations(
+          const citations = officialUrls(
             citationsFromStream.length
               ? citationsFromStream
               : lastParsedPayload?.citations || []

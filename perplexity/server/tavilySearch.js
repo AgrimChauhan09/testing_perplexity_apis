@@ -1,4 +1,5 @@
 import { AE_DOMAINS } from "./aeSearchConfig.js";
+import { isAllowedDomain } from "./clientConfig.js";
 
 const DEFAULT_TAVILY_SEARCH_URL = "https://api.tavily.com/search";
 
@@ -35,11 +36,13 @@ export async function fetchTavilySearchResults({
     throw new Error("Tavily Search API returned invalid JSON");
   }
   const raw = Array.isArray(data.results) ? data.results : [];
-  return raw.map((item) => ({
-    title: item.title || "",
-    url: item.url || item.link || "",
-    snippet: item.content || item.snippet || item.raw_content || "",
-  }));
+  return raw
+    .map((item) => ({
+      title: item.title || "",
+      url: item.url || item.link || "",
+      snippet: item.content || item.snippet || item.raw_content || "",
+    }))
+    .filter((item) => item.url && isAllowedDomain(item.url, domains));
 }
 
 export { DEFAULT_TAVILY_SEARCH_URL };

@@ -1,4 +1,5 @@
-import { AE_DOMAINS, isAeUrl } from "./aeSearchConfig.js";
+import { AE_DOMAINS } from "./aeSearchConfig.js";
+import { isAllowedDomain } from "./clientConfig.js";
 
 const DEFAULT_SERPER_SEARCH_URL = "https://google.serper.dev/search";
 
@@ -48,9 +49,9 @@ export async function fetchSerperSearchResults({
       url: item.link || item.url || "",
       snippet: item.snippet || item.description || "",
     }))
-    .filter((item) => item.url && isAeUrl(item.url));
+    .filter((item) => item.url && isAllowedDomain(item.url, domains));
 
-  if (mapped.length) return mapped;
+  if (mapped.length || !domains.includes("advancedenergy.com")) return mapped;
 
   return organic
     .map((item) => ({

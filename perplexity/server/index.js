@@ -1427,6 +1427,7 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log(`[Backend] AE React app       → http://localhost:${PORT}/`);
   console.log(`[Backend] Sir HTML (Miller)  → http://localhost:${PORT}/company-sites/miller.html`);
   console.log(`[Backend] Sir HTML (SEI)     → http://localhost:${PORT}/company-sites/sei.html`);
+  console.log(`[Backend] Sir HTML (Rochester) → http://localhost:${PORT}/company-sites/rocelec.html`);
 
   if (process.env.SKIP_EMBEDDING_WARMUP !== "true") {
     getEmbeddingPipeline().catch((err) => {

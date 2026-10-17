@@ -110,7 +110,7 @@ export function rankSearchResultsForQuery(results = [], query = "") {
     .map((row) => row.item);
 }
 
-function humanizeSourceTitle(item = {}, url = "") {
+function humanizeSourceTitle(item = {}, url = "", companyName = "Advanced Energy") {
   let title = String(item.title || item.name || "").replace(/\s+/g, " ").trim();
   const urlLower = url.toLowerCase();
 
@@ -118,7 +118,7 @@ function humanizeSourceTitle(item = {}, url = "") {
     if (/lpp300/.test(urlLower)) title = "LPP300 series product page";
     else if (/lcm300/.test(urlLower)) title = "LCM300 series product page";
     else if (/\.pdf/.test(urlLower)) title = "Product datasheet (PDF)";
-    else title = "Advanced Energy product page";
+    else title = `${companyName} page`;
   }
 
   if (/\|\s*\d+\s*w/i.test(title) && !/\]\(/.test(title)) {
@@ -145,7 +145,7 @@ export function buildOfficialSourcesMarkdown(results = [], options = {}) {
 
   for (const item of ranked) {
     const url = String(item.url || item.link || "").trim();
-    const title = humanizeSourceTitle(item, url);
+    const title = humanizeSourceTitle(item, url, options.companyName);
     if (!url || isWeakAeUrl(url) || isGenericApplicationUrl(url)) continue;
     if (isLowValueSourceUrl(url, title)) continue;
 
@@ -235,7 +235,7 @@ function formatRelatedQuestionsBlock(questions = []) {
  * Standard / Pro grounded Groq: polished body + ranked official links from search API.
  */
 export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], options = {}) {
-  const { relatedQuestions = [], query = "", narrowFollowUp = false } = options;
+  const { relatedQuestions = [], query = "", narrowFollowUp = false, companyName } = options;
 
   if (narrowFollowUp) {
     return condenseNarrowFollowUpAnswer(rawText);
@@ -245,7 +245,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   let body = stripOfficialSourcesSection(split.answerText);
   body = polishGroundedAnswerBody(body);
 
-  const official = buildOfficialSourcesMarkdown(searchResults, { query, maxItems: 5 });
+  const official = buildOfficialSourcesMarkdown(searchResults, { query, maxItems: 5, companyName });
   const related =
     relatedQuestions.length > 0 ? relatedQuestions : split.questions;
 
