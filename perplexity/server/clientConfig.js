@@ -243,8 +243,10 @@ export const CLIENTS = {
     opensearchIndex: "rochester_qa_turns",
     legacyCacheIds: false,
     clientSecret: "rochester_demo_secret_2026",
-    adminEmail: "admin@rocelec.com",
-    adminPassword: "rochester123",
+    adminEmail: "admin@rochester.com",
+    adminPassword: "admin123",
+    separateAdmin: true,
+    chromaEnvSuffix: "ROCHESTER",
   },
   /** Littelfuse — hardcoded Chroma collections (do not auto-generate littelfuse_* duplicates). */
   litt_0259c6c4: {
@@ -273,7 +275,49 @@ const ENV_COMPANY_CREDENTIAL_KEYS = {
     adminPassword: "LITTELFUSE_ADMIN_PASSWORD",
     clientSecret: "LITTELFUSE_CLIENT_SECRET",
   },
+  "rochester-electronics": {
+    adminEmail: "ROCHESTER_ADMIN_EMAIL",
+    adminPassword: "ROCHESTER_ADMIN_PASSWORD",
+    clientSecret: "ROCHESTER_CLIENT_SECRET",
+  },
 };
+
+/** Admin login for clients with their own portal; env overrides the CLIENTS defaults. */
+export function getSeparateAdminCredentials(clientId) {
+  let config;
+  try {
+    config = getClientConfig(clientId);
+  } catch {
+    return null;
+  }
+  if (!config.separateAdmin) return null;
+  const env = getEnvCompanyCredentials(config.clientId) || {};
+  const email = env.adminEmail || String(config.adminEmail || "").trim().toLowerCase();
+  const password = env.adminPassword ?? config.adminPassword;
+  if (!email || !password) return null;
+  return { clientId: config.clientId, email, password: String(password) };
+}
+
+/** Chroma Cloud connection for a client with its own database (CHROMA_*_<SUFFIX> in .env). */
+export function getClientChromaOptions(clientId) {
+  let config;
+  try {
+    config = getClientConfig(clientId);
+  } catch {
+    return null;
+  }
+  const suffix = config.chromaEnvSuffix;
+  if (!suffix) return null;
+  const apiKey = process.env[`CHROMA_API_KEY_${suffix}`];
+  if (!apiKey) return null;
+  return {
+    host: process.env[`CHROMA_HOST_${suffix}`] || "api.trychroma.com",
+    apiKey,
+    tenant: process.env[`CHROMA_TENANT_${suffix}`] || undefined,
+    database: process.env[`CHROMA_DATABASE_${suffix}`] || undefined,
+    queryLogsCollection: config.chromaQueryLogs || `${config.clientId}_query_logs`,
+  };
+}
 
 /** Admin + widget secret for a company client, read from process.env. */
 export function getEnvCompanyCredentials(clientId) {

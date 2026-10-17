@@ -385,6 +385,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
+                clientId: clientConfig.clientId,
                 query: proResult.userQuery,
                 fromCache: false,
                 similarityScore: 0,
@@ -493,7 +494,22 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               clientConfig,
             });
 
-            if (standardResult?.userQuery) {
+            if (standardResult?.userQuery && !isAdvancedEnergy) {
+              const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
+              fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  clientId: clientConfig.clientId,
+                  query: standardResult.userQuery,
+                  fromCache: false,
+                  similarityScore: 0,
+                  responseTimeMs: standardResult.responseTimeMs,
+                  sources: (standardResult.cites || []).map((url) => ({ title: url, url })),
+                  answer: standardResult.accumulatedText,
+                }),
+              }).catch(() => {});
+            } else if (standardResult?.userQuery) {
               const turnSources = (standardResult.cites || []).map((url) => ({
                 title: url.split("/").pop()?.replace(/[-_]/g, " ") || "Advanced Energy",
                 url,
@@ -786,6 +802,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
+              clientId: clientConfig.clientId,
               query: userQuery,
               fromCache: false,
               similarityScore: 0,

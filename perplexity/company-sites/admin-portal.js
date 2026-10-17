@@ -17,6 +17,7 @@
     const port = location.port;
     if ((host === "localhost" || host === "127.0.0.1") && port === "3001") return "";
     if (host === "d2u9tmjlemhxqx.cloudfront.net") return "";
+    if (host.endsWith(".onrender.com")) return "";
     return AWS_ORIGIN;
   }
 
