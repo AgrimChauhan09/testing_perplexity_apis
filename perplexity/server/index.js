@@ -25,6 +25,7 @@ import {
   saveProject,
   deleteUserProject,
 } from "./projectStore.js";
+import { getClientChromaOptions, getSeparateAdminCredentials } from "./clientConfig.js";
 
 dotenv.config();
 
@@ -207,6 +208,62 @@ async function initChroma() {
   }
 }
 
+function queryLogFromChroma(id, metadata) {
+  const meta = metadata || {};
+  let sources = [];
+  try { sources = meta.sourcesJson ? JSON.parse(meta.sourcesJson) : []; } catch (e) { }
+  return {
+    id,
+    query: meta.query || "",
+    sessionId: meta.sessionId || "guest_session",
+    userId: meta.userId || "guest",
+    fromCache: Boolean(meta.fromCache),
+    similarityScore: meta.similarityScore != null ? Number(meta.similarityScore) : 0,
+    responseTimeMs: meta.responseTimeMs != null ? Number(meta.responseTimeMs) : 0,
+    timestamp: meta.timestamp != null ? Number(meta.timestamp) : Date.now(),
+    sources,
+    answer: meta.answer || "",
+  };
+}
+
+// Clients with their own admin portal keep logs apart from Advanced Energy (own Chroma DB when configured).
+const companyQueryLogStores = new Map();
+
+function companyQueryLogStore(clientId) {
+  if (!companyQueryLogStores.has(clientId)) {
+    companyQueryLogStores.set(clientId, { logs: [], collection: null });
+  }
+  return companyQueryLogStores.get(clientId);
+}
+
+async function initCompanyChroma(clientId) {
+  const opts = getClientChromaOptions(clientId);
+  if (!opts) return;
+  const store = companyQueryLogStore(clientId);
+  try {
+    const client = new ChromaClient({
+      host: opts.host,
+      ssl: true,
+      port: 443,
+      headers: { Authorization: `Bearer ${opts.apiKey}`, "x-chroma-token": opts.apiKey },
+      ...(opts.tenant ? { tenant: opts.tenant } : {}),
+      ...(opts.database ? { database: opts.database } : {}),
+    });
+    store.collection = await client.getOrCreateCollection({
+      name: opts.queryLogsCollection,
+      embeddingFunction: miniLMEmbeddingFunction,
+    });
+    const res = await store.collection.get({ limit: 300 });
+    const logs = (res?.ids || []).map((id, i) => queryLogFromChroma(id, res.metadatas?.[i]));
+    logs.sort((a, b) => b.timestamp - a.timestamp);
+    store.logs = logs.slice(0, 500);
+    console.log(`[Backend] ${clientId} Chroma connected (${opts.database || "default db"}), ${store.logs.length} query logs.`);
+  } catch (err) {
+    store.collection = null;
+    console.error(`[Backend] ${clientId} Chroma init failed (memory only):`, err.message);
+  }
+}
+
 // Load persisted query logs and QA turns from ChromaDB Cloud into the in-memory
 // caches so the admin portal and semantic cache survive Render restarts/sleeps.
 async function hydrateFromChroma() {
@@ -214,23 +271,7 @@ async function hydrateFromChroma() {
     try {
       const res = await queryLogsCollection.get({ limit: 300 });
       if (res && res.ids && res.ids.length > 0) {
-        const logs = res.ids.map((id, i) => {
-          const meta = res.metadatas[i] || {};
-          let sources = [];
-          try { sources = meta.sourcesJson ? JSON.parse(meta.sourcesJson) : []; } catch (e) { }
-          return {
-            id,
-            query: meta.query || "",
-            sessionId: meta.sessionId || "guest_session",
-            userId: meta.userId || "guest",
-            fromCache: Boolean(meta.fromCache),
-            similarityScore: meta.similarityScore != null ? Number(meta.similarityScore) : 0,
-            responseTimeMs: meta.responseTimeMs != null ? Number(meta.responseTimeMs) : 0,
-            timestamp: meta.timestamp != null ? Number(meta.timestamp) : Date.now(),
-            sources,
-            answer: meta.answer || "",
-          };
-        });
+        const logs = res.ids.map((id, i) => queryLogFromChroma(id, res.metadatas[i]));
         logs.sort((a, b) => b.timestamp - a.timestamp);
         inMemoryQueryLogs.length = 0;
         inMemoryQueryLogs.push(...logs.slice(0, 500));
@@ -833,18 +874,23 @@ export async function logQueryMetric(data) {
     answer: data.answer ? data.answer.substring(0, 500) : "",
   };
 
-  inMemoryQueryLogs.unshift(entry);
-  if (inMemoryQueryLogs.length > 500) inMemoryQueryLogs.pop();
-  console.log(`[Telemetry Log] Q: "${entry.query.substring(0, 30)}" | Cache: ${entry.fromCache} | Sim: ${entry.similarityScore.toFixed(3)} | Time: ${entry.responseTimeMs}ms`);
+  const separateAdmin = data.clientId ? getSeparateAdminCredentials(data.clientId) : null;
+  const companyStore = separateAdmin ? companyQueryLogStore(separateAdmin.clientId) : null;
+  const logs = companyStore ? companyStore.logs : inMemoryQueryLogs;
+  const collection = companyStore ? companyStore.collection : queryLogsCollection;
+
+  logs.unshift(entry);
+  if (logs.length > 500) logs.pop();
+  console.log(`[Telemetry Log]${companyStore ? ` [${separateAdmin.clientId}]` : ""} Q: "${entry.query.substring(0, 30)}" | Cache: ${entry.fromCache} | Sim: ${entry.similarityScore.toFixed(3)} | Time: ${entry.responseTimeMs}ms`);
 
   // Persist to ChromaDB Cloud so logs survive Render restarts/sleeps
-  if (queryLogsCollection) {
+  if (collection) {
     try {
       const logEmbedding = await getEmbedding(entry.query);
       if (!Array.isArray(logEmbedding) || logEmbedding.length !== 384) {
         throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${logEmbedding ? logEmbedding.length : 0}`);
       }
-      await queryLogsCollection.upsert({
+      await collection.upsert({
         ids: [entry.id],
         embeddings: [logEmbedding],
         metadatas: [
@@ -901,18 +947,33 @@ function adminAuthMiddleware(req, res, next) {
   }
 }
 
+function aeAdminOnly(req, res, next) {
+  if (req.admin?.clientId) {
+    return res.status(403).json({ error: "Forbidden: Advanced Energy admin only" });
+  }
+  next();
+}
+
+function adminQueryLogs(req) {
+  const clientId = req.admin?.clientId;
+  return clientId ? companyQueryLogStore(clientId).logs : inMemoryQueryLogs;
+}
+
 app.post("/api/admin/login", async (req, res) => {
   try {
-    const adminEmail = process.env.ADMIN_EMAIL.trim().toLowerCase();
-    const adminPassword = process.env.ADMIN_PASSWORD;
-    const { email, password } = req.body || {};
+    const { email, password, clientId } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ error: "Email and password are required" });
     }
+    const companyAdmin = clientId ? getSeparateAdminCredentials(clientId) : null;
+    const adminEmail = companyAdmin ? companyAdmin.email : process.env.ADMIN_EMAIL.trim().toLowerCase();
+    const adminPassword = companyAdmin ? companyAdmin.password : process.env.ADMIN_PASSWORD;
     const normEmail = email.toLowerCase().trim();
     if (normEmail === adminEmail && password === adminPassword) {
+      const claims = { email: adminEmail, isAdmin: true, role: "administrator" };
+      if (companyAdmin) claims.clientId = companyAdmin.clientId;
       const token = jwt.sign(
-        { email: adminEmail, isAdmin: true, role: "administrator" },
+        claims,
         JWT_SECRET,
         { expiresIn: "1d" }
       );
@@ -930,7 +991,7 @@ app.post("/api/admin/login", async (req, res) => {
   }
 });
 
-app.get("/api/admin/tickets", adminAuthMiddleware, async (req, res) => {
+app.get("/api/admin/tickets", adminAuthMiddleware, aeAdminOnly, async (req, res) => {
   try {
     const tickets = await listTickets();
     return res.json({ tickets });
@@ -940,7 +1001,7 @@ app.get("/api/admin/tickets", adminAuthMiddleware, async (req, res) => {
   }
 });
 
-app.patch("/api/admin/tickets/:ticketId", adminAuthMiddleware, async (req, res) => {
+app.patch("/api/admin/tickets/:ticketId", adminAuthMiddleware, aeAdminOnly, async (req, res) => {
   try {
     const ticket = await updateTicket(req.params.ticketId, req.body || {}, req.admin.email);
     return res.json({ ticket });
@@ -954,13 +1015,14 @@ app.get("/api/admin/queries", adminAuthMiddleware, async (req, res) => {
   try {
     // 1. Calculate query frequency counts across all logged queries
     const frequencyMap = new Map();
-    inMemoryQueryLogs.forEach((log) => {
+    const logs = adminQueryLogs(req);
+    logs.forEach((log) => {
       const norm = (log.query || "").trim().toLowerCase();
       frequencyMap.set(norm, (frequencyMap.get(norm) || 0) + 1);
     });
 
     // 2. Enhance logs with repeat counts and highlight status
-    const queries = inMemoryQueryLogs.map((log) => {
+    const queries = logs.map((log) => {
       const norm = (log.query || "").trim().toLowerCase();
       const count = frequencyMap.get(norm) || 1;
       return {
@@ -981,9 +1043,10 @@ import { getCrawlerStatus, runCrawlerCycle, startPeriodicCrawler } from "./crawl
 
 app.get("/api/admin/stats", adminAuthMiddleware, async (req, res) => {
   try {
-    const totalQueries = inMemoryQueryLogs.length;
-    const cacheHits = inMemoryQueryLogs.filter((q) => q.fromCache);
-    const apiCalls = inMemoryQueryLogs.filter((q) => !q.fromCache);
+    const logs = adminQueryLogs(req);
+    const totalQueries = logs.length;
+    const cacheHits = logs.filter((q) => q.fromCache);
+    const apiCalls = logs.filter((q) => !q.fromCache);
 
     const cacheHitCount = cacheHits.length;
     const cacheHitRate = totalQueries > 0 ? (cacheHitCount / totalQueries) * 100 : 0;
@@ -1001,7 +1064,7 @@ app.get("/api/admin/stats", adminAuthMiddleware, async (req, res) => {
     const speedupFactor = avgCacheTime > 0 && avgApiTime > 0 ? (avgApiTime / avgCacheTime).toFixed(1) : "N/A";
 
     const frequencyMap = new Map();
-    inMemoryQueryLogs.forEach((log) => {
+    logs.forEach((log) => {
       const norm = (log.query || "").trim().toLowerCase();
       frequencyMap.set(norm, (frequencyMap.get(norm) || 0) + 1);
     });
@@ -1028,7 +1091,7 @@ app.get("/api/admin/stats", adminAuthMiddleware, async (req, res) => {
   }
 });
 
-app.post("/api/admin/crawler/run", adminAuthMiddleware, async (req, res) => {
+app.post("/api/admin/crawler/run", adminAuthMiddleware, aeAdminOnly, async (req, res) => {
   try {
     const result = await runCrawlerCycle(inMemoryQueryLogs, inMemoryQATurns, sessionsCollection);
     return res.json({
@@ -1042,7 +1105,7 @@ app.post("/api/admin/crawler/run", adminAuthMiddleware, async (req, res) => {
   }
 });
 
-app.post("/api/admin/clean-duplicates", adminAuthMiddleware, async (req, res) => {
+app.post("/api/admin/clean-duplicates", adminAuthMiddleware, aeAdminOnly, async (req, res) => {
   try {
     let deletedCount = 0;
     if (sessionsCollection) {
@@ -1444,6 +1507,8 @@ app.listen(PORT, "0.0.0.0", () => {
     .catch((err) => {
       console.error("[Backend] Background ChromaDB init failed:", err.message);
     });
+
+  initCompanyChroma("rochester-electronics");
 
   initTicketStore().catch((err) => {
     console.error("[tickets] MongoDB initialization failed; tickets will use memory until MongoDB is available:", err.message);
