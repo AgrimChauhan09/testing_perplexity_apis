@@ -131,11 +131,20 @@ export function parseGroqCapacityError(errText = "") {
     return match ? Number(match[1]) : null;
   };
   const wait = /try again in\s+([0-9.]+)\s*s/i.exec(text);
+  const limit = number("Limit");
+  const used = number("Used");
+  let waitMs = wait ? Math.ceil(Number(wait[1]) * 1000) : 0;
+  // When the minute bucket is almost full, an immediate tiny retry still fails
+  // (input+output both count toward TPM). Pause until the window rolls.
+  if (!waitMs && limit && used && used / limit >= 0.88) {
+    waitMs = 18_000;
+  }
+  waitMs = Math.min(45_000, Math.max(0, waitMs));
   return {
-    limit: number("Limit"),
+    limit,
     requested: number("Requested"),
-    used: number("Used"),
-    waitMs: wait ? Math.min(15_000, Math.ceil(Number(wait[1]) * 1000)) : 0,
+    used,
+    waitMs,
   };
 }
 
@@ -146,11 +155,13 @@ export function shrinkGroqPayloadForCapacity(payload = {}, info = {}) {
     maxAssistantChars: 400,
     maxUserHistoryChars: 300,
     maxHistoryMessages: 2,
-    maxSearchBlockChars: 2_200,
+    maxSearchBlockChars: 1_200,
   });
-  const limit = info.limit || 8_000;
+  const limit = info.limit || 200_000;
   const used = info.used || 0;
-  const room = Math.max(512, limit - used);
-  fitted.max_tokens = Math.min(fitted.max_tokens || 1024, 1024, room);
+  const room = Math.max(256, limit - used);
+  // Output cap must leave headroom for prompt tokens in the same TPM minute.
+  const safeOut = Math.min(384, Math.max(128, Math.floor(room * 0.35)));
+  fitted.max_tokens = Math.min(fitted.max_tokens || safeOut, safeOut);
   return fitted;
 }

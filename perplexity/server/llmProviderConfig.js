@@ -85,7 +85,7 @@ export function resolveTavilySearchUrl(readEnvVar, initialEnv = {}) {
   ).trim();
 }
 
-/** serper (default) | tavily | groq-only — Standard tier search before Groq synthesis */
+/** serper (default) | perplexity | tavily | groq-only — Standard tier search before Groq synthesis */
 export function resolveStandardSearchProvider(readEnvVar, initialEnv = {}) {
   const raw = String(
     readEnvVar("LLM_STANDARD_SEARCH_PROVIDER") ||
@@ -94,6 +94,7 @@ export function resolveStandardSearchProvider(readEnvVar, initialEnv = {}) {
   )
     .trim()
     .toLowerCase();
+  if (raw === "perplexity" || raw === "pplx") return "perplexity";
   if (raw === "tavily") return "tavily";
   if (raw === "groq-only" || raw === "groq" || raw === "off") return "groq-only";
   return "serper";

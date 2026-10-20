@@ -31,7 +31,15 @@ import {
   proAccessError,
   resolveRequestUserPlanForRequest,
 } from "./planAccess.js";
-import { groundedPromptForClient, streamProTierAnswer } from "./proSearchTier.js";
+import {
+  collectPartEvidence,
+  fetchPerplexitySearchResults,
+  formatEvidenceForAgent,
+  groundedPromptForClient,
+  streamProTierAnswer,
+} from "./proSearchTier.js";
+import { resolveGroundedSearchQuery } from "./conversationContext.js";
+import { rankSearchResultsForQuery } from "./groundedAnswerFinalize.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
 import { fetchTavilySearchResults } from "./tavilySearch.js";
 import {
@@ -48,6 +56,7 @@ import {
   buildPerplexityPayload,
   filterOfficialCitations,
   getClientConfig,
+  sourceSnippet,
 } from "./clientConfig.js";
 export const CACHE_ENABLED = false;
 
@@ -60,6 +69,37 @@ function withClientPrompt(payload, clientConfig, options = {}) {
   }
   if (payload.instructions) payload.instructions = prompt;
   return payload;
+}
+
+/**
+ * Serper is the one configured provider that resolves an exact part number and
+ * indexes the document CDNs, so every tier uses it for datasheet discovery and
+ * as the fallback when its own search misses the part.
+ */
+function resolveKeywordSearch(readEnvVar, initialEnv) {
+  const apiKey = cleanHeaderValue(resolveSerperApiKey(readEnvVar, initialEnv));
+  if (!apiKey) return null;
+  return {
+    fetchSearchResults: fetchSerperSearchResults,
+    apiKey,
+    searchUrl: resolveSerperSearchUrl(readEnvVar, initialEnv),
+  };
+}
+
+/**
+ * The Agent API reports its whole crawl list, so a catalogue site returns
+ * dozens of unrelated pages. Lead with the verified documents and keep only
+ * the crawled pages that rank for the question.
+ */
+function agentCitations(urls, { searchMode, isAdvancedEnergy, userQuery, evidence = [] }) {
+  if (searchMode !== "agent" || isAdvancedEnergy) return urls;
+
+  const ranked = rankSearchResultsForQuery(
+    urls.map((url) => ({ url, title: url })),
+    userQuery
+  ).map((item) => item.url);
+
+  return [...new Set([...evidence.map((item) => item.url), ...ranked])].slice(0, 10);
 }
 
 function cleanHeaderValue(val) {
@@ -377,6 +417,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             searchMode: "pro",
             synthesisKind: "groq",
             clientConfig,
+            keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv),
           });
 
           if (proResult?.userQuery && proResult.accumulatedText?.trim().length > 10) {
@@ -384,7 +425,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             const turnSources = (proResult.cites || []).map((urlStr) => ({
               title: urlStr,
               url: urlStr,
-              snippet: "Official product documentation on advancedenergy.com",
+              snippet: sourceSnippet(clientConfig),
             }));
             fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
               method: "POST",
@@ -406,6 +447,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         let upstreamUrl;
         let upstreamPayload;
         let routeApiKey = apiKey;
+        let agentEvidence = [];
 
         if (toolMode) {
           // Market pricing intentionally uses only Advanced Energy's public
@@ -421,9 +463,30 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/v1/agent";
-          upstreamPayload = isAdvancedEnergy
-            ? buildAeAgentPayload(requestPayload)
-            : withClientPrompt(buildAgentPayload(requestPayload, clientConfig), clientConfig, { agent: true });
+          if (isAdvancedEnergy) {
+            upstreamPayload = buildAeAgentPayload(requestPayload);
+          } else {
+            upstreamPayload = withClientPrompt(
+              buildAgentPayload(requestPayload, clientConfig),
+              clientConfig,
+              { agent: true }
+            );
+            const { searchQuery, topicHint } = resolveGroundedSearchQuery(messages, {
+              advancedEnergy: false,
+            });
+            if (topicHint) {
+              agentEvidence = await collectPartEvidence({
+                query: searchQuery,
+                clientConfig,
+                keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv),
+              });
+              const block = formatEvidenceForAgent(
+                agentEvidence,
+                clientConfig.defaultSource?.title || clientConfig.clientId
+              );
+              if (block) upstreamPayload.input = `${upstreamPayload.input}\n${block}`;
+            }
+          }
         } else if (searchMode === "standard") {
           const standardSearchProvider = resolveStandardSearchProvider(readEnvVar, initialEnv);
           const synthesisUrl = resolveStandardChatUrl(readEnvVar, initialEnv);
@@ -439,20 +502,29 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "openai")) || apiKey;
           const synthesisModel = resolveStandardModel(readEnvVar, initialEnv);
 
-          if (standardSearchProvider === "serper" || standardSearchProvider === "tavily") {
+          if (
+            standardSearchProvider === "serper" ||
+            standardSearchProvider === "tavily" ||
+            standardSearchProvider === "perplexity"
+          ) {
             const useTavily = standardSearchProvider === "tavily";
+            const usePerplexity = standardSearchProvider === "perplexity";
             const searchApiKey = cleanHeaderValue(
-              useTavily
-                ? resolveTavilyApiKey(readEnvVar, initialEnv)
-                : resolveSerperApiKey(readEnvVar, initialEnv)
+              usePerplexity
+                ? resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")
+                : useTavily
+                  ? resolveTavilyApiKey(readEnvVar, initialEnv)
+                  : resolveSerperApiKey(readEnvVar, initialEnv)
             );
             if (!searchApiKey) {
               stopHeartbeat();
               res.write(
                 `data: ${JSON.stringify({
-                  error: useTavily
-                    ? "Standard (Tavily) requires TAVILY_API_KEY=tvly-… in .env."
-                    : "Standard (Serper) requires SERPER_API_KEY in .env — get one at serper.dev.",
+                  error: usePerplexity
+                    ? "Standard (Perplexity Search) requires PERPLEXITY_API_KEY in .env (same key as Pro search)."
+                    : useTavily
+                      ? "Standard (Tavily) requires TAVILY_API_KEY=tvly-… in .env."
+                      : "Standard (Serper) requires SERPER_API_KEY in .env — get one at serper.dev.",
                 })}\n\n`
               );
               res.write("data: [DONE]\n\n");
@@ -471,9 +543,11 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               res.end();
               return;
             }
-            const searchUrl = useTavily
-              ? resolveTavilySearchUrl(readEnvVar, initialEnv)
-              : resolveSerperSearchUrl(readEnvVar, initialEnv);
+            const searchUrl = usePerplexity
+              ? resolveProSearchUrl(readEnvVar, initialEnv)
+              : useTavily
+                ? resolveTavilySearchUrl(readEnvVar, initialEnv)
+                : resolveSerperSearchUrl(readEnvVar, initialEnv);
             const maxSearchRaw =
               readEnvVar("LLM_STANDARD_SEARCH_MAX_RESULTS") ||
               initialEnv.LLM_STANDARD_SEARCH_MAX_RESULTS ||
@@ -495,8 +569,13 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               maxSearchResults,
               searchMode: "standard",
               synthesisKind: "groq",
-              fetchSearchResults: useTavily ? fetchTavilySearchResults : fetchSerperSearchResults,
+              fetchSearchResults: usePerplexity
+                ? fetchPerplexitySearchResults
+                : useTavily
+                  ? fetchTavilySearchResults
+                  : fetchSerperSearchResults,
               clientConfig,
+              keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv),
             });
 
             if (standardResult?.userQuery && !isAdvancedEnergy) {
@@ -705,7 +784,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         let relatedQuestionsFromStream = [];
         let citationsFromStream = [];
         let sseLineBuffer = "";
-        const agentState = usePerplexityAgentStream ? createAgentStreamState() : null;
+        const agentState = usePerplexityAgentStream ? createAgentStreamState(clientConfig) : null;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -779,10 +858,13 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             related = sanitizeRelatedQuestions(split.questions);
           }
         }
-        const cites = officialUrls(
-          citationsFromStream.length
-            ? citationsFromStream
-            : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : [])
+        const cites = agentCitations(
+          officialUrls(
+            citationsFromStream.length
+              ? citationsFromStream
+              : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : [])
+          ),
+          { searchMode, isAdvancedEnergy, userQuery, evidence: agentEvidence }
         );
         metaPayload.related_questions = related;
         if (cites.length) metaPayload.citations = cites;
@@ -800,7 +882,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           const turnSources = citations.map((urlStr) => ({
             title: urlStr,
             url: urlStr,
-            snippet: "Official product documentation on advancedenergy.com",
+            snippet: sourceSnippet(clientConfig),
           }));
 
           fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
