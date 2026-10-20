@@ -1,5 +1,6 @@
 import { isWeakAeUrl } from "./aeSearchConfig.js";
 import { splitEmbeddedRelatedQuestions } from "./answerRelatedQuestions.js";
+import { extractPartCandidates, normalizePartKey, partPrefixKey } from "./partNumbers.js";
 
 /** Remove model-written Official sources (often broken after client URL stripping). */
 export function stripOfficialSourcesSection(text = "") {
@@ -31,6 +32,43 @@ export function extractProductHintsFromQuery(query = "") {
   return [...hints];
 }
 
+/**
+ * AE series shapes plus generic catalogue part numbers, so distributor queries
+ * such as "NB6L295MMNTXG package" rank their own documents first.
+ */
+export function extractSearchHints(query = "") {
+  const hints = new Set(extractProductHintsFromQuery(query));
+  for (const part of extractPartCandidates(query, { max: 4 })) {
+    hints.add(normalizePartKey(part));
+  }
+  return [...hints];
+}
+
+/**
+ * Drop results that never mention the part. Semantic site search answers a
+ * part-number query with "similar" catalogue entries, and quoting those is how
+ * an answer ends up describing a different device.
+ */
+export function filterResultsToPart(results = [], query = "") {
+  const list = Array.isArray(results) ? results : [];
+  const parts = extractPartCandidates(query, { max: 2 });
+  if (!parts.length || !list.length) return { results: list, matched: false };
+
+  const prefixes = parts.map(partPrefixKey);
+  const relevant = list.filter((item) => {
+    const blob = normalizePartKey(`${item.title || ""} ${item.url || item.link || ""} ${item.snippet || ""}`);
+    return prefixes.some((prefix) => blob.includes(prefix));
+  });
+  // Keep everything when nothing matched: thin evidence beats no evidence.
+  return relevant.length ? { results: relevant, matched: true } : { results: list, matched: false };
+}
+
+function isDatasheetResult(item = {}) {
+  if (item.officialTechnicalPdf || item.sourceType === "datasheet") return true;
+  const blob = `${item.title || ""} ${item.url || item.link || ""}`;
+  return /\.pdf(\?|$)/i.test(blob) && /datasheet|data sheet|dsheet|\bds\b/i.test(blob);
+}
+
 function normalizeSourceUrlKey(url = "") {
   try {
     const u = new URL(String(url).trim());
@@ -50,12 +88,18 @@ function scoreSearchResult(item = {}, hints = []) {
   const blob = `${title} ${url} ${snippet}`.toLowerCase();
   let score = 0;
 
+  const compactBlob = normalizePartKey(blob);
   for (const hint of hints) {
     const spaced = hint.replace(/(\d+)/, " $1");
     if (blob.includes(hint)) score += 12;
     else if (blob.includes(spaced.trim())) score += 8;
+    // Rochester names RE_DSHEET_MC14007UBFELG-ROC.pdf for the MC14007UBDG page,
+    // so an exact token match would miss the part's own datasheet.
+    else if (hint.length >= 6 && compactBlob.includes(partPrefixKey(hint))) score += 7;
   }
 
+  if (item.officialCatalogRecord || item.sourceType === "catalog") score += 22;
+  if (isDatasheetResult(item)) score += 10;
   if (/\.pdf(\?|$)/i.test(url)) score += 4;
   if (/\/products?\//i.test(url)) score += 3;
   if (isWeakAeUrl(url)) score -= 20;
@@ -99,7 +143,7 @@ export function isGenericApplicationUrl(url = "") {
 
 /** Re-order and drop irrelevant search hits before sources / citations. */
 export function rankSearchResultsForQuery(results = [], query = "") {
-  const hints = extractProductHintsFromQuery(query);
+  const hints = extractSearchHints(query);
   const list = Array.isArray(results) ? results : [];
   if (!hints.length) return list;
 
@@ -110,9 +154,21 @@ export function rankSearchResultsForQuery(results = [], query = "") {
     .map((row) => row.item);
 }
 
+/** RE_DSHEET_MC14007UBFELG-ROC.pdf → "MC14007UBFELG datasheet (PDF)". */
+function datasheetTitleFromUrl(url = "") {
+  const file = decodeURIComponent(String(url).split("?")[0].split("/").pop() || "");
+  const match = /^RE_DSHEET_(.+?)\.pdf$/i.exec(file);
+  if (!match) return "";
+  const part = match[1].replace(/[-_](ROC[A-Z]?|REI|ROCV)$/i, "").replace(/_/g, " ").trim();
+  return part ? `${part} datasheet (PDF)` : "";
+}
+
 function humanizeSourceTitle(item = {}, url = "", companyName = "Advanced Energy") {
   let title = String(item.title || item.name || "").replace(/\s+/g, " ").trim();
   const urlLower = url.toLowerCase();
+
+  const datasheetTitle = datasheetTitleFromUrl(url);
+  if (datasheetTitle) return datasheetTitle;
 
   if (!title || /^artesyn\s+lcm\d*$/i.test(title) || title.length < 6) {
     if (/lpp300/.test(urlLower)) title = "LPP300 series product page";
@@ -143,22 +199,34 @@ export function buildOfficialSourcesMarkdown(results = [], options = {}) {
   const seenUrl = new Set();
   const seenTitle = new Set();
 
-  for (const item of ranked) {
+  const usable = (item) => {
     const url = String(item.url || item.link || "").trim();
+    if (!url || isWeakAeUrl(url) || isGenericApplicationUrl(url)) return null;
     const title = humanizeSourceTitle(item, url, options.companyName);
-    if (!url || isWeakAeUrl(url) || isGenericApplicationUrl(url)) continue;
-    if (isLowValueSourceUrl(url, title)) continue;
+    if (isLowValueSourceUrl(url, title)) return null;
+    if (seenUrl.has(normalizeSourceUrlKey(url))) return null;
+    if (seenTitle.has(title.toLowerCase())) return null;
+    return { url, title };
+  };
 
-    const urlKey = normalizeSourceUrlKey(url);
-    if (seenUrl.has(urlKey)) continue;
+  const append = (entry) => {
+    seenUrl.add(normalizeSourceUrlKey(entry.url));
+    seenTitle.add(entry.title.toLowerCase());
+    lines.push(`- [${entry.title}](${entry.url})`);
+  };
 
-    const titleKey = title.toLowerCase();
-    if (seenTitle.has(titleKey)) continue;
-
-    seenUrl.add(urlKey);
-    seenTitle.add(titleKey);
-    lines.push(`- [${title}](${url})`);
+  for (const item of ranked) {
+    const entry = usable(item);
+    if (!entry) continue;
+    append(entry);
     if (lines.length - 1 >= maxItems) break;
+  }
+
+  // A truncated list must still expose the datasheet — it is the document the
+  // user asked for, and it is what previously went missing.
+  if (!lines.some((line) => /\.pdf/i.test(line))) {
+    const datasheet = ranked.find((item) => isDatasheetResult(item) && usable(item));
+    if (datasheet) append(usable(datasheet));
   }
 
   if (lines.length === 1) return "";
@@ -208,12 +276,15 @@ export function condenseNarrowFollowUpAnswer(text = "") {
   body = polishGroundedAnswerBody(body);
 
   const headingAt = body.search(/(?:^|\n)#{1,3}\s+\S/m);
-  if (headingAt !== -1) {
+  if (headingAt > 0) {
     body = body.slice(0, headingAt).trim();
   }
   body = body.replace(/^\s*[-*]\s+.+(\n\s*[-*]\s+.+)*$/gm, "").trim();
 
   body = body.replace(/\n{3,}/g, "\n\n").trim();
+  if (!body) {
+    body = polishGroundedAnswerBody(stripOfficialSourcesSection(String(text))).trim();
+  }
   if (body.length > 520) {
     const cut = body.slice(0, 520);
     const lastEnd = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"));

@@ -12,8 +12,10 @@
 
   function defaultChatUrl() {
     const host = location.hostname;
-    const port = location.port;
-    if ((host === "localhost" || host === "127.0.0.1") && port === "3001") return "/api/perplexity/chat";
+    if (host === "localhost" || host === "127.0.0.1") {
+      // Vite (5174) proxies /api/* to the Express backend on 3001.
+      return "/api/perplexity/chat";
+    }
     if (host === "d2u9tmjlemhxqx.cloudfront.net") return "/api/perplexity/chat";
     if (host.endsWith(".onrender.com")) return "/api/perplexity/chat";
     return "https://d2u9tmjlemhxqx.cloudfront.net/api/perplexity/chat";
@@ -112,13 +114,22 @@
       return {
         token: raw.token || "",
         email: raw.email || "",
+        userId: raw.userId || "",
         firstName: raw.firstName || "",
         lastName: raw.lastName || "",
         plan: normalizePlan(raw.plan),
         mode: normalizeMode(raw.mode),
       };
     } catch {
-      return { token: "", email: "", firstName: "", lastName: "", plan: "free", mode: "standard" };
+      return {
+        token: "",
+        email: "",
+        userId: "",
+        firstName: "",
+        lastName: "",
+        plan: "free",
+        mode: "standard",
+      };
     }
   }
 
@@ -327,6 +338,34 @@
       .se-tier-names { grid-template-columns: 1fr; }
     }
     @media (max-width: 900px) { .se-tier-grid { grid-template-columns: 1fr; } }
+    .se-left-body.se-signout-clearing,
+    .se-stream.se-signout-clearing {
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity .28s ease, transform .28s ease;
+      pointer-events: none;
+    }
+    .se-signout-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 28px;
+      z-index: 100001;
+      transform: translate(-50%, 12px);
+      opacity: 0;
+      padding: 12px 18px;
+      border-radius: 12px;
+      background: #111827;
+      color: #f9fafb;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, .28);
+      pointer-events: none;
+      transition: opacity .32s ease, transform .32s ease;
+    }
+    .se-signout-toast.se-signout-toast-visible {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
   `;
   document.head.appendChild(style);
 
@@ -541,7 +580,12 @@
   };
 
   window.__seTierState = function () {
-    return { mode: searchMode, token: auth.token || "", email: auth.email || "" };
+    return {
+      mode: searchMode,
+      token: auth.token || "",
+      email: auth.email || "",
+      userId: auth.userId || "",
+    };
   };
 
   window.__seRequestUpgrade = function () {
@@ -598,9 +642,19 @@
   foot.addEventListener("click", (event) => {
     if (event.target.closest("[data-tier='signin']")) openAuth();
     if (event.target.closest("[data-tier='signout']")) {
-      auth = { token: "", email: "", firstName: "", lastName: "", plan: "free", mode: "standard" };
+      auth = {
+        token: "",
+        email: "",
+        userId: "",
+        firstName: "",
+        lastName: "",
+        plan: "free",
+        mode: "standard",
+      };
       searchMode = "standard";
       pendingPlan = null;
+      save();
+      window.dispatchEvent(new CustomEvent("se-auth-changed", { detail: { signedOut: true } }));
       render();
     }
   });
@@ -702,22 +756,43 @@
     render();
     try {
       const path = authView === "signup" ? "/api/auth/signup" : "/api/auth/login";
-      const body = authView === "signup" ? { email, password, firstName, lastName } : { email, password };
-      const res = await fetch(apiPath(path), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      const body =
+        authView === "signup"
+          ? { email, password, firstName, lastName, client_id: clientId }
+          : { email, password, client_id: clientId };
+      const authUrl = apiPath(path);
+      let res;
+      try {
+        res = await fetch(authUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } catch (netErr) {
+        throw new Error(
+          "Could not reach the sign-in server. Open Rochester from http://localhost:3001/company-sites/rocelec.html and ensure npm start is running on port 3001."
+        );
+      }
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Sign in failed");
+      if (!res.ok) {
+        const msg = data.error || "Sign in failed";
+        if (/invalid email or password/i.test(msg) && !authUrl.startsWith("/")) {
+          throw new Error(
+            `${msg} (Request went to ${new URL(authUrl).origin} — use localhost:3001 or :5174 with the local backend running.)`
+          );
+        }
+        throw new Error(msg);
+      }
       const user = data.user || {};
       auth.token = data.token || "";
       auth.email = user.email || email;
+      auth.userId = user.id || auth.userId || "";
       auth.firstName = user.firstName || firstName;
       auth.lastName = user.lastName || lastName;
       auth.plan = normalizePlan(user.plan);
       authSubmitting = false;
       authModal.hidden = true;
+      window.dispatchEvent(new CustomEvent("se-auth-changed"));
       form.reset();
       render();
       if (pendingPlan && pendingPlan !== "free") await upgrade(pendingPlan);
@@ -743,7 +818,15 @@
         headers: { Authorization: `Bearer ${auth.token}` },
       });
       if (res.status === 401) {
-        auth = { token: "", email: "", firstName: "", lastName: "", plan: "free", mode: "standard" };
+        auth = {
+        token: "",
+        email: "",
+        userId: "",
+        firstName: "",
+        lastName: "",
+        plan: "free",
+        mode: "standard",
+      };
         searchMode = "standard";
         render();
         return;
@@ -753,6 +836,7 @@
       const user = data.user || {};
       auth.plan = normalizePlan(user.plan);
       auth.email = user.email || auth.email;
+      auth.userId = user.id || auth.userId || "";
       auth.firstName = user.firstName || auth.firstName;
       auth.lastName = user.lastName || auth.lastName;
       if (!canAccess(searchMode, auth.plan)) searchMode = "standard";

@@ -1,7 +1,8 @@
 import { filterOfficialCitations } from "./aeSearchConfig.js";
+import { filterOfficialCitations as filterClientCitations } from "./clientConfig.js";
 
 /** Extract citation URLs from an Agent API response output array. */
-export function extractAgentCitationUrls(output = []) {
+export function extractAgentCitationUrls(output = [], clientConfig = null) {
   const urls = [];
   const seen = new Set();
 
@@ -38,6 +39,9 @@ export function extractAgentCitationUrls(output = []) {
     }
   }
 
+  if (clientConfig && clientConfig.clientId !== "advanced-energy") {
+    return filterClientCitations(urls, clientConfig).map((source) => source.url);
+  }
   return filterOfficialCitations(urls);
 }
 
@@ -74,7 +78,7 @@ export function parseAgentSseChunk(rawLine, state) {
     const output = payload.response?.output || payload.output;
     if (Array.isArray(output)) {
       state.completedOutput = output;
-      const cites = extractAgentCitationUrls(output);
+      const cites = extractAgentCitationUrls(output, state.clientConfig);
       if (cites.length) state.citations = cites;
     }
     if (payload.response?.output_text) {
@@ -85,7 +89,7 @@ export function parseAgentSseChunk(rawLine, state) {
 
   if (Array.isArray(payload.output)) {
     state.completedOutput = payload.output;
-    const cites = extractAgentCitationUrls(payload.output);
+    const cites = extractAgentCitationUrls(payload.output, state.clientConfig);
     if (cites.length) state.citations = cites;
     if (payload.output_text) state.accumulatedText = payload.output_text;
   }
@@ -102,13 +106,14 @@ export function parseAgentSseChunk(rawLine, state) {
   return state;
 }
 
-export function createAgentStreamState() {
+export function createAgentStreamState(clientConfig = null) {
   return {
     accumulatedText: "",
     citations: [],
     completedOutput: null,
     pendingDelta: "",
     error: null,
+    clientConfig,
   };
 }
 

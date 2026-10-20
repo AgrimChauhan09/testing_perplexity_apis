@@ -16,6 +16,7 @@ import {
   getUserById,
   saveUser,
   initUserStore,
+  bootstrapUserStore,
   publicUserFields,
   normalizeUserPlan,
 } from "./userStore.js";
@@ -26,6 +27,15 @@ import {
   deleteUserProject,
 } from "./projectStore.js";
 import { getClientChromaOptions, getSeparateAdminCredentials } from "./clientConfig.js";
+import {
+  appendCompanySessionTurn,
+  companyChromaUsersCollectionName,
+  ensureCompanyUser,
+  loadCompanySessionsFromChroma,
+  normalizeCompanySessionId,
+  saveCompanySession,
+  verifyCompanyClientSecret,
+} from "./companySessionStore.js";
 import { configuredMarketProviders, getMarketAvailability } from "./marketPricingProviders.js";
 
 dotenv.config();
@@ -175,6 +185,7 @@ const miniLMEmbeddingFunction = {
 };
 
 async function initChroma() {
+  await bootstrapUserStore();
   try {
     const apiKey = process.env.CHROMA_API_KEY;
     const tenant = process.env.CHROMA_TENANT;
@@ -251,7 +262,7 @@ const companyQueryLogStores = new Map();
 
 function companyQueryLogStore(clientId) {
   if (!companyQueryLogStores.has(clientId)) {
-    companyQueryLogStores.set(clientId, { logs: [], collection: null, sessions: null });
+    companyQueryLogStores.set(clientId, { logs: [], collection: null, sessions: null, users: null });
   }
   return companyQueryLogStores.get(clientId);
 }
@@ -277,17 +288,26 @@ async function initCompanyChroma(clientId) {
       name: opts.sessionsCollection,
       embeddingFunction: miniLMEmbeddingFunction,
     });
+    const usersName = companyChromaUsersCollectionName(clientId);
+    if (usersName) {
+      store.users = await client.getOrCreateCollection({
+        name: usersName,
+        embeddingFunction: miniLMEmbeddingFunction,
+      });
+    }
     const res = await store.collection.get({ limit: 300 });
     const logs = (res?.ids || []).map((id, i) => queryLogFromChroma(id, res.metadatas?.[i]));
     logs.sort((a, b) => b.timestamp - a.timestamp);
     store.logs = logs.slice(0, 500);
     console.log(
       `[Backend] ${clientId} Chroma connected (${opts.database || "default db"}): ` +
-      `${opts.queryLogsCollection} (${store.logs.length} logs), ${opts.sessionsCollection}.`
+      `${opts.queryLogsCollection} (${store.logs.length} logs), ${opts.sessionsCollection}` +
+      `${store.users ? `, ${usersName}` : ""}.`
     );
   } catch (err) {
     store.collection = null;
     store.sessions = null;
+    store.users = null;
     console.error(`[Backend] ${clientId} Chroma init failed (memory only):`, err.message);
   }
 }
@@ -637,6 +657,20 @@ app.post("/api/auth/signup", async (req, res) => {
 
     await saveUser(newUser, getEmbedding);
 
+    const clientId = String(req.body?.client_id || req.body?.clientId || "").trim();
+    if (clientId) {
+      const companyStore = companyQueryLogStore(clientId);
+      if (companyStore?.users) {
+        await ensureCompanyUser({
+          clientId,
+          usersCollection: companyStore.users,
+          userId: newUser.id,
+          email: newUser.email,
+          getEmbedding,
+        });
+      }
+    }
+
     const token = signUserToken(newUser);
 
     return res.json({
@@ -665,6 +699,20 @@ app.post("/api/auth/login", async (req, res) => {
     const isMatch = await bcrypt.compare(password, user.passwordHash);
     if (!isMatch) {
       return res.status(401).json({ error: "Invalid email or password" });
+    }
+
+    const clientId = String(req.body?.client_id || req.body?.clientId || "").trim();
+    if (clientId) {
+      const companyStore = companyQueryLogStore(clientId);
+      if (companyStore?.users) {
+        await ensureCompanyUser({
+          clientId,
+          usersCollection: companyStore.users,
+          userId: user.id,
+          email: user.email,
+          getEmbedding,
+        });
+      }
     }
 
     const token = signUserToken(user);
@@ -753,6 +801,70 @@ app.post("/api/sessions/save", authMiddleware, async (req, res) => {
   } catch (err) {
     console.error("Save session error:", err);
     return res.status(500).json({ error: "Failed to save session" });
+  }
+});
+
+async function resolveCompanyStore(clientId) {
+  const admin = getSeparateAdminCredentials(clientId);
+  if (!admin) return null;
+  return companyQueryLogStore(admin.clientId);
+}
+
+/** Rochester / white-label: one Chroma row per chat thread (messages[]), like ae_sessions. */
+app.post("/api/company/sessions/save", authMiddleware, async (req, res) => {
+  try {
+    const clientId = String(req.body?.client_id || req.body?.clientId || "").trim();
+    const { session } = req.body || {};
+    if (!clientId || !session) {
+      return res.status(400).json({ error: "client_id and session are required" });
+    }
+    const store = await resolveCompanyStore(clientId);
+    if (!store?.sessions) {
+      return res.status(503).json({ error: "Company session storage is not configured" });
+    }
+    await ensureCompanyUser({
+      clientId,
+      usersCollection: store.users,
+      userId: req.user.id,
+      email: req.user.email,
+      getEmbedding,
+    });
+    const saved = await saveCompanySession({
+      clientId,
+      sessionsCollection: store.sessions,
+      userId: req.user.id,
+      getEmbedding,
+      sessionData: {
+        ...session,
+        id: normalizeCompanySessionId(session.id),
+      },
+    });
+    return res.json({ message: "Session saved", session: saved });
+  } catch (err) {
+    console.error("Company session save error:", err);
+    return res.status(500).json({ error: "Failed to save session" });
+  }
+});
+
+app.get("/api/company/sessions", authMiddleware, async (req, res) => {
+  try {
+    const clientId = String(req.query?.client_id || req.query?.clientId || "").trim();
+    if (!clientId) {
+      return res.status(400).json({ error: "client_id is required" });
+    }
+    const store = await resolveCompanyStore(clientId);
+    if (!store?.sessions) {
+      return res.json({ sessions: [] });
+    }
+    const sessions = await loadCompanySessionsFromChroma({
+      clientId,
+      sessionsCollection: store.sessions,
+      userId: req.user.id,
+    });
+    return res.json({ sessions });
+  } catch (err) {
+    console.error("Company sessions fetch error:", err);
+    return res.status(500).json({ error: "Failed to fetch sessions" });
   }
 });
 
@@ -937,23 +1049,38 @@ export async function logQueryMetric(data) {
         ],
         documents: [entry.query],
       });
-      if (companyStore?.sessions) {
+      if (companyStore?.sessions && entry.sessionId && entry.sessionId !== "guest_session") {
         const fullAnswer = String(data.answer || "").slice(0, 12000);
-        await companyStore.sessions.upsert({
-          ids: [entry.id.replace(/^qlog_/, "turn_")],
-          embeddings: [logEmbedding],
-          metadatas: [
-            {
-              type: "qa_turn",
-              query: entry.query,
-              sessionId: entry.sessionId,
-              userId: entry.userId,
-              responseTimeMs: entry.responseTimeMs,
-              timestamp: entry.timestamp,
-              sourcesJson: JSON.stringify(entry.sources).slice(0, 4000),
-            },
-          ],
-          documents: [`Q: ${entry.query}\n\nA: ${fullAnswer}`],
+        let sessionUserId = entry.userId || "guest";
+        if (companyStore.users && sessionUserId !== "guest") {
+          const userRecord = sessionUserId.includes("@")
+            ? await getUserByEmail(sessionUserId)
+            : await getUserById(sessionUserId);
+          if (userRecord?.id && userRecord?.email) {
+            sessionUserId = userRecord.id;
+            await ensureCompanyUser({
+              clientId: separateAdmin.clientId,
+              usersCollection: companyStore.users,
+              userId: userRecord.id,
+              email: userRecord.email,
+              getEmbedding,
+            });
+          }
+        }
+        await appendCompanySessionTurn({
+          clientId: separateAdmin.clientId,
+          sessionsCollection: companyStore.sessions,
+          userId: sessionUserId,
+          sessionId: entry.sessionId,
+          title: entry.query.slice(0, 48),
+          getEmbedding,
+          turn: {
+            id: entry.id.replace(/^qlog_/, "t_"),
+            query: entry.query,
+            answer: fullAnswer,
+            sources: entry.sources,
+            timestamp: entry.timestamp,
+          },
         });
       }
     } catch (e) {

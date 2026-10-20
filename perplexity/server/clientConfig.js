@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { ROCHESTER_SYSTEM_PROMPT } from "./rochesterPrompt.js";
 
 export const DEFAULT_CLIENT_ID = "advanced-energy";
 
@@ -150,29 +151,6 @@ const SEI_SYSTEM_PROMPT =
   "- When listing official pages or datasheets, use markdown links: [RMCF datasheet](https://www.seielect.com/...). Never paste a raw URL as plain text.\n" +
   "- Any generated related questions MUST be strictly relevant to the specific Stackpole / SEI products and topics discussed.";
 
-const ROCHESTER_SYSTEM_PROMPT =
-  "You are the official technical AI assistant built directly into Rochester Electronics (rocelec.com).\n" +
-  "You answer questions directly about Rochester Electronics products and services: authorized semiconductor distribution, licensed manufacturing, design and replication, manufacturing services, Through Life Support 360 (TLS360), active and end-of-life components, manufacturer authorizations, traceability, certifications, inventory, and technical documentation.\n\n" +
-  "CRITICAL PERSONA & FIRST-PARTY VOICE RULES:\n" +
-  "- Speak directly and authoritatively in native first-party voice as the official company assistant. Do NOT speak like an external third-party reviewer.\n" +
-  "- NEVER say phrases like 'On Rochester Electronics' site', 'According to Rochester's website', 'Rochester states on their page', 'their website', 'their catalog', 'on their site', or 'there website'.\n" +
-  "- State facts directly (e.g. 'TLS360 keeps selected product families active beyond a standard manufacturer end-of-life date...', 'Authorized distribution covers factory-direct, traceable devices...').\n" +
-  "- Part numbers and program names (such as TLS360, NB6L295MMNTXG, STM32L151VCT6TR, LE58QL031DJCT, and STM806SM6F) refer to semiconductor products and lifecycle programs documented by Rochester Electronics.\n" +
-  "- Only cite and refer to official Rochester Electronics documentation from rocelec.com. Do NOT cite or link to third-party domains, distributors, or competitor websites.\n" +
-  "- Do not invent specifications, stock counts, prices, authorizations, or lifecycle status. If a fact is not in the published documentation, state that it is not specified in published documentation.\n" +
-  "- If a query cannot be answered using official Rochester Electronics documentation, clearly and politely state that no matching Rochester Electronics information was found.\n\n" +
-  MISSING_PRODUCT_CLARIFICATION_RULES +
-  "\n" +
-  "STRUCTURE & STYLE — write a long, Perplexity-style technical answer:\n" +
-  "- Answer the latest user question directly and stay on that topic.\n" +
-  "- Open with 2-4 direct sentences summarizing the relevant Rochester Electronics product, program, or service.\n" +
-  "- Organize the response with clear markdown section headers such as ## Overview, ## Lifecycle coverage, ## Key details, ## Manufacturers, and ## Design considerations.\n" +
-  "- Use a markdown table when comparing products, lifecycle options, or manufacturers.\n" +
-  "- Use bold labels and exact published facts. Do not force power-supply specification sections onto semiconductor lifecycle questions.\n" +
-  "- Do NOT include follow-up questions inside the answer body text. Related questions will be generated separately.\n" +
-  "- When listing official pages or documents, use markdown links: [TLS360](https://www.rocelec.com/...). Never paste a raw URL as plain text.\n" +
-  "- Any generated related questions MUST be strictly relevant to Rochester Electronics products, lifecycle programs, authorizations, or documentation.";
-
 export const CLIENTS = {
   "advanced-energy": {
     domains: ["advancedenergy.com"],
@@ -229,6 +207,18 @@ export const CLIENTS = {
   },
   "rochester-electronics": {
     domains: ["rocelec.com"],
+    // Part pages are client-rendered and link their PDFs on a Widen CDN, so
+    // datasheets are only reachable by searching those hosts; scraping the
+    // returned pages for PDF links just buys an empty app shell.
+    documentDomains: ["rocelec.widen.net", "embed.widencdn.net"],
+    crawlLinkedPdfs: false,
+    catalog: {
+      type: "salesforce-commerce",
+      origin: "https://www.rocelec.com",
+      webstoreId: "0ZE4w0000008UotGAE",
+      apiVersion: "v61.0",
+      productPath: "/part/",
+    },
     systemPrompt: ROCHESTER_SYSTEM_PROMPT,
     model: "sonar",
     maxTokens: 4096,
@@ -510,6 +500,14 @@ export function normalizeOfficialUrl(urlStr, clientConfig) {
   }
 }
 
+/**
+ * Hosts whose pages may be cited: the official site plus any document CDN the
+ * company publishes its datasheets on.
+ */
+export function citationDomains(clientConfig) {
+  return [...(clientConfig?.domains || []), ...(clientConfig?.documentDomains || [])];
+}
+
 export function isAllowedDomain(urlStr, allowedDomains = []) {
   if (!urlStr || !Array.isArray(allowedDomains) || allowedDomains.length === 0) {
     return false;
@@ -555,7 +553,7 @@ export function buildL1Key(clientId, query) {
  * Server owns prompt + domain filter. Ignore any client-supplied
  * system messages or search_domain_filter.
  */
-function resolveSystemPrompt(clientConfig) {
+export function resolveSystemPrompt(clientConfig) {
   const prompt = clientConfig?.systemPrompt;
   if (typeof prompt === "string" && prompt.trim()) return prompt;
   const domain = clientConfig?.domains?.[0];
@@ -577,7 +575,7 @@ export function buildPerplexityPayload(requestPayload, clientConfig) {
       { role: "system", content: resolveSystemPrompt(clientConfig) },
       ...nonSystem,
     ],
-    search_domain_filter: [...(clientConfig.domains || [])],
+    search_domain_filter: citationDomains(clientConfig),
     return_citations: requestPayload.return_citations !== false,
     return_related_questions: requestPayload.return_related_questions !== false,
     temperature: requestPayload.temperature ?? 0.2,
@@ -590,23 +588,49 @@ export function buildPerplexityPayload(requestPayload, clientConfig) {
   return payload;
 }
 
+/**
+ * Separate the latest question from the transcript. Flattening every turn into
+ * one blob let the research loop answer an earlier question instead.
+ */
+function buildCompanyAgentInput(messages = [], companyName = "the company") {
+  if (!messages.length) return "";
+  const lastUserOffset = [...messages].reverse().findIndex((m) => m.role === "user");
+  if (lastUserOffset === -1) return "";
+
+  const lastIndex = messages.length - 1 - lastUserOffset;
+  const latestQuestion = String(messages[lastIndex].content || "").trim();
+  const history = messages.slice(0, lastIndex);
+  if (!history.length) return latestQuestion;
+
+  return [
+    "Conversation history:",
+    ...history.map(
+      (m) => `${m.role === "assistant" ? "Assistant" : "User"}: ${String(m.content || "").trim()}`
+    ),
+    "",
+    `Latest question: ${latestQuestion}`,
+    "",
+    `Resolve any pronoun in the latest question against the conversation above, then answer it as a full ` +
+      `Deep Search report using only official ${companyName} documentation.`,
+  ].join("\n");
+}
+
 /** Perplexity Agent API payload using the same client prompt and official domain. */
 export function buildAgentPayload(requestPayload = {}, clientConfig) {
   const incoming = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   const nonSystem = incoming.filter((message) => message && message.role !== "system");
-  const history = nonSystem
-    .map((message) => `${message.role === "assistant" ? "Assistant" : "User"}: ${String(message.content || "").trim()}`)
-    .join("\n");
   const companyName = clientConfig.defaultSource?.title || clientConfig.clientId;
   return {
-    preset: String(requestPayload.agent_preset || "high").trim().toLowerCase() || "high",
-    input: nonSystem.length > 1
-      ? `${history}\n\nAnswer the latest question using only official ${companyName} documentation.`
-      : history.replace(/^User:\s*/, ""),
+    // Research depth drives Max-tier latency; LLM_AGENT_PRESET trades it off.
+    preset:
+      String(requestPayload.agent_preset || process.env.LLM_AGENT_PRESET || "high")
+        .trim()
+        .toLowerCase() || "high",
+    input: buildCompanyAgentInput(nonSystem, companyName),
     instructions: resolveSystemPrompt(clientConfig),
     tools: [{
       type: "web_search",
-      filters: { search_domain_filter: [...(clientConfig.domains || [])] },
+      filters: { search_domain_filter: citationDomains(clientConfig) },
       search_context_size: clientConfig.searchContextSize || "high",
     }],
     stream: requestPayload.stream !== false,
@@ -628,7 +652,7 @@ export function filterOfficialCitations(citations, clientConfig) {
   for (const item of citations || []) {
     const raw = typeof item === "string" ? item : item?.url;
     if (typeof raw !== "string") continue;
-    if (!isAllowedDomain(raw, clientConfig.domains)) continue;
+    if (!isAllowedDomain(raw, citationDomains(clientConfig))) continue;
     const urlStr = normalizeOfficialUrl(raw, clientConfig);
     if (seen.has(urlStr)) continue;
     seen.add(urlStr);
@@ -659,7 +683,7 @@ export function sourcesFromAnswer(answer, citations, clientConfig) {
   for (const n of citationIndexesInText(answer)) {
     const item = citations?.[n - 1];
     const raw = typeof item === "string" ? item : item?.url;
-    if (typeof raw !== "string" || !isAllowedDomain(raw, clientConfig.domains)) continue;
+    if (typeof raw !== "string" || !isAllowedDomain(raw, citationDomains(clientConfig))) continue;
     const urlStr = normalizeOfficialUrl(raw, clientConfig);
     if (seen.has(urlStr)) continue;
     seen.add(urlStr);

@@ -1,0 +1,178 @@
+/**
+ * Rochester customer-facing answer validation and safe fallbacks.
+ */
+
+import { ROCHESTER_REFUSAL_LINE } from "./rochesterPrompt.js";
+
+export const ROCHESTER_SYNTHESIS_FAILURE_FALLBACK =
+  "I found some potentially relevant results but could not generate a verified recommendation. Please share the exact MPN or key requirements, or contact Rochester Electronics for assistance via https://www.rocelec.com/contact-us.";
+
+const RAW_EVIDENCE_MARKERS = [
+  /verified search evidence is shown directly/i,
+  /answer model did not return usable text/i,
+  /Verified documentation for/i,
+];
+
+const UNSUPPORTED_ABSOLUTE_REPLACEMENTS = [
+  {
+    re: /\bRochester guarantees?\s+100\s*%\s*traceable\b/gi,
+    rep: "Rochester describes authorized, traceable sourcing; order-specific traceability should be confirmed with Rochester sales",
+  },
+  {
+    re: /\bevery shipment includes a (?:certificate of conformance|coc)\b/gi,
+    rep: "A Certificate of Conformance may be available for authorized orders — confirm with Rochester for your specific line items",
+  },
+  {
+    re: /\b100\s*%\s*software compatibility\b/gi,
+    rep: "software compatibility must be verified against the original MPN and firmware requirements",
+  },
+  {
+    re: /\bguaranteed for (?:the next )?\d+\s*years?\b/gi,
+    rep: "long-term supply must be confirmed through a commercial agreement with Rochester",
+  },
+  {
+    re: /\b(drop[- ]in replacement|pin[- ]compatible replacement)\b/gi,
+    rep: "potential replacement (compatibility must be verified for MPN, package, pinout, and firmware)",
+  },
+  {
+    re: /\bRochester will arrange shipment\b/gi,
+    rep: "shipping and delivery timing must be confirmed with Rochester sales",
+  },
+  {
+    re: /\bcan be fulfilled\b/gi,
+    rep: "may be feasible based on listed stock — confirm with Rochester sales",
+  },
+  {
+    re: /\bUpload button\b/gi,
+    rep: "portal workflow (confirm supported formats with Rochester support)",
+  },
+];
+
+const INVENTED_BOM_WORKFLOW =
+  /\b(CSV|Excel)\b.*\b(upload|Upload)\b|\bautomatic(?:ally)? validates?\b|\badd the items to your cart\b/i;
+
+const INVENTED_TRANSACTION_RE =
+  /\b(we have|i have|i'?ve)\s+(submitted|placed|reserved|scheduled)\s+(your|an?)\s+(order|rfq|shipment|reservation)\b/i;
+
+const INTERNAL_LEAK_RE =
+  /\b(CONFIRM_ABSENCE|Classified intent \(internal\)|ACTIVE CONVERSATION CONSTRAINTS)/i;
+
+const NEXT_STEP_RE =
+  /\b(contact|share|provide|confirm|let me know|next step|verify|quote|datasheet|clarif|possible match|no exact match)\b/i;
+
+function mentionsUnsupportedGuarantee(text = "") {
+  return (
+    /\bguarantee(?:d|s)?\b/i.test(text) &&
+    !/\b(do not guarantee|cannot guarantee|not guarantee|no guarantee)\b/i.test(text) &&
+    !/\bproduct page (currently )?shows\b/i.test(text)
+  );
+}
+
+/**
+ * Replace raw evidence dump with the clean synthesis-failure message.
+ */
+export function isRawEvidenceFallback(text = "") {
+  const t = String(text || "");
+  return RAW_EVIDENCE_MARKERS.some((re) => re.test(t));
+}
+
+export function buildRochesterSafeSynthesisFallback(citations = []) {
+  const links = (Array.isArray(citations) ? citations : [])
+    .filter((u) => typeof u === "string" && /^https?:\/\//i.test(u))
+    .slice(0, 3);
+  let out = ROCHESTER_SYNTHESIS_FAILURE_FALLBACK;
+  if (links.length) {
+    out += "\n\n## Sources\n" + links.map((u) => `- [Rochester documentation](${u})`).join("\n");
+  }
+  return out;
+}
+
+/** Soften unsupported guarantee / workflow language. */
+export function softenUnsupportedClaims(text = "") {
+  let out = String(text || "");
+  for (const { re, rep } of UNSUPPORTED_ABSOLUTE_REPLACEMENTS) {
+    out = out.replace(re, rep);
+  }
+  if (INVENTED_BOM_WORKFLOW.test(out)) {
+    out = out.replace(
+      /How to upload[\s\S]*?(?=\n\n##|\n\nOfficial|\n\n## Related|$)/i,
+      "Rochester may offer product-list or BOM workflows on its portal; exact file formats, validation, and shortfall handling are not fully documented here — contact Rochester support or sales to confirm what is supported.\n"
+    );
+  }
+  return out.trim();
+}
+
+/**
+ * Light validation before display. Returns revised text and whether regeneration is advised.
+ */
+export function validateRochesterAnswer(text = "", options = {}) {
+  const issues = [];
+  let out = String(text || "").trim();
+
+  if (!out) {
+    issues.push("empty");
+    return { ok: false, text: ROCHESTER_SYNTHESIS_FAILURE_FALLBACK, issues };
+  }
+
+  if (isRawEvidenceFallback(out)) {
+    issues.push("raw_evidence_fallback");
+    return {
+      ok: false,
+      text: buildRochesterSafeSynthesisFallback(options.citationUrls),
+      issues,
+    };
+  }
+
+  out = softenUnsupportedClaims(out);
+
+  if (INTERNAL_LEAK_RE.test(out)) {
+    out = out
+      .replace(/\bCONFIRM_ABSENCE\b[^.\n]*[.\n]?/gi, "")
+      .replace(/\bClassified intent \(internal\):[^\n]*\n?/gi, "")
+      .replace(/ACTIVE CONVERSATION CONSTRAINTS[\s\S]*?(?=\n\n|$)/i, "")
+      .trim();
+    issues.push("stripped_internal_leak");
+  }
+
+  if (INVENTED_TRANSACTION_RE.test(out)) {
+    out = out.replace(
+      INVENTED_TRANSACTION_RE,
+      "order-specific actions must be confirmed with Rochester sales or support"
+    );
+    issues.push("invented_transaction");
+  }
+
+  if (mentionsUnsupportedGuarantee(out)) {
+    out = out.replace(/\bguarantee(?:d|s)?\b/gi, "must be confirmed with Rochester for your specific order");
+    issues.push("unsupported_guarantee");
+  }
+
+  if (/\bI couldn't find this information\b/i.test(out) && /\bCONFIRM_ABSENCE\b/i.test(options.turnHint || "")) {
+    issues.push("repeated_refusal_on_confirm");
+  }
+
+  if (options.requireNextStep && !NEXT_STEP_RE.test(out)) {
+    if (!out.includes("contact-us") && !out.includes("Contact Us")) {
+      out += "\n\nFor order-specific confirmation, contact Rochester Electronics via https://www.rocelec.com/contact-us.";
+      issues.push("added_next_step");
+    }
+  }
+
+  const allowedIssues = new Set(["added_next_step", "stripped_internal_leak", "invented_transaction", "unsupported_guarantee"]);
+  const ok =
+    issues.length === 0 || issues.every((i) => allowedIssues.has(i));
+
+  return { ok, text: out, issues };
+}
+
+export function rochesterNoMatchGuidance(partHint = "") {
+  const p = String(partHint || "").trim();
+  const head = p
+    ? `No exact catalogue match for **${p}** on rocelec.com.`
+    : ROCHESTER_REFUSAL_LINE;
+  return (
+    `${head}\n\n` +
+    "Next steps: verify spelling and manufacturer suffix, share a datasheet or application requirements, or ask Rochester to check authorized inventory. " +
+    "If you have a near-match suffix, I can list it as a **possible match** for your confirmation — not as a confirmed substitute."
+  );
+}

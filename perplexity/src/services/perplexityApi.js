@@ -60,6 +60,10 @@ function isWeakAeUrl(urlStr) {
   }
 }
 
+function isDisplayableSourceUrl(urlStr) {
+  return isAeUrl(urlStr) && !isWeakAeUrl(urlStr);
+}
+
 function cleanTitleFromUrl(urlStr) {
   try {
     const parsed = new URL(urlStr);
@@ -67,12 +71,13 @@ function cleanTitleFromUrl(urlStr) {
     const parts = pathname.split("/").filter(Boolean);
     if (parts.length > 0) {
       const lastPart = parts[parts.length - 1];
-      return (
+      const title = (
         lastPart
           .replace(/[-_]/g, " ")
           .replace(/\.html?$/i, "")
           .replace(/\b\w/g, (c) => c.toUpperCase()) || "Advanced Energy Page"
       );
+      return /\.pdf(?:$|[?#])/i.test(pathname) ? `Datasheet (PDF): ${title}` : title;
     }
   } catch (e) {}
   return "Advanced Energy Document";
@@ -360,11 +365,11 @@ export async function askPerplexityApi(
   const citations = lastPayload?.citations || lastPayload?.choices?.[0]?.citations || [];
   if (Array.isArray(citations)) {
     citations.forEach((urlStr) => {
-      if (typeof urlStr === "string" && isAeUrl(urlStr) && !isWeakAeUrl(urlStr) && !existingUrls.has(urlStr)) {
+      if (typeof urlStr === "string" && isDisplayableSourceUrl(urlStr) && !existingUrls.has(urlStr)) {
         turnSources.push({
           title: cleanTitleFromUrl(urlStr),
           url: urlStr,
-          snippet: "Official product documentation on advancedenergy.com",
+          snippet: "Official product documentation",
         });
         existingUrls.add(urlStr);
       }
@@ -376,11 +381,11 @@ export async function askPerplexityApi(
   let match;
   while ((match = rawUrlRegex.exec(rawAnswer)) !== null) {
     const cleanUrl = match[0].replace(/[.,;:!?)]+$/, "");
-    if (isAeUrl(cleanUrl) && !isWeakAeUrl(cleanUrl) && !existingUrls.has(cleanUrl)) {
+    if (isDisplayableSourceUrl(cleanUrl) && !existingUrls.has(cleanUrl)) {
       turnSources.push({
         title: cleanTitleFromUrl(cleanUrl),
         url: cleanUrl,
-        snippet: "Official product documentation on advancedenergy.com",
+        snippet: "Official product documentation",
       });
       existingUrls.add(cleanUrl);
     }
@@ -388,7 +393,7 @@ export async function askPerplexityApi(
 
   const MAX_SOURCES = 12;
   const cleanSources = turnSources
-    .filter((s) => isAeUrl(s.url) && !isWeakAeUrl(s.url))
+    .filter((s) => isDisplayableSourceUrl(s.url))
     .slice(0, MAX_SOURCES);
 
   const splitRelated = splitEmbeddedRelatedQuestions(rawAnswer);

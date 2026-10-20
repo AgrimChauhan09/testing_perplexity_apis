@@ -8,8 +8,8 @@
   function defaultApiUrl() {
     const host = location.hostname;
     const port = location.port;
-    // Local backend only when npm run server is on port 3001
-    if ((host === "localhost" || host === "127.0.0.1") && port === "3001") {
+    // Local backend when the HTML is served by this Express app (any port).
+    if (host === "localhost" || host === "127.0.0.1") {
       return "/api/perplexity/chat";
     }
     if (host === "d2u9tmjlemhxqx.cloudfront.net") return "/api/perplexity/chat";
@@ -287,7 +287,24 @@
   const titleEl = $("title");
   const grid = $("grid");
 
-  const storageKey = `se_projects_${cfg.clientId}_live`;
+  const legacyStorageKey = `se_projects_${cfg.clientId}_live`;
+
+  function getStorageKey() {
+    const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
+    const uid = tier?.userId ? String(tier.userId).replace(/[^\w-]/g, "") : "";
+    if (uid) return `se_projects_${cfg.clientId}_u_${uid}`;
+    return `se_projects_${cfg.clientId}_guest`;
+  }
+
+  function apiPath(path) {
+    const chat = cfg.apiUrl || "/api/perplexity/chat";
+    if (/^https?:/i.test(chat)) return `${new URL(chat).origin}${path}`;
+    return path;
+  }
+
+  function newSessionId() {
+    return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  }
   let projects = [];
   let activeId = null;
   let activeTurnId = null;
@@ -309,26 +326,193 @@
   }
 
   function loadProjects() {
+    const storageKey = getStorageKey();
     try {
-      projects = JSON.parse(localStorage.getItem(storageKey) || "[]");
+      let raw = localStorage.getItem(storageKey);
+      if (!raw && storageKey.endsWith("_guest")) {
+        raw = localStorage.getItem(legacyStorageKey);
+        if (raw) {
+          localStorage.setItem(storageKey, raw);
+          localStorage.removeItem(legacyStorageKey);
+        }
+      }
+      projects = JSON.parse(raw || "[]");
     } catch {
       projects = [];
     }
-    // Clean any stuck streaming flags from prior sessions
+    // Clean any stuck streaming flags from prior sessions. A turn can also be
+    // left with an empty answer if the dev server restarted (or the network
+    // dropped) mid-stream — self-heal those so a card is never blank forever.
     projects.forEach((p) => {
       (p.messages || []).forEach((m) => {
         if (m.streaming) m.streaming = false;
+        if (!m.streaming && !String(m.answer || "").trim()) {
+          m.answer = "The search service completed without returning answer text. Please retry this question.";
+        }
       });
     });
     if (!projects.length) {
-      projects = [{ id: `p_${Date.now()}`, title: "Untitled project", createdAt: Date.now(), messages: [], pinned: false }];
+      projects = [{ id: newSessionId(), title: "Untitled project", createdAt: Date.now(), messages: [], pinned: false }];
     }
     activeId = projects[0].id;
     expandedProjectIds.add(activeId);
   }
 
   function saveProjects() {
-    localStorage.setItem(storageKey, JSON.stringify(projects));
+    localStorage.setItem(getStorageKey(), JSON.stringify(projects));
+  }
+
+  function showSignOutToast() {
+    let toast = root.querySelector(".se-signout-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.className = "se-signout-toast";
+      toast.setAttribute("role", "status");
+      root.querySelector(".se-app")?.appendChild(toast);
+    }
+    toast.textContent = "Signed out — your chat history was cleared from this device.";
+    toast.classList.add("se-signout-toast-visible");
+    window.setTimeout(() => toast.classList.remove("se-signout-toast-visible"), 2800);
+  }
+
+  function resetSessionStateAfterSignOut() {
+    const sidebar = $("sidebar-lists");
+    const stream = $("stream");
+    sidebar?.classList.add("se-signout-clearing");
+    stream?.classList.add("se-signout-clearing");
+    window.setTimeout(() => {
+      try {
+        localStorage.removeItem(legacyStorageKey);
+        localStorage.removeItem(`se_projects_${cfg.clientId}_guest`);
+        const keys = [];
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(`se_projects_${cfg.clientId}_u_`)) keys.push(k);
+        }
+        keys.forEach((k) => localStorage.removeItem(k));
+      } catch {
+        /* ignore */
+      }
+      projects = [
+        {
+          id: newSessionId(),
+          title: "Untitled project",
+          createdAt: Date.now(),
+          messages: [],
+          pinned: false,
+        },
+      ];
+      activeId = projects[0].id;
+      activeTurnId = null;
+      expandedProjectIds.clear();
+      expandedProjectIds.add(activeId);
+      saveProjects();
+      input.value = "";
+      headerInput.value = "";
+      renderProjects();
+      renderChat();
+      renderSources();
+      sidebar?.classList.remove("se-signout-clearing");
+      stream?.classList.remove("se-signout-clearing");
+      showSignOutToast();
+    }, 300);
+  }
+
+  function handleAuthChanged(event) {
+    const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
+    if (event?.detail?.signedOut || !tier?.token) {
+      if (event?.detail?.signedOut) resetSessionStateAfterSignOut();
+      return;
+    }
+    loadProjects();
+    hydrateSessionsFromBackend();
+  }
+
+  async function syncSessionToBackend(project) {
+    const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
+    if (!tier?.token || !project) return;
+    try {
+      await fetch(apiPath("/api/company/sessions/save"), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${tier.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          client_id: cfg.clientId,
+          session: {
+            id: project.id,
+            title: project.title,
+            createdAt: project.createdAt,
+            pinned: Boolean(project.pinned),
+            messages: (project.messages || []).map((m) => ({
+              id: m.id,
+              query: m.query,
+              answer: m.answer,
+              sources: m.sources,
+              related: m.related,
+              timestamp: m.timestamp,
+            })),
+          },
+        }),
+      });
+    } catch {
+      /* localStorage remains source of truth offline */
+    }
+  }
+
+  async function hydrateSessionsFromBackend() {
+    const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
+    if (!tier?.token) return;
+    try {
+      const res = await fetch(
+        `${apiPath("/api/company/sessions")}?client_id=${encodeURIComponent(cfg.clientId)}`,
+        { headers: { Authorization: `Bearer ${tier.token}` } }
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      const remote = Array.isArray(data.sessions) ? data.sessions : [];
+      if (!remote.length) return;
+      const byId = new Map(projects.map((p) => [p.id, p]));
+      remote.forEach((s) => {
+        const local = byId.get(s.id);
+        const remoteMsgs = Array.isArray(s.messages) ? s.messages : [];
+        if (!local) {
+          projects.push({
+            id: s.id,
+            title: s.title || "Untitled project",
+            createdAt: s.createdAt || Date.now(),
+            pinned: Boolean(s.pinned),
+            messages: remoteMsgs.map((m) => ({
+              id: m.id || `t_${m.timestamp || Date.now()}`,
+              query: m.query || "",
+              answer: m.answer || "",
+              sources: m.sources || [],
+              related: m.related || [],
+              timestamp: m.timestamp || Date.now(),
+            })),
+          });
+          return;
+        }
+        if (remoteMsgs.length > (local.messages || []).length) {
+          local.messages = remoteMsgs.map((m) => ({
+            id: m.id || `t_${m.timestamp || Date.now()}`,
+            query: m.query || "",
+            answer: m.answer || "",
+            sources: m.sources || [],
+            related: m.related || [],
+            timestamp: m.timestamp || Date.now(),
+          }));
+          local.title = s.title || local.title;
+        }
+      });
+      projects.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      saveProjects();
+      renderProjects();
+      renderChat();
+    } catch {
+      /* ignore */
+    }
   }
 
   function activeProject() {
@@ -807,7 +991,7 @@
       input.focus();
       return;
     }
-    const p = { id: `p_${Date.now()}`, title: "Untitled project", createdAt: Date.now(), messages: [], pinned: false };
+    const p = { id: newSessionId(), title: "Untitled project", createdAt: Date.now(), messages: [], pinned: false };
     projects.unshift(p);
     activeId = p.id;
     activeTurnId = null;
@@ -866,7 +1050,7 @@
     try {
       const history = project.messages.slice(0, -1);
       const messages = [];
-      history.slice(-3).forEach((m) => {
+      history.slice(-8).forEach((m) => {
         if (m.query) messages.push({ role: "user", content: compactHistoryText(m.query, 600) });
         if (m.answer) messages.push({ role: "assistant", content: compactHistoryText(m.answer, 1200) });
       });
@@ -883,7 +1067,7 @@
           client_secret: cfg.clientSecret,
           messages,
           session_id: project.id,
-          ...(tier?.email ? { user_id: tier.email } : {}),
+          ...(tier?.userId || tier?.email ? { user_id: tier.userId || tier.email } : {}),
           stream: true,
           skip_cache: true,
           ...(tier?.mode ? { search_mode: tier.mode } : {}),
@@ -965,6 +1149,7 @@
       turn.responseTimeMs = Number.isFinite(serverTimeMs) ? serverTimeMs : Date.now() - startedAt;
       saveProjects();
       renderChat();
+      syncSessionToBackend(project);
     } catch (err) {
       turn.answer = err.message || "Search failed.";
       turn.streaming = false;
@@ -1173,6 +1358,8 @@
   });
 
   loadProjects();
+  hydrateSessionsFromBackend();
+  window.addEventListener("se-auth-changed", handleAuthChanged);
   const openedShare = applyShareFromUrl();
   renderProjects();
   renderChat();

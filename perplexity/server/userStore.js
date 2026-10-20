@@ -1,11 +1,61 @@
 /** User persistence shared by Express routes and the Perplexity proxy. */
 
+import fs from "fs/promises";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const USERS_FILE = path.resolve(__dirname, "data", "ae_users.json");
+
 let usersCollection = null;
 
 const inMemoryUsers = new Map();
 
 export function initUserStore(collection) {
   usersCollection = collection || null;
+}
+
+/** Load disk-backed users so auth works when Chroma is down or after a restart. */
+export async function bootstrapUserStore() {
+  try {
+    const raw = await fs.readFile(USERS_FILE, "utf8");
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list)) return;
+    for (const user of list) {
+      const email = String(user?.email || "").toLowerCase().trim();
+      if (!email || !user.passwordHash) continue;
+      inMemoryUsers.set(email, {
+        ...user,
+        email,
+        plan: normalizeUserPlan(user.plan),
+      });
+    }
+    if (list.length) {
+      console.log(`[userStore] Loaded ${inMemoryUsers.size} user(s) from local disk fallback.`);
+    }
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      console.warn("[userStore] Could not load local users file:", err.message);
+    }
+  }
+}
+
+async function persistUsersToDisk() {
+  try {
+    await fs.mkdir(path.dirname(USERS_FILE), { recursive: true });
+    const payload = [...inMemoryUsers.values()].map((u) => ({
+      id: u.id,
+      email: u.email,
+      passwordHash: u.passwordHash,
+      firstName: u.firstName || "",
+      lastName: u.lastName || "",
+      plan: normalizeUserPlan(u.plan),
+      createdAt: u.createdAt,
+    }));
+    await fs.writeFile(USERS_FILE, JSON.stringify(payload, null, 2), "utf8");
+  } catch (err) {
+    console.warn("[userStore] Could not persist users to disk:", err.message);
+  }
 }
 
 export function normalizeUserPlan(plan) {
@@ -82,6 +132,7 @@ export async function saveUser(user, getEmbedding) {
     plan: normalizeUserPlan(user.plan),
   };
   inMemoryUsers.set(normalizedEmail, nextUser);
+  await persistUsersToDisk();
 
   if (usersCollection && typeof getEmbedding === "function") {
     try {

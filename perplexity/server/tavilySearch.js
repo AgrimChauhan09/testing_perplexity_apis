@@ -20,10 +20,10 @@ export async function fetchTavilySearchResults({
       api_key: apiKey,
       query,
       max_results: Math.min(20, Math.max(1, maxResults)),
-      include_domains: [...domains],
+      ...(domains?.length ? { include_domains: [...domains] } : {}),
       search_depth: "advanced",
     }),
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(20_000),
   });
   const text = await res.text();
   if (!res.ok) {
@@ -42,7 +42,7 @@ export async function fetchTavilySearchResults({
       url: item.url || item.link || "",
       snippet: item.content || item.snippet || item.raw_content || "",
     }))
-    .filter((item) => item.url && isAllowedDomain(item.url, domains));
+    .filter((item) => item.url && (!domains?.length || isAllowedDomain(item.url, domains)));
 }
 
 export { DEFAULT_TAVILY_SEARCH_URL };
