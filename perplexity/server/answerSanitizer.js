@@ -1,4 +1,5 @@
 /** Clean Groq grounded answers (Search API + synthesis) — not Sonar footnotes. */
+import { naturalizeAssistantVoice } from "./assistantVoice.js";
 
 /** Groq OSS models sometimes emit planning text before the user-facing answer. */
 export function stripModelReasoningLeak(text = "") {
@@ -41,5 +42,6 @@ export function sanitizeGroundedAnswerText(text = "") {
   out = out.replace(/[ \t]+\|/g, " |");
   out = out.replace(/\|\s*†[^\n|]*/g, "|");
   out = out.replace(/\n{3,}/g, "\n\n");
+  out = naturalizeAssistantVoice(out);
   return out.trim();
 }

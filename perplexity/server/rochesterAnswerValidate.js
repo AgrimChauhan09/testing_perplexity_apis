@@ -2,6 +2,7 @@
  * Rochester customer-facing answer validation and safe fallbacks.
  */
 
+import { naturalizeAssistantVoice } from "./assistantVoice.js";
 import { ROCHESTER_REFUSAL_LINE } from "./rochesterPrompt.js";
 
 export const ROCHESTER_SYNTHESIS_FAILURE_FALLBACK =
@@ -60,6 +61,31 @@ const INTERNAL_LEAK_RE =
 const NEXT_STEP_RE =
   /\b(contact|share|provide|confirm|let me know|next step|verify|quote|datasheet|clarif|possible match|no exact match)\b/i;
 
+const HOLLOW_DATASHEET_APOLOGY_RE =
+  /\b(?:I|we) (?:couldn't|could not|can't|cannot) find[^\n]*(?:datasheet|data sheet|Certificate of Conformance|CoC)\b[^\n]*\.?/gi;
+
+/** Drop ## Datasheet blocks and apology lines when there is no verified PDF link. */
+function datasheetSectionHasVerifiedPdfLink(block = "") {
+  return (
+    /\[[^\]]+]\(https?:\/\/[^)\s]+\)/i.test(block) &&
+    (/\.pdf/i.test(block) || /widen\.net/i.test(block) || /datasheet\s*\(PDF\)/i.test(block))
+  );
+}
+
+export function pruneHollowDatasheetSections(text = "") {
+  let out = String(text || "");
+  out = out.replace(HOLLOW_DATASHEET_APOLOGY_RE, "");
+
+  const sectionRe = /(\n#{1,3}\s*Datasheet\b[^\n]*\n)([\s\S]*?)(?=\n#{1,3}\s+\S|$)/gi;
+  out = out.replace(sectionRe, (full) => (datasheetSectionHasVerifiedPdfLink(full) ? full : "\n"));
+
+  out = out.replace(/^\s*#{1,3}\s*Datasheet\b[^\n]*\n([\s\S]*?)(?=\n#{1,3}\s+\S|$)/i, (full) =>
+    datasheetSectionHasVerifiedPdfLink(full) ? full : ""
+  );
+  out = out.replace(/\n#{1,3}\s*Datasheet\s*(?=\n#{1,3}\s|\n*$)/gi, "\n");
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
+
 function mentionsUnsupportedGuarantee(text = "") {
   return (
     /\bguarantee(?:d|s)?\b/i.test(text) &&
@@ -85,6 +111,28 @@ export function buildRochesterSafeSynthesisFallback(citations = []) {
     out += "\n\n## Sources\n" + links.map((u) => `- [Rochester documentation](${u})`).join("\n");
   }
   return out;
+}
+
+/** Remove internal requirement-grading tables the model sometimes still emits. */
+export function stripRequirementMatchPresentation(text = "") {
+  let out = String(text || "");
+  out = out.replace(/\n##\s*Requirement-match table[\s\S]*?(?=\n##\s+[A-Za-z]|\n*$)/gi, "\n");
+  out = out.replace(
+    /\n#{0,3}\s*Requirement-match table[\s\S]*?(?=\n#{1,3}\s+[A-Za-z]|\n*$)/gi,
+    "\n"
+  );
+  out = out.replace(
+    /\n\|[^\n]*\bMatch\s*\/\s*Partial\b[^\n]*\|\s*\n\|[-|\s:]+\|\s*\n(?:\|[^\n]+\|\s*\n)+/gi,
+    "\n"
+  );
+  out = out.replace(
+    /\n\|[^\n]*\bRequirement\b[^\n]*\bPart value\b[^\n]*\|\s*\n\|[-|\s:]+\|\s*\n(?:\|[^\n]+\|\s*\n)+/gi,
+    "\n"
+  );
+  out = out.replace(/\n##\s*Assessment\s*\n(?:[-*]\s*[^\n]*\b(Unknown|Not listed)[^\n]*\n)+/gi, "\n");
+  out = out.replace(/\bNot listed in snippet\b/gi, "");
+  out = out.replace(/([^\n])\s*(##\s*Related questions\b)/gi, "$1\n\n$2");
+  return out.replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** Soften unsupported guarantee / workflow language. */
@@ -124,6 +172,11 @@ export function validateRochesterAnswer(text = "", options = {}) {
   }
 
   out = softenUnsupportedClaims(out);
+  const beforeRequirementStrip = out;
+  out = stripRequirementMatchPresentation(out);
+  if (!out.trim() && beforeRequirementStrip.trim()) {
+    out = beforeRequirementStrip.trim();
+  }
 
   if (INTERNAL_LEAK_RE.test(out)) {
     out = out
@@ -151,6 +204,9 @@ export function validateRochesterAnswer(text = "", options = {}) {
     issues.push("repeated_refusal_on_confirm");
   }
 
+  out = pruneHollowDatasheetSections(out);
+  out = naturalizeAssistantVoice(out);
+
   if (options.requireNextStep && !NEXT_STEP_RE.test(out)) {
     if (!out.includes("contact-us") && !out.includes("Contact Us")) {
       out += "\n\nFor order-specific confirmation, contact Rochester Electronics via https://www.rocelec.com/contact-us.";
@@ -167,9 +223,7 @@ export function validateRochesterAnswer(text = "", options = {}) {
 
 export function rochesterNoMatchGuidance(partHint = "") {
   const p = String(partHint || "").trim();
-  const head = p
-    ? `No exact catalogue match for **${p}** on rocelec.com.`
-    : ROCHESTER_REFUSAL_LINE;
+  const head = p ? `We do not list **${p}** exactly.` : ROCHESTER_REFUSAL_LINE;
   return (
     `${head}\n\n` +
     "Next steps: verify spelling and manufacturer suffix, share a datasheet or application requirements, or ask Rochester to check authorized inventory. " +

@@ -5,6 +5,7 @@
  * finding the official datasheet on the product page.
  */
 import { extractPartCandidates, normalizePartKey, partPrefixKey } from "./partNumbers.js";
+import { normalizeRochesterDatasheetUrl } from "./rochesterDatasheetUrl.js";
 import { createTtlCache } from "./ttlCache.js";
 
 const DEFAULT_ORIGIN = "https://www.rocelec.com";
@@ -258,7 +259,7 @@ function toSearchResults(product, part, origin, productPath) {
       officialCatalogRecord: true,
     },
   ];
-  const datasheetUrl = field(fields, "DataSheetURL__c");
+  const datasheetUrl = normalizeRochesterDatasheetUrl(field(fields, "DataSheetURL__c"));
   if (datasheetUrl) {
     results.push({
       title: `${code} datasheet (PDF)`,

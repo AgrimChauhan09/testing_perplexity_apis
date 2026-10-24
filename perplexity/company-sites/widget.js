@@ -116,20 +116,58 @@
     return cleanThirdPartyPhrasing(stripped);
   }
 
+  function expandRelatedChunks(text) {
+    let chunk = String(text || "").trim().replace(/^[-*•]\s+/, "");
+    if (!chunk) return [];
+    const pieces = chunk
+      .split(/\s+-\s+(?=[A-Z"'(])/)
+      .map((p) => p.trim())
+      .filter((p) => p.length >= 5);
+    return pieces.length > 1 ? pieces : [chunk];
+  }
+
+  function normalizeRelatedList(list) {
+    const out = [];
+    const seen = new Set();
+    for (const item of list || []) {
+      for (const q of expandRelatedChunks(item)) {
+        const key = q.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(q);
+        if (out.length >= 6) break;
+      }
+      if (out.length >= 6) break;
+    }
+    return out;
+  }
+
   function splitRelatedSection(text) {
     const source = String(text || "");
-    const match = source.match(/(?:^|\n)##\s*Related questions\s*\n([\s\S]*)$/i);
-    if (!match) return { answer: source.trim(), questions: [] };
+    const marker = source.search(/\s*##\s*Related questions\b/i);
+    if (marker < 0) return { answer: source.trim(), questions: [] };
+
+    const block = source
+      .slice(marker)
+      .replace(/^[\s\S]*?##\s*Related questions\s*\n?/i, "");
     const questions = [];
-    for (const line of match[1].split("\n")) {
+    for (const line of block.split("\n")) {
       const trimmed = line.trim();
       if (!trimmed) continue;
       if (/^#{1,6}\s/.test(trimmed)) break;
       const bullet = trimmed.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
-      if (bullet) questions.push(bullet[1].replace(/\*\*/g, "").trim());
+      const payload = bullet ? bullet[1] : trimmed;
+      for (const q of expandRelatedChunks(payload.replace(/\*\*/g, ""))) {
+        questions.push(q);
+      }
+    }
+    if (!questions.length && block.trim()) {
+      for (const q of expandRelatedChunks(block.trim())) {
+        questions.push(q);
+      }
     }
     return {
-      answer: source.slice(0, match.index).trimEnd(),
+      answer: source.slice(0, marker).trimEnd(),
       questions,
     };
   }
@@ -362,6 +400,46 @@
     localStorage.setItem(getStorageKey(), JSON.stringify(projects));
   }
 
+  function migrateGuestProjectsToUserStorage() {
+    const userKey = getStorageKey();
+    if (userKey.endsWith("_guest")) return;
+    const guestKey = `se_projects_${cfg.clientId}_guest`;
+    try {
+      const guestRaw = localStorage.getItem(guestKey);
+      if (!guestRaw) return;
+      const guestProjects = JSON.parse(guestRaw);
+      const hasGuestChat = Array.isArray(guestProjects) && guestProjects.some((p) => (p.messages || []).length);
+      if (!hasGuestChat) return;
+      const userRaw = localStorage.getItem(userKey);
+      const userProjects = userRaw ? JSON.parse(userRaw) : [];
+      const hasUserChat =
+        Array.isArray(userProjects) && userProjects.some((p) => (p.messages || []).length);
+      if (hasUserChat) return;
+      localStorage.setItem(userKey, guestRaw);
+      localStorage.removeItem(guestKey);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function pruneEmptyPlaceholderProjects() {
+    projects = projects.filter(
+      (p) => (p.messages || []).length > 0 || projects.filter((x) => (x.messages || []).length > 0).length === 0
+    );
+    if (!projects.length) {
+      projects = [
+        {
+          id: newSessionId(),
+          title: "Untitled project",
+          createdAt: Date.now(),
+          messages: [],
+          pinned: false,
+        },
+      ];
+    }
+    if (!projects.some((p) => p.id === activeId)) activeId = projects[0].id;
+  }
+
   function showSignOutToast() {
     let toast = root.querySelector(".se-signout-toast");
     if (!toast) {
@@ -424,7 +502,10 @@
       if (event?.detail?.signedOut) resetSessionStateAfterSignOut();
       return;
     }
+    migrateGuestProjectsToUserStorage();
     loadProjects();
+    renderProjects();
+    renderChat();
     hydrateSessionsFromBackend();
   }
 
@@ -494,7 +575,8 @@
           });
           return;
         }
-        if (remoteMsgs.length > (local.messages || []).length) {
+        const localMsgs = local.messages || [];
+        if (remoteMsgs.length >= localMsgs.length && remoteMsgs.length > 0) {
           local.messages = remoteMsgs.map((m) => ({
             id: m.id || `t_${m.timestamp || Date.now()}`,
             query: m.query || "",
@@ -506,6 +588,7 @@
           local.title = s.title || local.title;
         }
       });
+      pruneEmptyPlaceholderProjects();
       projects.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       saveProjects();
       renderProjects();
@@ -917,7 +1000,7 @@
         const body =
           m.streaming && !m.answer
             ? `<p>Searching…</p>`
-            : `<div class="se-a-body">${renderMarkdown(m.answer || "")}</div>`;
+            : `<div class="se-a-body">${renderMarkdown(splitRelatedSection(m.answer || "").answer || "")}</div>`;
         const srcCount = (m.sources || []).length;
         const isLiked = m.feedback === "liked";
         const isDisliked = m.feedback === "disliked";
@@ -1050,7 +1133,10 @@
     try {
       const history = project.messages.slice(0, -1);
       const messages = [];
-      history.slice(-8).forEach((m) => {
+      // Keep enough of the active chat to resolve a user returning to an
+      // earlier topic after discussing another one. The backend still trims
+      // this context to its model budget before synthesis.
+      history.slice(-24).forEach((m) => {
         if (m.query) messages.push({ role: "user", content: compactHistoryText(m.query, 600) });
         if (m.answer) messages.push({ role: "assistant", content: compactHistoryText(m.answer, 1200) });
       });
@@ -1143,7 +1229,7 @@
         turn.answer = "The search service completed without returning answer text. Please retry this question.";
       }
       turn.sources = normalizeSources(citationPool);
-      turn.related = related.length ? related : split.questions;
+      turn.related = normalizeRelatedList(related.length ? related : split.questions);
       turn.streaming = false;
       turn.fromCache = fromCache;
       turn.responseTimeMs = Number.isFinite(serverTimeMs) ? serverTimeMs : Date.now() - startedAt;
@@ -1357,12 +1443,23 @@
     submitQuery(headerInput.value);
   });
 
-  loadProjects();
-  hydrateSessionsFromBackend();
   window.addEventListener("se-auth-changed", handleAuthChanged);
+  function bootChatStorage() {
+    const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
+    if (tier?.token) migrateGuestProjectsToUserStorage();
+    loadProjects();
+    hydrateSessionsFromBackend();
+    renderProjects();
+    renderChat();
+  }
+  if (!cfg.tiers || (typeof window.__seTierState === "function" && window.__seTierState()?.token)) {
+    bootChatStorage();
+  } else {
+    loadProjects();
+    renderProjects();
+    renderChat();
+  }
   const openedShare = applyShareFromUrl();
-  renderProjects();
-  renderChat();
   if (openedShare) {
     openSearch();
     requestAnimationFrame(() => {

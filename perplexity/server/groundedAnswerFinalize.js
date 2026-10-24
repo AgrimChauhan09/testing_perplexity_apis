@@ -1,6 +1,9 @@
 import { isWeakAeUrl } from "./aeSearchConfig.js";
 import { splitEmbeddedRelatedQuestions } from "./answerRelatedQuestions.js";
 import { extractPartCandidates, normalizePartKey, partPrefixKey } from "./partNumbers.js";
+import { naturalizeAssistantVoice } from "./assistantVoice.js";
+import { pruneHollowDatasheetSections } from "./rochesterAnswerValidate.js";
+import { normalizeRochesterDatasheetUrl } from "./rochesterDatasheetUrl.js";
 
 /** Remove model-written Official sources (often broken after client URL stripping). */
 export function stripOfficialSourcesSection(text = "") {
@@ -116,8 +119,143 @@ function scoreSearchResult(item = {}, hints = []) {
   if (isLowValueSourceUrl(url, title)) score -= 14;
   if (/\/getmedia\//i.test(url) && /\.pdf/i.test(url)) score += 5;
 
+  const strongHint = hints.find((h) => h.length >= 8) || hints[0];
+  if (strongHint && strongHint.length >= 8 && !compactBlob.includes(partPrefixKey(strongHint))) {
+    score -= 28;
+  }
+
   if (title.length > 8) score += 1;
   return score;
+}
+
+/** PDF URL from a search/catalog row (officialTechnicalPdf is a boolean flag, not a URL). */
+export function datasheetUrlFromResult(item = {}) {
+  const url = normalizeRochesterDatasheetUrl(String(item?.url || item?.link || "").trim());
+  if (!url || !/^https?:\/\//i.test(url) || isUnusableSourceUrl(url)) return "";
+  if (item?.officialTechnicalPdf || item?.sourceType === "datasheet" || /\.pdf(\?|$)/i.test(url)) {
+    return url;
+  }
+  return "";
+}
+
+/** Truncated CMS paths and other URLs that must not be shown as datasheets. */
+export function isUnusableSourceUrl(url = "") {
+  const u = String(url || "").trim();
+  if (!/^https?:\/\//i.test(u)) return true;
+  const lower = u.toLowerCase();
+  if (/\/jcr:content\//i.test(lower) && !/\.pdf(\?|$)/i.test(lower)) return true;
+  if (/\.pdf\/jcr:/i.test(lower)) return true;
+  if (/\/jcr:content\/t$/i.test(lower)) return true;
+  return false;
+}
+
+export function isGenericRochesterSourceUrl(url = "", title = "") {
+  const path = String(url).toLowerCase();
+  const t = String(title).toLowerCase();
+  if (/^https?:\/\/(?:www\.)?rocelec\.com\/?$/i.test(String(url).trim())) return true;
+  if (/\/knowledge-base\/?$/i.test(path)) return true;
+  if (/knowledge\.rocelec\.com/i.test(path) && !/\/part\//i.test(path)) return true;
+  if (/featured[-_ ]?products/i.test(t) || /featured[-_ ]?products/i.test(path)) return true;
+  if (/\/products\/discrete\/?$/i.test(path)) return true;
+  if (/^home\s*-\s*rochester/i.test(t)) return true;
+  if (/maxlinear partners/i.test(t)) return true;
+  if (/managing your online account/i.test(t)) return true;
+  return false;
+}
+
+const CATALOG_SNIPPET_FIELDS = [
+  "Manufacturer OPN",
+  "Rochester SKU",
+  "Description",
+  "Manufacturer",
+  "Category",
+  "Package",
+  "Packaging",
+  "RoHS",
+  "Lead-free",
+  "Availability",
+  "ECCN",
+  "HTS",
+  "TLS360",
+  "Datasheet",
+];
+
+/** Turn catalogue one-liners into a readable table (and drop broken datasheet URLs). */
+export function formatCatalogKvSnippet(snippet = "") {
+  const text = String(snippet).replace(/\s+/g, " ").trim();
+  if (!/Manufacturer OPN:/i.test(text) && !/Rochester SKU:/i.test(text)) return text;
+
+  const labelPattern = CATALOG_SNIPPET_FIELDS.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(
+    "|"
+  );
+  const re = new RegExp(`\\b(${labelPattern}):\\s*`, "gi");
+  const marks = [];
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    marks.push({ label: m[1], colonAt: m.index, valueStart: m.index + m[0].length });
+  }
+  if (marks.length < 2) return text;
+
+  const rows = [];
+  for (let i = 0; i < marks.length; i++) {
+    const valueEnd = i + 1 < marks.length ? marks[i + 1].colonAt : text.length;
+    const value = text.slice(marks[i].valueStart, valueEnd).trim();
+    rows.push({ label: marks[i].label, value });
+  }
+
+  const datasheetRow = rows.find((r) => /^datasheet$/i.test(r.label));
+  const bodyRows = rows.filter((r) => !/^datasheet$/i.test(r.label));
+
+  const lines = ["## Part details", "", "| Field | Value |", "| --- | --- |"];
+  for (const row of bodyRows) {
+    const val = row.value.replace(/\|/g, "\\|");
+    lines.push(`| ${row.label} | ${val} |`);
+  }
+  let out = lines.join("\n");
+
+  const dsBlock = formatDatasheetMarkdownSection(
+    rows.find((r) => /manufacturer opn/i.test(r.label))?.value || "this part",
+    datasheetRow?.value.match(/https?:\/\/[^\s]+/i)?.[0]
+  );
+  if (dsBlock) out += `\n\n${dsBlock}`;
+  return out;
+}
+
+/** ## Datasheet block only when a verified PDF URL exists — never an empty or apology section. */
+export function formatDatasheetMarkdownSection(partLabel = "", pdfUrl = "") {
+  const part = String(partLabel || "this part").trim();
+  const url = String(pdfUrl || "").trim();
+  if (!url || !/^https?:\/\//i.test(url) || isUnusableSourceUrl(url)) return "";
+  const verified =
+    datasheetUrlFromResult({ url, officialTechnicalPdf: true, sourceType: "datasheet" }) ||
+    /\.pdf(\?|$)/i.test(url) ||
+    /widen\.net/i.test(url);
+  if (!verified) return "";
+  return `## Datasheet\n\n[${part} datasheet (PDF)](${url})`;
+}
+
+/** Rank and filter search hits for Official sources / citations when a part is known. */
+export function selectResultsForOfficialSources(results = [], options = {}) {
+  const topicHint = String(options.topicHint || "").trim();
+  const query = String(options.query || "").trim();
+  const rankQuery = topicHint ? `${topicHint} datasheet official` : query;
+  let pool = Array.isArray(results) ? results : [];
+
+  if (topicHint) {
+    const onTopic = filterResultsToPart(pool, topicHint);
+    if (onTopic.matched) {
+      pool = onTopic.results;
+    } else {
+      const prefix = partPrefixKey(topicHint);
+      const strict = pool.filter((item) => {
+        const blob = normalizePartKey(`${item.title || ""} ${item.url || item.link || ""} ${item.snippet || ""}`);
+        return blob.includes(prefix);
+      });
+      pool = strict.length ? strict : [];
+    }
+  }
+
+  return rankSearchResultsForQuery(pool, rankQuery);
 }
 
 export function isLowValueSourceUrl(url = "", title = "") {
@@ -193,7 +331,8 @@ function humanizeSourceTitle(item = {}, url = "", companyName = "Advanced Energy
 export function buildOfficialSourcesMarkdown(results = [], options = {}) {
   const maxItems = options.maxItems ?? 5;
   const query = options.query ?? "";
-  const ranked = rankSearchResultsForQuery(results, query);
+  const topicHint = String(options.topicHint || "").trim();
+  const ranked = selectResultsForOfficialSources(results, { topicHint, query });
 
   const lines = ["## Official sources"];
   const seenUrl = new Set();
@@ -201,9 +340,11 @@ export function buildOfficialSourcesMarkdown(results = [], options = {}) {
 
   const usable = (item) => {
     const url = String(item.url || item.link || "").trim();
-    if (!url || isWeakAeUrl(url) || isGenericApplicationUrl(url)) return null;
+    if (!url || isWeakAeUrl(url) || isGenericApplicationUrl(url) || isUnusableSourceUrl(url)) {
+      return null;
+    }
     const title = humanizeSourceTitle(item, url, options.companyName);
-    if (isLowValueSourceUrl(url, title)) return null;
+    if (isLowValueSourceUrl(url, title) || isGenericRochesterSourceUrl(url, title)) return null;
     if (seenUrl.has(normalizeSourceUrlKey(url))) return null;
     if (seenTitle.has(title.toLowerCase())) return null;
     return { url, title };
@@ -253,6 +394,23 @@ function stripStraySourceBullets(text = "") {
     .join("\n");
 }
 
+function stripUnusableBareUrls(text = "") {
+  return String(text)
+    .split("\n")
+    .map((line) => {
+      let out = line;
+      const urls = line.match(/https?:\/\/[^\s)\]>]+/gi) || [];
+      for (const url of urls) {
+        if (isUnusableSourceUrl(url)) {
+          out = out.replace(url, "").replace(/Datasheet:\s*$/i, "").trimEnd();
+        }
+      }
+      return out;
+    })
+    .filter((line) => line.trim().length > 0 || line === "")
+    .join("\n");
+}
+
 /** Tighten Groq markdown before appending server-built sources. */
 export function polishGroundedAnswerBody(text = "") {
   let out = String(text);
@@ -260,12 +418,17 @@ export function polishGroundedAnswerBody(text = "") {
   out = out.replace(/^\s*---\s*$/gm, "");
   out = out.replace(/\n---\s*\n/g, "\n\n");
   out = stripStraySourceBullets(out);
+  out = stripUnusableBareUrls(out);
+  if (/Manufacturer OPN:/i.test(out) && !/\|\s*Field\s*\|/i.test(out)) {
+    out = formatCatalogKvSnippet(out);
+  }
   out = out.replace(/,\s*\./g, ".");
   out = out.replace(/\n{3,}/g, "\n\n");
   out = out
     .split("\n")
     .map((line) => line.trimEnd())
     .join("\n");
+  out = naturalizeAssistantVoice(out);
   return out.trimEnd();
 }
 
@@ -306,7 +469,14 @@ function formatRelatedQuestionsBlock(questions = []) {
  * Standard / Pro grounded Groq: polished body + ranked official links from search API.
  */
 export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], options = {}) {
-  const { relatedQuestions = [], query = "", narrowFollowUp = false, companyName } = options;
+  const {
+    relatedQuestions = [],
+    query = "",
+    topicHint = "",
+    narrowFollowUp = false,
+    datasheetOnly = false,
+    companyName,
+  } = options;
 
   if (narrowFollowUp) {
     return condenseNarrowFollowUpAnswer(rawText);
@@ -315,8 +485,22 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   const split = splitEmbeddedRelatedQuestions(String(rawText));
   let body = stripOfficialSourcesSection(split.answerText);
   body = polishGroundedAnswerBody(body);
+  body = body.replace(/\[([^\]]+)\]\(\s*\)/g, "$1");
 
-  const official = buildOfficialSourcesMarkdown(searchResults, { query, maxItems: 5, companyName });
+  if (datasheetOnly) {
+    return body.trim();
+  }
+
+  if (options.pruneHollowDatasheet) {
+    body = pruneHollowDatasheetSections(body);
+  }
+
+  const official = buildOfficialSourcesMarkdown(searchResults, {
+    query,
+    topicHint,
+    maxItems: 5,
+    companyName,
+  });
   const related =
     relatedQuestions.length > 0 ? relatedQuestions : split.questions;
 

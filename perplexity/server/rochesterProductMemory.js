@@ -1,0 +1,610 @@
+/**
+ * Per-product conversation memory — attributes stay bound to one MPN; merge, never wipe.
+ */
+import {
+  collectRecentAssistantProductOrder,
+  collectUserIntroducedParts,
+  isComparisonOrPluralReferenceQuery,
+  parseProductListingTableHeader,
+  resolveComparisonPairFromThread,
+} from "./conversationEntities.js";
+import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
+import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
+
+function extractLastUserQuery(messages = []) {
+  const lastUser = [...messages].reverse().find((m) => m?.role === "user");
+  return lastUser ? String(lastUser.content || "").trim() : "";
+}
+
+const FACET_LABEL = {
+  partNumber: "Part Number",
+  rochesterSku: "Rochester SKU",
+  manufacturer: "Manufacturer",
+  category: "Category",
+  package: "Package",
+  packaging: "Packaging",
+  description: "Description",
+  rohs: "RoHS",
+  leadFree: "Lead-free",
+  stock: "Stock",
+  price: "Price",
+  voltage: "Voltage",
+  frequency: "Frequency",
+  memory: "Memory",
+  eccn: "ECCN",
+  hts: "HTS",
+  tls360: "TLS360",
+};
+
+const COMPARISON_ROW_KEYS = [
+  "category",
+  "package",
+  "manufacturer",
+  "memory",
+  "voltage",
+  "frequency",
+  "price",
+  "stock",
+  "rohs",
+  "leadFree",
+  "description",
+];
+
+function emptyRecord(part = "") {
+  return { partNumber: part, fields: Object.create(null) };
+}
+
+function normalizeFieldValue(raw = "") {
+  return String(raw || "")
+    .replace(/\s+/g, " ")
+    .replace(/\s+\./g, ".")
+    .trim();
+}
+
+function valuesEqual(a, b) {
+  const x = normalizeFieldValue(a).toLowerCase();
+  const y = normalizeFieldValue(b).toLowerCase();
+  if (!x || !y) return x === y;
+  if (x === y) return true;
+  if (/^\$/.test(x) && /^\$/.test(y)) return x === y;
+  return false;
+}
+
+/** Add a value to one product field; keep prior values; record conflicts instead of overwriting. */
+export function assignProductField(rec, fieldKey, rawValue) {
+  if (!rec || !fieldKey) return;
+  const val = normalizeFieldValue(rawValue);
+  if (!val || /^unknown$|^not listed$|^n\/a$/i.test(val)) return;
+  if (!rec.fields[fieldKey]) rec.fields[fieldKey] = { values: [] };
+  const bucket = rec.fields[fieldKey];
+  if (bucket.values.some((v) => valuesEqual(v, val))) return;
+  bucket.values.push(val);
+  if (fieldKey === "partNumber") rec.partNumber = bucket.values[0];
+}
+
+export function getFieldValues(rec, fieldKey) {
+  if (!rec?.fields?.[fieldKey]?.values?.length) return [];
+  return [...rec.fields[fieldKey].values];
+}
+
+export function getPrimaryField(rec, fieldKey) {
+  const vals = getFieldValues(rec, fieldKey);
+  return vals[0] || "";
+}
+
+function fieldKeyFromLabel(label = "") {
+  const l = String(label).replace(/\*+/g, "").trim().toLowerCase();
+  if (/^manufacturer opn$|^part number$|^opn$/.test(l)) return "partNumber";
+  if (/rochester sku|^sku$/.test(l)) return "rochesterSku";
+  if (/^manufacturer$/.test(l)) return "manufacturer";
+  if (/^category$/.test(l)) return "category";
+  if (/^package$/.test(l)) return "package";
+  if (/^description$/.test(l)) return "description";
+  if (/^rohs$/.test(l)) return "rohs";
+  if (/lead[- ]?free/.test(l)) return "leadFree";
+  if (/availability|^stock/.test(l)) return "stock";
+  if (/price|pricing/.test(l)) return "price";
+  if (/packaging/.test(l)) return "packaging";
+  if (/^voltage|^operating voltage/.test(l)) return "voltage";
+  if (/^frequency/.test(l)) return "frequency";
+  if (/^memory|memory capacity/.test(l)) return "memory";
+  if (/^eccn$/.test(l)) return "eccn";
+  if (/^hts$/.test(l)) return "hts";
+  if (/^tls360$/.test(l)) return "tls360";
+  return "";
+}
+
+function recordForPart(memory, part) {
+  const key = normalizePartKey(part);
+  if (!key) return null;
+  if (!memory.byPart.has(key)) {
+    memory.byPart.set(key, emptyRecord(part));
+  }
+  return memory.byPart.get(key);
+}
+
+function ingestCatalogSnippet(memory, part, snippet = "") {
+  const rec = recordForPart(memory, part);
+  if (!rec || !snippet) return;
+  for (const line of String(snippet).split("\n")) {
+    const m = /^([^:]+):\s*(.+)$/.exec(line.trim());
+    if (!m) continue;
+    const fk = fieldKeyFromLabel(m[1]);
+    if (fk) assignProductField(rec, fk, m[2]);
+  }
+}
+
+const LINE_LABEL_PATTERNS = [
+  ["manufacturer", /\bmanufacturer\s*:\s*([^|—–,\n]+)/i],
+  ["package", /\bpackage\s*:\s*([^|—–,\n]+)/i],
+  ["category", /\bcategory\s*:\s*([^|—–,\n]+)/i],
+  ["stock", /\b(?:stock|availability)\s*:\s*([^|—–,\n]+)/i],
+  ["price", /\b(?:price|pricing)\s*:\s*([^|—–,\n]+)/i],
+  ["rohs", /\brohs\s*:\s*([^|—–,\n]+)/i],
+  ["description", /\bdescription\s*:\s*([^|—–,\n]+)/i],
+];
+
+/** Bind labeled/em-dash attributes on one list line to a single MPN. */
+function ingestAttributesForListLine(memory, lineText = "", part = "") {
+  const rec = recordForPart(memory, part);
+  if (!rec || !lineText) return;
+  assignProductField(rec, "partNumber", part);
+
+  for (const [fieldKey, pattern] of LINE_LABEL_PATTERNS) {
+    const m = pattern.exec(lineText);
+    if (m) assignProductField(rec, fieldKey, m[1].replace(/\*+/g, "").trim());
+  }
+
+  if (getPrimaryField(rec, "manufacturer")) return;
+  const manuBetween = /[—–-]\s*\*?\*?\s*([^—–|*\n]{2,80}?)\s*(?:\*?\*?\s*[—–-]\s*Package\s*:|$)/i.exec(
+    lineText
+  );
+  if (manuBetween) {
+    const value = manuBetween[1].replace(/\*+/g, "").trim();
+    if (value && !extractPartCandidates(value, { max: 1 }).length) {
+      assignProductField(rec, "manufacturer", value);
+    }
+  }
+}
+
+function ingestProductListingTable(memory, body = "") {
+  let cols = null;
+  for (const line of String(body).split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.includes("|")) continue;
+    const cells = trimmed
+      .split("|")
+      .map((c) => c.trim())
+      .filter(Boolean);
+    if (cells.length < 3 || cells.every((c) => /^:?-{3,}:?$/.test(c))) continue;
+    if (/part\s*number/i.test(cells.join(" "))) {
+      cols = parseProductListingTableHeader(cells);
+      continue;
+    }
+    if (!cols || !/^\d+$/.test(cells[0])) continue;
+    const partCell = cells[cols.part >= 0 ? cols.part : 1] || "";
+    const [part] = extractPartCandidates(partCell, { max: 1 });
+    if (!part) continue;
+    const rec = recordForPart(memory, part);
+    assignProductField(rec, "partNumber", part);
+    if (cols.manufacturer >= 0 && cells[cols.manufacturer]) {
+      assignProductField(rec, "manufacturer", cells[cols.manufacturer]);
+    }
+    if (cols.package >= 0 && cells[cols.package]) {
+      assignProductField(rec, "package", cells[cols.package]);
+    }
+    if (cols.category >= 0 && cells[cols.category]) {
+      assignProductField(rec, "category", cells[cols.category]);
+    }
+  }
+}
+
+function ingestAssistantText(memory, text = "", hintPart = "") {
+  const body = String(text).replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();
+  ingestProductListingTable(memory, body);
+  const parts = extractPartCandidates(body, { max: 4 });
+  const primary = hintPart || parts[0] || "";
+  let tablePartColumns = [];
+
+  for (const line of body.split("\n")) {
+    const trimmed = line.trim();
+    const numbered = /^(\d+)[.)]\s+(.+)$/.exec(trimmed);
+    const bullet = /^(?:[-*•]|\u2022)\s+(.+)$/.exec(trimmed);
+    const segment = numbered ? numbered[2] : bullet ? bullet[1] : "";
+    if (segment) {
+      const [linePart] = extractPartCandidates(segment, { max: 1 });
+      if (linePart) ingestAttributesForListLine(memory, segment, linePart);
+    }
+  }
+
+  for (const line of body.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.includes("|")) continue;
+    const cells = trimmed
+      .split("|")
+      .map((c) => c.trim())
+      .filter(Boolean);
+    if (cells.length < 2) continue;
+
+    // Comparison tables identify each product in the header. Preserve that
+    // column-to-part binding when ingesting later rows.
+    if (/^attribute$/i.test(cells[0])) {
+      tablePartColumns = cells.slice(1).map((cell) =>
+        extractPartCandidates(cell, { max: 1 })[0] || ""
+      );
+      continue;
+    }
+    if (cells.every((cell) => /^:?-{3,}:?$/.test(cell))) continue;
+
+    const fk = fieldKeyFromLabel(cells[0]);
+    if (!fk) {
+      tablePartColumns = [];
+      continue;
+    }
+
+    if (tablePartColumns.length && cells.length > 2) {
+      for (let i = 1; i < cells.length; i += 1) {
+        const rowPart = tablePartColumns[i - 1];
+        if (!rowPart || !cells[i] || /^not available$/i.test(cells[i])) continue;
+        assignProductField(recordForPart(memory, rowPart), fk, cells[i]);
+      }
+      continue;
+    }
+
+    const rowPart =
+      fk === "partNumber"
+        ? cells[1]
+        : extractPartCandidates(cells.join(" "), { max: 1 })[0] || primary;
+    const rec = recordForPart(memory, rowPart || primary);
+    if (!rec) continue;
+    assignProductField(rec, fk, fk === "partNumber" ? cells[1] : cells[1]);
+  }
+
+  // Single-product blocks: bind KV lines only when one MPN is in scope.
+  const listParts = collectRecentAssistantProductOrder([{ role: "assistant", content: body }]);
+  const kvLine =
+    /(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?(Category|Package|Manufacturer|RoHS|Availability|Stock|Price|Pricing|Voltage|Frequency|Memory|Lead[- ]?free)(?:\*\*)?\s*:\s*(?:\*\*)?\s*([^\n|]+)/gi;
+  let m;
+  if (listParts.length <= 1) {
+    const rec = primary ? recordForPart(memory, primary) : null;
+    while (rec && (m = kvLine.exec(body))) {
+      const fk = fieldKeyFromLabel(m[1]);
+      if (fk) assignProductField(rec, fk, m[2].replace(/\*+\s*$/, ""));
+    }
+  }
+
+  const memFromDesc = /\b(\d+\s*k\s*[×x]\s*\d+|\d+\s*kb(?:it)?|\d+\s*mb)\b/i.exec(body);
+  if (primary && memFromDesc) {
+    assignProductField(recordForPart(memory, primary), "memory", memFromDesc[0]);
+  }
+
+  if (primary) recordForPart(memory, primary);
+}
+
+/** Build memory from the full thread (each MPN keeps its own attribute map). */
+export function buildRochesterProductMemory(messages = []) {
+  const list = Array.isArray(messages) ? messages : [];
+  const memory = {
+    byPart: new Map(),
+    userPartOrder: collectUserIntroducedParts(list),
+    assistantProductOrder: collectRecentAssistantProductOrder(list),
+    activePart: "",
+    previousPart: "",
+  };
+
+  let lastUserPart = "";
+  for (const msg of list) {
+    if (!msg) continue;
+    if (msg.role === "user") {
+      const [p] = extractPartCandidates(String(msg.content || ""), { max: 1 });
+      if (p) lastUserPart = p;
+      continue;
+    }
+    if (msg.role !== "assistant") continue;
+    ingestAssistantText(memory, msg.content, lastUserPart);
+  }
+
+  for (const part of memory.userPartOrder) {
+    recordForPart(memory, part);
+  }
+
+  memory.activePart = resolveActivePartForFollowUp(list, extractLastUserQuery(list));
+  const order =
+    memory.assistantProductOrder.length >= 2
+      ? memory.assistantProductOrder
+      : memory.userPartOrder;
+  if (order.length >= 2) {
+    const activeKey = normalizePartKey(memory.activePart);
+    const idx = order.findIndex((p) => normalizePartKey(p) === activeKey);
+    memory.previousPart = idx > 0 ? order[idx - 1] : order[order.length - 2] || "";
+  }
+
+  return memory;
+}
+
+export function getProductRecord(memory, part = "") {
+  const key = normalizePartKey(part);
+  return key ? memory?.byPart?.get(key) || null : null;
+}
+
+export function formatFieldAnswer(rec, fieldKey) {
+  const label = FACET_LABEL[fieldKey] || fieldKey;
+  const vals = getFieldValues(rec, fieldKey);
+  if (!vals.length) return null;
+  if (vals.length === 1) {
+    if (fieldKey === "description" && vals[0].length > 120) {
+      return `${label}: ${vals[0].slice(0, 117)}…`;
+    }
+    if (fieldKey === "voltage" && /operating/i.test(String(rec._voltageQuery || ""))) {
+      return `The listed voltage rating is ${vals[0]}.`;
+    }
+    return `${label}: ${vals[0]}.`;
+  }
+  if (fieldKey === "stock") {
+    return `The stock information is conflicting: one record shows ${vals[0]}, while another lists ${vals[1] || vals.slice(1).join(", ")}.`;
+  }
+  return `The ${label.toLowerCase()} information is conflicting: ${vals.join(" / ")}.`;
+}
+
+export function isFacetAttributeFollowUp(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 200) return false;
+  if (requiresFreshCatalogSearch(q)) return false;
+  if (/\b(stock|availability|price|pricing|inventory|in stock|units available)\b/i.test(q)) {
+    return false;
+  }
+  if (/\b(full|complete|all)\s+(spec|detail)/i.test(q)) return false;
+  if (/\b(give|show|list|tell me)\s+(me\s+)?(the\s+)?(spec|detail)/i.test(q)) return false;
+  if (isComparisonOrPluralReferenceQuery(q) && !/\b(its|their)\b/i.test(q)) return false;
+  return (
+    /\b(what is|what's|and)\s+(its|their|the)\s+(category|package|manufacturer|rohs|description|voltage|frequency|memory|price|stock)\b/i.test(
+      q
+    ) ||
+    /\bwhat about\s+(its|their|the)\s+(category|package|manufacturer|rohs|description|voltage|frequency|memory)\b/i.test(
+      q
+    ) ||
+    /\b(its|their)\s+(category|package|manufacturer|rohs|voltage|frequency|memory|price|stock)\b/i.test(q) ||
+    /\bwhat was its\s+(category|package|price|stock|voltage)\b/i.test(q) ||
+    /\boperating voltage\b/i.test(q)
+  );
+}
+
+export function isStockOrPriceFollowUp(text = "") {
+  const q = String(text || "").trim().toLowerCase();
+  return /\b(stock|availability|price|pricing|inventory|in stock|how many|units available)\b/.test(q);
+}
+
+/** Stock, price, and availability are dynamic — refresh unless the user cites a prior answer. */
+export function requiresFreshCatalogSearch(text = "") {
+  const q = String(text || "").trim().toLowerCase();
+  if (
+    /\bwithout\s+(performing\s+)?(another\s+)?search\b/.test(q) ||
+    /\bfrom (our |the )?conversation\b/.test(q)
+  ) {
+    return false;
+  }
+  if (
+    /\b(what was|what is|what's)\s+(?:the\s+)?(manufacturer|package|category|rohs)\b/.test(q) &&
+    !/\b(current|latest|now|today)\s+(stock|availability|price)\b/.test(q)
+  ) {
+    return false;
+  }
+  const dynamicField = /\b(stock|availability|price|pricing|inventory|in stock|units available|how many)\b/.test(
+    q
+  );
+  if (!dynamicField) return false;
+  if (
+    /\b(you said|you told|earlier you|from (your )?last answer|what was (the )?stock|what was (the )?price)\b/.test(
+      q
+    ) &&
+    !/\b(current|latest|now|today|right now|updated|live)\b/.test(q)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function facetFieldFromQuery(userQuery = "") {
+  const q = String(userQuery).toLowerCase();
+  if (/operating voltage|voltage rating|\bvoltage\b/.test(q)) return "voltage";
+  if (/frequency/.test(q)) return "frequency";
+  if (/memory|capacity/.test(q)) return "memory";
+  if (/category/.test(q)) return "category";
+  if (/package/.test(q) && !/packaging/.test(q)) return "package";
+  if (/packaging/.test(q)) return "packaging";
+  if (/manufacturer/.test(q)) return "manufacturer";
+  if (/rohs/.test(q)) return "rohs";
+  if (/lead[- ]?free/.test(q)) return "leadFree";
+  if (/description/.test(q)) return "description";
+  if (/price|pricing/.test(q)) return "price";
+  if (/stock|availability|inventory/.test(q)) return "stock";
+  if (/eccn/.test(q)) return "eccn";
+  if (/hts/.test(q)) return "hts";
+  return "";
+}
+
+export function tryAnswerFromProductMemory(userQuery = "", part = "", memory = null) {
+  if (!memory || !part || requiresFreshCatalogSearch(userQuery)) return null;
+  const field = facetFieldFromQuery(userQuery);
+  if (!field) return null;
+  const rec = getProductRecord(memory, part);
+  if (!rec) return null;
+  if (field === "voltage" && /operating/i.test(userQuery)) rec._voltageQuery = userQuery;
+  return formatFieldAnswer(rec, field);
+}
+
+function isSemanticAttributeComparisonQuery(text = "") {
+  const q = String(text || "");
+  return (
+    /\b(which one|which part)\b[\s\S]{0,80}\b(larger|greater|more|higher|lower|less|smaller|bigger)\b/i.test(
+      q
+    ) ||
+    /\b(larger|greater|more|higher|lower|less|smaller|bigger)\s+(memory|capacity|voltage|frequency)\b/i.test(
+      q
+    )
+  );
+}
+
+function parseMemoryBits(text = "") {
+  const t = String(text || "");
+  let m = /(\d+)\s*k\s*[×x]\s*(\d+)/i.exec(t);
+  if (m) return Number(m[1]) * Number(m[2]) * 1024;
+  m = /(\d+(?:\.\d+)?)\s*(kbit|kb|mb|mbit)/i.exec(t);
+  if (m) {
+    const n = Number(m[1]);
+    const u = m[2].toLowerCase();
+    if (u.startsWith("mb")) return n * 1_000_000;
+    return n * 1024;
+  }
+  return null;
+}
+
+function memorySummaryForPart(part, rec) {
+  const mem = getPrimaryField(rec, "memory");
+  const desc = getPrimaryField(rec, "description");
+  const bits = parseMemoryBits(mem) || parseMemoryBits(desc);
+  const label = mem || (desc && /\d+\s*k/i.test(desc) ? desc.slice(0, 80) : "");
+  return { part, label, bits, isMemoryDevice: Boolean(bits || /eeprom|flash|sram|dram|memory|nvram/i.test(`${mem} ${desc}`)) };
+}
+
+export function trySemanticComparisonAnswer(userQuery = "", messages = [], memory = null) {
+  if (!memory || !isSemanticAttributeComparisonQuery(userQuery)) return null;
+  const { pair } = resolveComparisonPairFromThread(messages, userQuery);
+  if (pair.length !== 2) return null;
+  const [a, b] = pair;
+  const recA = getProductRecord(memory, a);
+  const recB = getProductRecord(memory, b);
+  if (!recA && !recB) return null;
+
+  const q = String(userQuery).toLowerCase();
+  if (/memory|capacity/.test(q)) {
+    const ma = memorySummaryForPart(a, recA || emptyRecord(a));
+    const mb = memorySummaryForPart(b, recB || emptyRecord(b));
+    if (ma.bits && mb.bits) {
+      const winner = ma.bits >= mb.bits ? ma : mb;
+      const loser = winner.part === a ? mb : ma;
+      return `${winner.part} has the larger memory capacity (${winner.label || "stored record"}). ${loser.part} is listed at ${loser.label || "a lower capacity"}.`;
+    }
+    if (ma.bits && !mb.bits) {
+      return `${a} has the memory capacity${ma.label ? `, at ${ma.label}` : ""}. ${b} does not have a memory capacity in the stored records${mb.label ? ` (${mb.label})` : " — it is not characterized as a memory device in this thread"}.`;
+    }
+    if (!ma.bits && mb.bits) {
+      return `${b} has the memory capacity${mb.label ? `, at ${mb.label}` : ""}. ${a} does not have a memory capacity in the stored records.`;
+    }
+    return null;
+  }
+  return null;
+}
+
+function cellForComparison(rec, fieldKey) {
+  if (!rec) return "Not available";
+  const vals = getFieldValues(rec, fieldKey);
+  if (!vals.length) return "Not available";
+  if (vals.length === 1) return vals[0];
+  return vals.join(" / ");
+}
+
+export function tryBuildComparisonAnswerFromMemory(userQuery = "", messages = [], memory = null) {
+  if (!memory) return null;
+  const resolved = resolveComparisonPairFromThread(messages, userQuery);
+  if (resolved.needsClarification && resolved.clarifyPrompt) {
+    return { clarify: resolved.clarifyPrompt };
+  }
+  if (resolved.pair.length !== 2) return null;
+  if (!isComparisonOrPluralReferenceQuery(userQuery) && !/\bcompare\b/i.test(userQuery)) {
+    return null;
+  }
+
+  const [a, b] = resolved.pair;
+  const recA = getProductRecord(memory, a);
+  const recB = getProductRecord(memory, b);
+  if (!recA && !recB) return null;
+
+  const rows = [];
+  for (const key of COMPARISON_ROW_KEYS) {
+    const left = cellForComparison(recA, key);
+    const right = cellForComparison(recB, key);
+    if (left === "Not available" && right === "Not available") continue;
+    rows.push([FACET_LABEL[key] || key, left, right]);
+  }
+  if (!rows.length) return null;
+
+  const table = [
+    `## Comparison`,
+    "",
+    `| Attribute | ${a} | ${b} |`,
+    "| --- | --- | --- |",
+    ...rows.map(([attr, l, r]) => `| ${attr} | ${l} | ${r} |`),
+  ].join("\n");
+
+  return { answer: table };
+}
+
+/** Facet, semantic comparison, or stored-record comparison table — no cross-product mixing. */
+export function tryMemoryDeterministicAnswer(userQuery = "", activePart = "", memory = null, messages = []) {
+  const knownOrder =
+    memory?.assistantProductOrder?.length >= 2
+      ? memory.assistantProductOrder
+      : memory?.userPartOrder || collectUserIntroducedParts(messages);
+  if (
+    knownOrder.length > 2 &&
+    /\b(the\s+)?other\s+(one|part|product)\b/i.test(String(userQuery || ""))
+  ) {
+    return `Which product do you mean? Please name one of: ${knownOrder.join(", ")}.`;
+  }
+  const comp = tryBuildComparisonAnswerFromMemory(userQuery, messages, memory);
+  if (comp?.clarify) return comp.clarify;
+  if (comp?.answer) return comp.answer;
+  const semantic = trySemanticComparisonAnswer(userQuery, messages, memory);
+  if (semantic) return semantic;
+  return tryAnswerFromProductMemory(userQuery, activePart, memory);
+}
+
+export function formatProductMemoryForSynthesis(memory = null, options = {}) {
+  if (!memory?.byPart?.size) return "";
+  const activePart = options.activePart || "";
+  const listOrder = memory.assistantProductOrder || [];
+  const includeAll =
+    options.includeAllParts ||
+    isComparisonOrPluralReferenceQuery(options.userQuery || "") ||
+    listOrder.length >= 2;
+
+  const lines = [
+    "CONVERSATION PRODUCT MEMORY (each attribute belongs to exactly one part — never mix fields across products):",
+  ];
+
+  const keys = includeAll
+    ? (listOrder.length >= 2 ? listOrder : memory.userPartOrder)
+        .map((p) => normalizePartKey(p))
+        .filter(Boolean)
+    : activePart
+      ? [normalizePartKey(activePart)]
+      : [...memory.byPart.keys()];
+
+  const seen = new Set();
+  for (const key of keys) {
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const rec = memory.byPart.get(key);
+    if (!rec) continue;
+    const part = rec.partNumber || key;
+    lines.push(`--- ${part} ---`);
+    for (const [fk, label] of Object.entries(FACET_LABEL)) {
+      if (fk === "partNumber") continue;
+      const vals = getFieldValues(rec, fk);
+      if (!vals.length) continue;
+      if (vals.length === 1) lines.push(`${label}: ${vals[0]}`);
+      else lines.push(`${label} (conflicting): ${vals.join(" | ")}`);
+    }
+  }
+  return lines.length > 1 ? lines.join("\n") : "";
+}
+
+export function mergeCatalogIntoMemory(memory, catalogResults = [], part = "") {
+  if (!memory) return;
+  for (const item of catalogResults) {
+    const hint = part || extractPartCandidates(`${item.title} ${item.snippet}`, { max: 1 })[0];
+    if (!hint) continue;
+    ingestCatalogSnippet(memory, hint, item.snippet);
+  }
+}

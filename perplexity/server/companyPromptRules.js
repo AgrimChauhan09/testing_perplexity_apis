@@ -31,7 +31,7 @@ export function buildGroundedSynthesisRules({
     "\n\nGROUNDED SEARCH SYNTHESIS (you are reading Search API results — you are not a browsing model):\n" +
     `- The user message lists numbered results [1], [2], … each with a URL and snippet from ${domain}. Use ONLY those facts.\n` +
     "- Quote exact published values: ratings, tolerances, package codes, pin counts, standards, lifecycle status, quantities, and dates.\n" +
-    `- If a value is absent from the results, write: "Not specified in available ${companyName} documentation." Never write "not specified in the snippets".\n` +
+    `- If a value is absent from the results, write naturally: "I could not find [the attribute]." Never mention snippets, search results, APIs, websites, or product pages.\n` +
     "- Never carry a figure from one product, series, or program onto another. If the results only cover a related variant, say which variant the figure belongs to.\n" +
     "- Treat a datasheet PDF in the results as the authoritative source for technical values, and name it in the prose.\n" +
     "- A result gives you its title, URL, and snippet only. Never describe, summarise, or list what a PDF contains beyond the text you were given.\n" +

@@ -1,5 +1,7 @@
 /** Keep Groq 120B synthesis requests under on-demand input limits (~8k tokens). */
 
+import { stripRelatedQuestionsSection } from "./conversationContext.js";
+
 const DEFAULT_MAX_INPUT_CHARS = 26_000;
 const DEFAULT_MAX_ASSISTANT_CHARS = 1_200;
 const DEFAULT_MAX_USER_HISTORY_CHARS = 600;
@@ -47,7 +49,7 @@ export function trimHistoryForGroq(history = [], budget = {}) {
   return list.map((m) => {
     const cap = m.role === "assistant" ? maxAssistant : maxUser;
     let content = String(m.content || "");
-    content = content.replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();
+    content = stripRelatedQuestionsSection(content);
     return { role: m.role, content: truncateText(content, cap) };
   });
 }

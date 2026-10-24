@@ -33,9 +33,31 @@ import {
 import {
   filterResultsToPart,
   finalizeGroundedSearchAnswer,
+  formatCatalogKvSnippet,
   isGenericApplicationUrl,
+  isUnusableSourceUrl,
   rankSearchResultsForQuery,
+  selectResultsForOfficialSources,
+  datasheetUrlFromResult,
+  formatDatasheetMarkdownSection,
 } from "./groundedAnswerFinalize.js";
+import {
+  buildRochesterDatasheetAnswer,
+  buildRochesterPartAvailabilityAnswer,
+  ensureDatasheetEvidence,
+  isRochesterCatalogLookupQuery,
+  isRochesterDatasheetTurn,
+  pickBestDatasheetUrl,
+} from "./rochesterDeterministicAnswers.js";
+import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
+import { extractPartCandidates } from "./partNumbers.js";
+import {
+  buildRochesterProductMemory,
+  formatProductMemoryForSynthesis,
+  mergeCatalogIntoMemory,
+  requiresFreshCatalogSearch,
+  tryMemoryDeterministicAnswer,
+} from "./rochesterProductMemory.js";
 import {
   fitGroqSynthesisPayload,
   parseBudgetFromEnv,
@@ -46,12 +68,72 @@ import {
   truncateText,
 } from "./groqContextBudget.js";
 import {
+  buildPartSearchQuery,
   extractLastUserQuery,
   formatTopicLabel,
+  pickMessageScopeForSearch,
+  resolveCompanyTopicFromMessages,
   resolveGroundedSearchQuery,
+  resolveTopicHintFromMessages,
+  shouldContextualizeSearchQuery,
 } from "./conversationContext.js";
 
 export { extractLastUserQuery };
+
+/** Resolve an ambiguous follow-up against the full recent conversation before searching. */
+async function contextualizeFollowUpSearchQuery({
+  messages,
+  userQuery,
+  searchQuery,
+  synthesisUrl,
+  synthesisApiKey,
+  synthesisModel,
+}) {
+  if (!synthesisUrl || !synthesisApiKey || !userQuery || !searchQuery) return searchQuery;
+  const context = (Array.isArray(messages) ? messages : [])
+    .filter((m) => m && (m.role === "user" || m.role === "assistant"))
+    .slice(-48)
+    .map((m) => ({
+      role: m.role,
+      content: String(m.content || "").slice(0, m.role === "assistant" ? 900 : 500),
+    }));
+  try {
+    const response = await fetch(synthesisUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${synthesisApiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: synthesisModel,
+        temperature: 0,
+        max_tokens: 100,
+        messages: [
+          {
+            role: "system",
+            content:
+              "Rewrite the latest user question as one concise, standalone web search query. Use the conversation to resolve pronouns and references, including references to an earlier topic before a newer topic. Preserve the user's requested detail and named entities. Do not answer the question, add facts, or choose a topic unsupported by the conversation. Return only the query text.",
+          },
+          {
+            role: "user",
+            content: JSON.stringify({ conversation: context, latestQuestion: userQuery }),
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) return searchQuery;
+    const data = await response.json();
+    const rewritten = String(data?.choices?.[0]?.message?.content || "")
+      .replace(/^\s*["'`]|["'`]\s*$/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return rewritten && rewritten.length <= 400 ? rewritten : searchQuery;
+  } catch {
+    // Search remains available when the optional contextualizer is unavailable.
+    return searchQuery;
+  }
+}
 
 /** Repeat and follow-up turns hit the same site search; don't pay for it twice. */
 const searchResultsCache = createTtlCache({ ttlMs: 300_000, maxEntries: 200 });
@@ -147,10 +229,60 @@ export function formatSearchResultsBlock(results = [], options = {}) {
     .join("\n\n");
 }
 
+function extractGroqStreamText(payload) {
+  if (!payload || typeof payload !== "object") return "";
+  const choice = payload.choices?.[0];
+  if (!choice) return "";
+  return (
+    choice.message?.content ||
+    choice.text ||
+    choice.delta?.content ||
+    choice.delta?.text ||
+    ""
+  );
+}
+
 /** A deterministic response when the synthesis provider returns an empty stream. */
-export function buildSearchEvidenceFallback(query, results = [], clientConfig = getClientConfig()) {
+export function buildSearchEvidenceFallback(
+  query,
+  results = [],
+  clientConfig = getClientConfig(),
+  topicHint = ""
+) {
   if (clientConfig.clientId === "rochester-electronics") {
-    const urls = rankSearchResultsForQuery(results, query)
+    const hint = String(topicHint || "").trim();
+    const ranked = hint
+      ? selectResultsForOfficialSources(results, { topicHint: hint, query: `${hint} datasheet` })
+      : rankSearchResultsForQuery(results, query);
+    const catalog = ranked.find(
+      (item) => item?.sourceType === "catalog" || item?.officialCatalogRecord
+    );
+    const datasheet = ranked.find(
+      (item) => item?.officialTechnicalPdf || item?.sourceType === "datasheet"
+    );
+    if (catalog || datasheet) {
+      const partLabel = String(catalog?.title || query || "this part").trim();
+      const pageUrl = String(catalog?.url || catalog?.link || "").trim();
+      const pdfUrl = datasheetUrlFromResult(datasheet);
+      const snippet = String(catalog?.snippet || datasheet?.snippet || "")
+        .replace(/\s+/g, " ")
+        .trim();
+      const lines = [
+        snippet
+          ? formatCatalogKvSnippet(snippet)
+          : `Rochester Electronics lists **${partLabel}** on rocelec.com.`,
+      ];
+      if (pageUrl) {
+        lines.push("", `[${partLabel} – Rochester Electronics](${pageUrl})`);
+      }
+      const dsBlock = formatDatasheetMarkdownSection(
+        extractPartCandidates(partLabel, { max: 1 })[0] || partLabel,
+        pdfUrl
+      );
+      if (dsBlock) lines.push("", dsBlock);
+      return lines.join("\n").trim();
+    }
+    const urls = ranked
       .map((item) => String(item.url || item.link || "").trim())
       .filter((u) => /^https?:\/\//i.test(u))
       .slice(0, 3);
@@ -200,11 +332,12 @@ export function buildProSynthesisPayload(
   const question = lastUser ? String(lastUser.content || "").trim() : "";
   const topicHint = options.topicHint || "";
   const isFollowUp = Boolean(options.isFollowUp && topicHint);
-  const isNarrowFollowUp = Boolean(options.isNarrowFollowUp && topicHint);
+  const isNarrowFollowUp = Boolean(options.isNarrowFollowUp);
   const topicLabel = formatTopicLabel(topicHint);
   let bodyInstructions;
   if (clientConfig.clientId === "rochester-electronics") {
     bodyInstructions = buildRochesterTurnInstructions({
+      messages: incoming,
       question,
       topicHint: topicLabel,
       isFollowUp,
@@ -325,11 +458,19 @@ export function formatEvidenceForAgent(evidence = [], companyName = "the company
   ].join("\n");
 }
 
-export function citationsFromSearchResults(results = [], query = "", clientConfig = getClientConfig()) {
-  const ranked = rankSearchResultsForQuery(results, query);
+export function citationsFromSearchResults(
+  results = [],
+  query = "",
+  clientConfig = getClientConfig(),
+  topicHint = ""
+) {
+  const ranked = selectResultsForOfficialSources(results, {
+    topicHint: String(topicHint || "").trim(),
+    query,
+  });
   const urls = ranked
     .map((r) => r.url || r.link)
-    .filter((u) => u && !isGenericApplicationUrl(u));
+    .filter((u) => u && !isGenericApplicationUrl(u) && !isUnusableSourceUrl(u));
   const companyUrls = filterOfficialCitations(urls, clientConfig).map((source) => source.url);
   return [...new Set(companyUrls)];
 }
@@ -499,11 +640,77 @@ export async function streamProTierAnswer({
     resolveGroundedSearchQuery(messages, {
       advancedEnergy: clientConfig.clientId === "advanced-energy",
     });
+  const advancedEnergy = clientConfig.clientId === "advanced-energy";
+  if (
+    shouldContextualizeSearchQuery(userQuery, {
+      isFollowUp,
+      isNarrowFollowUp,
+      advancedEnergy,
+    })
+  ) {
+    searchQuery = await contextualizeFollowUpSearchQuery({
+      messages,
+      userQuery,
+      searchQuery,
+      synthesisUrl,
+      synthesisApiKey,
+      synthesisModel,
+    });
+    const contextualPart = extractPartCandidates(searchQuery, { max: 1 })[0];
+    if (contextualPart) {
+      topicHint = contextualPart;
+    } else if (!topicHint) {
+      const scope = pickMessageScopeForSearch(messages, userQuery, { advancedEnergy });
+      topicHint = advancedEnergy
+        ? resolveTopicHintFromMessages(scope)
+        : resolveCompanyTopicFromMessages(scope);
+    }
+    if (!isFollowUp && topicHint) isFollowUp = true;
+  }
+
+  const isRochesterClient = clientConfig.clientId === "rochester-electronics";
+  let productMemory = null;
+  let memoryFirstAnswer = null;
+  let skipSiteSearch = false;
+  if (isRochesterClient) {
+    productMemory = buildRochesterProductMemory(messages);
+    const activePart = resolveActivePartForFollowUp(messages, userQuery) || topicHint;
+    if (activePart) {
+      topicHint = activePart;
+      searchQuery = buildPartSearchQuery(userQuery, topicHint);
+      isFollowUp = true;
+    }
+    const requiresFreshSearch = requiresFreshCatalogSearch(userQuery);
+    memoryFirstAnswer = tryMemoryDeterministicAnswer(
+      userQuery,
+      topicHint,
+      productMemory,
+      messages
+    );
+    const noSearchRequested = /\bwithout\s+(performing\s+)?(another\s+)?search\b/i.test(userQuery);
+    if (memoryFirstAnswer && (!requiresFreshSearch || noSearchRequested)) {
+      skipSiteSearch = true;
+      isFollowUp = true;
+      const wideMemoryAnswer = /^## Comparison/m.test(memoryFirstAnswer);
+      isNarrowFollowUp = !wideMemoryAnswer;
+    }
+    console.info(
+      "[Rochester follow-up] " +
+        JSON.stringify({
+          resolvedMpn: topicHint || null,
+          memoryHit: Boolean(memoryFirstAnswer),
+          skipSiteSearch,
+          requiresFreshSearch,
+          searchQuery: skipSiteSearch ? null : searchQuery,
+        })
+    );
+  }
+
   const rochesterState =
     clientConfig.clientId === "rochester-electronics"
       ? buildRochesterConversationState(messages)
       : null;
-  if (rochesterState?.searchAugment) {
+  if (rochesterState?.searchAugment && (isFollowUp || isNarrowFollowUp)) {
     searchQuery = `${searchQuery} ${rochesterState.searchAugment}`.replace(/\s+/g, " ").trim();
   }
   const narrowFollowUp = isNarrowFollowUp;
@@ -534,7 +741,8 @@ export async function streamProTierAnswer({
     searchUrl,
   };
 
-  const catalogLookup = usesRochesterCatalog(clientConfig)
+  const catalogLookup =
+    usesRochesterCatalog(clientConfig) && !skipSiteSearch
     ? (async () => {
         const primary = await fetchRochesterCatalogEvidence({
           query: searchQuery || userQuery,
@@ -548,10 +756,15 @@ export async function streamProTierAnswer({
   // Widen Google search is a fallback only. The catalogue already has the PDF
   // URL, and a 20s empty site:rocelec.widen.net lookup is what made answers slow.
   const datasheetLookup = catalogLookup.then((rows) => {
-    if (rows.some((item) => item.officialTechnicalPdf)) return [];
+    const hasUsablePdf = rows.some((item) => datasheetUrlFromResult(item));
+    if (hasUsablePdf) return [];
+    const docQuery =
+      topicHint ||
+      extractPartCandidates(searchQuery || userQuery, { max: 1 })[0] ||
+      searchQuery;
     return withDeadline(
       findDocumentDatasheets({
-        query: searchQuery,
+        query: docQuery,
         documentDomains: clientConfig.documentDomains || [],
         fetchSearchResults: documentSearch.fetchSearchResults,
         searchApiKey: documentSearch.apiKey,
@@ -565,13 +778,15 @@ export async function streamProTierAnswer({
   let searchResults;
   let catalogResults = [];
   try {
-    const siteSearch = (async () => {
-      let hits = await runSearch(searchQuery);
-      if (!hits?.length && topicHint && topicHint !== searchQuery) {
-        hits = await runSearch(topicHint);
-      }
-      return hits;
-    })();
+    const siteSearch = skipSiteSearch
+      ? Promise.resolve([])
+      : (async () => {
+          let hits = await runSearch(searchQuery);
+          if (!hits?.length && topicHint && topicHint !== searchQuery) {
+            hits = await runSearch(topicHint);
+          }
+          return hits;
+        })();
 
     if (usesRochesterCatalog(clientConfig)) {
       const [siteHits, catalogHits] = await Promise.all([
@@ -625,6 +840,34 @@ export async function streamProTierAnswer({
     crawlLinkedPdfs: clientConfig.crawlLinkedPdfs !== false,
   });
 
+  const isRochester = clientConfig.clientId === "rochester-electronics";
+  const datasheetTurn = isRochester && isRochesterDatasheetTurn(userQuery, topicHint);
+  const [catalogUserPart] = extractPartCandidates(userQuery, { max: 1 });
+  const catalogLookupTurn =
+    isRochester && Boolean(catalogUserPart) && isRochesterCatalogLookupQuery(userQuery);
+  let rochesterDeterministicAnswer = "";
+  if (datasheetTurn) {
+    searchResults = await ensureDatasheetEvidence(searchResults, topicHint, clientConfig);
+    rochesterDeterministicAnswer = buildRochesterDatasheetAnswer(searchResults, topicHint);
+  } else if (catalogLookupTurn) {
+    rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(
+      searchResults,
+      catalogUserPart
+    );
+  } else if (memoryFirstAnswer && skipSiteSearch) {
+    rochesterDeterministicAnswer = memoryFirstAnswer;
+  }
+  const memoryFacetTurn = Boolean(
+    memoryFirstAnswer &&
+      skipSiteSearch &&
+      rochesterDeterministicAnswer === memoryFirstAnswer &&
+      !/^## Comparison/m.test(memoryFirstAnswer)
+  );
+
+  if (productMemory && catalogResults.length) {
+    mergeCatalogIntoMemory(productMemory, catalogResults, topicHint);
+  }
+
   const configuredBudget = parseBudgetFromEnv(readEnvVar || (() => ""), initialEnv || {});
   // White-label widgets send a longer browser-side history than the React AE
   // client. Trim their *input* rather than their answer: the completion was
@@ -634,8 +877,8 @@ export async function streamProTierAnswer({
     : {
         ...configuredBudget,
         maxInputChars: Math.min(configuredBudget.maxInputChars, 18_000),
-        maxHistoryMessages: Math.min(configuredBudget.maxHistoryMessages, 4),
-        maxAssistantChars: Math.min(configuredBudget.maxAssistantChars, 700),
+        maxHistoryMessages: Math.min(configuredBudget.maxHistoryMessages, 20),
+        maxAssistantChars: Math.min(configuredBudget.maxAssistantChars, 1200),
         maxSearchBlockChars: Math.min(configuredBudget.maxSearchBlockChars, 4_500),
         maxOutputTokens: Math.min(configuredBudget.maxOutputTokens ?? 4096, 2048),
       };
@@ -648,10 +891,27 @@ export async function streamProTierAnswer({
   const evidence = clientConfig.clientId === "advanced-energy"
     ? searchResults
     : rankSearchResultsForQuery(searchResults, searchQuery || userQuery);
-  const searchBlock = formatSearchResultsBlock(evidence, {
+  const memoryBlock =
+    productMemory && clientConfig.clientId === "rochester-electronics"
+      ? formatProductMemoryForSynthesis(productMemory, {
+          activePart: topicHint,
+          userQuery,
+        })
+      : "";
+  const searchBlock = [memoryBlock, formatSearchResultsBlock(evidence, {
     maxSnippetChars: snippetCap,
     clientConfig,
-  });
+  })].filter(Boolean).join("\n\n");
+  let accumulatedText = "";
+  let lastParsedPayload = null;
+  let relatedQuestionsFromStream = [];
+  let isStream = false;
+
+  if (rochesterDeterministicAnswer) {
+    stopHeartbeat();
+    accumulatedText = rochesterDeterministicAnswer;
+    res.write(`data: ${JSON.stringify(toSonarDeltaFrame(accumulatedText))}\n\n`);
+  } else {
   let synthPayload = buildProSynthesisPayload(requestPayload, searchBlock, synthesisModel, {
     budget,
     synthesizer: "groq",
@@ -734,10 +994,7 @@ export async function streamProTierAnswer({
   }
 
   stopHeartbeat();
-  const isStream = pRes.headers.get("content-type")?.includes("text/event-stream");
-  let accumulatedText = "";
-  let lastParsedPayload = null;
-  let relatedQuestionsFromStream = [];
+  isStream = pRes.headers.get("content-type")?.includes("text/event-stream");
 
   if (isStream) {
     const reader = pRes.body.getReader();
@@ -760,7 +1017,10 @@ export async function streamProTierAnswer({
           if (Array.isArray(payload.related_questions) && payload.related_questions.length) {
             relatedQuestionsFromStream = payload.related_questions;
           }
-          const delta = payload.choices?.[0]?.delta?.content;
+          const delta =
+            payload.choices?.[0]?.delta?.content ??
+            payload.choices?.[0]?.delta?.text ??
+            payload.choices?.[0]?.text;
           if (delta) {
             accumulatedText += delta;
             // Render progressively. Both clients replace the body with the
@@ -772,6 +1032,10 @@ export async function streamProTierAnswer({
           /* ignore */
         }
       }
+    }
+    if (!accumulatedText.trim()) {
+      const snap = extractGroqStreamText(lastParsedPayload);
+      if (snap) accumulatedText = snap;
     }
   } else {
     const resText = await pRes.text();
@@ -787,6 +1051,7 @@ export async function streamProTierAnswer({
       res.write(`data: ${resText}\n\n`);
     }
   }
+  }
 
   if (useGroqSynthesis) {
     accumulatedText = sanitizeGroundedAnswerText(accumulatedText);
@@ -796,13 +1061,23 @@ export async function streamProTierAnswer({
   // visible content. Never persist a blank turn: render sourced evidence in
   // that case, and send only the finalized server text to the browser.
   if (!accumulatedText.trim()) {
-    accumulatedText = buildSearchEvidenceFallback(searchQuery || userQuery, searchResults, clientConfig);
+    accumulatedText = buildSearchEvidenceFallback(
+      searchQuery || userQuery,
+      searchResults,
+      clientConfig,
+      topicHint
+    );
   }
 
   if (clientConfig.clientId === "rochester-electronics" && useGroqSynthesis) {
     const validated = validateRochesterAnswer(accumulatedText, {
-      citationUrls: citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig),
-      requireNextStep: true,
+      citationUrls: citationsFromSearchResults(
+        searchResults,
+        searchQuery || userQuery,
+        clientConfig,
+        topicHint
+      ),
+      requireNextStep: !datasheetTurn && !catalogLookupTurn && !memoryFacetTurn,
       turnHint: rochesterState?.intentPrimary || "",
       conversationState: rochesterState,
     });
@@ -819,7 +1094,10 @@ export async function streamProTierAnswer({
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
       query: searchQuery || userQuery,
+      topicHint,
       narrowFollowUp,
+      datasheetOnly: datasheetTurn,
+      pruneHollowDatasheet: isRochester,
       companyName: clientName(clientConfig),
     });
   }
@@ -827,7 +1105,18 @@ export async function streamProTierAnswer({
   const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
   let cites = narrowFollowUp
     ? []
-    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig);
+    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, topicHint);
+  if (datasheetTurn) {
+    const pdf = pickBestDatasheetUrl(searchResults, topicHint);
+    cites = pdf?.url ? [pdf.url] : [];
+  } else if (catalogLookupTurn) {
+    cites = citationsFromSearchResults(
+      searchResults,
+      `${catalogUserPart} datasheet`,
+      clientConfig,
+      catalogUserPart
+    ).slice(0, 3);
+  }
   if (!useGroqSynthesis && Array.isArray(lastParsedPayload?.citations) && lastParsedPayload.citations.length) {
     cites = filterOfficialCitations(lastParsedPayload.citations, clientConfig).map((source) => source.url);
   }
@@ -836,7 +1125,9 @@ export async function streamProTierAnswer({
     search_mode: searchMode,
     citations: cites.length ? cites : undefined,
   };
-  if (related.length && !narrowFollowUp) metaPayload.related_questions = related;
+  if (related.length && !narrowFollowUp && !datasheetTurn && !catalogLookupTurn) {
+    metaPayload.related_questions = related;
+  }
   if (useGroqSynthesis && accumulatedText.trim()) {
     metaPayload.display_text = accumulatedText;
     if (!isStream) {

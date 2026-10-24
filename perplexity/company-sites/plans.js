@@ -828,6 +828,8 @@
         mode: "standard",
       };
         searchMode = "standard";
+        save();
+        window.dispatchEvent(new CustomEvent("se-auth-changed", { detail: { signedOut: true } }));
         render();
         return;
       }
@@ -840,12 +842,21 @@
       auth.firstName = user.firstName || auth.firstName;
       auth.lastName = user.lastName || auth.lastName;
       if (!canAccess(searchMode, auth.plan)) searchMode = "standard";
+      save();
+      window.dispatchEvent(new CustomEvent("se-auth-changed"));
       render();
     } catch {
       /* keep the saved demo session */
     }
   }
 
+  function notifyWidgetAuthReady() {
+    if (auth.token) {
+      window.dispatchEvent(new CustomEvent("se-auth-changed"));
+    }
+  }
+
   render();
+  notifyWidgetAuthReady();
   refreshProfile();
 })();
