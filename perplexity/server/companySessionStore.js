@@ -39,6 +39,29 @@ export function normalizeCompanySessionId(id = "") {
   return `sess_${raw}`;
 }
 
+/** Collapse duplicate turns (query-log append + client full save, or hard-refresh races). */
+export function dedupeSessionTurns(messages = []) {
+  if (!Array.isArray(messages) || messages.length < 2) return Array.isArray(messages) ? messages : [];
+  const out = [];
+  const seenIds = new Set();
+  for (const m of messages) {
+    if (!m) continue;
+    const id = String(m.id || "");
+    if (id && seenIds.has(id)) continue;
+    const q = String(m.query || "").trim().toLowerCase();
+    const prev = out[out.length - 1];
+    const pq = prev ? String(prev.query || "").trim().toLowerCase() : "";
+    if (prev && q && q === pq) {
+      out[out.length - 1] = { ...prev, ...m, id: prev.id || m.id };
+      if (prev.id) seenIds.add(String(prev.id));
+      continue;
+    }
+    if (id) seenIds.add(id);
+    out.push(m);
+  }
+  return out;
+}
+
 function compactMessagesForStorage(messages = [], maxBytes = 14000) {
   const slim = (messages || []).map((m) => ({
     id: m.id,
@@ -114,7 +137,7 @@ export async function saveCompanySession({
   const sessionId = normalizeCompanySessionId(sessionData?.id);
   const title = String(sessionData?.title || "Untitled project").slice(0, 200);
   const createdAt = Number(sessionData?.createdAt) || Date.now();
-  const messages = Array.isArray(sessionData?.messages) ? sessionData.messages : [];
+  const messages = dedupeSessionTurns(Array.isArray(sessionData?.messages) ? sessionData.messages : []);
   const pinned = Boolean(sessionData?.pinned);
 
   const formatted = {
@@ -188,8 +211,13 @@ export async function appendCompanySessionTurn({
     related: turn.related || [],
     timestamp: turn.timestamp || Date.now(),
   };
+  const qNorm = String(normTurn.query || "").trim().toLowerCase();
   const idx = messages.findIndex((m) => m.id === normTurn.id);
+  const sameQueryIdx = qNorm
+    ? messages.findIndex((m) => String(m.query || "").trim().toLowerCase() === qNorm)
+    : -1;
   if (idx >= 0) messages[idx] = { ...messages[idx], ...normTurn };
+  else if (sameQueryIdx >= 0) messages[sameQueryIdx] = { ...messages[sameQueryIdx], ...normTurn };
   else messages.push(normTurn);
 
   return saveCompanySession({
@@ -202,7 +230,7 @@ export async function appendCompanySessionTurn({
       title: title || existing?.title || normTurn.query?.slice(0, 48) || "Untitled project",
       createdAt: existing?.createdAt || Date.now(),
       pinned: existing?.pinned,
-      messages,
+      messages: dedupeSessionTurns(messages),
     },
   });
 }
@@ -211,6 +239,28 @@ export function getCompanySessionsInMemory(clientId, userId) {
   const userSessions = sessionMap(clientId).get(userId);
   if (!userSessions) return [];
   return [...userSessions.values()].sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** Remove a chat thread from memory + Chroma so refresh cannot resurrect it. */
+export async function deleteCompanySession({
+  clientId,
+  sessionsCollection,
+  userId,
+  sessionId,
+}) {
+  const sid = normalizeCompanySessionId(sessionId);
+  const byUser = sessionMap(clientId).get(userId);
+  if (byUser) byUser.delete(sid);
+
+  if (sessionsCollection) {
+    try {
+      await sessionsCollection.delete({ ids: [sid] });
+      console.log(`[${clientId}] Deleted session ${sid} for ${userId}`);
+    } catch (e) {
+      console.warn(`[${clientId}] Chroma session delete warning:`, e.message);
+    }
+  }
+  return { id: sid, deleted: true };
 }
 
 export async function loadCompanySessionsFromChroma({
@@ -239,7 +289,7 @@ export async function loadCompanySessionsFromChroma({
           title: meta.title || "Untitled project",
           createdAt: meta.createdAt ? Number(meta.createdAt) : Date.now(),
           pinned: meta.pinned === "true",
-          messages,
+          messages: dedupeSessionTurns(messages),
         };
       })
       .filter(Boolean);

@@ -75,13 +75,24 @@ export function parseOrderedProductsFromAssistantBody(text = "") {
 
 /** Column indices for Rochester-style product listing tables (| # | Part Number | …). */
 export function parseProductListingTableHeader(cells = []) {
-  const idx = { part: -1, manufacturer: -1, package: -1, category: -1 };
+  const idx = {
+    part: -1,
+    manufacturer: -1,
+    package: -1,
+    category: -1,
+    description: -1,
+    stock: -1,
+    price: -1,
+  };
   cells.forEach((cell, i) => {
     const c = cell.replace(/\*+/g, "").trim().toLowerCase();
     if (/part\s*number|^opn$|^mpn$/.test(c)) idx.part = i;
     else if (/^manufacturer$/.test(c)) idx.manufacturer = i;
     else if (/^package$/.test(c)) idx.package = i;
-    else if (/^category$/.test(c)) idx.category = i;
+    else if (/^category$|^technology/.test(c)) idx.category = i;
+    else if (/^description$/.test(c)) idx.description = i;
+    else if (/^stock$|availability/.test(c)) idx.stock = i;
+    else if (/^price$|pricing/.test(c)) idx.price = i;
   });
   if (idx.part < 0 && cells.length >= 2) idx.part = 1;
   return idx;
@@ -98,13 +109,10 @@ export function collectRecentAssistantProductOrder(messages = [], max = 8) {
   return [];
 }
 
-/** Preferred part order for ordinals: assistant list, else user-named parts. */
-export function productOrderForFollowUp(messages = []) {
-  const assistant = collectRecentAssistantProductOrder(messages);
-  if (assistant.length) return assistant;
-  return collectUserIntroducedParts(messages);
-}
-
+/**
+ * Longest numbered product table in the active topic — stable across later short replies
+ * (compare prose, RoHS, etc.) that would otherwise replace "last assistant" order.
+ */
 const ORDINAL_INDEX = {
   first: 0,
   second: 1,
@@ -163,9 +171,32 @@ export function isSamePartEquivalenceQuestion(text = "") {
 /**
  * @returns {{ pair: string[], needsClarification: boolean, clarifyPrompt: string }}
  */
+function longestAssistantProductOrderInThread(messages = [], max = 12) {
+  const list = Array.isArray(messages) ? messages : [];
+  let best = [];
+  for (const msg of list) {
+    if (msg?.role !== "assistant") continue;
+    const order = parseOrderedProductsFromAssistantBody(String(msg.content || ""));
+    if (order.length > best.length) best = order;
+  }
+  return best.slice(0, max);
+}
+
 export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
   const userParts = collectUserIntroducedParts(messages);
   const q = String(userQuery || "").trim();
+  const order = longestAssistantProductOrderInThread(messages);
+
+  if (/\bcompare\b/i.test(q) && order.length >= 2) {
+    if (
+      /\bfirst\s+(two|2)\b/i.test(q) ||
+      /\bfirst\s+and\s+second\b/i.test(q) ||
+      (/\bfirst\b/i.test(q) && /\btwo\b/i.test(q) && !/\bthird\b/i.test(q)) ||
+      /\bearly\s+5\b/i.test(q)
+    ) {
+      return { pair: order.slice(0, 2), needsClarification: false, clarifyPrompt: "" };
+    }
+  }
 
   const namedInQuestion = extractPartCandidates(q, { max: 2 });
   if (namedInQuestion.length >= 2) {
@@ -194,6 +225,9 @@ export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
   }
 
   if (userParts.length < 2 && isComparisonOrPluralReferenceQuery(q)) {
+    if (order.length >= 2) {
+      return { pair: order.slice(0, 2), needsClarification: false, clarifyPrompt: "" };
+    }
     return {
       pair: [],
       needsClarification: true,

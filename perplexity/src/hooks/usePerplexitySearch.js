@@ -30,6 +30,32 @@ function sessionsStorageKey() {
   return `${STORAGE_KEY}_${storageScopeSuffix()}`;
 }
 
+function dedupeSessionTurns(messages = []) {
+  if (!Array.isArray(messages) || messages.length < 2) return Array.isArray(messages) ? messages : [];
+  const out = [];
+  const seenIds = new Set();
+  for (const m of messages) {
+    if (!m) continue;
+    const id = String(m.id || "");
+    if (id && seenIds.has(id)) continue;
+    const q = String(m.query || "").trim().toLowerCase();
+    const prev = out[out.length - 1];
+    const pq = prev ? String(prev.query || "").trim().toLowerCase() : "";
+    if (prev && q && q === pq) {
+      out[out.length - 1] = { ...prev, ...m, id: prev.id || m.id };
+      continue;
+    }
+    if (id) seenIds.add(id);
+    out.push(m);
+  }
+  return out;
+}
+
+function normalizeSessionMessages(session) {
+  if (!session || !Array.isArray(session.messages)) return session;
+  return { ...session, messages: dedupeSessionTurns(session.messages) };
+}
+
 function projectsStorageKey() {
   return `${PROJECTS_STORAGE_KEY}_${storageScopeSuffix()}`;
 }
@@ -43,7 +69,7 @@ function loadSavedSessions() {
     }
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.map(normalizeSessionMessages) : [];
   } catch (e) {
     console.error("[useDeepSearch] Error loading sessions from localStorage:", e);
     return [];
@@ -246,7 +272,9 @@ export function usePerplexitySearch() {
             const local = map.get(s.id);
             const remoteMsgs = Array.isArray(s.messages) ? s.messages : [];
             const localMsgs = Array.isArray(local?.messages) ? local.messages : [];
-            const messages = remoteMsgs.length >= localMsgs.length ? remoteMsgs : localMsgs;
+            const messages = dedupeSessionTurns(
+              remoteMsgs.length >= localMsgs.length ? remoteMsgs : localMsgs
+            );
             map.set(s.id, {
               ...local,
               ...s,

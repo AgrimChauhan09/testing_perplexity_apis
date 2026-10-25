@@ -1,0 +1,110 @@
+/**
+ * Post-process model output so answers read like a direct assistant, not a search summary.
+ */
+import { cleanThirdPartyPhrasing } from "./clientConfig.js";
+
+const REPLACEMENTS = [
+  [
+    /\bI couldn't find this information on Rochester Electronics'?s? website\.?/gi,
+    "I couldn't find that information.",
+  ],
+  [
+    /\bI couldn't find (?:a |the )?datasheet for this part on Rochester Electronics'?s? website\.?/gi,
+    "I couldn't find a datasheet for this part.",
+  ],
+  [
+    /\bI couldn't find further specifications([\s\S]*?)\s+on [^.]+\./gi,
+    "I couldn't find further specifications$1.",
+  ],
+  [
+    /\bI could not find further specifications([\s\S]*?)\s+on [^.]+\./gi,
+    "I could not find further specifications$1.",
+  ],
+  [
+    /\bNo additional ([^.]+?) (?:are |is )?provided on (?:the )?[^.]+\./gi,
+    "I could not find additional $1.",
+  ],
+  [
+    /\bNot specified in available [^.]+\.?/gi,
+    "I could not find that specification.",
+  ],
+  [
+    /\bnot (?:stated|specified|published|listed) in (?:the )?(?:retrieved |available )?(?:snippets?|search results?|catalogue|documentation)[^.]*\.?/gi,
+    "I could not verify that detail.",
+  ],
+  [
+    /\b(?:According to|Based on) (?:the )?(?:search results?|website|source|API|snippets?)[^,.\n]*[,.\s]*/gi,
+    "",
+  ],
+  [
+    /\bThe (?:search results?|snippets?|catalogue (?:record|snippet)) (?:show|indicate|state)s? that\s+/gi,
+    "",
+  ],
+  [
+    /\b(?:The )?website does not provide\b/gi,
+    "I could not find",
+  ],
+  [
+    /\b(?:the )?Rochester (?:Electronics )?product page (?:shows|does not (?:show|provide|list)|states)\s*/gi,
+    "",
+  ],
+  [
+    /\b(?:on|from) the (?:Rochester )?(?:product|source) page[,.]?\s*/gi,
+    "",
+  ],
+  [
+    /\bis listed in Rochester Electronics'?s? [^.]+\.\s*(?=The part|It is|It'?s|[A-Z]{2,}\d)/gi,
+    "",
+  ],
+  [
+    /\blisted in (?:the )?[^.]+\s+catalog[,.]?\s*/gi,
+    "",
+  ],
+  [/\bThe part is\b/gi, "is"],
+  [
+    /\band the listed price is\b/gi,
+    "and is listed at",
+  ],
+  [
+    /\bI found (?:this |that )?on Rochester Electronics'?s? website[,.]?\s*/gi,
+    "",
+  ],
+  [
+    /\bfrom (?:the )?retrieved (?:context|data|results?)[,.]?\s*/gi,
+    "",
+  ],
+  [
+    /\bThe retrieved records show\b/gi,
+    "The available information shows",
+  ],
+  [
+    /\bAvailability is inconsistent across the retrieved records:\b/gi,
+    "Availability is inconsistent in the available information:",
+  ],
+  [
+    /\bRochester states[,]?\s*/gi,
+    "",
+  ],
+  [
+    /\bthe product page shows[,]?\s*/gi,
+    "",
+  ],
+];
+
+function collapseWhitespace(text = "") {
+  return String(text)
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/^\s+([.,;:])/gm, "$1")
+    .replace(/\s+([.,;:!?])/g, "$1")
+    .trim();
+}
+
+/** Strip retrieval / third-party meta phrasing; keep facts and markdown links. */
+export function naturalizeAssistantVoice(text = "", _options = {}) {
+  let out = cleanThirdPartyPhrasing(String(text || ""));
+  for (const [re, rep] of REPLACEMENTS) {
+    out = out.replace(re, rep);
+  }
+  return collapseWhitespace(out);
+}

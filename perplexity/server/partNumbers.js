@@ -25,6 +25,15 @@ const NON_PART_TOKENS = new Set([
 ]);
 
 const TOKEN_PATTERN = /\b[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+)*\b/g;
+/** Analog Devices–style OPNs: 3B47-B-11, 5962-1222402V9A */
+const DIGIT_LED_TOKEN_PATTERN = /\b\d+[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+)*\b/g;
+
+const UNICODE_DASH_RE = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g;
+
+/** Normalize typography so catalogue tokens match (3B47‑B‑11 → 3B47-B-11). */
+export function sanitizePartTypography(text = "") {
+  return String(text || "").replace(UNICODE_DASH_RE, "-").replace(/\s+/g, " ").trim();
+}
 
 export function isPartLikeToken(token = "") {
   const raw = String(token);
@@ -34,7 +43,9 @@ export function isPartLikeToken(token = "") {
   const compact = raw.replace(/[-/]/g, "");
   const digits = (compact.match(/\d/g) || []).length;
   const letters = (compact.match(/[A-Za-z]/g) || []).length;
-  if (digits < 2 || letters < 2) return false;
+  if (digits < 2) return false;
+  if (letters < 2 && !/^\d/.test(raw)) return false;
+  if (letters < 1 && /^\d/.test(raw)) return false;
 
   const lower = compact.toLowerCase();
   if (NON_PART_TOKENS.has(lower)) return false;
@@ -47,22 +58,54 @@ export function isPartLikeToken(token = "") {
 }
 
 /** Part numbers, series, and program codes named in free text, newest first. */
+function pushPartToken(found, seen, token, max) {
+  if (!isPartLikeToken(token)) return;
+  const key = normalizePartKey(token);
+  if (seen.has(key)) return;
+  seen.add(key);
+  found.push(token);
+}
+
 export function extractPartCandidates(text = "", { max = 6 } = {}) {
-  const source = String(text || "");
+  const source = sanitizePartTypography(text);
   const found = [];
   const seen = new Set();
 
   for (const match of source.matchAll(TOKEN_PATTERN)) {
-    const token = match[0];
-    if (!isPartLikeToken(token)) continue;
-    const key = normalizePartKey(token);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    found.push(token);
+    pushPartToken(found, seen, match[0], max);
     if (found.length >= max) break;
   }
+  if (found.length < max) {
+    for (const match of source.matchAll(DIGIT_LED_TOKEN_PATTERN)) {
+      pushPartToken(found, seen, match[0], max);
+      if (found.length >= max) break;
+    }
+  }
 
-  return found;
+  return found.slice(0, max);
+}
+
+/** Part number in "specs of …" / "details for …" when token rules miss unicode or digit-led OPNs. */
+export function extractRequestedCatalogPart(query = "") {
+  const source = sanitizePartTypography(query);
+  const [fromTokens] = extractPartCandidates(source, { max: 1 });
+  if (fromTokens) return fromTokens;
+
+  const specOf = source.match(
+    /\b(?:spec(?:ification)?s?|details?|info(?:rmation)?|data)\s+(?:of|for|on)\s+([A-Za-z0-9][A-Za-z0-9\-/]+)/i
+  );
+  if (specOf?.[1]) {
+    const candidate = specOf[1].replace(/[?.!,]+$/, "").trim();
+    if (candidate.length >= 4) return candidate;
+  }
+
+  const partLabel = source.match(/\b(?:part|mpn|opn|sku)\s+#?\s*([A-Za-z0-9][A-Za-z0-9\-/]+)/i);
+  if (partLabel?.[1]) {
+    const candidate = partLabel[1].replace(/[?.!,]+$/, "").trim();
+    if (candidate.length >= 4) return candidate;
+  }
+
+  return "";
 }
 
 export function normalizePartKey(token = "") {

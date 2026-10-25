@@ -8,6 +8,7 @@ import {
   parseProductListingTableHeader,
   resolveComparisonPairFromThread,
 } from "./conversationEntities.js";
+import { collectCanonicalAssistantProductOrder } from "./conversationContext.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
 
@@ -196,6 +197,15 @@ function ingestProductListingTable(memory, body = "") {
     if (cols.category >= 0 && cells[cols.category]) {
       assignProductField(rec, "category", cells[cols.category]);
     }
+    if (cols.description >= 0 && cells[cols.description]) {
+      assignProductField(rec, "description", cells[cols.description]);
+    }
+    if (cols.stock >= 0 && cells[cols.stock]) {
+      assignProductField(rec, "stock", cells[cols.stock]);
+    }
+    if (cols.price >= 0 && cells[cols.price]) {
+      assignProductField(rec, "price", cells[cols.price]);
+    }
   }
 }
 
@@ -308,11 +318,25 @@ export function buildRochesterProductMemory(messages = []) {
     recordForPart(memory, part);
   }
 
+  memory.canonicalListOrder = collectCanonicalAssistantProductOrder(list);
+  memory.assistantProductOrder =
+    memory.canonicalListOrder.length >= 2
+      ? memory.canonicalListOrder
+      : collectRecentAssistantProductOrder(list);
+
   memory.activePart = resolveActivePartForFollowUp(list, extractLastUserQuery(list));
-  const order =
-    memory.assistantProductOrder.length >= 2
-      ? memory.assistantProductOrder
-      : memory.userPartOrder;
+  memory.cheapestPart = "";
+  const order = memory.assistantProductOrder;
+  const priced = [];
+  for (const part of order) {
+    const p = parseUnitPriceUsd(getPrimaryField(getProductRecord(memory, part), "price"));
+    if (p != null) priced.push({ part, p });
+  }
+  if (priced.length) {
+    priced.sort((a, b) => a.p - b.p);
+    memory.cheapestPart = priced[0].part;
+  }
+
   if (order.length >= 2) {
     const activeKey = normalizePartKey(memory.activePart);
     const idx = order.findIndex((p) => normalizePartKey(p) === activeKey);
@@ -357,6 +381,9 @@ export function isFacetAttributeFollowUp(text = "") {
   if (/\b(give|show|list|tell me)\s+(me\s+)?(the\s+)?(spec|detail)/i.test(q)) return false;
   if (isComparisonOrPluralReferenceQuery(q) && !/\b(its|their)\b/i.test(q)) return false;
   return (
+    (/\b(this|that)\s+product\b/i.test(q) &&
+      /\b(rohs|lead[- ]?free|package|compliant|eccn|hts)\b/i.test(q)) ||
+    /\b(is|are)\b[\s\S]{0,50}\brohs\b/i.test(q) ||
     /\b(what is|what's|and)\s+(its|their|the)\s+(category|package|manufacturer|rohs|description|voltage|frequency|memory|price|stock)\b/i.test(
       q
     ) ||
@@ -374,9 +401,249 @@ export function isStockOrPriceFollowUp(text = "") {
   return /\b(stock|availability|price|pricing|inventory|in stock|how many|units available)\b/.test(q);
 }
 
+/** Supply / fulfill / "whole quantity" follow-ups on the active MPN. */
+export function isProcurementQuantityFollowUp(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 220) return false;
+  if (/\b(whole|full|entire|all)\s+(of\s+the\s+)?quantity\b/i.test(q)) return true;
+  if (/\bcan\s+you\s+supply\b/i.test(q)) return true;
+  if (/\b(supply|fulfill|ship|allocate)\b/i.test(q) && /\b(whole|full|all|quantity|that many|those)\b/i.test(q)) {
+    return true;
+  }
+  return false;
+}
+
+function parseStockCountFromField(stockRaw = "") {
+  const m = String(stockRaw).replace(/,/g, "").match(/(\d{1,12})/);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+function parseRequestedUnitCount(text = "") {
+  const q = String(text || "").replace(/,/g, "");
+  const m = q.match(/\b(\d{1,9})\s*(?:units?|pcs|pieces?)?\b/i);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+function lastRequestedQuantityInThread(messages = []) {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 2; i >= 0; i--) {
+    if (list[i]?.role !== "user") continue;
+    const n = parseRequestedUnitCount(list[i].content || "");
+    if (n) return n;
+  }
+  return null;
+}
+
+export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", memory = null, messages = []) {
+  if (!memory || !activePart || !isProcurementQuantityFollowUp(userQuery)) return null;
+  const rec = getProductRecord(memory, activePart);
+  if (!rec) return null;
+
+  const stockRaw = getPrimaryField(rec, "stock");
+  const stock = parseStockCountFromField(stockRaw);
+  const priceRaw = getPrimaryField(rec, "price");
+  const unitPrice = parseUnitPriceUsd(priceRaw);
+  const requested =
+    parseRequestedUnitCount(userQuery) || lastRequestedQuantityInThread(messages);
+  const wholeQty =
+    /\b(whole|full|entire|all)\s+(of\s+the\s+)?quantity\b/i.test(userQuery) ||
+    /\bsupply\s+the\s+whole\b/i.test(userQuery);
+
+  const targetQty = wholeQty && stock != null ? stock : requested;
+  if (targetQty == null && stock == null) return null;
+
+  const lines = [];
+  if (stock != null && targetQty != null) {
+    if (targetQty <= stock) {
+      lines.push(
+        `Yes — Rochester's catalogue shows **${stock.toLocaleString()}** units in stock for **${activePart}**, which covers your request for **${targetQty.toLocaleString()}** units.`
+      );
+    } else {
+      lines.push(
+        `Rochester's catalogue shows **${stock.toLocaleString()}** units in stock for **${activePart}**; that is below your request for **${targetQty.toLocaleString()}** units. Confirm allocation and lead time with Rochester sales.`
+      );
+    }
+  } else if (stock != null) {
+    lines.push(
+      `Rochester's catalogue shows **${stock.toLocaleString()}** units in stock for **${activePart}**.`
+    );
+  }
+
+  if (unitPrice != null && targetQty != null) {
+    const ext = unitPrice * targetQty;
+    lines.push(
+      "",
+      "| Quantity | Stock on hand | Unit price (catalogue) | Extended estimate |",
+      "| --- | --- | --- | --- |",
+      `| ${targetQty.toLocaleString()} | ${stock != null ? stock.toLocaleString() : "—"} | $${unitPrice.toFixed(2)} | $${ext.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} |`
+    );
+  }
+
+  lines.push(
+    "",
+    "Large-order allocation and volume pricing must be confirmed with [Rochester Electronics](https://www.rocelec.com/contact-us)."
+  );
+  return lines.join("\n").trim();
+}
+
+/** Follow-up about the prior multi-part table (not a live re-quote). */
+const MANUFACTURER_LIST_FILTER_HINTS = [
+  { re: /\banalog\s+devices\b|\b(?:^|\s)adi(?:\s|$)/i, label: "Analog Devices" },
+  { re: /\btexas\s+instruments\b/i, label: "Texas Instruments" },
+  { re: /\bnational\s+semiconductor\b/i, label: "National Semiconductor" },
+  { re: /\brenesas\b/i, label: "Renesas" },
+  { re: /\binfineon\b/i, label: "Infineon" },
+  { re: /\bmicrochip\b/i, label: "Microchip" },
+  { re: /\bnxp\b/i, label: "NXP" },
+];
+
+function manufacturerFilterLabelFromQuery(q = "") {
+  for (const row of MANUFACTURER_LIST_FILTER_HINTS) {
+    if (row.re.test(q)) return row.label;
+  }
+  return "";
+}
+
+function manufacturerFieldMatchesLabel(manufacturer = "", label = "") {
+  const m = String(manufacturer || "").toLowerCase();
+  const l = String(label || "").toLowerCase();
+  if (!m || !l) return false;
+  if (m.includes(l)) return true;
+  if (l.includes("analog") && (/\banalog\b/.test(m) || /\bana\b/.test(m))) return true;
+  if (l.includes("texas") && /\bti\b/.test(m)) return true;
+  return false;
+}
+
+export function resolveCheapestPartFromMemory(memory = null) {
+  if (memory?.cheapestPart) return memory.cheapestPart;
+  const order = memory?.assistantProductOrder || [];
+  const priced = [];
+  for (const part of order) {
+    const p = parseUnitPriceUsd(getPrimaryField(getProductRecord(memory, part), "price"));
+    if (p != null) priced.push({ part, p });
+  }
+  if (!priced.length) return "";
+  priced.sort((a, b) => a.p - b.p);
+  return priced[0].part;
+}
+
+export function isDatasheetForPriorListCheapestFollowUp(text = "") {
+  const q = String(text || "").trim();
+  return (
+    /\b(datasheet|data\s*sheet|pdf)\b/i.test(q) &&
+    /\b(cheapest|lowest\s+price|least\s+expensive|lowest\s+cost)\b/i.test(q)
+  );
+}
+
+export function isPriorProductListFollowUp(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 200) return false;
+  if (isDatasheetForPriorListCheapestFollowUp(q)) return true;
+  if (/\bany\b/i.test(q) && /\bfrom\b/i.test(q) && manufacturerFilterLabelFromQuery(q)) {
+    return true;
+  }
+  if (/\b(cheapest|lowest price|least expensive|most expensive|highest price|priciest|lowest cost)\b/i.test(q)) {
+    return true;
+  }
+  if (
+    /\b(only\s+show|show\s+only|filter\s+to|limit\s+to)\b[\s\S]{0,40}\b(in\s*stock|stock)\b/i.test(q) ||
+    /^\s*only\s+in[- ]?stock\s*$/i.test(q)
+  ) {
+    return true;
+  }
+  if (/\bwhich\s+(one|part)\b/i.test(q) && /\b(cheap|price|stock|cost)\b/i.test(q)) {
+    return true;
+  }
+  return false;
+}
+
+function parseUnitPriceUsd(raw = "") {
+  const n = Number(String(raw).replace(/[^0-9.]/g, ""));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Cheapest / in-stock filter against the last assistant product list in memory. */
+export function tryAnswerPriorProductListFollowUp(userQuery = "", memory = null) {
+  const order = memory?.assistantProductOrder || [];
+  if (order.length < 2) return null;
+  const q = String(userQuery || "").trim();
+
+  if (
+    /\b(only\s+show|show\s+only|filter\s+to|limit\s+to)\b[\s\S]{0,40}\b(in\s*stock|stock)\b/i.test(q) ||
+    /^\s*only\s+in[- ]?stock\s*$/i.test(q)
+  ) {
+    const notInStock = [];
+    for (const part of order) {
+      const rec = getProductRecord(memory, part);
+      const stock = getPrimaryField(rec, "stock");
+      if (!/in stock/i.test(stock || "")) notInStock.push(part);
+    }
+    if (!notInStock.length) {
+      return (
+        `All **${order.length}** parts from the list I just showed are already marked **in stock** in the Rochester catalogue ` +
+        `(${order.join(", ")}). Nothing was removed — the table was already in-stock only.`
+      );
+    }
+    const inStock = order.filter((p) => !notInStock.includes(p));
+    return `From that list, in stock: **${inStock.join(", ")}**. Not shown as in stock: ${notInStock.join(", ")}.`;
+  }
+
+  if (/\bany\b/i.test(q) && /\bfrom\b/i.test(q)) {
+    const label = manufacturerFilterLabelFromQuery(q);
+    if (!label) return null;
+    const matches = [];
+    const others = [];
+    for (const part of order) {
+      const rec = getProductRecord(memory, part);
+      const manu = getPrimaryField(rec, "manufacturer");
+      if (manufacturerFieldMatchesLabel(manu, label)) matches.push(part);
+      else others.push(part);
+    }
+    if (!matches.length) {
+      return `None of the **${order.length}** parts from the prior table are listed under **${label}** (manufacturers in that list: ${order
+        .map((p) => getPrimaryField(getProductRecord(memory, p), "manufacturer") || p)
+        .join("; ")}).`;
+    }
+    return `Yes — from the prior table, **${matches.length}** part(s) are from **${label}**: **${matches.join(", ")}**${
+      others.length ? `. Others in that list are not labeled ${label} (${others.join(", ")}).` : "."
+    }`;
+  }
+
+  if (/\b(cheapest|lowest price|least expensive|lowest cost)\b/i.test(q)) {
+    const priced = [];
+    for (const part of order) {
+      const rec = getProductRecord(memory, part);
+      const p = parseUnitPriceUsd(getPrimaryField(rec, "price"));
+      if (p != null) priced.push({ part, p });
+    }
+    if (!priced.length) return null;
+    priced.sort((a, b) => a.p - b.p);
+    const { part, p } = priced[0];
+    memory.cheapestPart = part;
+    const summary = priced.map((row) => `${row.part} ($${row.p.toFixed(2)})`).join(", ");
+    return `From the parts in the prior table, **${part}** has the lowest listed unit price at **$${p.toFixed(2)}**. Catalogue prices: ${summary}.`;
+  }
+
+  if (/\b(most expensive|highest price|priciest)\b/i.test(q)) {
+    const priced = [];
+    for (const part of order) {
+      const rec = getProductRecord(memory, part);
+      const p = parseUnitPriceUsd(getPrimaryField(rec, "price"));
+      if (p != null) priced.push({ part, p });
+    }
+    if (!priced.length) return null;
+    priced.sort((a, b) => b.p - a.p);
+    const { part, p } = priced[0];
+    return `From the prior table, **${part}** has the highest listed unit price at **$${p.toFixed(2)}**.`;
+  }
+
+  return null;
+}
+
 /** Stock, price, and availability are dynamic — refresh unless the user cites a prior answer. */
 export function requiresFreshCatalogSearch(text = "") {
   const q = String(text || "").trim().toLowerCase();
+  if (isPriorProductListFollowUp(text)) return false;
   if (
     /\bwithout\s+(performing\s+)?(another\s+)?search\b/.test(q) ||
     /\bfrom (our |the )?conversation\b/.test(q)
@@ -542,6 +809,12 @@ export function tryBuildComparisonAnswerFromMemory(userQuery = "", messages = []
 
 /** Facet, semantic comparison, or stored-record comparison table — no cross-product mixing. */
 export function tryMemoryDeterministicAnswer(userQuery = "", activePart = "", memory = null, messages = []) {
+  const listAnswer = tryAnswerPriorProductListFollowUp(userQuery, memory);
+  if (listAnswer) return listAnswer;
+
+  const procurement = tryAnswerProcurementFromMemory(userQuery, activePart, memory, messages);
+  if (procurement) return procurement;
+
   const knownOrder =
     memory?.assistantProductOrder?.length >= 2
       ? memory.assistantProductOrder

@@ -3,17 +3,19 @@
  */
 import {
   collectUserIntroducedParts,
-  productOrderForFollowUp,
   resolveOrdinalProductIndex,
 } from "./conversationEntities.js";
 import {
   extractLastUserQuery,
   isCompanyFollowUp,
   pickMessageScopeForSearch,
+  productOrderForFollowUp,
   resolveCompanyTopicFromMessages,
   stripRelatedQuestionsSection,
 } from "./conversationContext.js";
 import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
+import { isRochesterCatalogDiscoveryTurn } from "./rochesterCommerceIntent.js";
+import { isPriorProductListFollowUp } from "./rochesterProductMemory.js";
 
 const PRONOUN_RE =
   /\b(it|its|it's|this|that|the same|same part|that part|what about it)\b/i;
@@ -35,8 +37,18 @@ export function resolveActivePartForFollowUp(messages = [], userQuery = "") {
   const list = Array.isArray(messages) ? messages : [];
   const q = String(userQuery || extractLastUserQuery(list)).trim();
   if (!q) return "";
+  if (isPriorProductListFollowUp(q)) return "";
 
   const order = productOrderForFollowUp(list);
+
+  if (/\b(this|that)\s+product\b/i.test(q) && order.length) {
+    const scope = pickMessageScopeForSearch(list, q);
+    const scoped = resolveCompanyTopicFromMessages([...scope, { role: "user", content: q }]);
+    if (scoped) return scoped;
+    return order[order.length - 1];
+  }
+
+  if (isRochesterCatalogDiscoveryTurn(q)) return "";
   const userParts = collectUserIntroducedParts(list);
 
   if (isBeforePartReferenceQuery(q)) {
@@ -101,7 +113,9 @@ export function resolveActivePartForFollowUp(messages = [], userQuery = "") {
 
   const scope = pickMessageScopeForSearch(list, q);
   const scopedPart = resolveCompanyTopicFromMessages([...scope, { role: "user", content: q }]);
-  if (scopedPart && !isBeforePartReferenceQuery(q)) return scopedPart;
+  if (scopedPart && !isBeforePartReferenceQuery(q) && !isRochesterCatalogDiscoveryTurn(q)) {
+    return scopedPart;
+  }
 
   const scopeUserParts = collectUserIntroducedParts(scope);
   if (scopeUserParts.length === 1) return scopeUserParts[0];
@@ -119,7 +133,11 @@ export function resolveActivePartForFollowUp(messages = [], userQuery = "") {
     }
   }
 
-  if (order.length) return order[order.length - 1];
-  if (userParts.length) return userParts[userParts.length - 1];
+  if ((isCompanyFollowUp(q) || PRONOUN_RE.test(q)) && order.length) {
+    return order[order.length - 1];
+  }
+  if ((isCompanyFollowUp(q) || PRONOUN_RE.test(q)) && userParts.length) {
+    return userParts[userParts.length - 1];
+  }
   return "";
 }

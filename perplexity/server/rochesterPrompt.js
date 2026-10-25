@@ -69,7 +69,7 @@ export const ROCHESTER_SYSTEM_PROMPT =
   "- Return exactly N individual products if N verified records exist; otherwise return only verified rows and state the count.\n" +
   "- Do NOT return categories or families unless the user asked for categories.\n" +
   "- Use this table (markdown links only in the Rochester Link column):\n" +
-  "| # | Part Number | Manufacturer | Category | Description | Stock | Rochester Link |\n" +
+  "| # | Part Number | Manufacturer | Technology Subcategory | Description | Stock | Rochester Link |\n" +
   "|---|---|---|---|---|---:|---|\n" +
   "- Stock column: quantity or status from retrieved data only.\n\n" +
   "SINGLE PART / DATASHEET / STOCK:\n" +
@@ -130,6 +130,7 @@ export const ROCHESTER_SYSTEM_PROMPT =
 export function buildRochesterGroundedSynthesisRules() {
   return (
     "\n\nROCHESTER GROUNDED SYNTHESIS:\n" +
+    "- You are a Rochester Electronics product answer generator. Use only the provided validated Rochester catalogue evidence. If a field is missing, say ‘Not verified’. Never claim a product meets a requirement that is not verified. Never change a product’s type or electrical ratings.\n" +
     "- You receive numbered results from rocelec.com and (ROCHESTER CATALOGUE) / (OFFICIAL DATASHEET PDF) rows.\n" +
     "- Classify intent internally, then answer only from those rows.\n" +
     "- PRODUCT_SEARCH / parametric queries: use every (ROCHESTER CATALOGUE) row; product table with real /part/ URLs. No deflection-only replies.\n" +
@@ -159,7 +160,11 @@ export function buildRochesterTurnInstructions({
   let lines = [];
   const threadMessages = Array.isArray(messages) ? messages : [];
 
-  if (conversationState?.promptBlock && (isFollowUp || isNarrowFollowUp)) {
+  const userTurnCount = threadMessages.filter((m) => m?.role === "user").length;
+  if (
+    conversationState?.promptBlock &&
+    (userTurnCount > 1 || isFollowUp || isNarrowFollowUp)
+  ) {
     lines.push(conversationState.promptBlock);
   }
 
@@ -217,6 +222,22 @@ export function buildRochesterTurnInstructions({
     lines.push(`Primary subject: ${topicHint}. Only attribute facts to this part unless comparing explicitly.`);
   }
 
+  if (/\b(ldo|linear regulator|low[- ]?dropout)\b/i.test(q) && /\b\d+(?:\.\d+)?\s*v\b/i.test(q)) {
+    lines.push(
+      "HARD FILTER: the first voltage next to linear/LDO/regulator is the required OUTPUT voltage.",
+      "Do not recommend a fixed-output part whose OPN or description marks a different voltage (e.g. 2.5 V or 1.5 V when the user asked for 3.3 V).",
+      "Never say a fixed-output regulator \"can be set to\" another voltage. Only ADJ/adjustable parts can be set.",
+      "If no retrieved part matches the required output voltage, say so — do not recommend mismatches."
+    );
+  }
+  if (/\bmosfets?\b/i.test(q)) {
+    lines.push(
+      "HARD FILTER: recommend MOSFETs, not LDOs or gate-driver ICs as the primary device.",
+      "If load current was not specified, do not reject MOSFETs that meet the load voltage.",
+      "If MOSFET product rows are in the results, do not say none exist. Note 3.3 V gate-drive confirmation from the datasheet when it is unpublished."
+    );
+  }
+
   const { promptHints: intentHints } = classifyRochesterIntent(q, conversationState);
   for (const hint of intentHints) {
     if (!lines.includes(hint)) lines.push(hint);
@@ -240,6 +261,13 @@ export function buildRochesterTurnInstructions({
   if (/\b(only\s+show|in\s+stock\s+only|available\s+now)\b/i.test(q)) {
     lines.push(
       "Intent: PRODUCT_SEARCH with availability filter. Keep prior technical constraints from the thread; list only in-stock catalogue rows or state none match."
+    );
+  }
+  if (/\b(under|below|less than|priced under)\s+\$?\s*\d/i.test(q)) {
+    lines.push(
+      "Intent: PRODUCT_SEARCH with price cap. Only claim a product is under the user's dollar limit when its catalogue row shows Unit price below that limit.",
+      "If Unit price is missing or Not shown, do not claim it meets the price cap — say price was not verified on the Rochester page snippet and link the product page.",
+      "Never say zero products exist if in-stock catalogue rows are present but lack verified unit price."
     );
   }
   if (isTypoClarificationFollowUp(q) && topicHint) {

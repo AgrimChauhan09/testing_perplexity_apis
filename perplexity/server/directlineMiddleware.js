@@ -38,6 +38,10 @@ import {
   groundedPromptForClient,
   streamProTierAnswer,
 } from "./proSearchTier.js";
+import {
+  fetchRochesterCommerceSearchResults,
+  usesRochesterCatalog,
+} from "./rochesterCatalog.js";
 import { resolveGroundedSearchQuery } from "./conversationContext.js";
 import { rankSearchResultsForQuery } from "./groundedAnswerFinalize.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
@@ -76,7 +80,19 @@ function withClientPrompt(payload, clientConfig, options = {}) {
  * indexes the document CDNs, so every tier uses it for datasheet discovery and
  * as the fallback when its own search misses the part.
  */
-function resolveKeywordSearch(readEnvVar, initialEnv) {
+function resolveKeywordSearch(readEnvVar, initialEnv, clientConfig) {
+  if (clientConfig && usesRochesterCatalog(clientConfig)) {
+    return {
+      fetchSearchResults: (opts) =>
+        fetchRochesterCommerceSearchResults({
+          query: opts.query,
+          maxResults: opts.maxResults,
+          clientConfig,
+        }),
+      apiKey: "rochester-commerce",
+      searchUrl: clientConfig.catalog?.origin || "https://www.rocelec.com",
+    };
+  }
   const apiKey = cleanHeaderValue(resolveSerperApiKey(readEnvVar, initialEnv));
   if (!apiKey) return null;
   return {
@@ -377,7 +393,8 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             "10";
           const maxSearchResults = Math.min(20, Math.max(1, parseInt(maxSearchRaw, 10) || 10));
 
-          if (!perplexityApiKey) {
+          const rochesterCommerceSearch = usesRochesterCatalog(clientConfig);
+          if (!perplexityApiKey && !rochesterCommerceSearch) {
             stopHeartbeat();
             res.write(
               `data: ${JSON.stringify({
@@ -408,7 +425,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             initialEnv,
             queryStartTime,
             stopHeartbeat,
-            perplexityApiKey,
+            perplexityApiKey: perplexityApiKey || "rochester-commerce",
             synthesisApiKey,
             synthesisUrl,
             synthesisModel,
@@ -417,7 +434,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             searchMode: "pro",
             synthesisKind: "groq",
             clientConfig,
-            keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv),
+            keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
           });
 
           if (proResult?.userQuery && proResult.accumulatedText?.trim().length > 10) {
@@ -478,7 +495,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               agentEvidence = await collectPartEvidence({
                 query: searchQuery,
                 clientConfig,
-                keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv),
+                keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
               });
               const block = formatEvidenceForAgent(
                 agentEvidence,
@@ -516,7 +533,8 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   ? resolveTavilyApiKey(readEnvVar, initialEnv)
                   : resolveSerperApiKey(readEnvVar, initialEnv)
             );
-            if (!searchApiKey) {
+            const rochesterCommerceSearch = usesRochesterCatalog(clientConfig);
+            if (!searchApiKey && !rochesterCommerceSearch) {
               stopHeartbeat();
               res.write(
                 `data: ${JSON.stringify({
@@ -561,7 +579,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               initialEnv,
               queryStartTime,
               stopHeartbeat,
-              perplexityApiKey: searchApiKey,
+              perplexityApiKey: searchApiKey || "rochester-commerce",
               synthesisApiKey,
               synthesisUrl,
               synthesisModel,
@@ -575,7 +593,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   ? fetchTavilySearchResults
                   : fetchSerperSearchResults,
               clientConfig,
-              keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv),
+              keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
             });
 
             if (standardResult?.userQuery && !isAdvancedEnergy) {

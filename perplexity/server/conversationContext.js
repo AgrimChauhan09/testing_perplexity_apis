@@ -1,5 +1,8 @@
 import {
+  collectRecentAssistantProductOrder,
+  collectUserIntroducedParts,
   isComparisonOrPluralReferenceQuery,
+  parseOrderedProductsFromAssistantBody,
   resolveComparisonPairFromThread,
 } from "./conversationEntities.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
@@ -39,13 +42,21 @@ export function isNewTopicUserQuery(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length < 12) return false;
   if (extractPartCandidates(q, { max: 1 }).length) return false;
+  const words = q.split(/\s+/).length;
+  const discoveryLead = /\b(find|show me|give me|list|recommend|suggest|looking for|need a|need an|search for)\b/i.test(
+    q
+  );
+  const parametricDiscovery =
+    discoveryLead &&
+    words >= 10 &&
+    /\b(regulator|ldo|mosfet|op[- ]?amp|microcontroller|mcu|sensor|transistor|diode|capacitor|inductor|igbt|gan|sic|amplifier)\b/i.test(
+      q
+    );
+  if (parametricDiscovery) return true;
   if (isCompanyFollowUp(q)) return false;
   return (
-    /\b(find|show me|give me|list|recommend|suggest|looking for|need a|need an|search for)\b/i.test(
-      q
-    ) ||
-    (/\b(what is|who is|how do|how does|explain|tell me about|describe)\b/i.test(q) &&
-      q.split(/\s+/).length >= 7)
+    discoveryLead ||
+    (/\b(what is|who is|how do|how does|explain|tell me about|describe)\b/i.test(q) && words >= 7)
   ) &&
     !/\bshow me\s+(its|the|their|this|that)\b/i.test(q);
 }
@@ -54,13 +65,87 @@ export function isNewTopicUserQuery(text = "") {
  * User turn that opens a new subject (part lookup, discovery). Must not treat
  * "has a part number" as follow-up — that was dropping prior turns from scope.
  */
+function isCatalogListPaginationRequest(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 160) return false;
+  if (/\bmore\s+(memory|voltage|capacity|details|information|specs?)\b/i.test(q)) return false;
+  return (
+    /\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+more\b/i.test(q) ||
+    /\b(?:give|show|get)\s+(?:me\s+)?(?:\d{1,2}\s+)?more\b/i.test(q) ||
+    /\bmore\s+(?:products?|parts?|options?|items?|op[- ]?amps?)\b/i.test(q)
+  );
+}
+
+/** Same catalogue thread — do not reset topic anchors on refinement / filter follow-ups. */
+export function isRefiningPriorProductSearch(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 220) return false;
+  if (isCatalogListPaginationRequest(q)) return true;
+  if (isCompanyFollowUp(q)) return true;
+  if (COMPANY_FOLLOW_UP_PRONOUN.test(q)) return true;
+  if (
+    /\b(from (the )?(list|table|above|those|these)|of those|among (those|these)|which one|pick one|the (first|second|third|cheapest|best))\b/i.test(
+      q
+    )
+  ) {
+    return true;
+  }
+  if (/\b(also|instead|rather|same criteria|same filters|keep (the )?filters|still|narrow|filter|only show|show only)\b/i.test(q)) {
+    return true;
+  }
+  if (/\bfind\s+(one|a part|something)\s+(that|with|under|in|from)\b/i.test(q)) return true;
+  if (/\b(any|another)\s+(that|with|in)\b/i.test(q)) return true;
+  if (/\b(whole|full|entire)\s+(of\s+the\s+)?quantity\b/i.test(q)) return true;
+  if (/\bcan\s+you\s+supply\b/i.test(q)) return true;
+  if (/\b(supply|fulfill|ship|allocate)\b/i.test(q) && /\b(whole|full|all|quantity|units?)\b/i.test(q)) {
+    return true;
+  }
+  return false;
+}
+
+/** Same MPN already named earlier in the thread (not a new subject). */
+export function partDiscussedEarlierInThread(messages = [], part = "") {
+  const key = normalizePartKey(part);
+  if (!key) return false;
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = 0; i < list.length - 1; i++) {
+    const m = list[i];
+    if (m?.role !== "user" && m?.role !== "assistant") continue;
+    const found = extractPartCandidates(String(m.content || ""), { max: 8 });
+    if (found.some((p) => normalizePartKey(p) === key)) return true;
+  }
+  return false;
+}
+
+/** Polite re-lookup of a catalogue MPN — stay on the same topic anchor. */
+export function isRepeatCatalogPartLookup(text = "") {
+  const q = String(text || "").trim();
+  if (!extractPartCandidates(q, { max: 1 }).length) return false;
+  return (
+    /^\s*(can|could)\s+you\s+(find|look\s*up|show|get|check)\b/i.test(q) ||
+    /^\s*(do\s+you\s+have|is\s+.+\s+available)\b/i.test(q) ||
+    /^\s*i(?:'m| am)\s+looking\s+for\b/i.test(q)
+  );
+}
+
 export function isStandaloneTopicAnchor(text = "") {
   const q = String(text || "").trim();
   if (!q) return false;
+  if (isCatalogListPaginationRequest(q)) return false;
+  // New discovery beats short spec/stock phrasing (e.g. "Find a 3.3 V LDO…" mid-thread).
+  if (isNewTopicUserQuery(q)) return true;
   if (isCompanyFollowUp(q)) return false;
-  if (extractPartCandidates(q, { max: 1 }).length) return true;
+  if (isRefiningPriorProductSearch(q)) return false;
+  if (extractPartCandidates(q, { max: 1 }).length) {
+    if (isRepeatCatalogPartLookup(q)) return false;
+    return true;
+  }
   if (isNewTopicUserQuery(q)) return true;
   if (/\b(find|show|list|give me|looking for|search for)\b/i.test(q)) return true;
+  if (/\bgive\s+(?:me\s+)?\d{1,2}\s+(?:different\s+)?(?:products?|parts?)\b/i.test(q)) return true;
+  if (/\bshow\s+\d{1,2}\s+/i.test(q) && /\b(ldo|regulator|options?|products?|parts?)\b/i.test(q)) {
+    return true;
+  }
   return false;
 }
 
@@ -76,6 +161,53 @@ export function sliceMessagesForActiveTopic(messages = []) {
     if (isStandaloneTopicAnchor(q)) start = i;
   }
   return list.slice(start);
+}
+
+/** Max user turns kept inside one topic for Groq + product memory (ChatGPT-style window). */
+export const TOPIC_USER_TURN_WINDOW = 10;
+
+/**
+ * Active topic only, then the last N user questions (+ their assistant replies).
+ * New standalone question resets the topic via {@link sliceMessagesForActiveTopic}.
+ */
+export function sliceMessagesForActiveTopicWindow(messages = [], maxUserTurns = TOPIC_USER_TURN_WINDOW) {
+  const topic = sliceMessagesForActiveTopic(messages);
+  const list = Array.isArray(topic) ? topic : [];
+  const cap = Math.max(1, Number(maxUserTurns) || TOPIC_USER_TURN_WINDOW);
+  if (!list.length) return list;
+
+  let userCount = 0;
+  let start = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i]?.role !== "user") continue;
+    userCount += 1;
+    if (userCount > cap) {
+      start = i + 1;
+      break;
+    }
+  }
+  return list.slice(start);
+}
+
+/** Longest product table in the active topic (stable across later short assistant turns). */
+export function collectCanonicalAssistantProductOrder(messages = [], max = 12) {
+  const scope = sliceMessagesForActiveTopic(messages);
+  let best = [];
+  for (const msg of scope) {
+    if (msg?.role !== "assistant") continue;
+    const order = parseOrderedProductsFromAssistantBody(String(msg.content || ""));
+    if (order.length > best.length) best = order;
+  }
+  return best.slice(0, max);
+}
+
+/** Preferred MPN order for ordinals / compare / cheapest in the current topic. */
+export function productOrderForFollowUp(messages = []) {
+  const canonical = collectCanonicalAssistantProductOrder(messages);
+  if (canonical.length >= 2) return canonical;
+  const assistant = collectRecentAssistantProductOrder(messages);
+  if (assistant.length) return assistant;
+  return collectUserIntroducedParts(messages);
 }
 
 /** User-message indices that opened a distinct topic (Q1, Q2, …). */
@@ -478,12 +610,13 @@ export function isCompanyFollowUp(text = "") {
   if (isPriorAnswerRecallFollowUp(q)) return true;
   if (isComparisonOrPluralReferenceQuery(q)) return true;
   if (isDenialReassuranceFollowUp(q)) return true;
+  if (/\b(cheapest|lowest price|most expensive|highest price|priciest)\b/i.test(q)) return true;
   if (COMPANY_FOLLOW_UP_PRONOUN.test(q)) return true;
   if (COMPANY_PROCUREMENT_FOLLOW_UP.test(q) && words <= 20) return true;
   if (/\b(can|could)\s+i\s+get\b/i.test(q) && /\d[\d,]*/.test(q)) return true;
   if (COMPANY_AVAILABILITY_FILTER_FOLLOW_UP.test(q) && words <= 16) return true;
-  if (COMPANY_SPEC_FOLLOW_UP.test(q) && words <= 12) return true;
-  return words <= 8 && COMPANY_FOLLOW_UP_LEAD.test(q) && COMPANY_SPEC_FOLLOW_UP.test(q);
+  if (COMPANY_SPEC_FOLLOW_UP.test(q) && words <= 20) return true;
+  return words <= 12 && COMPANY_FOLLOW_UP_LEAD.test(q) && COMPANY_SPEC_FOLLOW_UP.test(q);
 }
 
 /** Single-facet company follow-up — answer the new question, do not rewrite the datasheet. */
@@ -596,7 +729,7 @@ export function resolveCompanyTopicFromMessages(messages = []) {
   const history = scoped
     .filter((m) => m && (m.role === "user" || m.role === "assistant"))
     .slice(0, -1)
-    .slice(-10);
+    .slice(-40);
 
   // Prefer the latest user-named part so an assistant that lists related OPNs
   // cannot steal the subject of the next follow-up.
@@ -652,12 +785,14 @@ function resolveCompanySearchQuery(messages, userQuery) {
   }
 
   if (partsInQuestion.length) {
+    const part = partsInQuestion[0];
+    const discussed = partDiscussedEarlierInThread(messages, part);
     return {
       userQuery,
-      searchQuery: buildPartSearchQuery(userQuery, partsInQuestion[0]),
-      topicHint: partsInQuestion[0],
-      isFollowUp: false,
-      isNarrowFollowUp: false,
+      searchQuery: buildPartSearchQuery(userQuery, part),
+      topicHint: part,
+      isFollowUp: discussed,
+      isNarrowFollowUp: discussed && isNarrowCompanyFollowUp(userQuery),
     };
   }
 

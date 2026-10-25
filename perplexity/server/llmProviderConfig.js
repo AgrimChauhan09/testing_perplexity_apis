@@ -72,7 +72,11 @@ export function resolveSerperSearchUrl(readEnvVar, initialEnv = {}) {
 }
 
 export function resolveTavilyApiKey(readEnvVar, initialEnv = {}) {
-  return firstEnv(readEnvVar, ["TAVILY_API_KEY", "VITE_TAVILY_API_KEY"], initialEnv);
+  return firstEnv(
+    readEnvVar,
+    ["TAVILY_API_KEY", "VITE_TAVILY_API_KEY", "Tvailly_API_KEY", "TVAILLY_API_KEY"],
+    initialEnv
+  );
 }
 
 export function resolveTavilySearchUrl(readEnvVar, initialEnv = {}) {

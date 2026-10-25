@@ -363,6 +363,73 @@
     return t.length > 48 ? `${t.slice(0, 48)}…` : t;
   }
 
+  function deletedSessionsStorageKey() {
+    const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
+    const who = tier?.userId || tier?.email || "guest";
+    return `se_deleted_sessions_${cfg.clientId}_${who}`;
+  }
+
+  function loadDeletedSessionIds() {
+    try {
+      const raw = localStorage.getItem(deletedSessionsStorageKey());
+      const list = JSON.parse(raw || "[]");
+      return new Set(Array.isArray(list) ? list : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  function rememberDeletedSession(sessionId) {
+    if (!sessionId) return;
+    const tomb = loadDeletedSessionIds();
+    tomb.add(sessionId);
+    localStorage.setItem(deletedSessionsStorageKey(), JSON.stringify([...tomb]));
+  }
+
+  function withoutDeletedSessions(list) {
+    const tomb = loadDeletedSessionIds();
+    if (!tomb.size) return list;
+    return list.filter((p) => p?.id && !tomb.has(p.id));
+  }
+
+  async function deleteSessionOnBackend(sessionId) {
+    const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
+    if (!tier?.token || !sessionId) return;
+    try {
+      await fetch(
+        `${apiPath("/api/company/sessions")}/${encodeURIComponent(sessionId)}?client_id=${encodeURIComponent(cfg.clientId)}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${tier.token}` },
+        }
+      );
+    } catch {
+      /* local tombstone still blocks re-hydrate */
+    }
+  }
+
+  function dedupeSessionTurns(messages) {
+    const list = Array.isArray(messages) ? messages : [];
+    if (list.length < 2) return list;
+    const out = [];
+    const seenIds = new Set();
+    for (const m of list) {
+      if (!m) continue;
+      const id = String(m.id || "");
+      if (id && seenIds.has(id)) continue;
+      const q = String(m.query || "").trim().toLowerCase();
+      const prev = out[out.length - 1];
+      const pq = prev ? String(prev.query || "").trim().toLowerCase() : "";
+      if (prev && q && q === pq) {
+        out[out.length - 1] = { ...prev, ...m, id: prev.id || m.id };
+        continue;
+      }
+      if (id) seenIds.add(id);
+      out.push(m);
+    }
+    return out;
+  }
+
   function loadProjects() {
     const storageKey = getStorageKey();
     try {
@@ -374,7 +441,7 @@
           localStorage.removeItem(legacyStorageKey);
         }
       }
-      projects = JSON.parse(raw || "[]");
+      projects = withoutDeletedSessions(JSON.parse(raw || "[]"));
     } catch {
       projects = [];
     }
@@ -382,6 +449,7 @@
     // left with an empty answer if the dev server restarted (or the network
     // dropped) mid-stream — self-heal those so a card is never blank forever.
     projects.forEach((p) => {
+      p.messages = dedupeSessionTurns(p.messages || []);
       (p.messages || []).forEach((m) => {
         if (m.streaming) m.streaming = false;
         if (!m.streaming && !String(m.answer || "").trim()) {
@@ -394,6 +462,13 @@
     }
     activeId = projects[0].id;
     expandedProjectIds.add(activeId);
+    let cleaned = false;
+    projects.forEach((p) => {
+      const before = (p.messages || []).length;
+      const after = dedupeSessionTurns(p.messages || []).length;
+      if (after < before) cleaned = true;
+    });
+    if (cleaned) saveProjects();
   }
 
   function saveProjects() {
@@ -554,8 +629,10 @@
       const data = await res.json();
       const remote = Array.isArray(data.sessions) ? data.sessions : [];
       if (!remote.length) return;
+      const tomb = loadDeletedSessionIds();
       const byId = new Map(projects.map((p) => [p.id, p]));
       remote.forEach((s) => {
+        if (!s?.id || tomb.has(s.id)) return;
         const local = byId.get(s.id);
         const remoteMsgs = Array.isArray(s.messages) ? s.messages : [];
         if (!local) {
@@ -564,28 +641,32 @@
             title: s.title || "Untitled project",
             createdAt: s.createdAt || Date.now(),
             pinned: Boolean(s.pinned),
-            messages: remoteMsgs.map((m) => ({
+            messages: dedupeSessionTurns(remoteMsgs.map((m) => ({
               id: m.id || `t_${m.timestamp || Date.now()}`,
               query: m.query || "",
               answer: m.answer || "",
               sources: m.sources || [],
               related: m.related || [],
               timestamp: m.timestamp || Date.now(),
-            })),
+            }))),
           });
           return;
         }
         const localMsgs = local.messages || [];
         if (remoteMsgs.length >= localMsgs.length && remoteMsgs.length > 0) {
-          local.messages = remoteMsgs.map((m) => ({
-            id: m.id || `t_${m.timestamp || Date.now()}`,
-            query: m.query || "",
-            answer: m.answer || "",
-            sources: m.sources || [],
-            related: m.related || [],
-            timestamp: m.timestamp || Date.now(),
-          }));
+          local.messages = dedupeSessionTurns(
+            remoteMsgs.map((m) => ({
+              id: m.id || `t_${m.timestamp || Date.now()}`,
+              query: m.query || "",
+              answer: m.answer || "",
+              sources: m.sources || [],
+              related: m.related || [],
+              timestamp: m.timestamp || Date.now(),
+            }))
+          );
           local.title = s.title || local.title;
+        } else if (localMsgs.length) {
+          local.messages = dedupeSessionTurns(localMsgs);
         }
       });
       pruneEmptyPlaceholderProjects();
@@ -999,7 +1080,7 @@
       .map((m, index) => {
         const body =
           m.streaming && !m.answer
-            ? `<p>Searching…</p>`
+            ? `<p class="se-searching" role="status" aria-live="polite"><span class="se-searching-dots" aria-hidden="true"><span></span><span></span><span></span></span><span class="se-searching-label">Searching…</span></p>`
             : `<div class="se-a-body">${renderMarkdown(splitRelatedSection(m.answer || "").answer || "")}</div>`;
         const srcCount = (m.sources || []).length;
         const isLiked = m.feedback === "liked";
@@ -1085,6 +1166,8 @@
   }
 
   function deleteProject(id) {
+    rememberDeletedSession(id);
+    deleteSessionOnBackend(id);
     projects = projects.filter((p) => p.id !== id);
     if (!projects.length) {
       newProject();
@@ -1136,9 +1219,9 @@
       // Keep enough of the active chat to resolve a user returning to an
       // earlier topic after discussing another one. The backend still trims
       // this context to its model budget before synthesis.
-      history.slice(-24).forEach((m) => {
-        if (m.query) messages.push({ role: "user", content: compactHistoryText(m.query, 600) });
-        if (m.answer) messages.push({ role: "assistant", content: compactHistoryText(m.answer, 1200) });
+      history.slice(-40).forEach((m) => {
+        if (m.query) messages.push({ role: "user", content: compactHistoryText(m.query, 900) });
+        if (m.answer) messages.push({ role: "assistant", content: compactHistoryText(m.answer, 3_200) });
       });
       messages.push({ role: "user", content: query });
 

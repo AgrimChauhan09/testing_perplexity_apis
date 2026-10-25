@@ -4,20 +4,64 @@
  * read DataSheetURL__c off the product record. That is the AE equivalent of
  * finding the official datasheet on the product page.
  */
-import { extractPartCandidates, normalizePartKey, partPrefixKey } from "./partNumbers.js";
+import {
+  extractPartCandidates,
+  extractRequestedCatalogPart,
+  normalizePartKey,
+  partPrefixKey,
+  sanitizePartTypography,
+} from "./partNumbers.js";
 import { normalizeRochesterDatasheetUrl } from "./rochesterDatasheetUrl.js";
+import {
+  planRochesterCommerceSearch,
+  scoreCommerceSearchHit,
+} from "./rochesterCommerceIntent.js";
+import {
+  diversifyCatalogProducts,
+  filterProductsByTaxonomy,
+  productMatchesTaxonomy,
+} from "./rochesterTaxonomy.js";
+import {
+  applyCatalogHardFilters,
+  augmentCommercePlanWithPackageTerms,
+  extractMinOutputCurrentMa,
+  extractOutputVoltageHint,
+  formatCatalogStockStatus,
+  productOutputCurrentMa,
+  isCatalogProductInStock,
+  mergeGuestPricingIntoProducts,
+  parseQueryConstraints,
+  prioritizeCatalogProductsForDisplay,
+} from "./rochesterCatalogFilters.js";
+import { catalogFamilyKey } from "./rochesterCatalogExtract.js";
+import {
+  beginRochesterCrawlTrace,
+  crawlCommerceBulkProducts,
+  crawlCommerceGuestPricing,
+  crawlCommerceSearchPage,
+  commerceSearchProductsUrl,
+  enrichCrawledProducts,
+  getRochesterCrawlManifest,
+  isRochesterDynamicCrawlerEnabled,
+} from "./rochesterDynamicCrawler.js";
+import { beginRochesterRetrieval } from "./rochesterRetrievalPipeline.js";
+import { indexCommerceProductBatch } from "./rochesterSmartCrawler.js";
 import { createTtlCache } from "./ttlCache.js";
 
 const DEFAULT_ORIGIN = "https://www.rocelec.com";
 const DEFAULT_WEBSTORE_ID = "0ZE4w0000008UotGAE";
-const DEFAULT_API_VERSION = "v61.0";
-const CATALOG_TIMEOUT_MS = 4_500;
+const DEFAULT_API_VERSION = "v68.0";
+const CATALOG_TIMEOUT_MS = 8_000;
 const MAX_PRODUCTS_FETCHED = 2;
+const MAX_COMMERCE_SEARCH_PRODUCTS = 20;
 const MAX_PARAMETRIC_SEARCH_TERMS = 3;
 const MAX_PARAMETRIC_CANDIDATES = 24;
 const MAX_PARAMETRIC_DETAIL_FETCH = 6;
-
-const catalogCache = createTtlCache({ ttlMs: 900_000, maxEntries: 200 });
+/** Short TTL — commerce fetch runs at question time (live stock/taxonomy), not a stale crawl index. */
+const catalogCache = createTtlCache({
+  ttlMs: Number(process.env.ROCHESTER_CATALOG_CACHE_MS) || 120_000,
+  maxEntries: 200,
+});
 
 /** Program names look like parts to the tokeniser but are not catalogue OPNs. */
 const SKIP_CATALOG_TOKENS = new Set(["tls360"]);
@@ -46,12 +90,40 @@ export function usesRochesterCatalog(clientConfig) {
  * (TLS360) match unrelated SKUs that happen to contain the same digits.
  */
 export function catalogPartFromQuery(query = "") {
+  return resolveCatalogPartToken(query, 8);
+}
+
+/** OPN token for commerce search / lookup (allows 6+ char MPN families). */
+export function resolveCatalogPartToken(query = "", minLength = 6) {
+  const requested = extractRequestedCatalogPart(query);
+  if (requested && normalizePartKey(requested).length >= minLength) return requested;
   return (
     extractPartCandidates(query, { max: 4 }).find((token) => {
       const key = normalizePartKey(token);
-      return key.length >= 8 && !SKIP_CATALOG_TOKENS.has(key);
+      return key.length >= minLength && !SKIP_CATALOG_TOKENS.has(key);
     }) || ""
   );
+}
+
+/** Guest search box accepts short family tokens (e.g. ne555) that are not full OPNs. */
+export function commerceSearchTermsFromQuery(query = "") {
+  const q = String(query || "").trim();
+  if (!q) return [];
+  const terms = new Set();
+  const fullOpn = catalogPartFromQuery(q);
+  if (fullOpn) terms.add(fullOpn);
+  for (const token of extractPartCandidates(q, { max: 3 })) {
+    const key = normalizePartKey(token);
+    if (key.length >= 4 && !SKIP_CATALOG_TOKENS.has(key)) terms.add(token);
+  }
+  if (shouldRunParametricCatalogSearch(q)) {
+    for (const t of buildParametricCatalogSearchTerms(q)) terms.add(t);
+  }
+  if (!terms.size) {
+    const compact = normalizeParametricSearchTerm(q);
+    if (compact.length >= 3) terms.add(compact.slice(0, 80));
+  }
+  return [...terms].slice(0, MAX_PARAMETRIC_SEARCH_TERMS + 1);
 }
 
 const PRODUCT_DISCOVERY_RE =
@@ -79,17 +151,15 @@ function parseOutputVoltageVolts(query = "") {
   return Number.isFinite(n) && n > 0 && n <= 48 ? n : null;
 }
 
-/** Common fixed-voltage LDO families indexed on Rochester (TLV1117-50 = 5 V, etc.). */
+/** Parametric LDO / fixed-output regulator phrases for commerce search (not example MPNs). */
 function ldoFamilySearchTerms(volts) {
-  if (volts == null) return ["TLV1117", "LM1117", "NCP1117"];
-  const whole = Math.round(volts * 10);
-  const suffix = String(whole).padStart(2, "0");
+  if (volts == null) return ["LDO", "linear regulator", "voltage regulator"];
   const vLabel = String(volts).replace(/\.0$/, "");
   return [
-    `TLV1117-${suffix}`,
-    `LM1117-${vLabel}`,
-    `NCP1117-${vLabel}`,
     `IC VOLT REG ${vLabel}V`,
+    `${vLabel}V LDO`,
+    `linear regulator ${vLabel}V`,
+    `fixed voltage regulator ${vLabel}V`,
   ];
 }
 
@@ -109,6 +179,10 @@ export function buildParametricCatalogSearchTerms(query = "") {
   const wantsLdo = /\b(ldo|low dropout|volt reg|regulator)\b/i.test(q);
   if (wantsLdo) {
     for (const t of ldoFamilySearchTerms(volts)) terms.add(t);
+    if (volts != null) terms.add(`IC VOLT REG ${String(volts).replace(/\.0$/, "")}V`);
+    if (/\b(surface[- ]?mount|smd)\b/i.test(q)) {
+      terms.add(volts != null ? `LDO ${volts}V SMD` : "LDO SMD");
+    }
   }
   if (volts != null && !wantsLdo) {
     terms.add(`${volts}V`);
@@ -134,6 +208,14 @@ function scoreParametricProduct(product, query = "") {
   const blob = parametricBlob(product);
   const q = String(query).toLowerCase();
   let score = 0;
+  const minMa = extractMinOutputCurrentMa(query);
+  if (minMa != null) {
+    const gotMa = productOutputCurrentMa(product);
+    if (gotMa != null) {
+      if (gotMa >= minMa) score += 18;
+      else score -= 6;
+    }
+  }
 
   if (/\b(ldo|low[- ]?dropout|regulator|volt reg)\b/i.test(q)) {
     if (/\b(ldo|low.?dropout|volt reg|voltage regulator)\b/i.test(blob)) score += 14;
@@ -166,14 +248,157 @@ function scoreParametricProduct(product, query = "") {
 
   if (PARAMETRIC_NOISE_RE.test(blob) && !/\b(ldo|volt reg)\b/i.test(blob)) score -= 10;
 
+  if (/\b5\s*v\b/i.test(q) && /\b(ldo|regulator|dropout)\b/i.test(q)) {
+    if (/\b(ldo|low.?dropout|volt reg|1117)\b/i.test(blob)) score += 14;
+    if (/\b5\s*v|5\.0v|5v\b/i.test(blob)) score += 11;
+    if (/\b(sot|soic|msop|qfn|dfn|son|wlcsp|sc-70|surface|smd)\b/i.test(blob)) score += 9;
+  }
+
   const desc = field(product.fields || {}, "Description");
   if (desc.length > 12) score += 1;
   return score;
 }
 
-async function searchProductsPage(cfg, term, fetchImpl, timeoutMs) {
-  const data = await catalogGet(searchUrl(cfg, term), fetchImpl, timeoutMs);
-  return data?.productsPage?.products || [];
+async function searchProductsPage(cfg, term, fetchImpl, timeoutMs, page = 0) {
+  const manifest = getRochesterCrawlManifest();
+  const { products } = await crawlCommerceSearchPage(cfg, term, fetchImpl, timeoutMs, page, manifest);
+  return products;
+}
+
+async function searchProductsPageMeta(cfg, term, fetchImpl, timeoutMs, page = 0) {
+  const manifest = getRochesterCrawlManifest();
+  return crawlCommerceSearchPage(cfg, term, fetchImpl, timeoutMs, page, manifest);
+}
+
+function commerceSearchSummaryResult(plan, totalMatches, detailCount, origin) {
+  const terms = (plan.searchTerms || []).join(", ") || "catalogue";
+  const lines = [
+    `Question: ${plan.rawQuery}`,
+    `Commerce API search terms: ${terms}`,
+    totalMatches > 0 ? `Approximate catalogue matches: ${totalMatches}` : "Catalogue search completed.",
+    `Detailed product records loaded: ${detailCount}`,
+  ];
+  if (plan.preferInStock) lines.push("Ranking preference: in-stock / availability first.");
+  if (plan.stockOnly) lines.push("Filter: in-stock lines prioritized.");
+  if (plan.isBrowseQuery) lines.push("Intent: product browse / list.");
+  if (plan.taxonomyId) {
+    lines.push(`Taxonomy filter (required): ${plan.taxonomyLabel || plan.taxonomyId}`);
+  }
+  return lines.join("\n");
+}
+
+function logCommerceSearchSummary(plan, totalMatches, detailCount, clientConfig = {}) {
+  const text = commerceSearchSummaryResult(plan, totalMatches, detailCount, "");
+  const tag = isRochesterDynamicCrawlerEnabled(clientConfig) ? "Rochester crawler" : "Rochester commerce";
+  console.info(`[${tag}] ` + text.replace(/\n/g, " | "));
+  const manifest = getRochesterCrawlManifest();
+  if (manifest?.steps?.length) {
+    console.info(
+      `[${tag}] steps: ` +
+        manifest.steps.map((s) => s.step + (s.count != null ? `(${s.count})` : "")).join(" → ")
+    );
+  }
+}
+
+async function collectRankedCommerceHits({
+  cfg,
+  plan,
+  fetchImpl,
+  timeoutMs,
+  extraTerms = [],
+}) {
+  const terms = [...new Set([...(plan.searchTerms || []), ...extraTerms])].filter(Boolean);
+  const byId = new Map();
+  let totalMatches = 0;
+  const need = plan.desiredProductCount + 4;
+
+  for (const term of terms) {
+    for (let page = 0; page < (plan.maxSearchPages || 1); page++) {
+      const { products, total } = await searchProductsPageMeta(cfg, term, fetchImpl, timeoutMs, page).catch(
+        () => ({ products: [], total: 0 })
+      );
+      totalMatches = Math.max(totalMatches, total);
+      for (const product of products) {
+        if (!product?.id) continue;
+        const score =
+          scoreCommerceSearchHit(product, plan.rawQuery, plan) +
+          scoreParametricProduct(product, plan.rawQuery) +
+          scoreCatalogHit(product, term);
+        const prev = byId.get(product.id);
+        if (!prev || score > prev.score) byId.set(product.id, { product, score });
+      }
+      if (byId.size >= need) break;
+    }
+    if (byId.size >= need) break;
+  }
+
+  const ranked = [...byId.values()]
+    .sort((a, b) => b.score - a.score)
+    .map((row) => row.product);
+
+  return { ranked, totalMatches };
+}
+
+/** Paginate commerce search until package / SMD hard-filters yield enough taxonomy-qualified rows. */
+async function collectProductsForPackageConstraint({
+  cfg,
+  plan,
+  query,
+  fetchImpl,
+  timeoutMs,
+  productLimit,
+  filterPlan,
+  existing = [],
+}) {
+  const constraints = parseQueryConstraints(query, plan);
+  if (!constraints.requirePackage && !constraints.requireSurfaceMount) return existing;
+
+  const seen = new Set((existing || []).map((p) => p.id).filter(Boolean));
+  let details = [...(existing || [])];
+  const terms = [...new Set(plan.searchTerms || [])];
+  const maxPages = Math.min(6, Math.max(plan.maxSearchPages || 1, 4));
+
+  for (const term of terms) {
+    for (let page = 0; page < maxPages; page++) {
+      const { products } = await searchProductsPageMeta(cfg, term, fetchImpl, timeoutMs, page).catch(() => ({
+        products: [],
+        total: 0,
+      }));
+      if (!products.length) break;
+
+      const ids = products.map((p) => p.id).filter((id) => id && !seen.has(id));
+      if (!ids.length) {
+        if (page > 0) break;
+        continue;
+      }
+      for (const id of ids) seen.add(id);
+
+      let bulk = await fetchProductsByIds(cfg, ids, fetchImpl, timeoutMs);
+      if (plan.taxonomyId) bulk = filterProductsByTaxonomy(bulk, plan.taxonomyId);
+      bulk = applyCatalogHardFilters(bulk, filterPlan, query);
+      if (!bulk.length) continue;
+
+      const merged = [];
+      const mergedIds = new Set();
+      for (const row of [...details, ...bulk]) {
+        if (!row?.id || mergedIds.has(row.id)) continue;
+        mergedIds.add(row.id);
+        merged.push(row);
+      }
+      details = diversifyCatalogProducts(merged, productLimit);
+      if (details.length >= productLimit) return details.slice(0, productLimit);
+    }
+  }
+
+  return details;
+}
+
+function formatLifeCycle(code = "", tls = "") {
+  const tlsText = String(tls || "").trim();
+  if (tlsText) return tlsText;
+  const map = { "1": "Active", "2": "EOL", "3": "NRND" };
+  const key = String(code || "").trim();
+  return map[key] || key || "";
 }
 
 function field(fields, key) {
@@ -227,12 +452,22 @@ function catalogSnippet(fields) {
     ["Rochester SKU", field(fields, "StockKeepingUnit") || field(fields, "Name")],
     ["Description", field(fields, "Description")],
     ["Manufacturer", manufacturerLabel(field(fields, "Manufacturer__c"), field(fields, "Vendor_Reference_Code__c"))],
+    ["Technology Subcategory", field(fields, "TechnologySubcategory__c")],
+    ["Technology Group", field(fields, "TechnologyGroup__c")],
     ["Category", field(fields, "TechnologyCategory__c")],
     ["Package", [field(fields, "PackageType__c"), field(fields, "PackagePinCount__c")].filter(Boolean).join("-")],
     ["Packaging", [field(fields, "PackagingType__c"), field(fields, "PackagingQuantity__c")].filter(Boolean).join(", qty ")],
     ["RoHS", field(fields, "RoHSCompliance__c")],
     ["Lead-free", field(fields, "LeadFree__c")],
-    ["Availability", field(fields, "StockingOptions__c")],
+    ["Availability", formatCatalogStockStatus(fields)],
+    ["Total inventory on hand", field(fields, "TotalInventory__c")],
+    [
+      "Unit price",
+      field(fields, "UnitPrice__c")
+        ? `$${field(fields, "UnitPrice__c")}`
+        : "Not shown",
+    ],
+    ["Manufacturer life cycle", formatLifeCycle(field(fields, "LifeCycle__c"), field(fields, "TLS360_Life_Cycle__c"))],
     ["ECCN", field(fields, "ECCN__c")],
     ["Moisture sensitivity", field(fields, "MoistureSensitivityLevel__c")],
     ["HTS", field(fields, "HTSCode__c")],
@@ -245,6 +480,24 @@ function catalogSnippet(fields) {
     .join("\n");
 }
 
+function catalogSnippetFromProduct(product) {
+  const fields = product.fields || {};
+  let snippet = catalogSnippet(fields);
+  const blocks = product._pageSpecBlocks || [];
+  if (blocks.length) {
+    snippet +=
+      "\n\n" +
+      blocks.map((b) => `${b.title}:\n${String(b.text || "").trim()}`).filter(Boolean).join("\n\n");
+  }
+  if (product._liveAvailabilityText) {
+    snippet += `\nLive page availability: ${product._liveAvailabilityText}`;
+  }
+  if (product._indexedSpecs) {
+    snippet += "\n(Page specs served from crawl index; stock verified via live commerce API when required.)";
+  }
+  return snippet;
+}
+
 function toSearchResults(product, part, origin, productPath) {
   const fields = product.fields || {};
   const code = field(fields, "ProductCode") || part;
@@ -254,7 +507,7 @@ function toSearchResults(product, part, origin, productPath) {
     {
       title,
       url: pageUrl,
-      snippet: catalogSnippet(fields),
+      snippet: catalogSnippetFromProduct(product),
       sourceType: "catalog",
       officialCatalogRecord: true,
     },
@@ -272,26 +525,37 @@ function toSearchResults(product, part, origin, productPath) {
   return results;
 }
 
-async function catalogGet(url, fetchImpl, timeoutMs) {
-  const response = await fetchImpl(url, {
-    headers: {
-      Accept: "application/json",
-      "User-Agent": "RochesterElectronicsAssistant/1.0",
-    },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!response.ok) {
-    throw new Error(`Rochester catalog error (${response.status})`);
-  }
-  return response.json();
-}
-
-function searchUrl(cfg, part) {
-  return `${cfg.origin}/webruntime/api/services/data/${cfg.apiVersion}/commerce/webstores/${cfg.webstoreId}/search/products?searchTerm=${encodeURIComponent(part)}`;
-}
-
 function productUrl(cfg, productId) {
   return `${cfg.origin}/webruntime/api/services/data/${cfg.apiVersion}/commerce/webstores/${cfg.webstoreId}/products/${productId}`;
+}
+
+async function fetchProductsByIds(cfg, productIds, fetchImpl, timeoutMs) {
+  return crawlCommerceBulkProducts(
+    cfg,
+    productIds,
+    fetchImpl,
+    timeoutMs,
+    getRochesterCrawlManifest()
+  );
+}
+
+async function enrichProductsWithGuestPricing(cfg, products, fetchImpl, timeoutMs) {
+  const list = Array.isArray(products) ? products.filter((p) => p?.id) : [];
+  if (!list.length) return list;
+  const needsPrice = list.some((p) => !field(p.fields || {}, "UnitPrice__c"));
+  if (!needsPrice) return list;
+  const pricing = await crawlCommerceGuestPricing(
+    cfg,
+    list.map((p) => p.id),
+    fetchImpl,
+    timeoutMs,
+    getRochesterCrawlManifest()
+  );
+  return mergeGuestPricingIntoProducts(list, pricing);
+}
+
+function searchUrl(cfg, part, page = 0) {
+  return commerceSearchProductsUrl(cfg, { searchTerm: part, page });
 }
 
 /**
@@ -333,11 +597,8 @@ export async function searchRochesterCatalog({
 
     if (!ranked.length) return [];
 
-    const details = await Promise.all(
-      ranked.slice(0, MAX_PARAMETRIC_DETAIL_FETCH).map((hit) =>
-        catalogGet(productUrl(cfg, hit.id), fetchImpl, timeoutMs).catch(() => hit)
-      )
-    );
+    const detailIds = ranked.slice(0, MAX_PARAMETRIC_DETAIL_FETCH).map((p) => p.id);
+    const details = await fetchProductsByIds(cfg, detailIds, fetchImpl, timeoutMs);
 
     const partLabel = normalizeParametricSearchTerm(query).slice(0, 40) || "catalogue";
     return details.flatMap((product) =>
@@ -378,25 +639,30 @@ export async function lookupRochesterCatalog({
   fetchImpl = fetch,
   timeoutMs = CATALOG_TIMEOUT_MS,
 } = {}) {
-  const part = catalogPartFromQuery(query);
+  const part = resolveCatalogPartToken(query, 6);
   if (!part) return [];
   const cfg = catalogConfig(clientConfig);
   if (!cfg.webstoreId) return [];
 
   const cacheKey = `roc|${cfg.webstoreId}|${normalizePartKey(part)}`;
   return catalogCache.resolve(cacheKey, async () => {
-    const searched = await catalogGet(searchUrl(cfg, part), fetchImpl, timeoutMs);
-    let hits = (searched?.productsPage?.products || [])
+    const { products: searchPage } = await crawlCommerceSearchPage(cfg, part, fetchImpl, timeoutMs, 0, null);
+    let hits = searchPage
       .filter((product) => mentionsPart(product, part))
       .sort((a, b) => scoreCatalogHit(b, part) - scoreCatalogHit(a, part))
       .slice(0, MAX_PRODUCTS_FETCHED);
 
+    // Guest search often returns id-only rows until the bulk /products fetch.
+    if (!hits.length && searchPage.length) {
+      hits = searchPage.slice(0, MAX_PRODUCTS_FETCHED);
+    }
+
     if (!hits.length) {
       const prefix = partPrefixKey(part);
-      hits = (searched?.productsPage?.products || [])
+      hits = searchPage
         .filter((product) => {
           const blob = normalizePartKey(
-            `${field(product.fields, "ProductCode")} ${product.name || ""}`
+            `${field(product.fields, "ProductCode")} ${product.name || ""} ${product.id || ""}`
           );
           return blob.includes(prefix) || scoreCatalogHit(product, part) >= 8;
         })
@@ -406,14 +672,362 @@ export async function lookupRochesterCatalog({
 
     if (!hits.length) return [];
 
-    const details = await Promise.all(
-      hits.map((hit) =>
-        catalogGet(productUrl(cfg, hit.id), fetchImpl, timeoutMs).catch(() => hit)
-      )
-    );
+    let details = await fetchProductsByIds(cfg, hits.map((h) => h.id), fetchImpl, timeoutMs);
+    // Bulk /products often omits UnitPrice__c; the guest pricing endpoint is
+    // what actually fills it in. Without this, every targeted/single-part
+    // lookup (including the discovery backfill path) shows "Not shown" for
+    // price even though stock/availability come through fine.
+    details = await enrichProductsWithGuestPricing(cfg, details, fetchImpl, timeoutMs);
 
     return details.flatMap((product) => toSearchResults(product, part, cfg.origin, cfg.productPath));
   });
+}
+
+/**
+ * Live rocelec.com commerce API → Perplexity Search-shaped rows for Groq synthesis.
+ */
+function applyExcludedCatalogParts(products = [], excludePartKeys = []) {
+  const skip = new Set((excludePartKeys || []).map((k) => normalizePartKey(k)).filter(Boolean));
+  if (!skip.size) return products;
+  return products.filter((p) => {
+    const code = normalizePartKey(field(p?.fields || {}, "ProductCode"));
+    return code && !skip.has(code);
+  });
+}
+
+export async function fetchRochesterCommerceSearchResults({
+  query = "",
+  clientConfig = {},
+  maxResults = 10,
+  fetchImpl = fetch,
+  timeoutMs = CATALOG_TIMEOUT_MS,
+  catalogContinuation = null,
+  bypassCache = false,
+} = {}) {
+  if (!usesRochesterCatalog(clientConfig)) return [];
+  const cfg = catalogConfig(clientConfig);
+  if (!cfg.webstoreId) return [];
+
+  let plan = planRochesterCommerceSearch(query, { maxResults, catalogContinuation });
+  plan = augmentCommercePlanWithPackageTerms(plan.rawQuery || query, plan);
+  const productLimit = Math.min(
+    MAX_COMMERCE_SEARCH_PRODUCTS,
+    plan.explicitProductCount
+      ? plan.desiredProductCount
+      : Math.max(plan.desiredProductCount, maxResults)
+  );
+
+  const queryForPart = sanitizePartTypography(query);
+  const part = resolveCatalogPartToken(queryForPart, 4);
+  const partLookupTurn =
+    part &&
+    (!plan.isBrowseQuery || plan.wantsSpecs || /\b(spec|stock|datasheet|availability)\b/i.test(queryForPart));
+  if (partLookupTurn && !plan.wantsComparison) {
+    const rows = await lookupRochesterCatalog({ query: part, clientConfig, fetchImpl, timeoutMs });
+    if (rows.length) {
+      const cap = plan.explicitProductCount ? productLimit * 2 : Math.max(2, productLimit * 2);
+      return rows.slice(0, cap);
+    }
+  }
+
+  const legacyTerms = commerceSearchTermsFromQuery(query);
+  const excludeKey = (plan.excludePartKeys || []).slice(0, 24).join(",");
+  const cacheKey = `roc|commerce|${cfg.webstoreId}|${normalizePartKey(
+    [...plan.searchTerms, ...legacyTerms].join("|")
+  )}|${productLimit}|${plan.preferInStock ? 1 : 0}|${plan.stockOnly ? 1 : 0}|${plan.taxonomyId || "none"}|${plan.manufacturerHint?.key || ""}|ex:${normalizePartKey(excludeKey)}`;
+
+  const runSearch = async () => {
+    beginRochesterCrawlTrace(query, clientConfig);
+    const { retrievalPlan } = await beginRochesterRetrieval(query, plan, clientConfig);
+    const pageUrlFn = (product) => partPageUrl(cfg.origin, cfg.productPath, product);
+    const candidatePool =
+      plan.taxonomyId && plan.explicitProductCount ? productLimit + 45 : plan.taxonomyId ? productLimit + 28 : productLimit + 6;
+    let { ranked, totalMatches } = await collectRankedCommerceHits({
+      cfg,
+      plan,
+      fetchImpl,
+      timeoutMs,
+      extraTerms: plan.taxonomyId ? [] : legacyTerms,
+    });
+
+    let candidates = ranked.slice(0, candidatePool);
+    if (!candidates.length) return [];
+
+    let details = await fetchProductsByIds(cfg, candidates.map((p) => p.id), fetchImpl, timeoutMs);
+    await indexCommerceProductBatch(details, pageUrlFn);
+
+    details = details
+      .map((product) => ({
+        product,
+        score:
+          scoreCommerceSearchHit(product, plan.rawQuery, plan) +
+          scoreParametricProduct(product, plan.rawQuery) +
+          scoreCatalogHit(product, plan.searchTerms[0] || ""),
+      }))
+      .sort((a, b) => b.score - a.score);
+
+    const qLower = plan.rawQuery.toLowerCase();
+    if (/\b5\s*v\b/.test(qLower) && /\b(ldo|regulator|dropout)\b/.test(qLower)) {
+      const ldoRows = details.filter((row) => {
+        const blob = parametricBlob(row.product);
+        if (!/\b(ldo|low.?dropout|volt reg|1117|linear reg)\b/i.test(blob)) return false;
+        if (/\b(5962|military|xgafc|xcept|rad[\s-]?hard)\b/i.test(blob)) return false;
+        return true;
+      });
+      if (ldoRows.length >= Math.min(3, productLimit)) {
+        details = ldoRows;
+      }
+    }
+
+    details = details.map((row) => row.product);
+
+    if (plan.taxonomyId) {
+      const before = details.length;
+      details = filterProductsByTaxonomy(details, plan.taxonomyId);
+      if (details.length < productLimit) {
+        const expanded = await collectRankedCommerceHits({
+          cfg,
+          plan: { ...plan, maxSearchPages: 4 },
+          fetchImpl,
+          timeoutMs,
+          extraTerms: [],
+        });
+        const moreIds = expanded.ranked
+          .slice(0, candidatePool + 20)
+          .map((p) => p.id)
+          .filter((id) => !details.some((d) => d.id === id));
+        if (moreIds.length) {
+          const moreDetails = await fetchProductsByIds(cfg, moreIds, fetchImpl, timeoutMs);
+          details = filterProductsByTaxonomy(
+            [...details, ...moreDetails],
+            plan.taxonomyId
+          );
+        }
+      }
+      console.info(
+        "[Rochester taxonomy] " +
+          JSON.stringify({
+            taxonomyId: plan.taxonomyId,
+            matched: details.length,
+            scanned: before,
+            required: productLimit,
+          })
+      );
+      if (!details.length) return [];
+    }
+
+    const filterPlan = plan.needsLivePrice ? { ...plan, skipPriceFilter: true } : plan;
+    const filterQuery = plan.rawQuery || query;
+    details = applyCatalogHardFilters(details, filterPlan, filterQuery);
+    details = applyExcludedCatalogParts(details, plan.excludePartKeys);
+
+    const packageConstraints = parseQueryConstraints(query, plan);
+    if (
+      details.length < productLimit &&
+      (packageConstraints.requirePackage || packageConstraints.requireSurfaceMount)
+    ) {
+      details = await collectProductsForPackageConstraint({
+        cfg,
+        plan,
+        query,
+        fetchImpl,
+        timeoutMs,
+        productLimit,
+        filterPlan,
+        existing: details,
+      });
+    }
+
+    const qLowerLdo =
+      extractOutputVoltageHint(plan.rawQuery) != null &&
+      /\b(ldo|regulator|dropout|linear regulator)\b/i.test(plan.rawQuery);
+    const uniqueFamilies = () => new Set(details.map((p) => catalogFamilyKey(p) || p.id)).size;
+    if (qLowerLdo && uniqueFamilies() < productLimit) {
+      for (const term of (plan.searchTerms || []).slice(0, 8)) {
+        const { ranked } = await collectRankedCommerceHits({
+          cfg,
+          plan: { ...plan, searchTerms: [term], maxSearchPages: 1 },
+          fetchImpl,
+          timeoutMs,
+          extraTerms: [],
+        });
+        const ids = ranked.slice(0, 4).map((p) => p.id).filter((id) => !details.some((d) => d.id === id));
+        if (!ids.length) continue;
+        const more = await fetchProductsByIds(cfg, ids, fetchImpl, timeoutMs);
+        const merged = applyCatalogHardFilters([...details, ...more], filterPlan, query);
+        details = diversifyCatalogProducts(merged, productLimit);
+        if (uniqueFamilies() >= productLimit) break;
+      }
+    }
+
+    if (details.length < productLimit) {
+      const expanded = await collectRankedCommerceHits({
+        cfg,
+        plan: { ...plan, maxSearchPages: 5 },
+        fetchImpl,
+        timeoutMs,
+        extraTerms: plan.taxonomyId ? [] : legacyTerms,
+      });
+      const moreIds = expanded.ranked
+        .slice(0, candidatePool + 50)
+        .map((p) => p.id)
+        .filter((id) => !details.some((d) => d.id === id));
+      if (moreIds.length) {
+        const moreDetails = await fetchProductsByIds(cfg, moreIds, fetchImpl, timeoutMs);
+        let merged = plan.taxonomyId
+          ? filterProductsByTaxonomy([...details, ...moreDetails], plan.taxonomyId)
+          : [...details, ...moreDetails];
+        merged = applyCatalogHardFilters(merged, filterPlan, query);
+        if (merged.length > details.length) details = merged;
+      }
+    }
+
+    const needsPageEnrich =
+      plan.needsLivePrice ||
+      plan.priceMaxUsd != null ||
+      plan.wantsSpecs ||
+      retrievalPlan.needsPageSpecs;
+
+    if (needsPageEnrich) {
+      let pricePool = plan.stockOnly
+        ? applyCatalogHardFilters(details, { ...plan, stockOnly: true, skipPriceFilter: true }, query)
+        : applyCatalogHardFilters(details, { ...plan, skipPriceFilter: true }, query);
+      const crawlCap = Math.max(productLimit + 6, 12);
+      pricePool = pricePool.slice(0, crawlCap);
+
+      const enriched = await enrichCrawledProducts(pricePool, {
+        cfg,
+        plan,
+        partPageUrlFn: pageUrlFn,
+        manifest: getRochesterCrawlManifest(),
+        retrievalPlan,
+      });
+
+      const strictPrice = enriched.some((p) => p._livePagePriceUsd != null);
+      details = applyCatalogHardFilters(
+        enriched,
+        { ...plan, priceFilterSoft: !strictPrice, skipPriceFilter: false },
+        query
+      );
+    }
+
+    if (plan.stockOnly && !plan.needsLivePrice) {
+      details = applyCatalogHardFilters(details, { ...plan, stockOnly: true }, query);
+      if (details.length < productLimit) {
+        const expanded = await collectRankedCommerceHits({
+          cfg,
+          plan: { ...plan, maxSearchPages: 5 },
+          fetchImpl,
+          timeoutMs,
+          extraTerms: plan.taxonomyId ? [] : legacyTerms,
+        });
+        const moreIds = expanded.ranked
+          .slice(0, candidatePool + 40)
+          .map((p) => p.id)
+          .filter((id) => !details.some((d) => d.id === id));
+        if (moreIds.length) {
+          const moreDetails = await fetchProductsByIds(cfg, moreIds, fetchImpl, timeoutMs);
+          let merged = plan.taxonomyId
+            ? filterProductsByTaxonomy([...details, ...moreDetails], plan.taxonomyId)
+            : [...details, ...moreDetails];
+          merged = applyCatalogHardFilters(merged, { ...plan, stockOnly: true }, query);
+          if (merged.length) details = merged;
+        }
+      }
+    }
+
+    if (plan.explicitProductCount || plan.preferInStock || plan.parametricRegulator) {
+      const countInStock = () => details.filter((p) => isCatalogProductInStock(p)).length;
+      const parametricTarget = Math.max(1, Math.min(productLimit, 5));
+      const searchSatisfied = () =>
+        plan.parametricRegulator
+          ? details.length >= parametricTarget
+          : countInStock() >= productLimit;
+      if (!searchSatisfied()) {
+        const terms = [...new Set(plan.searchTerms || [])].slice(0, 5);
+        const maxPages = plan.parametricRegulator ? 14 : 12;
+        for (const term of terms) {
+          for (let page = 0; page < maxPages; page++) {
+            if (searchSatisfied()) break;
+            const { products } = await searchProductsPageMeta(cfg, term, fetchImpl, timeoutMs, page).catch(
+              () => ({ products: [], total: 0 })
+            );
+            if (!products.length) break;
+            const moreIds = products
+              .map((p) => p.id)
+              .filter((id) => id && !details.some((d) => d.id === id));
+            if (!moreIds.length) continue;
+            let moreDetails = await fetchProductsByIds(cfg, moreIds, fetchImpl, timeoutMs);
+            if (plan.taxonomyId) moreDetails = filterProductsByTaxonomy(moreDetails, plan.taxonomyId);
+            moreDetails = applyCatalogHardFilters(moreDetails, filterPlan, query);
+            if (moreDetails.length) {
+              details = applyExcludedCatalogParts([...details, ...moreDetails], plan.excludePartKeys);
+            }
+          }
+          if (searchSatisfied()) break;
+        }
+      }
+    }
+
+    const minOutputMa = extractMinOutputCurrentMa(plan.rawQuery || query);
+    if (minOutputMa != null && details.length > 1) {
+      details = [...details].sort((a, b) => {
+        const ga = productOutputCurrentMa(a);
+        const gb = productOutputCurrentMa(b);
+        const meetsA = ga != null && ga >= minOutputMa ? 1 : 0;
+        const meetsB = gb != null && gb >= minOutputMa ? 1 : 0;
+        if (meetsB !== meetsA) return meetsB - meetsA;
+        return (gb ?? 0) - (ga ?? 0);
+      });
+    }
+
+    details = prioritizeCatalogProductsForDisplay(details, {
+      limit: Math.max(productLimit * 4, productLimit),
+      preferInStock: plan.preferInStock || plan.explicitProductCount,
+    });
+    let diversifyPool = details;
+    const inStockBias =
+      plan.explicitProductCount || plan.stockOnly || plan.parametricRegulator || plan.preferInStock;
+    if (inStockBias) {
+      const inStockPool = details.filter((p) => isCatalogProductInStock(p));
+      if (inStockPool.length) diversifyPool = inStockPool;
+    }
+    details = diversifyCatalogProducts(diversifyPool, productLimit);
+    details = prioritizeCatalogProductsForDisplay(details, {
+      limit: productLimit,
+      preferInStock: true,
+      inStockOnlyWhenEnough: Boolean(inStockBias),
+    });
+
+    details = applyExcludedCatalogParts(details, plan.excludePartKeys);
+    details = await enrichProductsWithGuestPricing(cfg, details, fetchImpl, timeoutMs);
+    if (!details.length) return [];
+
+    if (plan.taxonomyId) {
+      const invalid = details.filter((p) => !productMatchesTaxonomy(p, plan.taxonomyId));
+      if (invalid.length) {
+        details = details.filter((p) => productMatchesTaxonomy(p, plan.taxonomyId));
+      }
+    }
+
+    const label = normalizeParametricSearchTerm(query).slice(0, 40) || plan.searchTerms[0] || "catalogue";
+    const includeDatasheetPerRow = !plan.isBrowseQuery || plan.wantsSpecs || details.length <= 6;
+    const productRows = details.flatMap((product) => {
+      const rows = toSearchResults(
+        product,
+        field(product.fields || {}, "ProductCode") || label,
+        cfg.origin,
+        cfg.productPath
+      );
+      return includeDatasheetPerRow ? rows : rows.filter((r) => r.sourceType === "catalog");
+    });
+
+    logCommerceSearchSummary(plan, totalMatches, details.length, clientConfig);
+    return productRows;
+  };
+
+  if (plan.stockOnly || bypassCache) return runSearch();
+  return catalogCache.resolve(cacheKey, runSearch);
 }
 
 export function resetRochesterCatalogCache() {

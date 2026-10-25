@@ -4,7 +4,7 @@
  */
 
 import { collectUserIntroducedParts } from "./conversationEntities.js";
-import { sliceMessagesForActiveTopic } from "./conversationContext.js";
+import { pickMessageScopeForSearch, sliceMessagesForActiveTopic } from "./conversationContext.js";
 import { extractPartCandidates } from "./partNumbers.js";
 import { classifyRochesterIntent } from "./rochesterIntent.js";
 
@@ -194,11 +194,14 @@ function applyUserTurn(state, text = "") {
 /**
  * Walk the thread and accumulate constraints; assistant tables seed prior MPNs.
  */
-export function buildRochesterConversationState(messages = []) {
+export function buildRochesterConversationState(messages = [], userQuery = "") {
   const state = emptyState();
   const all = Array.isArray(messages) ? messages : [];
   state.threadPartHistory = collectUserIntroducedParts(all);
-  const list = sliceMessagesForActiveTopic(all);
+  const q = String(userQuery || "").trim();
+  const list = q
+    ? pickMessageScopeForSearch(all, q)
+    : sliceMessagesForActiveTopic(all);
 
   for (const msg of list) {
     if (!msg) continue;
