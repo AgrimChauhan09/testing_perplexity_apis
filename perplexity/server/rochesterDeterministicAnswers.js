@@ -1,0 +1,435 @@
+/**
+ * Server-built Rochester answers for turns where two APIs + Groq routinely fail
+ * (datasheet links, exact vs suffix match, empty markdown URLs).
+ */
+import {
+  extractPartCandidates,
+  extractRequestedCatalogPart,
+  normalizePartKey,
+  partPrefixKey,
+} from "./partNumbers.js";
+import {
+  datasheetUrlFromResult,
+  formatDatasheetMarkdownSection,
+  selectResultsForOfficialSources,
+} from "./groundedAnswerFinalize.js";
+import { fetchRochesterCatalogEvidence } from "./rochesterCatalog.js";
+import { rochesterNoMatchGuidance } from "./rochesterAnswerValidate.js";
+import { planRochesterCommerceSearch, productListCountFromQuery } from "./rochesterCommerceIntent.js";
+import {
+  buildDiscreteSwitchCommerceSearchTerms,
+  buildLinearRegulatorCommerceSearchTerms,
+} from "./rochesterCatalogFilters.js";
+import { resolveCatalogListContinuation } from "./rochesterCatalogContinuation.js";
+import {
+  buildProductListMarkdownTable,
+  extractMinOutputCurrentMa,
+  parseMaxUnitPriceUsd,
+  productOutputCurrentMa,
+  productOutputVoltageVolts,
+  snippetField,
+} from "./rochesterCatalogFilters.js";
+import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
+import {
+  buildRochesterCompliancePolicyAnswer,
+  isRochesterCompliancePolicyQuery,
+} from "./rochesterCompliance.js";
+
+/** Product-list / browse turns that should render a verified markdown table (not Groq prose). */
+export function isRochesterProductListTurn(userQuery = "", messages = null) {
+  const q = String(userQuery || "").trim();
+  if (!q || q.length > 280) return false;
+  if (isRochesterCompliancePolicyQuery(q)) return false;
+  if (isRochesterDatasheetTurn(q, extractPartCandidates(q, { max: 1 })[0])) return false;
+  if (isRochesterCatalogLookupQuery(q)) return false;
+  if (/\b(compare|versus|vs\.?)\b/i.test(q)) return false;
+  if (messages && resolveCatalogListContinuation(messages, q)) return true;
+  const plan = planRochesterCommerceSearch(q);
+  if (plan.explicitProductCount || (plan.isBrowseQuery && /\b(products?|parts?)\b/i.test(q))) {
+    return true;
+  }
+  if (!/\b(find|recommend|suggest|need|looking for)\b/i.test(q)) return false;
+  if (buildLinearRegulatorCommerceSearchTerms(q) || buildDiscreteSwitchCommerceSearchTerms(q)) {
+    return true;
+  }
+  if (/\b(mosfet|sensor|mcu|microcontroller|transistor|diode|capacitor|inductor|igbt|gan|sic)\b/i.test(q)) {
+    return true;
+  }
+  return false;
+}
+
+export function isRochesterFulfillmentGuaranteeQuery(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  return (
+    /\b(guarantee|guaranteed|promise|same[- ]?day|next[- ]?day)\b/i.test(q) &&
+    /\b(deliver|ship|shipping|lead time|fulfill|allocation)\b/i.test(q)
+  );
+}
+
+export function buildRochesterFulfillmentAnswer() {
+  return (
+    "Rochester’s published product pages show stock and packaging details, but they do not guarantee same-day shipping, delivery dates, or allocation for a specific quantity on this chat. " +
+    "For fulfillment timing on large orders, contact [Rochester Electronics](https://www.rocelec.com/contact-us)."
+  );
+}
+
+/** Warn when an alternate changes output voltage (e.g. 3.0 V vs 3.3 V). */
+export function alternativeVoltageCompatibilityWarning(originalPart = "", alternatePart = "") {
+  const reqV = productOutputVoltageVolts({ fields: { ProductCode: originalPart, Description: originalPart } });
+  const altV = productOutputVoltageVolts({ fields: { ProductCode: alternatePart, Description: alternatePart } });
+  if (reqV == null || altV == null) return "";
+  if (Math.abs(reqV - altV) < 0.26) return "";
+  return (
+    `**Note:** ${alternatePart} is a **${altV} V** regulator; your request was **${reqV} V** (${originalPart}). Confirm electrical compatibility before substituting.`
+  );
+}
+
+export function buildRochesterNoVerifiedProductsMessage(userQuery = "") {
+  const maxPrice = parseMaxUnitPriceUsd(userQuery);
+  if (maxPrice != null) {
+    return (
+      "I could not verify any Rochester products that are **in stock** with a **published unit price under $" +
+      `${maxPrice}** from the guest catalogue API. ` +
+      "Products without a shown price cannot satisfy a strict price filter. " +
+      "Check individual [product pages](https://www.rocelec.com/) or [contact Rochester](https://www.rocelec.com/contact-us) for quote pricing."
+    );
+  }
+  return "I could not verify any Rochester products matching these filters from the available Rochester catalogue pages.";
+}
+
+export function buildRochesterProductListAnswer(results = [], userQuery = "", options = {}) {
+  const continuation = options.catalogContinuation || null;
+  const requested =
+    continuation?.count ?? productListCountFromQuery(userQuery)?.count;
+  const catalogRows = dedupeCatalogSearchResults(
+    (Array.isArray(results) ? results : []).filter(
+      (r) => r?.sourceType === "catalog" && r?.officialCatalogRecord
+    ),
+    requested || 20
+  );
+  if (!catalogRows.length) return "";
+  const rowsForTable = requested ? catalogRows.slice(0, requested) : catalogRows;
+  const table = buildProductListMarkdownTable(rowsForTable, { requestedCount: requested });
+  if (!table) return "";
+  const shown = rowsForTable.length;
+  const shortage = requested && catalogRows.length < requested;
+  const intro = continuation
+    ? shortage
+      ? `Here are **${shown}** more Rochester product${shown === 1 ? "" : "s"} (only ${shown} additional matches met your prior filters):`
+      : `Here are **${shown}** more verified Rochester product${shown === 1 ? "" : "s"} with the same criteria as before:`
+    : shortage
+      ? `Only **${shown}** verified Rochester product${shown === 1 ? "" : "s"} matched your filters:`
+      : shown === 1
+        ? "Here is one verified Rochester product from the live catalogue:"
+        : `Here are **${shown}** verified Rochester product${shown === 1 ? "" : "s"} from the live catalogue:`;
+  const minMa = extractMinOutputCurrentMa(userQuery);
+  let currentNote = "";
+  if (minMa != null && rowsForTable.length) {
+    const meetsMin = rowsForTable.some((row) => {
+      const code = snippetField(row.snippet, "Manufacturer OPN") || row.title || "";
+      const desc = snippetField(row.snippet, "Description") || row.snippet || "";
+      const ma = productOutputCurrentMa({ fields: { ProductCode: code, Description: desc } });
+      return ma != null && ma >= minMa;
+    });
+    if (!meetsMin) {
+      currentNote =
+        `Rochester catalogue text for these rows does not list **≥ ${minMa} mA** output; confirm load current and dropout from each datasheet before use.`;
+    }
+  }
+  return [intro, currentNote, table].filter(Boolean).join("\n\n");
+}
+
+export function isRochesterPartFamilyOptionsQuery(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  if (!/\b(options?|variants?|what do you have|choices)\b/i.test(q)) return false;
+  const part = extractPartCandidates(q, { max: 1 })[0] || "";
+  const key = normalizePartKey(part);
+  return key.length >= 4 && key.length <= 12 && !/\b(spec|datasheet)\b/i.test(q);
+}
+
+export function buildRochesterPartFamilyOptionsAnswer(results = [], familyToken = "") {
+  const prefix = partPrefixKey(familyToken);
+  const catalogRows = dedupeCatalogSearchResults(
+    (Array.isArray(results) ? results : []).filter((r) => r?.sourceType === "catalog"),
+    12
+  ).filter((row) => {
+    const blob = normalizePartKey(`${row.title || ""} ${row.snippet || ""} ${row.url || ""}`);
+    return blob.includes(prefix);
+  });
+  if (!catalogRows.length) return "";
+  const table = buildProductListMarkdownTable(catalogRows, { maxRows: Math.min(10, catalogRows.length) });
+  return (
+    `Rochester lists multiple **${familyToken}** variants (packaging and manufacturer OPN suffixes may differ):\n\n${table}\n\n` +
+    "Confirm the exact suffix on the [product page](https://www.rocelec.com/) before ordering."
+  );
+}
+
+export function isRochesterSpecAndDatasheetQuery(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  const part = extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0];
+  if (!part) return false;
+  return /\b(datasheet|data\s*sheet)\b/i.test(q) && /\b(spec|specs|specification|key spec)/i.test(q);
+}
+
+function pickCatalogRowForPart(results = [], mpn = "") {
+  const catalogRows = dedupeCatalogSearchResults(
+    (Array.isArray(results) ? results : []).filter((r) => r?.sourceType === "catalog"),
+    8
+  );
+  const key = partPrefixKey(mpn);
+  return (
+    catalogRows.find((row) =>
+      normalizePartKey(`${row.title || ""} ${row.snippet || ""}`).includes(normalizePartKey(mpn))
+    ) ||
+    catalogRows.find((row) =>
+      normalizePartKey(`${row.title || ""} ${row.snippet || ""}`).includes(key)
+    ) ||
+    catalogRows[0]
+  );
+}
+
+export function buildCatalogPartDetailsTable(results = [], mpn = "") {
+  const match = pickCatalogRowForPart(results, mpn);
+  const sn = match?.snippet || "";
+  const read = (label) => snippetField(sn, label) || "";
+  const lines = ["## Part details", "", "| Attribute | Value |", "|---|---|"];
+  const attrs = [
+    ["Manufacturer OPN", read("Manufacturer OPN")],
+    ["Manufacturer", read("Manufacturer")],
+    ["Technology Subcategory", read("Technology Subcategory")],
+    ["Technology Group", read("Technology Group")],
+    ["Category", read("Category")],
+    ["Description", read("Description")],
+    ["Package", read("Package")],
+    ["Availability", read("Availability")],
+    ["Total inventory on hand", read("Total inventory on hand")],
+    ["Unit price", read("Unit price")],
+    ["Manufacturer life cycle", read("Manufacturer life cycle")],
+    ["RoHS", read("RoHS")],
+    ["Packaging", read("Packaging")],
+  ];
+  for (const [label, value] of attrs) {
+    if (!value) continue;
+    lines.push(`| ${label} | ${value} |`);
+  }
+  return { table: lines.join("\n"), match, read };
+}
+
+export function buildRochesterSpecAndDatasheetAnswer(results = [], part = "") {
+  const mpn = String(part || "").trim();
+  const { table, match, read } = buildCatalogPartDetailsTable(results, mpn);
+  const pageUrl = String(match?.url || pickCatalogPageUrl(results, mpn) || "").trim();
+  const pdf = pickBestDatasheetUrl(results, mpn);
+  const lines = [`Verified Rochester catalogue data for **${read("Manufacturer OPN") || mpn}**:`, ""];
+  if (pageUrl) lines.push(`[Product page](${pageUrl})`, "");
+  const ds = formatDatasheetMarkdownSection(mpn, pdf?.url);
+  if (ds) lines.push(ds, "");
+  lines.push(table);
+  return lines.join("\n").trim();
+}
+
+export { buildRochesterCompliancePolicyAnswer, isRochesterCompliancePolicyQuery };
+
+/** User wants the PDF only — not a full part brief or source dump. */
+export function isRochesterDatasheetTurn(userQuery = "", topicHint = "") {
+  const q = String(userQuery || "").trim();
+  if (isRochesterSpecAndDatasheetQuery(q)) return false;
+  const part = String(topicHint || "").trim();
+  if (!part) return false;
+  if (/\b(datasheet|data\s*sheet|pdf)\b/i.test(q) && /\b(show|get|send|give|link|download|open|view)\b/i.test(q)) {
+    return true;
+  }
+  if (/\b(show me\s+)?(its|the|their|this)\s+(datasheet|data\s*sheet|pdf)\b/i.test(q)) return true;
+  if (/^(datasheet|data\s*sheet|pdf)\s*[\?.!]*$/i.test(q)) return true;
+  return false;
+}
+
+/** "Do you have X?" / stock check on a named OPN — answer from catalogue, not Groq prose. */
+export function isRochesterSpecLookupQuery(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  const part = extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0];
+  if (!part || q.length > 200) return false;
+  return /\b(spec|specs|specification|details?|technical data)\b/i.test(q);
+}
+
+export function isRochesterCatalogLookupQuery(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  const part = extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0];
+  if (!part || q.length > 160) return false;
+  if (isRochesterDatasheetTurn(q, part)) return false;
+  if (/\b(compare|versus|vs\.?|difference between)\b/i.test(q)) return false;
+  return (
+    /\b(do you have|have you got|do you carry|do you list|do you stock|in stock|available)\b/i.test(q) ||
+    (/\b(package|packaging)\b/i.test(q) && /\b(what|which|listed)\b/i.test(q)) ||
+    (/^\s*(have|got)\s+/i.test(q) && part.length >= 6)
+  );
+}
+
+export function pickBestDatasheetUrl(results = [], part = "") {
+  const hint = String(part || "").trim();
+  const pool = hint
+    ? selectResultsForOfficialSources(results, { topicHint: hint, query: `${hint} datasheet` })
+    : results;
+  const prefix = hint ? partPrefixKey(hint) : "";
+
+  for (const item of pool) {
+    const url = datasheetUrlFromResult(item);
+    if (!url) continue;
+    if (!hint) return { url, title: item.title || `${hint} datasheet (PDF)` };
+    const blob = normalizePartKey(`${item.title || ""} ${item.url || ""} ${item.snippet || ""}`);
+    if (blob.includes(prefix)) return { url, title: item.title || `${hint} datasheet (PDF)` };
+  }
+  return null;
+}
+
+export function pickCatalogPageUrl(results = [], part = "") {
+  const hint = String(part || "").trim();
+  const pool = hint
+    ? selectResultsForOfficialSources(results, { topicHint: hint, query: hint })
+    : results;
+  const prefix = hint ? partPrefixKey(hint) : "";
+
+  for (const item of pool) {
+    if (!(item.officialCatalogRecord || item.sourceType === "catalog")) continue;
+    const url = String(item.url || item.link || "").trim();
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    if (!hint) return url;
+    const blob = normalizePartKey(`${item.title || ""} ${url} ${item.snippet || ""}`);
+    if (blob.includes(prefix)) return url;
+  }
+  return "";
+}
+
+function listedPartFromCatalogItem(item = {}, fallback = "") {
+  const blob = `${item.title || ""}\n${item.snippet || ""}`;
+  const fromSnippet = /Manufacturer OPN:\s*([^\n]+)/i.exec(blob)?.[1]?.trim();
+  if (fromSnippet) return fromSnippet;
+  const [fromTitle] = extractPartCandidates(item.title || "", { max: 1 });
+  return fromTitle || fallback;
+}
+
+export function resolveCatalogMatchForRequest(results = [], requestedPart = "") {
+  const req = String(requestedPart || "").trim();
+  const reqKey = normalizePartKey(req);
+  if (!reqKey) return { exact: false, listedPart: "", pageUrl: "", pdfUrl: "" };
+
+  const catalogRows = (Array.isArray(results) ? results : []).filter(
+    (item) => item?.officialCatalogRecord || item?.sourceType === "catalog"
+  );
+
+  let best = null;
+  let bestListed = "";
+  let exact = false;
+
+  for (const item of catalogRows) {
+    const listed = listedPartFromCatalogItem(item, req);
+    const listedKey = normalizePartKey(listed);
+    if (listedKey === reqKey) {
+      best = item;
+      bestListed = listed;
+      exact = true;
+      break;
+    }
+    if (!best) {
+      best = item;
+      bestListed = listed;
+    }
+  }
+
+  if (!best) {
+    return { exact: false, listedPart: "", pageUrl: "", pdfUrl: "" };
+  }
+
+  const pageUrl = String(best.url || best.link || "").trim();
+  const pdf = pickBestDatasheetUrl(results, bestListed || req);
+  return {
+    exact,
+    listedPart: bestListed,
+    pageUrl: /^https?:\/\//i.test(pageUrl) ? pageUrl : "",
+    pdfUrl: pdf?.url || "",
+  };
+}
+
+/** Catalogue + widen search when the current result set has no usable PDF yet. */
+export async function ensureDatasheetEvidence(results = [], part = "", clientConfig = {}) {
+  const hint = String(part || "").trim();
+  let merged = Array.isArray(results) ? [...results] : [];
+  if (hint && !pickBestDatasheetUrl(merged, hint) && clientConfig?.catalog?.type === "salesforce-commerce") {
+    const catalog = await fetchRochesterCatalogEvidence({ query: hint, clientConfig }).catch(() => []);
+    if (catalog.length) merged = [...catalog, ...merged];
+  }
+  return merged;
+}
+
+/** Datasheet turn: PDF section only when verified; otherwise short prose — no empty ## Datasheet. */
+export function buildRochesterDatasheetAnswer(results = [], part = "") {
+  const mpn = String(part || "").trim();
+  const pdf = pickBestDatasheetUrl(results, mpn);
+  const ds = formatDatasheetMarkdownSection(mpn, pdf?.url);
+  if (ds) return ds;
+
+  const page = pickCatalogPageUrl(results, mpn);
+  if (page) {
+    return (
+      `We don't have a datasheet PDF linked for **${mpn}** in our catalogue. ` +
+      `Check the [${mpn} product page](${page}) for published specs, or [contact Rochester](https://www.rocelec.com/contact-us) if you need documentation for an order.`
+    );
+  }
+  return (
+    `We couldn't match **${mpn}** to a catalogue line with a datasheet PDF. ` +
+    `Verify the OPN or [contact Rochester](https://www.rocelec.com/contact-us).`
+  );
+}
+
+/** "Do you have X?" — exact match vs closest suffix match, no contradictory Yes/No. */
+export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart = "") {
+  const req = String(requestedPart || "").trim();
+  const match = resolveCatalogMatchForRequest(results, req);
+
+  if (!match.listedPart) {
+    return rochesterNoMatchGuidance(req);
+  }
+
+  if (match.exact) {
+    const { table, read } = buildCatalogPartDetailsTable(results, req);
+    const stock = read("Availability");
+    const pkg = read("Package");
+    const inv = read("Total inventory on hand");
+    const price = read("Unit price");
+    const lead = [];
+    lead.push(`Yes — Rochester lists **${match.listedPart}**.`);
+    if (/in stock/i.test(stock || "")) {
+      lead.push(
+        `**In stock:** Yes${inv ? ` (catalogue shows **${inv}** units on hand)` : " (catalogue status: In Stock)"}.`
+      );
+    } else if (stock) {
+      lead.push(`**Availability:** ${stock}.`);
+    }
+    if (pkg) lead.push(`**Package listed:** ${pkg}.`);
+    if (price && !/not shown/i.test(price)) lead.push(`**Unit price (catalogue):** ${price}.`);
+    const lines = [lead.join(" ")];
+    if (match.pageUrl) {
+      lines.push("", `[${match.listedPart} – Rochester Electronics](${match.pageUrl})`);
+    }
+    const ds = formatDatasheetMarkdownSection(match.listedPart, match.pdfUrl);
+    if (ds) lines.push("", ds);
+    if (table) lines.push("", table);
+    return lines.join("\n").trim();
+  }
+
+  const lines = [
+    `We do **not** list **${req}** exactly.`,
+    "",
+    `The closest catalogue match is **${match.listedPart}** (suffix or packaging may differ from what you entered — confirm before ordering).`,
+  ];
+  if (match.pageUrl) {
+    lines.push("", `[${match.listedPart} – Rochester Electronics](${match.pageUrl})`);
+  }
+  const ds = formatDatasheetMarkdownSection(match.listedPart, match.pdfUrl);
+  if (ds) lines.push("", ds);
+  lines.push(
+    "",
+    "If you meant a different suffix, share the full manufacturer OPN or a datasheet scan and I can check again."
+  );
+  return lines.join("\n").trim();
+}

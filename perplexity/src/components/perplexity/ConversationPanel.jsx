@@ -274,7 +274,7 @@ export default function ConversationPanel({
                         <span className="ae-stream-dots" aria-hidden="true">
                           <span /><span /><span />
                         </span>
-                        <span className="ae-turn-ai-author">{loadingLabel}</span>
+                        <span className="ae-turn-ai-author ae-stream-status-label">{loadingLabel}</span>
                       </div>
                     </div>
                   </div>
@@ -309,7 +309,7 @@ export default function ConversationPanel({
                             <span className="ae-stream-dots" aria-hidden="true">
                               <span /><span /><span />
                             </span>
-                            <span className="ae-turn-ai-author">{loadingLabel}</span>
+                            <span className="ae-turn-ai-author ae-stream-status-label">{loadingLabel}</span>
                           </div>
                         ) : (
                           <StreamingMarkdown text={turn.answer} />

@@ -10,7 +10,7 @@ const SHARE_SESSION_PARAM = "s";
 const SHARE_TURN_PARAM = "t";
 
 // Guest limit configuration
-export const GUEST_QUESTION_LIMIT = 100; 
+export const GUEST_QUESTION_LIMIT = 100;
 const GUEST_COUNT_KEY = "ae_guest_question_count";
 const AUTH_TOKEN_KEY = "ae_auth_token";
 const USER_EMAIL_KEY = "ae_user_email";
@@ -19,12 +19,57 @@ const USER_LAST_NAME_KEY = "ae_user_last_name";
 const USER_PLAN_KEY = "ae_user_plan";
 const SEARCH_MODE_KEY = "ae_search_mode";
 
+function storageScopeSuffix() {
+  const token = localStorage.getItem(AUTH_TOKEN_KEY);
+  const email = localStorage.getItem(USER_EMAIL_KEY);
+  if (!token || !email) return "guest";
+  return String(email).trim().toLowerCase().replace(/[^\w@.-]/g, "_");
+}
+
+function sessionsStorageKey() {
+  return `${STORAGE_KEY}_${storageScopeSuffix()}`;
+}
+
+function dedupeSessionTurns(messages = []) {
+  if (!Array.isArray(messages) || messages.length < 2) return Array.isArray(messages) ? messages : [];
+  const out = [];
+  const seenIds = new Set();
+  for (const m of messages) {
+    if (!m) continue;
+    const id = String(m.id || "");
+    if (id && seenIds.has(id)) continue;
+    const q = String(m.query || "").trim().toLowerCase();
+    const prev = out[out.length - 1];
+    const pq = prev ? String(prev.query || "").trim().toLowerCase() : "";
+    if (prev && q && q === pq) {
+      out[out.length - 1] = { ...prev, ...m, id: prev.id || m.id };
+      continue;
+    }
+    if (id) seenIds.add(id);
+    out.push(m);
+  }
+  return out;
+}
+
+function normalizeSessionMessages(session) {
+  if (!session || !Array.isArray(session.messages)) return session;
+  return { ...session, messages: dedupeSessionTurns(session.messages) };
+}
+
+function projectsStorageKey() {
+  return `${PROJECTS_STORAGE_KEY}_${storageScopeSuffix()}`;
+}
+
 function loadSavedSessions() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const key = sessionsStorageKey();
+    let raw = localStorage.getItem(key);
+    if (!raw && key.endsWith("_guest")) {
+      raw = localStorage.getItem(STORAGE_KEY);
+    }
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.map(normalizeSessionMessages) : [];
   } catch (e) {
     console.error("[useDeepSearch] Error loading sessions from localStorage:", e);
     return [];
@@ -33,7 +78,7 @@ function loadSavedSessions() {
 
 function saveSessionsToStorage(sessions) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+    localStorage.setItem(sessionsStorageKey(), JSON.stringify(sessions));
   } catch (e) {
     console.error("[useDeepSearch] Error saving sessions to localStorage:", e);
   }
@@ -41,7 +86,11 @@ function saveSessionsToStorage(sessions) {
 
 function loadSavedProjects() {
   try {
-    const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+    const key = projectsStorageKey();
+    let raw = localStorage.getItem(key);
+    if (!raw && key.endsWith("_guest")) {
+      raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+    }
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -53,9 +102,30 @@ function loadSavedProjects() {
 
 function saveProjectsToStorage(projects) {
   try {
-    localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
+    localStorage.setItem(projectsStorageKey(), JSON.stringify(projects));
   } catch (e) {
     console.error("[useDeepSearch] Error saving projects to localStorage:", e);
+  }
+}
+
+function clearScopedChatStorage() {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (
+        k &&
+        (k.startsWith(`${STORAGE_KEY}_`) ||
+          k.startsWith(`${PROJECTS_STORAGE_KEY}_`) ||
+          k === STORAGE_KEY ||
+          k === PROJECTS_STORAGE_KEY)
+      ) {
+        keys.push(k);
+      }
+    }
+    keys.forEach((k) => localStorage.removeItem(k));
+  } catch (e) {
+    console.error("[useDeepSearch] Error clearing chat storage:", e);
   }
 }
 
@@ -200,9 +270,15 @@ export function usePerplexitySearch() {
           prevLocal.forEach((s) => map.set(s.id, s));
           data.sessions.forEach((s) => {
             const local = map.get(s.id);
+            const remoteMsgs = Array.isArray(s.messages) ? s.messages : [];
+            const localMsgs = Array.isArray(local?.messages) ? local.messages : [];
+            const messages = dedupeSessionTurns(
+              remoteMsgs.length >= localMsgs.length ? remoteMsgs : localMsgs
+            );
             map.set(s.id, {
               ...local,
               ...s,
+              messages,
               pinned: Boolean(s.pinned ?? local?.pinned),
               projectId: s.projectId ?? local?.projectId,
             });
@@ -472,9 +548,13 @@ export function usePerplexitySearch() {
       sessionsRef.current.forEach((s) => sessionMap.set(s.id, s));
       backendSessions.forEach((s) => {
         const local = sessionMap.get(s.id);
+        const remoteMsgs = Array.isArray(s.messages) ? s.messages : [];
+        const localMsgs = Array.isArray(local?.messages) ? local.messages : [];
+        const messages = remoteMsgs.length >= localMsgs.length ? remoteMsgs : localMsgs;
         sessionMap.set(s.id, {
           ...local,
           ...s,
+          messages,
           pinned: Boolean(s.pinned ?? local?.pinned),
           projectId: s.projectId ?? local?.projectId,
         });
@@ -889,12 +969,38 @@ export function usePerplexitySearch() {
     [activeProjectId, activeSessionId, loading, registerSessionWithProject, saveSessionToBackend, searchMode, sessions, toolMode, userPlan]
   );
 
+  const reloadLocalWorkspaceFromStorage = useCallback(() => {
+    const savedSessions = loadSavedSessions();
+    const savedProjects = buildProjectSessionIds(loadSavedProjects(), savedSessions);
+    setSessions(savedSessions);
+    setProjects(savedProjects);
+    if (savedSessions.length) {
+      setActiveSessionId((prev) =>
+        prev && savedSessions.some((s) => s.id === prev) ? prev : savedSessions[0].id
+      );
+    }
+  }, []);
+
   const handleAuthSuccess = useCallback(
     async (authData) => {
       const newToken = authData.token;
+      const guestSessionsKey = `${STORAGE_KEY}_guest`;
+      const guestProjectsKey = `${PROJECTS_STORAGE_KEY}_guest`;
+      const guestSessionsRaw =
+        localStorage.getItem(guestSessionsKey) || localStorage.getItem(STORAGE_KEY);
+      const guestProjectsRaw =
+        localStorage.getItem(guestProjectsKey) || localStorage.getItem(PROJECTS_STORAGE_KEY);
+
       setToken(newToken);
       localStorage.setItem(AUTH_TOKEN_KEY, newToken);
       applyUserProfile(authData.user);
+
+      if (guestSessionsRaw && !localStorage.getItem(sessionsStorageKey())) {
+        localStorage.setItem(sessionsStorageKey(), guestSessionsRaw);
+      }
+      if (guestProjectsRaw && !localStorage.getItem(projectsStorageKey())) {
+        localStorage.setItem(projectsStorageKey(), guestProjectsRaw);
+      }
 
       // Migrate guest chat history (only non-empty sessions)
       const allLocalSessions = loadSavedSessions();
@@ -954,14 +1060,19 @@ export function usePerplexitySearch() {
         }, 100);
       }
     },
-    [applyUserProfile, fetchBackendProjects, pendingQuery, refreshUserPlan, submitQuery]
+    [applyUserProfile, fetchBackendProjects, pendingQuery, refreshUserPlan, reloadLocalWorkspaceFromStorage, submitQuery]
   );
+
+  useEffect(() => {
+    if (token && userEmail) {
+      reloadLocalWorkspaceFromStorage();
+    }
+  }, [token, userEmail, reloadLocalWorkspaceFromStorage]);
 
   const logout = useCallback(() => {
     localStorage.removeItem(AUTH_TOKEN_KEY);
     localStorage.removeItem(USER_EMAIL_KEY);
-    localStorage.removeItem(STORAGE_KEY);
-    localStorage.removeItem(PROJECTS_STORAGE_KEY);
+    clearScopedChatStorage();
     localStorage.removeItem(GUEST_COUNT_KEY);
     localStorage.removeItem(USER_PLAN_KEY);
     localStorage.removeItem(USER_FIRST_NAME_KEY);

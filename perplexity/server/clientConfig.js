@@ -214,9 +214,11 @@ export const CLIENTS = {
     crawlLinkedPdfs: false,
     catalog: {
       type: "salesforce-commerce",
+      /** Guest API + optional LWR page enrichment (see rochesterDynamicCrawler.js). */
+      crawler: true,
       origin: "https://www.rocelec.com",
       webstoreId: "0ZE4w0000008UotGAE",
-      apiVersion: "v61.0",
+      apiVersion: "v68.0",
       productPath: "/part/",
     },
     systemPrompt: ROCHESTER_SYSTEM_PROMPT,

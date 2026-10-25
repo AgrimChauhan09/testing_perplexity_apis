@@ -28,8 +28,8 @@ import {
 } from "./projectStore.js";
 import { getClientChromaOptions, getSeparateAdminCredentials } from "./clientConfig.js";
 import {
-  appendCompanySessionTurn,
   companyChromaUsersCollectionName,
+  deleteCompanySession,
   ensureCompanyUser,
   loadCompanySessionsFromChroma,
   normalizeCompanySessionId,
@@ -846,6 +846,30 @@ app.post("/api/company/sessions/save", authMiddleware, async (req, res) => {
   }
 });
 
+app.delete("/api/company/sessions/:sessionId", authMiddleware, async (req, res) => {
+  try {
+    const clientId = String(req.query?.client_id || req.query?.clientId || "").trim();
+    const sessionId = String(req.params.sessionId || "").trim();
+    if (!clientId || !sessionId) {
+      return res.status(400).json({ error: "client_id and sessionId are required" });
+    }
+    const store = await resolveCompanyStore(clientId);
+    if (!store?.sessions) {
+      return res.status(503).json({ error: "Company session storage is not configured" });
+    }
+    await deleteCompanySession({
+      clientId,
+      sessionsCollection: store.sessions,
+      userId: req.user.id,
+      sessionId,
+    });
+    return res.json({ message: "Session deleted", id: sessionId });
+  } catch (err) {
+    console.error("Company session delete error:", err);
+    return res.status(500).json({ error: "Failed to delete session" });
+  }
+});
+
 app.get("/api/company/sessions", authMiddleware, async (req, res) => {
   try {
     const clientId = String(req.query?.client_id || req.query?.clientId || "").trim();
@@ -1067,21 +1091,8 @@ export async function logQueryMetric(data) {
             });
           }
         }
-        await appendCompanySessionTurn({
-          clientId: separateAdmin.clientId,
-          sessionsCollection: companyStore.sessions,
-          userId: sessionUserId,
-          sessionId: entry.sessionId,
-          title: entry.query.slice(0, 48),
-          getEmbedding,
-          turn: {
-            id: entry.id.replace(/^qlog_/, "t_"),
-            query: entry.query,
-            answer: fullAnswer,
-            sources: entry.sources,
-            timestamp: entry.timestamp,
-          },
-        });
+        // Widget / company UI already persist full threads via /api/company/sessions/save.
+        // Appending the same turn from query logs duplicates sidebar history after refresh.
       }
     } catch (e) {
       console.error("[Backend] Chroma upsert query log error:", e.message);
@@ -1214,6 +1225,10 @@ app.get("/api/admin/queries", adminAuthMiddleware, async (req, res) => {
 });
 
 import { getCrawlerStatus, runCrawlerCycle, startPeriodicCrawler } from "./crawler.js";
+import {
+  getRochesterIndexStats,
+  runRochesterIndexMaintenance,
+} from "./rochesterIndexMaintenance.js";
 
 app.get("/api/admin/stats", adminAuthMiddleware, async (req, res) => {
   try {
@@ -1276,6 +1291,31 @@ app.post("/api/admin/crawler/run", adminAuthMiddleware, aeAdminOnly, async (req,
   } catch (err) {
     console.error("Run crawler error:", err);
     return res.status(500).json({ error: "Failed to run crawler cycle" });
+  }
+});
+
+/** Rochester smart index: sitemap discovery (incremental) + optional LWR refresh batch. */
+app.get("/api/admin/rochester/index/stats", adminAuthMiddleware, async (req, res) => {
+  try {
+    return res.json(await getRochesterIndexStats());
+  } catch (err) {
+    console.error("Rochester index stats error:", err);
+    return res.status(500).json({ error: "Failed to read Rochester index stats" });
+  }
+});
+
+app.post("/api/admin/rochester/index/sync", adminAuthMiddleware, async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const result = await runRochesterIndexMaintenance({
+      maxSitemapUrls: Number(body.maxSitemapUrls) || 2500,
+      refreshVolatilePages: Boolean(body.refreshVolatilePages),
+      sampleProductIds: Array.isArray(body.sampleProductIds) ? body.sampleProductIds : [],
+    });
+    return res.json({ message: "Rochester index sync completed", result });
+  } catch (err) {
+    console.error("Rochester index sync error:", err);
+    return res.status(500).json({ error: "Failed to sync Rochester index" });
   }
 });
 

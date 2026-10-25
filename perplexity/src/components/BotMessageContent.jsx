@@ -6,8 +6,8 @@ import { StreamingMarkdown } from "./StreamingMarkdown";
 function StreamStatus({ label }) {
   return (
     <div className="ae-stream-status">
-      <span className="ae-stream-dots"><span /><span /><span /></span>
-      <span>{label}</span>
+      <span className="ae-stream-dots" aria-hidden="true"><span /><span /><span /></span>
+      <span className="ae-stream-status-label">{label}</span>
     </div>
   );
 }

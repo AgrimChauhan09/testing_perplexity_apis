@@ -1,0 +1,113 @@
+/**
+ * Rochester evidence routing (Groq writes the answer; this picks backends):
+ * - Tavily Search on rocelec.com handles discovery/matching — finding which
+ *   part(s) answer the query, including theory/spec-style queries (e.g.
+ *   "3.3V regulator >=500mA") that the commerce crawler's 200k+ SKU catalog
+ *   can't search by itself. Tavily snippet text is never used as commerce
+ *   evidence (see rochesterTavilyFetch in proSearchTier.js) — it's a
+ *   pointer, not a data source.
+ * - The commerce crawler (Rochester's own guest Commerce API) supplies the
+ *   live stock, price, MOQ, and spec fields and runs by default on every
+ *   turn so those columns are never left empty. Set
+ *   ROCHESTER_RETRIEVAL_MODE=tavily_only to disable it (debugging only).
+ */
+import { extractPartCandidates, extractRequestedCatalogPart, normalizePartKey } from "./partNumbers.js";
+import {
+  isPriorProductListFollowUp,
+  requiresFreshCatalogSearch,
+} from "./rochesterProductMemory.js";
+
+export const ROCHESTER_RETRIEVAL = {
+  TAVILY_WEB: "tavily_web",
+  /** Earlier name for the same web-discovery path. */
+  PERPLEXITY_WEB: "tavily_web",
+  ROCHESTER_COMMERCE: "rochester_commerce",
+};
+
+const THEORY_RE =
+  /\b(how does|how do|how can|what is|what are|what's|why |explain|describe|tell me about|difference between|compared to|versus)\b/i;
+const LIVE_COMMERCE_RE =
+  /\b(stock|inventory|in[- ]?stock|out of stock|availability|available now|unit price|unit cost|pricing|priced|list price|moq|quote|rfq|how much|cost per|lead time|allocate|market price|market pricing|distributor price|unit pricing)\b/i;
+const PRONOUN_COMMERCE_RE =
+  /\b(its|their|this part|that part|the same part|this product|that product)\b/i;
+
+/** Explicit opt-out: ROCHESTER_RETRIEVAL_MODE=tavily_only disables the commerce crawler. */
+function tavilyOnlyMode() {
+  return String(process.env.ROCHESTER_RETRIEVAL_MODE || "").toLowerCase() === "tavily_only";
+}
+
+/**
+ * True when the guest Commerce API (the crawler) should run to supplement
+ * Tavily's discovery results with live stock/price/MOQ/spec data.
+ *
+ * Runs by default for every turn so commerce columns are never left empty —
+ * the heuristics below only pick the `reason` used for logging, and still
+ * short-circuit to `true` fast for the common stock/price/MOQ phrasing.
+ * Only an explicit query (query empty / skipSiteSearch) or the
+ * ROCHESTER_RETRIEVAL_MODE=tavily_only opt-out turns it off.
+ */
+export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = {}) {
+  const q = String(userQuery || "").trim();
+  if (!q) return false;
+  if (tavilyOnlyMode()) return false;
+  if (opts.skipSiteSearch) return false;
+
+  if (opts.catalogListContinuation && LIVE_COMMERCE_RE.test(q)) {
+    return true;
+  }
+
+  if (isPriorProductListFollowUp(q) && requiresFreshCatalogSearch(q)) {
+    return true;
+  }
+
+  const namedPart =
+    extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0] || "";
+  const partKey = normalizePartKey(namedPart);
+  const topicKey = normalizePartKey(opts.topicHint || "");
+
+  if (LIVE_COMMERCE_RE.test(q) && !THEORY_RE.test(q)) {
+    return true;
+  }
+
+  if (
+    LIVE_COMMERCE_RE.test(q) &&
+    (partKey.length >= 6 || topicKey.length >= 6 || PRONOUN_COMMERCE_RE.test(q))
+  ) {
+    return true;
+  }
+
+  if (opts.requiresFreshCatalogSearch && (partKey.length >= 6 || topicKey.length >= 6)) {
+    return true;
+  }
+
+  // Default: always supplement with the crawler. Tavily (and the THEORY_RE
+  // queries it's good at, e.g. "find a 3.3V regulator >=500mA") stays
+  // responsible for *discovery* only; whatever part(s) come out of that
+  // discovery step still need the crawler's live commerce data so stock/
+  // price/spec columns are populated instead of coming back blank.
+  return true;
+}
+
+/**
+ * @returns {{ strategy: string, reason: string, commerceSupplement: boolean }}
+ */
+export function interpretRochesterRetrievalStrategy(userQuery = "", messages = [], opts = {}) {
+  const supplement = needsLiveCommerceEvidence(userQuery, messages, opts);
+  if (supplement) {
+    return {
+      strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
+      reason: "live_stock_or_pricing",
+      commerceSupplement: true,
+    };
+  }
+  return {
+    strategy: ROCHESTER_RETRIEVAL.TAVILY_WEB,
+    reason: "default_tavily_web",
+    commerceSupplement: false,
+  };
+}
+
+/** @deprecated use needsLiveCommerceEvidence — kept for logs */
+export function rochesterUsesCommerceCrawler(retrieval = null) {
+  return Boolean(retrieval?.commerceSupplement);
+}

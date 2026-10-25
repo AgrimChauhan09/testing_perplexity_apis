@@ -2,6 +2,17 @@
  * Rochester customer-facing answer validation and safe fallbacks.
  */
 
+import { naturalizeAssistantVoice } from "./assistantVoice.js";
+import { extractPartCandidates } from "./partNumbers.js";
+import {
+  extractOutputVoltageHint,
+  productOutputVoltageVolts,
+  queryWantsDiscreteMosfet,
+  queryWantsFixedOutputVoltageFilter,
+  searchHitLooksLikeMosfet,
+  searchHitToCatalogShape,
+  voltageMatches,
+} from "./rochesterCatalogFilters.js";
 import { ROCHESTER_REFUSAL_LINE } from "./rochesterPrompt.js";
 
 export const ROCHESTER_SYNTHESIS_FAILURE_FALLBACK =
@@ -60,6 +71,31 @@ const INTERNAL_LEAK_RE =
 const NEXT_STEP_RE =
   /\b(contact|share|provide|confirm|let me know|next step|verify|quote|datasheet|clarif|possible match|no exact match)\b/i;
 
+const HOLLOW_DATASHEET_APOLOGY_RE =
+  /\b(?:I|we) (?:couldn't|could not|can't|cannot) find[^\n]*(?:datasheet|data sheet|Certificate of Conformance|CoC)\b[^\n]*\.?/gi;
+
+/** Drop ## Datasheet blocks and apology lines when there is no verified PDF link. */
+function datasheetSectionHasVerifiedPdfLink(block = "") {
+  return (
+    /\[[^\]]+]\(https?:\/\/[^)\s]+\)/i.test(block) &&
+    (/\.pdf/i.test(block) || /widen\.net/i.test(block) || /datasheet\s*\(PDF\)/i.test(block))
+  );
+}
+
+export function pruneHollowDatasheetSections(text = "") {
+  let out = String(text || "");
+  out = out.replace(HOLLOW_DATASHEET_APOLOGY_RE, "");
+
+  const sectionRe = /(\n#{1,3}\s*Datasheet\b[^\n]*\n)([\s\S]*?)(?=\n#{1,3}\s+\S|$)/gi;
+  out = out.replace(sectionRe, (full) => (datasheetSectionHasVerifiedPdfLink(full) ? full : "\n"));
+
+  out = out.replace(/^\s*#{1,3}\s*Datasheet\b[^\n]*\n([\s\S]*?)(?=\n#{1,3}\s+\S|$)/i, (full) =>
+    datasheetSectionHasVerifiedPdfLink(full) ? full : ""
+  );
+  out = out.replace(/\n#{1,3}\s*Datasheet\s*(?=\n#{1,3}\s|\n*$)/gi, "\n");
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
+
 function mentionsUnsupportedGuarantee(text = "") {
   return (
     /\bguarantee(?:d|s)?\b/i.test(text) &&
@@ -85,6 +121,106 @@ export function buildRochesterSafeSynthesisFallback(citations = []) {
     out += "\n\n## Sources\n" + links.map((u) => `- [Rochester documentation](${u})`).join("\n");
   }
   return out;
+}
+
+/** Remove internal requirement-grading tables the model sometimes still emits. */
+export function stripRequirementMatchPresentation(text = "") {
+  let out = String(text || "");
+  out = out.replace(/\n##\s*Requirement-match table[\s\S]*?(?=\n##\s+[A-Za-z]|\n*$)/gi, "\n");
+  out = out.replace(
+    /\n#{0,3}\s*Requirement-match table[\s\S]*?(?=\n#{1,3}\s+[A-Za-z]|\n*$)/gi,
+    "\n"
+  );
+  out = out.replace(
+    /\n\|[^\n]*\bMatch\s*\/\s*Partial\b[^\n]*\|\s*\n\|[-|\s:]+\|\s*\n(?:\|[^\n]+\|\s*\n)+/gi,
+    "\n"
+  );
+  out = out.replace(
+    /\n\|[^\n]*\bRequirement\b[^\n]*\bPart value\b[^\n]*\|\s*\n\|[-|\s:]+\|\s*\n(?:\|[^\n]+\|\s*\n)+/gi,
+    "\n"
+  );
+  out = out.replace(/\n##\s*Assessment\s*\n(?:[-*]\s*[^\n]*\b(Unknown|Not listed)[^\n]*\n)+/gi, "\n");
+  out = out.replace(/\bNot listed in snippet\b/gi, "");
+  out = out.replace(/([^\n])\s*(##\s*Related questions\b)/gi, "$1\n\n$2");
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function partLabelFromHit(item = {}) {
+  return (
+    String(item.title || item.name || "")
+      .replace(/^product:\s*/i, "")
+      .trim() || "Rochester part"
+  );
+}
+
+function buildMatchingPartsFallback(results = [], query = "", requiredV = null) {
+  const rows = (Array.isArray(results) ? results : []).slice(0, 5);
+  const volt = requiredV != null ? `${requiredV} V` : "the required voltage";
+  const lines = [
+    `These Rochester-listed parts match the **${volt}** requirement from your question. I am not recommending fixed-output parts at a different voltage.`,
+    "",
+    "| # | Part | Rochester link |",
+    "|---|---|---|",
+  ];
+  rows.forEach((item, idx) => {
+    const title = partLabelFromHit(item);
+    const url = String(item.url || item.link || "").trim();
+    lines.push(`| ${idx + 1} | ${title} | ${url ? `[View](${url})` : "—"} |`);
+  });
+  if (/\bmosfet\b/i.test(query) && /\b3\.3\s*v\b/i.test(query)) {
+    lines.push(
+      "",
+      "Load current was not specified. Confirm 3.3 V gate-drive compatibility from the datasheet before switching a 24 V load."
+    );
+  }
+  return lines.join("\n").trim();
+}
+
+/**
+ * Block hallucinated voltage substitutions and empty MOSFET refusals.
+ */
+export function enforceParametricAnswerConstraints(text = "", options = {}) {
+  const issues = [];
+  let out = String(text || "");
+  const q = String(options.userQuery || "");
+  const results = Array.isArray(options.searchResults) ? options.searchResults : [];
+
+  if (/can be set to (?:a )?(\d+(?:\.\d+)?)\s*v/i.test(out)) {
+    out = out.replace(
+      /can be set to (?:a )?(\d+(?:\.\d+)?)\s*v(?:\s+output)?/gi,
+      "is a fixed-output regulator unless the record marks it adjustable — confirm the marked voltage before treating it as a $1 V part"
+    );
+    issues.push("fixed_output_set_claim");
+  }
+
+  const requiredV = queryWantsFixedOutputVoltageFilter(q) ? extractOutputVoltageHint(q) : null;
+  if (requiredV != null) {
+    const recommended = extractPartCandidates(out, { max: 8 });
+    const bad = recommended.filter((pn) => {
+      const got = productOutputVoltageVolts({ fields: { ProductCode: pn, Description: pn } });
+      return got != null && Math.abs(got - requiredV) >= 0.26;
+    });
+    if (recommended.length && bad.length === recommended.length) {
+      issues.push("voltage_mismatch_recommendations");
+      const matching = results.filter((item) => voltageMatches(requiredV, searchHitToCatalogShape(item)));
+      out = matching.length
+        ? buildMatchingPartsFallback(matching, q, requiredV)
+        : `I couldn't verify a Rochester-listed linear regulator at **${requiredV} V** from the retrieved records. The parts that came back are a different fixed output voltage and should not be used as ${requiredV} V substitutes.\n\nFor order-specific confirmation, contact Rochester Electronics via https://www.rocelec.com/contact-us.`;
+    }
+  }
+
+  if (queryWantsDiscreteMosfet(q)) {
+    const denies =
+      /no MOSFET[s]?\b[\s\S]{0,160}\b(meet|meets|match|found|available|catalogue|catalog)/i.test(out) ||
+      /none of the[\s\S]{0,60}MOSFET/i.test(out);
+    const fetHits = results.filter((item) => searchHitLooksLikeMosfet(item));
+    if (denies && fetHits.length) {
+      issues.push("false_mosfet_empty");
+      out = buildMatchingPartsFallback(fetHits, q);
+    }
+  }
+
+  return { text: out, issues };
 }
 
 /** Soften unsupported guarantee / workflow language. */
@@ -124,6 +260,11 @@ export function validateRochesterAnswer(text = "", options = {}) {
   }
 
   out = softenUnsupportedClaims(out);
+  const beforeRequirementStrip = out;
+  out = stripRequirementMatchPresentation(out);
+  if (!out.trim() && beforeRequirementStrip.trim()) {
+    out = beforeRequirementStrip.trim();
+  }
 
   if (INTERNAL_LEAK_RE.test(out)) {
     out = out
@@ -151,6 +292,13 @@ export function validateRochesterAnswer(text = "", options = {}) {
     issues.push("repeated_refusal_on_confirm");
   }
 
+  const parametric = enforceParametricAnswerConstraints(out, options);
+  out = parametric.text;
+  issues.push(...parametric.issues);
+
+  out = pruneHollowDatasheetSections(out);
+  out = naturalizeAssistantVoice(out);
+
   if (options.requireNextStep && !NEXT_STEP_RE.test(out)) {
     if (!out.includes("contact-us") && !out.includes("Contact Us")) {
       out += "\n\nFor order-specific confirmation, contact Rochester Electronics via https://www.rocelec.com/contact-us.";
@@ -158,7 +306,15 @@ export function validateRochesterAnswer(text = "", options = {}) {
     }
   }
 
-  const allowedIssues = new Set(["added_next_step", "stripped_internal_leak", "invented_transaction", "unsupported_guarantee"]);
+  const allowedIssues = new Set([
+    "added_next_step",
+    "stripped_internal_leak",
+    "invented_transaction",
+    "unsupported_guarantee",
+    "voltage_mismatch_recommendations",
+    "false_mosfet_empty",
+    "fixed_output_set_claim",
+  ]);
   const ok =
     issues.length === 0 || issues.every((i) => allowedIssues.has(i));
 
@@ -167,9 +323,7 @@ export function validateRochesterAnswer(text = "", options = {}) {
 
 export function rochesterNoMatchGuidance(partHint = "") {
   const p = String(partHint || "").trim();
-  const head = p
-    ? `No exact catalogue match for **${p}** on rocelec.com.`
-    : ROCHESTER_REFUSAL_LINE;
+  const head = p ? `We do not list **${p}** exactly.` : ROCHESTER_REFUSAL_LINE;
   return (
     `${head}\n\n` +
     "Next steps: verify spelling and manufacturer suffix, share a datasheet or application requirements, or ask Rochester to check authorized inventory. " +

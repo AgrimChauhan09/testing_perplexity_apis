@@ -3,6 +3,8 @@
  * Re-applied on every synthesis turn so follow-ups do not drop filters.
  */
 
+import { collectUserIntroducedParts } from "./conversationEntities.js";
+import { pickMessageScopeForSearch, sliceMessagesForActiveTopic } from "./conversationContext.js";
 import { extractPartCandidates } from "./partNumbers.js";
 import { classifyRochesterIntent } from "./rochesterIntent.js";
 
@@ -33,6 +35,7 @@ function emptyState() {
     complianceNotes: [],
     lowPowerMcu: false,
     priorRecommendedMpns: [],
+    threadPartHistory: [],
     removedManufacturerOnly: false,
     removedConstraints: [],
     intentPrimary: null,
@@ -191,9 +194,14 @@ function applyUserTurn(state, text = "") {
 /**
  * Walk the thread and accumulate constraints; assistant tables seed prior MPNs.
  */
-export function buildRochesterConversationState(messages = []) {
+export function buildRochesterConversationState(messages = [], userQuery = "") {
   const state = emptyState();
-  const list = Array.isArray(messages) ? messages : [];
+  const all = Array.isArray(messages) ? messages : [];
+  state.threadPartHistory = collectUserIntroducedParts(all);
+  const q = String(userQuery || "").trim();
+  const list = q
+    ? pickMessageScopeForSearch(all, q)
+    : sliceMessagesForActiveTopic(all);
 
   for (const msg of list) {
     if (!msg) continue;
@@ -263,10 +271,13 @@ export function formatStateForPrompt(state) {
   if (state.priorRecommendedMpns.length) {
     lines.push(`- Prior recommended parts (order): ${state.priorRecommendedMpns.join(", ")}`);
   }
+  if (state.threadPartHistory?.length) {
+    lines.push(`- Parts named in this chat (order): ${state.threadPartHistory.join(", ")}`);
+  }
   lines.push(
-    "- Treat each requirement above as a HARD filter unless the user marked it optional.",
-    "- For each candidate part include a markdown table: Requirement | Part value | Match / Partial / Unknown | Source.",
-    "- Unknown mandatory specs are NOT passes. Separate Exact matches, Partial matches, and Alternatives.",
+    "- Treat each requirement above as a HARD filter unless the user marked it optional (apply internally — do not print a requirement checklist table).",
+    "- In the user-facing answer, mention only specs you can verify from catalogue/datasheet results; omit unverified fields instead of listing Unknown or Not listed.",
+    "- Rank exact vs partial matches in your reasoning, but describe outcomes in natural prose and Attribute | Value tables.",
     "- When the user removes only the manufacturer filter, keep temperature, stock, flash, voltage, and package constraints."
   );
   return lines.join("\n");

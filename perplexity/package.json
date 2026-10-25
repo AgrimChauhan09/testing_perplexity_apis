@@ -8,7 +8,16 @@
     "server": "node server/index.js",
     "build": "vite build",
     "preview": "vite preview",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "test:rochester-followup": "node --test server/rochesterFollowUpRegression.test.js",
+    "test:rochester-taxonomy": "node --test server/rochesterTaxonomy.test.js",
+    "test:rochester-filters": "node --test server/rochesterCatalogFilters.test.js",
+    "test:rochester-crawler": "node --test server/rochesterDynamicCrawler.test.js",
+    "test:rochester-smoke": "node scripts/test-parametric-queries.mjs",
+    "test:rochester-context": "node --test server/conversationContext.test.js",
+    "test:rochester-memory": "node --test server/rochesterProductMemory.test.js",
+    "test:rochester-retrieval": "node --test server/rochesterQueryInterpretation.test.js",
+    "test:rochester-policy": "node --test server/rochesterCrawlPolicy.test.js"
   },
   "dependencies": {
     "@chroma-core/default-embed": "^0.1.9",
