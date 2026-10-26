@@ -32,6 +32,7 @@ import {
   mergeGuestPricingIntoProducts,
   parseQueryConstraints,
   prioritizeCatalogProductsForDisplay,
+  productUnitPriceUsd,
 } from "./rochesterCatalogFilters.js";
 import { catalogFamilyKey } from "./rochesterCatalogExtract.js";
 import {
@@ -554,6 +555,78 @@ async function enrichProductsWithGuestPricing(cfg, products, fetchImpl, timeoutM
   return mergeGuestPricingIntoProducts(list, pricing);
 }
 
+function mergeUniqueProductsById(existing = [], incoming = []) {
+  const byId = new Map();
+  for (const p of [...existing, ...incoming]) {
+    if (p?.id) byId.set(p.id, p);
+  }
+  return [...byId.values()];
+}
+
+/** Guest pricing API must run before max-price / in-stock hard filters. */
+async function applyGuestPricingThenCommerceFilters(
+  cfg,
+  products,
+  plan,
+  query,
+  fetchImpl,
+  timeoutMs
+) {
+  let list = Array.isArray(products) ? products.filter((p) => p?.id) : [];
+  if (!list.length) return [];
+  list = await enrichProductsWithGuestPricing(cfg, list, fetchImpl, timeoutMs);
+  if (plan.priceMaxUsd != null || plan.stockOnly || plan.needsLivePrice) {
+    const hasAnyPrice = list.some((p) => productUnitPriceUsd(p) != null);
+    list = applyCatalogHardFilters(
+      list,
+      {
+        ...plan,
+        skipPriceFilter: false,
+        priceFilterSoft: plan.priceMaxUsd != null && !hasAnyPrice,
+      },
+      plan.rawQuery || query
+    );
+  }
+  return list;
+}
+
+async function expandCommerceCatalogForPriceCap({
+  cfg,
+  plan,
+  query,
+  fetchImpl,
+  timeoutMs,
+  details,
+  productLimit,
+}) {
+  if (plan.priceMaxUsd == null || details.length >= productLimit) return details;
+  let merged = [...details];
+  const seenIds = new Set(merged.map((p) => p.id).filter(Boolean));
+  const terms = (plan.searchTerms || []).slice(0, 4);
+  const maxPages = 12;
+  for (const term of terms) {
+    for (let page = 0; page < maxPages && merged.length < productLimit; page++) {
+      const { products } = await searchProductsPageMeta(cfg, term, fetchImpl, timeoutMs, page).catch(
+        () => ({ products: [] })
+      );
+      if (!products.length) break;
+      const moreIds = products
+        .map((p) => p.id)
+        .filter((id) => id && !seenIds.has(id));
+      if (!moreIds.length) continue;
+      let more = await fetchProductsByIds(cfg, moreIds.slice(0, 28), fetchImpl, timeoutMs);
+      if (plan.taxonomyId) more = filterProductsByTaxonomy(more, plan.taxonomyId);
+      more = await applyGuestPricingThenCommerceFilters(cfg, more, plan, query, fetchImpl, timeoutMs);
+      for (const p of more) {
+        if (p?.id) seenIds.add(p.id);
+      }
+      merged = mergeUniqueProductsById(merged, more);
+    }
+    if (merged.length >= productLimit) break;
+  }
+  return merged;
+}
+
 function searchUrl(cfg, part, page = 0) {
   return commerceSearchProductsUrl(cfg, { searchTerm: part, page });
 }
@@ -903,11 +976,18 @@ export async function fetchRochesterCommerceSearchResults({
         retrievalPlan,
       });
 
-      const strictPrice = enriched.some((p) => p._livePagePriceUsd != null);
-      details = applyCatalogHardFilters(
+      const pricedPool = await applyGuestPricingThenCommerceFilters(
+        cfg,
         enriched,
-        { ...plan, priceFilterSoft: !strictPrice, skipPriceFilter: false },
-        query
+        plan,
+        query,
+        fetchImpl,
+        timeoutMs
+      );
+      const poolIds = new Set(pricePool.map((p) => p.id));
+      details = mergeUniqueProductsById(
+        details.filter((p) => !poolIds.has(p.id)),
+        pricedPool
       );
     }
 
@@ -985,6 +1065,28 @@ export async function fetchRochesterCommerceSearchResults({
       limit: Math.max(productLimit * 4, productLimit),
       preferInStock: plan.preferInStock || plan.explicitProductCount,
     });
+    const pricingScanCap =
+      plan.priceMaxUsd != null
+        ? Math.min(Math.max(productLimit + 55, 60), details.length)
+        : details.length;
+    details = await applyGuestPricingThenCommerceFilters(
+      cfg,
+      details.slice(0, pricingScanCap),
+      plan,
+      query,
+      fetchImpl,
+      timeoutMs
+    );
+    details = await expandCommerceCatalogForPriceCap({
+      cfg,
+      plan,
+      query,
+      fetchImpl,
+      timeoutMs,
+      details,
+      productLimit,
+    });
+
     let diversifyPool = details;
     const inStockBias =
       plan.explicitProductCount || plan.stockOnly || plan.parametricRegulator || plan.preferInStock;
@@ -1000,7 +1102,14 @@ export async function fetchRochesterCommerceSearchResults({
     });
 
     details = applyExcludedCatalogParts(details, plan.excludePartKeys);
-    details = await enrichProductsWithGuestPricing(cfg, details, fetchImpl, timeoutMs);
+    details = await applyGuestPricingThenCommerceFilters(
+      cfg,
+      details,
+      plan,
+      query,
+      fetchImpl,
+      timeoutMs
+    );
     if (!details.length) return [];
 
     if (plan.taxonomyId) {

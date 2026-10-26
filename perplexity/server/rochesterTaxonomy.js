@@ -102,6 +102,10 @@ const TAXONOMY_PROFILES = {
       const desc = readField(fields, "Description");
       const sub = normalizeSubcategoryLabel(readField(fields, "TechnologySubcategory__c"));
       const blob = taxonomyFieldBlob(fields);
+      const blobLower = `${grp} ${desc} ${blob}`.toLowerCase();
+      if (/\b(timer|oscillator|555\s*type|\bne555\b|\blm555\b|\b555\s+type\b)/i.test(blobLower)) {
+        return false;
+      }
       if (/\boperational amplifiers?\b/i.test(grp)) return true;
       if (sub.includes("amplifier") && !/\b(audio|video)\b/i.test(sub)) return true;
       if (/\bop[- ]?amp\b/i.test(desc) || /\boperational amplifier\b/i.test(desc)) return true;
@@ -247,6 +251,32 @@ export function productMatchesTaxonomy(product, taxonomyId) {
   const profile = TAXONOMY_PROFILES[taxonomyId];
   if (!profile?.matches) return true;
   return profile.matches(product);
+}
+
+/** Filter Perplexity-shaped catalogue rows before Groq / list tables (snippet text). */
+export function filterCatalogSearchResultsByTaxonomy(results = [], query = "") {
+  const taxonomyId = detectTaxonomyIntent(query);
+  if (!taxonomyId) return results;
+  return (Array.isArray(results) ? results : []).filter((row) => {
+    if (row?.sourceType !== "catalog" && !row?.officialCatalogRecord) return true;
+    const sn = `${row?.title || ""}\n${row?.snippet || ""}`;
+    const pseudo = {
+      fields: {
+        ProductCode: { value: sn.match(/Manufacturer OPN:\s*([^\n|]+)/i)?.[1]?.trim() || "" },
+        Description: { value: sn.match(/Description:\s*([^\n|]+)/i)?.[1]?.trim() || row?.title || "" },
+        TechnologyGroup__c: {
+          value: sn.match(/Technology Group:\s*([^\n|]+)/i)?.[1]?.trim() || "",
+        },
+        TechnologySubcategory__c: {
+          value: sn.match(/Technology Subcategory:\s*([^\n|]+)/i)?.[1]?.trim() || "",
+        },
+      },
+    };
+    if (taxonomyId === "op_amps") {
+      if (/\b(timer|oscillator|555\s*type|\bne555|\blm555\b)/i.test(sn)) return false;
+    }
+    return productMatchesTaxonomy(pseudo, taxonomyId);
+  });
 }
 
 export function taxonomySearchTerms(taxonomyId) {

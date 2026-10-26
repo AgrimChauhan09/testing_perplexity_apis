@@ -10,7 +10,10 @@ import {
   buildFollowUpInstruction,
   buildGroundedSynthesisRules,
 } from "./companyPromptRules.js";
-import { buildRochesterTurnInstructions } from "./rochesterPrompt.js";
+import {
+  buildRochesterTurnInstructions,
+  rochesterQueryRequestsCommerce,
+} from "./rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "./datasheetDiscovery.js";
 import {
   fetchRochesterCatalogEvidence,
@@ -18,6 +21,7 @@ import {
   lookupRochesterCatalog,
   usesRochesterCatalog,
 } from "./rochesterCatalog.js";
+import { filterCatalogSearchResultsByTaxonomy } from "./rochesterTaxonomy.js";
 import {
   isRochesterCatalogDiscoveryTurn,
   productListCountFromQuery,
@@ -74,6 +78,10 @@ import {
   buildRochesterNoVerifiedProductsMessage,
   pickBestDatasheetUrl,
 } from "./rochesterDeterministicAnswers.js";
+import {
+  isRochesterUnderSpecifiedTechnicalQuery,
+  buildRochesterClarifyUnspecifiedAnswer,
+} from "./rochesterUnspecifiedQueryGate.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 import {
   extractPartCandidates,
@@ -1014,11 +1022,13 @@ export async function streamProTierAnswer({
 
       if (commerceSupplement && !skipSiteSearch) {
         const commerceQuery =
-          topicHint ||
-          extractRequestedCatalogPart(userQuery) ||
-          catalogListContinuation?.baseUserQuery ||
-          searchQuery ||
-          userQuery;
+          isRochesterCatalogDiscoveryTurn(userQuery) || productListCountFromQuery(userQuery)?.explicit
+            ? userQuery
+            : topicHint ||
+              extractRequestedCatalogPart(userQuery) ||
+              catalogListContinuation?.baseUserQuery ||
+              searchQuery ||
+              userQuery;
         const commerceHits = await withDeadline(
           fetchRochesterCommerceSearchResults({
             query: commerceQuery,
@@ -1030,8 +1040,11 @@ export async function streamProTierAnswer({
           commerceDeadlineMs,
           []
         );
-        catalogResults = commerceHits.filter(
-          (row) => row.sourceType === "catalog" || row.officialCatalogRecord
+        catalogResults = filterCatalogSearchResultsByTaxonomy(
+          commerceHits.filter(
+            (row) => row.sourceType === "catalog" || row.officialCatalogRecord
+          ),
+          userQuery
         );
 
         // Targeted backfill: the commerce API's keyword search above can
@@ -1042,7 +1055,7 @@ export async function streamProTierAnswer({
         // Look each of those exact candidates up directly so stock/price/
         // spec still get backfilled even when the keyword search above came
         // back empty or missed the SKUs Tavily actually found.
-        if (searchResults.length) {
+        if (searchResults.length && !productListCountFromQuery(userQuery)?.explicit) {
           const covered = new Set(catalogResults.map((row) => String(row.url || "").toLowerCase()));
           const seenTokens = new Set();
           const tokens = [];
@@ -1065,7 +1078,7 @@ export async function streamProTierAnswer({
               []
             );
             for (const rows of backfillBatches) {
-              for (const row of rows) {
+              for (const row of filterCatalogSearchResultsByTaxonomy(rows, userQuery)) {
                 const key = String(row.url || "").toLowerCase();
                 if (key && covered.has(key)) continue;
                 if (key) covered.add(key);
@@ -1180,7 +1193,12 @@ export async function streamProTierAnswer({
     (isRochesterCatalogLookupQuery(userQuery) || specLookupTurn);
   let rochesterDeterministicAnswer = "";
   let rochesterListDeterministic = false;
-  if (isRochester && isRochesterCompliancePolicyQuery(userQuery)) {
+  if (isRochester && isRochesterUnderSpecifiedTechnicalQuery(userQuery, rochesterState)) {
+    // Highest priority: no OPN, category, manufacturer, spec, or active thread
+    // part — any catalogueResults/searchResults fetched above are noise, not
+    // evidence. Never let Groq synthesize a technical table from them.
+    rochesterDeterministicAnswer = buildRochesterClarifyUnspecifiedAnswer();
+  } else if (isRochester && isRochesterCompliancePolicyQuery(userQuery)) {
     rochesterDeterministicAnswer = buildRochesterCompliancePolicyAnswer(userQuery);
   } else if (isRochester && isRochesterFulfillmentGuaranteeQuery(userQuery)) {
     rochesterDeterministicAnswer = buildRochesterFulfillmentAnswer();
@@ -1198,6 +1216,7 @@ export async function streamProTierAnswer({
     });
     if (listAnswer) {
       rochesterDeterministicAnswer = listAnswer;
+      rochesterListDeterministic = true;
     } else if (catalogDiscoveryTurn) {
       rochesterDeterministicAnswer = buildRochesterNoVerifiedProductsMessage(userQuery);
     }
@@ -1237,7 +1256,10 @@ export async function streamProTierAnswer({
         maxAssistantChars: Math.max(configuredBudget.maxAssistantChars, 4_200),
         maxUserHistoryChars: Math.max(configuredBudget.maxUserHistoryChars, 1_200),
         maxSearchBlockChars: Math.min(configuredBudget.maxSearchBlockChars, 4_500),
-        maxOutputTokens: Math.min(configuredBudget.maxOutputTokens ?? 4096, 2048),
+        maxOutputTokens:
+          clientConfig.clientId === "rochester-electronics"
+            ? Math.max(configuredBudget.maxOutputTokens ?? 4096, 4096)
+            : Math.min(configuredBudget.maxOutputTokens ?? 4096, 2048),
       };
   const snippetCap =
     searchMode === "pro" || searchMode === "standard"
@@ -1468,6 +1490,11 @@ export async function streamProTierAnswer({
   if (!related.length && accumulatedText) {
     const split = splitEmbeddedRelatedQuestions(accumulatedText);
     related = sanitizeRelatedQuestions(split.questions);
+  }
+  const rochesterB2bTurn =
+    isRochester && !rochesterQueryRequestsCommerce(userQuery) && !narrowFollowUp;
+  if (rochesterB2bTurn) {
+    related = [];
   }
 
   if (useGroqSynthesis && !rochesterListDeterministic && !isRochesterCompliancePolicyQuery(userQuery)) {

@@ -71,7 +71,7 @@ export function classifyRochesterIntent(question = "", conversationState = null)
   ) {
     secondary.push(INTENTS.COMMERCIAL);
     promptHints.push(
-      "Intent: STOCK_PRICE_AVAILABILITY. Report only catalogue values; label estimates; separate listed stock from future supply guarantees."
+      "Intent: STOCK_PRICE_AVAILABILITY. User asked for commerce — report only catalogue stock/price; compact table OK; no sales pitch; separate listed stock from supply guarantees."
     );
   }
 
@@ -118,7 +118,7 @@ export function classifyRochesterIntent(question = "", conversationState = null)
   ) {
     secondary.push(INTENTS.ENGINEERING_DISCOVERY);
     promptHints.push(
-      "Intent: PRODUCT_SEARCH (parametric). Apply all active constraints as hard filters; requirement-match table per candidate."
+      "Intent: PRODUCT_SEARCH (parametric). Apply all active constraints as hard filters; recommend only verified matches with ## Technical overview — no stock/price table unless the user asked for availability or pricing."
     );
   }
 
