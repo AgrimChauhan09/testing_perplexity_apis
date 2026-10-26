@@ -15,11 +15,7 @@ import {
 } from "./groundedAnswerFinalize.js";
 import { fetchRochesterCatalogEvidence } from "./rochesterCatalog.js";
 import { rochesterNoMatchGuidance } from "./rochesterAnswerValidate.js";
-import { planRochesterCommerceSearch, productListCountFromQuery } from "./rochesterCommerceIntent.js";
-import {
-  buildDiscreteSwitchCommerceSearchTerms,
-  buildLinearRegulatorCommerceSearchTerms,
-} from "./rochesterCatalogFilters.js";
+import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
 import { resolveCatalogListContinuation } from "./rochesterCatalogContinuation.js";
 import {
   buildProductListMarkdownTable,
@@ -35,26 +31,14 @@ import {
   isRochesterCompliancePolicyQuery,
 } from "./rochesterCompliance.js";
 
-/** Product-list / browse turns that should render a verified markdown table (not Groq prose). */
+/**
+ * Turns that skip Groq and emit a server-built product table.
+ * Parametric engineering searches (LDO, MOSFET, "find a …") must use Groq B2B research — not this path.
+ */
 export function isRochesterProductListTurn(userQuery = "", messages = null) {
   const q = String(userQuery || "").trim();
-  if (!q || q.length > 280) return false;
-  if (isRochesterCompliancePolicyQuery(q)) return false;
-  if (isRochesterDatasheetTurn(q, extractPartCandidates(q, { max: 1 })[0])) return false;
-  if (isRochesterCatalogLookupQuery(q)) return false;
-  if (/\b(compare|versus|vs\.?)\b/i.test(q)) return false;
+  if (!q) return false;
   if (messages && resolveCatalogListContinuation(messages, q)) return true;
-  const plan = planRochesterCommerceSearch(q);
-  if (plan.explicitProductCount || (plan.isBrowseQuery && /\b(products?|parts?)\b/i.test(q))) {
-    return true;
-  }
-  if (!/\b(find|recommend|suggest|need|looking for)\b/i.test(q)) return false;
-  if (buildLinearRegulatorCommerceSearchTerms(q) || buildDiscreteSwitchCommerceSearchTerms(q)) {
-    return true;
-  }
-  if (/\b(mosfet|sensor|mcu|microcontroller|transistor|diode|capacitor|inductor|igbt|gan|sic)\b/i.test(q)) {
-    return true;
-  }
   return false;
 }
 

@@ -10,7 +10,10 @@ import {
   buildFollowUpInstruction,
   buildGroundedSynthesisRules,
 } from "./companyPromptRules.js";
-import { buildRochesterTurnInstructions } from "./rochesterPrompt.js";
+import {
+  buildRochesterTurnInstructions,
+  rochesterQueryRequestsCommerce,
+} from "./rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "./datasheetDiscovery.js";
 import {
   fetchRochesterCatalogEvidence,
@@ -1237,7 +1240,10 @@ export async function streamProTierAnswer({
         maxAssistantChars: Math.max(configuredBudget.maxAssistantChars, 4_200),
         maxUserHistoryChars: Math.max(configuredBudget.maxUserHistoryChars, 1_200),
         maxSearchBlockChars: Math.min(configuredBudget.maxSearchBlockChars, 4_500),
-        maxOutputTokens: Math.min(configuredBudget.maxOutputTokens ?? 4096, 2048),
+        maxOutputTokens:
+          clientConfig.clientId === "rochester-electronics"
+            ? Math.max(configuredBudget.maxOutputTokens ?? 4096, 4096)
+            : Math.min(configuredBudget.maxOutputTokens ?? 4096, 2048),
       };
   const snippetCap =
     searchMode === "pro" || searchMode === "standard"
@@ -1468,6 +1474,11 @@ export async function streamProTierAnswer({
   if (!related.length && accumulatedText) {
     const split = splitEmbeddedRelatedQuestions(accumulatedText);
     related = sanitizeRelatedQuestions(split.questions);
+  }
+  const rochesterB2bTurn =
+    isRochester && !rochesterQueryRequestsCommerce(userQuery) && !narrowFollowUp;
+  if (rochesterB2bTurn) {
+    related = [];
   }
 
   if (useGroqSynthesis && !rochesterListDeterministic && !isRochesterCompliancePolicyQuery(userQuery)) {
