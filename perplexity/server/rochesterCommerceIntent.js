@@ -217,8 +217,10 @@ export function isRochesterCatalogDiscoveryTurn(query = "") {
   if (/\bany\b/i.test(q) && /\bfrom\b/i.test(q) && q.length < 100) return false;
 
   const namedPart = extractRequestedCatalogPart(q) || extractPartCandidates(sanitizePartTypography(q), { max: 1 })[0];
+  const explicitListCount = productListCountFromQuery(q);
   if (namedPart && normalizePartKey(namedPart).length >= 4) {
     if (
+      !explicitListCount?.explicit &&
       /\b(spec|specs|specification|datasheet|stock|availability|package|category|manufacturer|rohs|price)\b/i.test(
         q
       )
