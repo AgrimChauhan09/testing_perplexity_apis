@@ -26,30 +26,20 @@ import {
   snippetField,
 } from "./rochesterCatalogFilters.js";
 import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
-import { filterCatalogSearchResultsByTaxonomy } from "./rochesterTaxonomy.js";
 import {
   buildRochesterCompliancePolicyAnswer,
   isRochesterCompliancePolicyQuery,
 } from "./rochesterCompliance.js";
 
-/** "Find 3 in-stock op-amps under $3" — server table with N verified rows (not Groq single-part prose). */
-function isRochesterExplicitCommerceListTurn(userQuery = "") {
-  const q = String(userQuery || "").trim();
-  if (!q || /\b(compare|versus|vs\.?)\b/i.test(q)) return false;
-  const list = productListCountFromQuery(q);
-  if (!list?.explicit) return false;
-  return /\b(in[- ]?stock|stock|price|pricing|priced|under\s*\$|moq|quote)\b/i.test(q);
-}
-
 /**
  * Turns that skip Groq and emit a server-built product table.
- * Parametric engineering ("find a 3.3 V LDO …") stays on Groq; explicit N + stock/price lists use this path.
+ * Parametric engineering searches (LDO, MOSFET, "find a …") must use Groq B2B research — not this path.
  */
 export function isRochesterProductListTurn(userQuery = "", messages = null) {
   const q = String(userQuery || "").trim();
   if (!q) return false;
   if (messages && resolveCatalogListContinuation(messages, q)) return true;
-  return isRochesterExplicitCommerceListTurn(q);
+  return false;
 }
 
 export function isRochesterFulfillmentGuaranteeQuery(userQuery = "") {
@@ -96,11 +86,8 @@ export function buildRochesterProductListAnswer(results = [], userQuery = "", op
   const requested =
     continuation?.count ?? productListCountFromQuery(userQuery)?.count;
   const catalogRows = dedupeCatalogSearchResults(
-    filterCatalogSearchResultsByTaxonomy(
-      (Array.isArray(results) ? results : []).filter(
-        (r) => r?.sourceType === "catalog" && r?.officialCatalogRecord
-      ),
-      userQuery
+    (Array.isArray(results) ? results : []).filter(
+      (r) => r?.sourceType === "catalog" && r?.officialCatalogRecord
     ),
     requested || 20
   );

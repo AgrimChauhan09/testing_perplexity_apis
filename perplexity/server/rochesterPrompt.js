@@ -9,9 +9,7 @@ import {
   resolveComparisonPairFromThread,
 } from "./conversationEntities.js";
 import { classifyRochesterIntent } from "./rochesterIntent.js";
-import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
 import { ROCHESTER_TECHNICAL_ASSISTANT_RULES } from "./rochesterTechnicalAssistantRules.js";
-import { ROCHESTER_ACCURACY_RULES_COMBINED } from "./rochesterAccuracyRules.js";
 
 export const ROCHESTER_REFUSAL_LINE = "I couldn't find that information.";
 
@@ -29,7 +27,7 @@ const MISSING_PRODUCT_BLOCK =
 /** User explicitly asked for commerce fields in this message (not the default B2B research turn). */
 export function rochesterQueryRequestsCommerce(question = "") {
   const q = String(question || "");
-  return /\b(stock|in[- ]?stock|availability|available now|price|pricing|priced|moq|quote|rfq|cost|lead time|how much|unit price|qty|quantity needed)\b/i.test(
+  return /\b(stock|in stock|availability|available now|price|pricing|moq|quote|rfq|cost|lead time|how much|unit price|qty|quantity needed)\b/i.test(
     q
   );
 }
@@ -122,8 +120,6 @@ export const ROCHESTER_SYSTEM_PROMPT =
   MISSING_PRODUCT_BLOCK +
   "\n" +
   ROCHESTER_TECHNICAL_ASSISTANT_RULES +
-  "\n" +
-  ROCHESTER_ACCURACY_RULES_COMBINED +
   "\n" +
   "CONVERSATION:\n" +
   "- Re-apply every active constraint from the conversation-state block on each turn; update only what the user changes.\n" +
@@ -279,19 +275,7 @@ export function buildRochesterTurnInstructions({
     return lines.join("\n");
   }
 
-  const listCount = productListCountFromQuery(q);
-  if (listCount?.explicit) {
-    lines.push(
-      `COMMERCE LIST COUNT: User asked for exactly **${listCount.count}** distinct parts. Return **${listCount.count}** rows in one markdown table — never a single ## Part details block for only one MPN.`,
-      "Each row must match the requested category (e.g. operational amplifiers only — not timers, 555, or unrelated analog parts)."
-    );
-  }
-
-  if (
-    /\b(give|show|list|find)\b.*\b\d+\b.*\b(product|op[- ]?amps?|parts?)/i.test(q) ||
-    /\b\d+\s+products?\b/i.test(q) ||
-    (listCount?.explicit && /\b(op[- ]?amps?|regulators?|mosfets?)\b/i.test(q))
-  ) {
+  if (/\b(give|show|list|find)\b.*\b\d+\b.*\bproduct/i.test(q) || /\b\d+\s+products?\b/i.test(q)) {
     lines.push(
       wantsCommerce
         ? "Intent: PRODUCT_SEARCH with commerce. List only verified in-stock rows if filtered; stock/price from catalogue only."
@@ -301,13 +285,6 @@ export function buildRochesterTurnInstructions({
   if (/\b(only\s+show|in\s+stock\s+only|available\s+now)\b/i.test(q)) {
     lines.push(
       "Intent: PRODUCT_SEARCH with availability filter. Keep prior technical constraints from the thread; list only in-stock catalogue rows or state none match."
-    );
-  }
-  if (/\b(under|below|less than|priced under)\s+\$?\s*\d/i.test(q)) {
-    lines.push(
-      "COMMERCE + PRICE CAP: User explicitly asked for a dollar limit. Use ONLY (ROCHESTER CATALOGUE) rows whose Unit price is below that limit AND meet in-stock requirements when stated.",
-      "Include Stock and Unit price columns in your table. If fewer than N parts qualify, say exactly how many matched and that the catalogue scan found no additional in-stock lines under the cap.",
-      "Do NOT claim no matches exist when numbered results list qualifying parts with verified Unit price and in-stock status."
     );
   }
   if (isTypoClarificationFollowUp(q) && topicHint) {

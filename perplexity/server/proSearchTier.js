@@ -21,7 +21,6 @@ import {
   lookupRochesterCatalog,
   usesRochesterCatalog,
 } from "./rochesterCatalog.js";
-import { filterCatalogSearchResultsByTaxonomy } from "./rochesterTaxonomy.js";
 import {
   isRochesterCatalogDiscoveryTurn,
   productListCountFromQuery,
@@ -78,10 +77,6 @@ import {
   buildRochesterNoVerifiedProductsMessage,
   pickBestDatasheetUrl,
 } from "./rochesterDeterministicAnswers.js";
-import {
-  isRochesterUnderSpecifiedTechnicalQuery,
-  buildRochesterClarifyUnspecifiedAnswer,
-} from "./rochesterUnspecifiedQueryGate.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 import {
   extractPartCandidates,
@@ -1022,13 +1017,11 @@ export async function streamProTierAnswer({
 
       if (commerceSupplement && !skipSiteSearch) {
         const commerceQuery =
-          isRochesterCatalogDiscoveryTurn(userQuery) || productListCountFromQuery(userQuery)?.explicit
-            ? userQuery
-            : topicHint ||
-              extractRequestedCatalogPart(userQuery) ||
-              catalogListContinuation?.baseUserQuery ||
-              searchQuery ||
-              userQuery;
+          topicHint ||
+          extractRequestedCatalogPart(userQuery) ||
+          catalogListContinuation?.baseUserQuery ||
+          searchQuery ||
+          userQuery;
         const commerceHits = await withDeadline(
           fetchRochesterCommerceSearchResults({
             query: commerceQuery,
@@ -1040,11 +1033,8 @@ export async function streamProTierAnswer({
           commerceDeadlineMs,
           []
         );
-        catalogResults = filterCatalogSearchResultsByTaxonomy(
-          commerceHits.filter(
-            (row) => row.sourceType === "catalog" || row.officialCatalogRecord
-          ),
-          userQuery
+        catalogResults = commerceHits.filter(
+          (row) => row.sourceType === "catalog" || row.officialCatalogRecord
         );
 
         // Targeted backfill: the commerce API's keyword search above can
@@ -1055,7 +1045,7 @@ export async function streamProTierAnswer({
         // Look each of those exact candidates up directly so stock/price/
         // spec still get backfilled even when the keyword search above came
         // back empty or missed the SKUs Tavily actually found.
-        if (searchResults.length && !productListCountFromQuery(userQuery)?.explicit) {
+        if (searchResults.length) {
           const covered = new Set(catalogResults.map((row) => String(row.url || "").toLowerCase()));
           const seenTokens = new Set();
           const tokens = [];
@@ -1078,7 +1068,7 @@ export async function streamProTierAnswer({
               []
             );
             for (const rows of backfillBatches) {
-              for (const row of filterCatalogSearchResultsByTaxonomy(rows, userQuery)) {
+              for (const row of rows) {
                 const key = String(row.url || "").toLowerCase();
                 if (key && covered.has(key)) continue;
                 if (key) covered.add(key);
@@ -1193,12 +1183,7 @@ export async function streamProTierAnswer({
     (isRochesterCatalogLookupQuery(userQuery) || specLookupTurn);
   let rochesterDeterministicAnswer = "";
   let rochesterListDeterministic = false;
-  if (isRochester && isRochesterUnderSpecifiedTechnicalQuery(userQuery, rochesterState)) {
-    // Highest priority: no OPN, category, manufacturer, spec, or active thread
-    // part — any catalogueResults/searchResults fetched above are noise, not
-    // evidence. Never let Groq synthesize a technical table from them.
-    rochesterDeterministicAnswer = buildRochesterClarifyUnspecifiedAnswer();
-  } else if (isRochester && isRochesterCompliancePolicyQuery(userQuery)) {
+  if (isRochester && isRochesterCompliancePolicyQuery(userQuery)) {
     rochesterDeterministicAnswer = buildRochesterCompliancePolicyAnswer(userQuery);
   } else if (isRochester && isRochesterFulfillmentGuaranteeQuery(userQuery)) {
     rochesterDeterministicAnswer = buildRochesterFulfillmentAnswer();
@@ -1216,7 +1201,6 @@ export async function streamProTierAnswer({
     });
     if (listAnswer) {
       rochesterDeterministicAnswer = listAnswer;
-      rochesterListDeterministic = true;
     } else if (catalogDiscoveryTurn) {
       rochesterDeterministicAnswer = buildRochesterNoVerifiedProductsMessage(userQuery);
     }
