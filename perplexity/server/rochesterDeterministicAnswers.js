@@ -15,11 +15,7 @@ import {
 } from "./groundedAnswerFinalize.js";
 import { fetchRochesterCatalogEvidence } from "./rochesterCatalog.js";
 import { rochesterNoMatchGuidance } from "./rochesterAnswerValidate.js";
-import { planRochesterCommerceSearch, productListCountFromQuery } from "./rochesterCommerceIntent.js";
-import {
-  buildDiscreteSwitchCommerceSearchTerms,
-  buildLinearRegulatorCommerceSearchTerms,
-} from "./rochesterCatalogFilters.js";
+import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
 import { resolveCatalogListContinuation } from "./rochesterCatalogContinuation.js";
 import {
   buildProductListMarkdownTable,
@@ -30,32 +26,30 @@ import {
   snippetField,
 } from "./rochesterCatalogFilters.js";
 import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
+import { filterCatalogSearchResultsByTaxonomy } from "./rochesterTaxonomy.js";
 import {
   buildRochesterCompliancePolicyAnswer,
   isRochesterCompliancePolicyQuery,
 } from "./rochesterCompliance.js";
 
-/** Product-list / browse turns that should render a verified markdown table (not Groq prose). */
+/** "Find 3 in-stock op-amps under $3" — server table with N verified rows (not Groq single-part prose). */
+function isRochesterExplicitCommerceListTurn(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  if (!q || /\b(compare|versus|vs\.?)\b/i.test(q)) return false;
+  const list = productListCountFromQuery(q);
+  if (!list?.explicit) return false;
+  return /\b(in[- ]?stock|stock|price|pricing|priced|under\s*\$|moq|quote)\b/i.test(q);
+}
+
+/**
+ * Turns that skip Groq and emit a server-built product table.
+ * Parametric engineering ("find a 3.3 V LDO …") stays on Groq; explicit N + stock/price lists use this path.
+ */
 export function isRochesterProductListTurn(userQuery = "", messages = null) {
   const q = String(userQuery || "").trim();
-  if (!q || q.length > 280) return false;
-  if (isRochesterCompliancePolicyQuery(q)) return false;
-  if (isRochesterDatasheetTurn(q, extractPartCandidates(q, { max: 1 })[0])) return false;
-  if (isRochesterCatalogLookupQuery(q)) return false;
-  if (/\b(compare|versus|vs\.?)\b/i.test(q)) return false;
+  if (!q) return false;
   if (messages && resolveCatalogListContinuation(messages, q)) return true;
-  const plan = planRochesterCommerceSearch(q);
-  if (plan.explicitProductCount || (plan.isBrowseQuery && /\b(products?|parts?)\b/i.test(q))) {
-    return true;
-  }
-  if (!/\b(find|recommend|suggest|need|looking for)\b/i.test(q)) return false;
-  if (buildLinearRegulatorCommerceSearchTerms(q) || buildDiscreteSwitchCommerceSearchTerms(q)) {
-    return true;
-  }
-  if (/\b(mosfet|sensor|mcu|microcontroller|transistor|diode|capacitor|inductor|igbt|gan|sic)\b/i.test(q)) {
-    return true;
-  }
-  return false;
+  return isRochesterExplicitCommerceListTurn(q);
 }
 
 export function isRochesterFulfillmentGuaranteeQuery(userQuery = "") {
@@ -102,8 +96,11 @@ export function buildRochesterProductListAnswer(results = [], userQuery = "", op
   const requested =
     continuation?.count ?? productListCountFromQuery(userQuery)?.count;
   const catalogRows = dedupeCatalogSearchResults(
-    (Array.isArray(results) ? results : []).filter(
-      (r) => r?.sourceType === "catalog" && r?.officialCatalogRecord
+    filterCatalogSearchResultsByTaxonomy(
+      (Array.isArray(results) ? results : []).filter(
+        (r) => r?.sourceType === "catalog" && r?.officialCatalogRecord
+      ),
+      userQuery
     ),
     requested || 20
   );
