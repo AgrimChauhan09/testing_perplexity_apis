@@ -564,6 +564,7 @@ export function snippetField(snippet = "", label = "") {
 
 export function buildProductListMarkdownTable(catalogRows = [], options = {}) {
   const requested = options.requestedCount;
+  const listingOnly = Boolean(options.listingOnly);
   const limit = requested && Number.isFinite(requested) ? requested : options.maxRows;
   let rows = dedupeCatalogSearchResults(catalogRows, limit || 20);
   if (limit) rows = rows.slice(0, limit);
@@ -576,6 +577,23 @@ export function buildProductListMarkdownTable(catalogRows = [], options = {}) {
       `Only **${rows.length}** verified Rochester product${rows.length === 1 ? "" : "s"} matched your filters.`
     );
     lines.push("");
+  }
+
+  if (listingOnly) {
+    lines.push(
+      "| # | Part Number | Manufacturer | Description | Product page |",
+      "|---|---|---|---|---|"
+    );
+    rows.forEach((item, idx) => {
+      const sn = item.snippet || "";
+      const part = snippetField(sn, "Manufacturer OPN") || item.title?.split("|")[0]?.trim() || "—";
+      const mfg = snippetField(sn, "Manufacturer") || "—";
+      const desc = (snippetField(sn, "Description") || "—").slice(0, 120);
+      const url = String(item.url || item.link || "").trim();
+      const link = url ? `[Product page](${url})` : "—";
+      lines.push(`| ${idx + 1} | ${part} | ${mfg} | ${desc} | ${link} |`);
+    });
+    return lines.join("\n");
   }
 
   lines.push(

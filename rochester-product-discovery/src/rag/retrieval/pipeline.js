@@ -1,0 +1,209 @@
+import { createEmbedder } from "../embeddings/createEmbedder.js";
+import { createVectorStore } from "../vector/vectorStore.js";
+import { computeMaxClockFromHits } from "../numericClockAnswer.js";
+import { resolveQueryPart } from "../productScope.js";
+import { bm25Search } from "./bm25Index.js";
+import { rerankCandidates } from "./bgeReranker.js";
+import { reciprocalRankFusion } from "./rrf.js";
+import { applyMetadataBoost, detectQueryProduct } from "./metadataBoost.js";
+import { loadRetrievalConfig } from "./retrievalConfig.js";
+import { classifyRetrievalQuery } from "./queryRouter.js";
+import {
+  buildRetrievalDebugReport,
+  persistDebugReport,
+  printRetrievalDebug,
+} from "./debugReport.js";
+import {
+  enrichHitsWithDocumentSpecs,
+  expandQueryForSpecs,
+  numericSpecScore,
+} from "./specEnrichment.js";
+import {
+  chunkConflictsWithRequestedPart,
+  filterResultsForProductScope,
+  validateRetrievalProductScope,
+} from "./productContextFilter.js";
+import { textMentionsPart } from "../partNumbers.js";
+
+function mapVectorHit(h) {
+  return {
+    chunkId: h.id,
+    text: h.text,
+    similarity: h.similarity,
+    distance: h.distance,
+    product: h.metadata?.productName || null,
+    series: h.metadata?.series || h.metadata?.productGeneric || null,
+    section: h.metadata?.section || null,
+    page: h.metadata?.page ?? null,
+    datasheet: h.metadata?.datasheetUrl || null,
+    documentId: h.metadata?.documentId || null,
+    metadata: h.metadata || {},
+    id: h.id,
+  };
+}
+
+/**
+ * Full pipeline: vector + BM25 → RRF → metadata boost → BGE rerank → top K.
+ */
+export async function runRetrievalPipeline(query, options = {}) {
+  const cfg = { ...loadRetrievalConfig(), ...options.config };
+  const routing = classifyRetrievalQuery(query);
+  const requestedPart =
+    options.requestedPart ?? resolveQueryPart(query) ?? detectQueryProduct(query);
+
+  if (routing.route === "theory" && !options.forceRag) {
+    return {
+      query,
+      route: "theory",
+      intent: "theory",
+      requestedPart: null,
+      extractedRequirements: null,
+      results: [],
+      numericClock: null,
+      scopeValidation: { pass: true, reason: "theory_no_rag" },
+      debug: null,
+      config: cfg,
+    };
+  }
+
+  const embedder = options.embedder || createEmbedder();
+  const store = options.store || (await createVectorStore());
+  const searchQuery = expandQueryForSpecs(query);
+
+  const vectorRaw = await store.query(await embedder.embedQuery(searchQuery), cfg.vectorTopK);
+  const vectorHits = vectorRaw.map((h, i) => ({
+    ...mapVectorHit(h),
+    vectorRank: i + 1,
+  }));
+
+  let bm25Hits = [];
+  if (cfg.bm25Enabled) {
+    bm25Hits = await bm25Search(searchQuery, cfg.bm25TopK, cfg.chunksPath);
+  }
+
+  const vectorList = vectorHits.map((h) => ({
+    id: h.chunkId,
+    rank: h.vectorRank,
+    source: "vector",
+    hit: h,
+  }));
+  const bm25List = bm25Hits.map((h) => ({
+    id: h.chunkId,
+    rank: h.bm25Rank,
+    source: "bm25",
+    hit: h,
+  }));
+
+  const rrfMerged = reciprocalRankFusion(
+    cfg.bm25Enabled ? [vectorList, bm25List] : [vectorList],
+    { k: cfg.rrfK, topK: cfg.rrfTopK }
+  );
+
+  const boosted = applyMetadataBoost(rrfMerged, query).map((h) => ({
+    ...h,
+    finalScore: (h.finalScore ?? h.rrfScore ?? 0) + numericSpecScore(h.text, h.section),
+  }));
+  boosted.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0));
+
+  const reranked = await rerankCandidates(query, boosted, {
+    model: cfg.rerankerModel,
+    topK: options.topK ?? cfg.rerankTopK,
+    enabled: cfg.rerankerEnabled,
+    embedder,
+    skipHfReranker: Boolean(options.skipHfReranker),
+  });
+
+  let results = reranked.map((h) => ({
+    ...h,
+    hybridScore: h.rerankScore ?? h.finalScore ?? h.rrfScore ?? h.similarity,
+  }));
+
+  results = filterResultsForProductScope(results, requestedPart);
+
+  if (!results.length && requestedPart && cfg.bm25Enabled) {
+    const bm25Rescue = await bm25Search(`${requestedPart} specifications electrical`, 24, cfg.chunksPath);
+    const mapped = bm25Rescue.map((h, i) => ({
+      chunkId: h.chunkId,
+      text: h.text,
+      section: h.section,
+      page: h.page,
+      product: h.metadata?.productName,
+      metadata: h.metadata || {},
+      bm25Rank: i + 1,
+    }));
+    results = filterResultsForProductScope(mapped, requestedPart).slice(
+      0,
+      options.topK ?? cfg.rerankTopK
+    );
+  }
+
+  if (!results.length && requestedPart) {
+    const rescue = reranked
+      .filter(
+        (h) =>
+          textMentionsPart(h.text, requestedPart) &&
+          !chunkConflictsWithRequestedPart(h, requestedPart)
+      )
+      .slice(0, options.topK ?? cfg.rerankTopK);
+    if (rescue.length) results = rescue;
+  }
+
+  results = await enrichHitsWithDocumentSpecs(results, cfg.chunksPath, {
+    maxExtraPerDoc: Number(process.env.RAG_SPEC_EXTRA_CHUNKS || 5),
+    requestedPart: requestedPart || "",
+  });
+
+  results = filterResultsForProductScope(results, requestedPart);
+
+  const scopeValidation = validateRetrievalProductScope(results, requestedPart);
+
+  const numericClock = computeMaxClockFromHits(
+    filterResultsForProductScope(boosted.slice(0, 40), requestedPart),
+    query
+  );
+
+  const pack = {
+    query,
+    route: routing.route === "mixed" ? "mixed" : "rag",
+    intent: routing.route === "mixed" ? "mixed" : "product_rag",
+    requestedPart: requestedPart || null,
+    detectedPart: routing.detectedPart,
+    extractedRequirements: null,
+    results,
+    numericClock,
+    scopeValidation,
+    config: cfg,
+    debug: {
+      vector: vectorHits,
+      bm25: bm25Hits,
+      rrf: rrfMerged,
+      reranked,
+    },
+  };
+
+  if (cfg.debug || options.debug) {
+    const report = buildRetrievalDebugReport(pack);
+    printRetrievalDebug(report);
+    if (cfg.debugDir) {
+      pack.debugFile = await persistDebugReport(report, cfg.debugDir);
+    }
+    pack.debugReport = report;
+  }
+
+  return pack;
+}
+
+export async function pipelineRetrieveFormatted(query, options = {}) {
+  const pack = await runRetrievalPipeline(query, options);
+  return {
+    query: pack.query,
+    route: pack.route,
+    topK: pack.results.length,
+    requestedPart: pack.requestedPart,
+    numericClock: pack.numericClock,
+    results: pack.results,
+    debugReport: pack.debugReport,
+    debugFile: pack.debugFile,
+    scopeValidation: pack.scopeValidation,
+  };
+}

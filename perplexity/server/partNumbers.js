@@ -27,6 +27,9 @@ const NON_PART_TOKENS = new Set([
 const TOKEN_PATTERN = /\b[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+)*\b/g;
 /** Analog Devices–style OPNs: 3B47-B-11, 5962-1222402V9A */
 const DIGIT_LED_TOKEN_PATTERN = /\b\d+[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+)*\b/g;
+/** Full MIL-style catalogue numbers (must run before digit-led suffix tokens like 8757102XA). */
+const PREFIXED_CATALOG_PART =
+  /\b(5962-\d[A-Za-z0-9-]+|3B47-[A-Za-z0-9-]+|5962-\d{7}[A-Za-z0-9]+)\b/gi;
 
 const UNICODE_DASH_RE = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g;
 
@@ -71,6 +74,11 @@ export function extractPartCandidates(text = "", { max = 6 } = {}) {
   const found = [];
   const seen = new Set();
 
+  for (const match of source.matchAll(PREFIXED_CATALOG_PART)) {
+    pushPartToken(found, seen, match[1], max);
+    if (found.length >= max) return found.slice(0, max);
+  }
+
   for (const match of source.matchAll(TOKEN_PATTERN)) {
     pushPartToken(found, seen, match[0], max);
     if (found.length >= max) break;
@@ -88,6 +96,12 @@ export function extractPartCandidates(text = "", { max = 6 } = {}) {
 /** Part number in "specs of …" / "details for …" when token rules miss unicode or digit-led OPNs. */
 export function extractRequestedCatalogPart(query = "") {
   const source = sanitizePartTypography(query);
+  const aboutPart = source.match(/\btell me about\s+([A-Za-z0-9][A-Za-z0-9\-/]+)/i);
+  if (aboutPart?.[1]) {
+    const candidate = aboutPart[1].replace(/[?.!,]+$/, "").trim();
+    if (candidate.length >= 4) return candidate;
+  }
+
   const [fromTokens] = extractPartCandidates(source, { max: 1 });
   if (fromTokens) return fromTokens;
 

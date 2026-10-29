@@ -1,0 +1,5 @@
+output/
+datasheets/
+node_modules/
+.env
+.env.*

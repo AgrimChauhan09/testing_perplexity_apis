@@ -1,0 +1,251 @@
+{
+  "at": "2026-10-25T09:41:54.111Z",
+  "results": [
+    {
+      "query": "NE555DR stock and package",
+      "discovery": false,
+      "deterministicTable": false,
+      "taxonomy": "",
+      "searchTerms": [
+        "NE555DR",
+        "NE555DR and package",
+        "NE555DR package"
+      ],
+      "catalogRows": 2,
+      "ms": 1160,
+      "samples": [
+        "NE555DR",
+        "NE555DRE4"
+      ],
+      "error": ""
+    },
+    {
+      "query": "ADM7160ACPZN3.3-R2 datasheet",
+      "discovery": false,
+      "deterministicTable": false,
+      "taxonomy": "",
+      "searchTerms": [
+        "ADM7160ACPZN3",
+        "ADM7160ACPZN3.3-R2 datasheet"
+      ],
+      "catalogRows": 2,
+      "ms": 994,
+      "samples": [
+        "ADM7160ACPZN3.3-R2",
+        "ADM7160ACPZN3.3-R7"
+      ],
+      "error": ""
+    },
+    {
+      "query": "Find a MOSFET for switching a 24 V load from a 3.3 V microcontroller.",
+      "discovery": true,
+      "deterministicTable": true,
+      "taxonomy": "mosfet",
+      "searchTerms": [
+        "MOSFET",
+        "power MOSFET",
+        "24V MOSFET",
+        "logic level MOSFET",
+        "N-channel MOSFET"
+      ],
+      "catalogRows": 5,
+      "ms": 2160,
+      "samples": [
+        "1ED3123MU12HXUMA1",
+        "1ED3120MC12HXUMA1",
+        "1ED020I12FA2XUMA2"
+      ],
+      "error": ""
+    },
+    {
+      "query": "Find a 3.3 V linear regulator that can supply at least 500 mA from a 5 V input.",
+      "discovery": true,
+      "deterministicTable": true,
+      "taxonomy": "",
+      "searchTerms": [
+        "3.3V LDO",
+        "linear regulator 3.3V",
+        "IC VOLT REG 3.3V",
+        "fixed voltage regulator 3.3V"
+      ],
+      "catalogRows": 1,
+      "ms": 106871,
+      "samples": [
+        "5962-9583801Q2A"
+      ],
+      "error": ""
+    },
+    {
+      "query": "Find a 5 V LDO in SOT-23 surface mount",
+      "discovery": true,
+      "deterministicTable": true,
+      "taxonomy": "",
+      "searchTerms": [
+        "5V LDO",
+        "linear regulator 5V",
+        "IC VOLT REG 5V",
+        "fixed voltage regulator 5V"
+      ],
+      "catalogRows": 0,
+      "ms": 92413,
+      "samples": [],
+      "error": ""
+    },
+    {
+      "query": "Suggest an N-channel MOSFET for 12 V automotive load",
+      "discovery": true,
+      "deterministicTable": true,
+      "taxonomy": "mosfet",
+      "searchTerms": [
+        "N channel MOSFET",
+        "N-CH MOSFET",
+        "12V MOSFET",
+        "automotive MOSFET",
+        "MOSFET"
+      ],
+      "catalogRows": 5,
+      "ms": 6464,
+      "samples": [
+        "1ED3123MU12HXUMA1",
+        "1ED3120MC12HXUMA1",
+        "Dual 60V N-Channel Trench MOSFET"
+      ],
+      "error": ""
+    },
+    {
+      "query": "Show 5 op-amps in SOIC package from Rochester.",
+      "discovery": true,
+      "deterministicTable": true,
+      "taxonomy": "op_amps",
+      "searchTerms": [
+        "operational amplifier",
+        "op amp",
+        "amplifier",
+        "Operational Amplifiers"
+      ],
+      "catalogRows": 5,
+      "ms": 3213,
+      "samples": [
+        "AD629AR-REEL7",
+        "AD745JR-16-REEL7",
+        "AD744JR-REEL"
+      ],
+      "error": ""
+    },
+    {
+      "query": "Find 3 in-stock battery management ICs under $8",
+      "discovery": true,
+      "deterministicTable": true,
+      "taxonomy": "battery_management",
+      "searchTerms": [
+        "battery management",
+        "battery charger",
+        "fuel gauge",
+        "Battery Management"
+      ],
+      "catalogRows": 3,
+      "ms": 2077,
+      "samples": [
+        "AD8450ASTZ-RL",
+        "AD7284WBSWZ-RL",
+        "AD7280WBSTZ-RL"
+      ],
+      "error": ""
+    },
+    {
+      "query": "Find 5 voltage supervisors in stock",
+      "discovery": false,
+      "deterministicTable": false,
+      "taxonomy": "voltage_supervisor",
+      "searchTerms": [
+        "voltage supervisor",
+        "reset ic",
+        "supervisor ic",
+        "watchdog",
+        "Voltage supervisor / reset"
+      ],
+      "catalogRows": 5,
+      "ms": 2737,
+      "samples": [
+        "2U3824-33QDBVRG4Q1",
+        "2T28-33QDBVRG4Q1",
+        "2U3836E18QDBVRG4Q1"
+      ],
+      "error": ""
+    },
+    {
+      "query": "Find SRAM memory 512K x 8",
+      "discovery": true,
+      "deterministicTable": false,
+      "taxonomy": "",
+      "searchTerms": [
+        "512K",
+        "memory",
+        "SRAM memory 512K x 8"
+      ],
+      "catalogRows": 5,
+      "ms": 2460,
+      "samples": [
+        "CY7C1512KV18-300BZXI",
+        "CY7C1512KV18-250BZXC",
+        "CY7C1512KV18-300BZXC"
+      ],
+      "error": ""
+    },
+    {
+      "query": "Find a low-power MCU with built-in BLE.",
+      "discovery": true,
+      "deterministicTable": true,
+      "taxonomy": "",
+      "searchTerms": [
+        "microcontroller",
+        "a low-power MCU with built-in BLE.",
+        "a low-power MCU built-in BLE."
+      ],
+      "catalogRows": 5,
+      "ms": 4974,
+      "samples": [
+        "88MW300-B0-NAPE/AZ",
+        "88MW322-A0-NXUE/AZ",
+        "88MW302-B0-NXUE/AZ"
+      ],
+      "error": ""
+    },
+    {
+      "query": "What is TLS 360?",
+      "discovery": false,
+      "deterministicTable": false,
+      "taxonomy": "",
+      "searchTerms": [
+        "What is TLS 360?"
+      ],
+      "catalogRows": 5,
+      "ms": 1740,
+      "samples": [
+        "2SC3360-T1B-A",
+        "2SA1360-O(Q)",
+        "2SA1360-Y(Q)"
+      ],
+      "error": ""
+    },
+    {
+      "query": "Compare TLV1117-50 vs LP2985-50",
+      "discovery": false,
+      "deterministicTable": false,
+      "taxonomy": "",
+      "searchTerms": [
+        "TLV1117-50",
+        "LP2985-50",
+        "Compare TLV1117-50 vs LP2985-50"
+      ],
+      "catalogRows": 5,
+      "ms": 1375,
+      "samples": [
+        "TLV1117-50CKVURG3",
+        "TLV1117-50CDCYR",
+        "TLV1117-50CDRJR"
+      ],
+      "error": ""
+    }
+  ]
+}

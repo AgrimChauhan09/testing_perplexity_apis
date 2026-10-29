@@ -1,0 +1,158 @@
+[
+  {
+    "id": "e01",
+    "category": "exact_product",
+    "query": "What is the maximum operating temperature of AM27C512-150JC?",
+    "expectedProduct": "AM27C512",
+    "expectedInformation": "maximum operating temperature from AM27C512 datasheet"
+  },
+  {
+    "id": "e02",
+    "category": "exact_product",
+    "query": "AM27C512-150JC maximum operating temperature",
+    "expectedProduct": "AM27C512-150JC",
+    "expectedInformation": "operating temperature limit"
+  },
+  {
+    "id": "e03",
+    "category": "specification",
+    "query": "What is the supply voltage for ADSP-2101?",
+    "expectedProduct": "ADSP-2101",
+    "expectedInformation": "supply voltage / VDD"
+  },
+  {
+    "id": "e04",
+    "category": "specification",
+    "query": "What package is ADSP-2101BPZ-100 available in?",
+    "expectedProduct": "ADSP-2101BPZ-100",
+    "expectedInformation": "package type"
+  },
+  {
+    "id": "e05",
+    "category": "specification",
+    "query": "What is the max clock frequency for ADSP-2101?",
+    "expectedProduct": "ADSP-2101",
+    "expectedInformation": "clock / CLKIN / speed grade MHz"
+  },
+  {
+    "id": "e06",
+    "category": "specification",
+    "query": "What is the access time for AM27C512-150JC?",
+    "expectedProduct": "AM27C512",
+    "expectedInformation": "access time ns"
+  },
+  {
+    "id": "e07",
+    "category": "part_number",
+    "query": "Tell me about AM27C512-150JC.",
+    "expectedProduct": "AM27C512-150JC",
+    "expectedInformation": "part overview from datasheet"
+  },
+  {
+    "id": "e08",
+    "category": "part_number",
+    "query": "What is MC68040FE40A?",
+    "expectedProduct": "MC68040FE40A",
+    "expectedInformation": "microprocessor summary specs"
+  },
+  {
+    "id": "e09",
+    "category": "series",
+    "query": "What is the AM27C512 series?",
+    "expectedProduct": "AM27C512",
+    "expectedInformation": "EPROM series description"
+  },
+  {
+    "id": "e10",
+    "category": "series",
+    "query": "ADSP-2100 family features",
+    "expectedProduct": "ADSP-2101",
+    "expectedInformation": "ADSP-21xx family features"
+  },
+  {
+    "id": "e11",
+    "category": "theory",
+    "query": "What is a Zener diode?",
+    "expectedProduct": null,
+    "expectedInformation": "general theory — route theory, not forced RAG"
+  },
+  {
+    "id": "e12",
+    "category": "theory",
+    "query": "What is a voltage regulator?",
+    "expectedProduct": null,
+    "expectedInformation": "general theory"
+  },
+  {
+    "id": "e13",
+    "category": "mixed",
+    "query": "What is a Zener diode and what is the breakdown voltage of 1N4742?",
+    "expectedProduct": "1N4742",
+    "expectedInformation": "theory + part-specific if indexed"
+  },
+  {
+    "id": "e14",
+    "category": "follow_up",
+    "query": "What is its maximum temperature?",
+    "expectedProduct": null,
+    "expectedInformation": "follow-up needs thread context",
+    "contextQuery": "Tell me about AM27C512-150JC."
+  },
+  {
+    "id": "e15",
+    "category": "follow_up",
+    "query": "What package does it use?",
+    "expectedProduct": null,
+    "expectedInformation": "follow-up package",
+    "contextQuery": "What package is ADSP-2101BPZ-100 available in?"
+  },
+  {
+    "id": "e16",
+    "category": "exact_product",
+    "query": "Absolute maximum ratings for LM107H883",
+    "expectedProduct": "LM107H/883",
+    "expectedInformation": "absolute maximum ratings table"
+  },
+  {
+    "id": "e17",
+    "category": "specification",
+    "query": "P87C52SFAA supply voltage and clock frequency limits",
+    "expectedProduct": "P87C52SFAA",
+    "expectedInformation": "supply and clock limits"
+  },
+  {
+    "id": "e18",
+    "category": "part_number",
+    "query": "54LS96BEA output voltage and current drive",
+    "expectedProduct": "54LS96BEA",
+    "expectedInformation": "output voltage / drive"
+  },
+  {
+    "id": "e19",
+    "category": "specification",
+    "query": "ICM7170 voltage supervisor threshold",
+    "expectedProduct": "ICM7170",
+    "expectedInformation": "threshold voltage"
+  },
+  {
+    "id": "e20",
+    "category": "exact_product",
+    "query": "What is the input voltage range of CA3080A?",
+    "expectedProduct": "CA3080A",
+    "expectedInformation": "input voltage range"
+  },
+  {
+    "id": "e21",
+    "category": "specification",
+    "query": "EP610DC-25 propagation delay or speed grade",
+    "expectedProduct": "EP610DC-25",
+    "expectedInformation": "propagation delay"
+  },
+  {
+    "id": "e22",
+    "category": "series",
+    "query": "MG87C196KD-20 microcontroller memory map",
+    "expectedProduct": "MG87C196KD-20",
+    "expectedInformation": "memory map / features"
+  }
+]

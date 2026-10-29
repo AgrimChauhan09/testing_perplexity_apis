@@ -26,7 +26,7 @@ import {
   saveProject,
   deleteUserProject,
 } from "./projectStore.js";
-import { getClientChromaOptions, getSeparateAdminCredentials } from "./clientConfig.js";
+import { assertClientSecret, getClientChromaOptions, getClientConfig, getSeparateAdminCredentials } from "./clientConfig.js";
 import {
   companyChromaUsersCollectionName,
   deleteCompanySession,
@@ -1316,6 +1316,57 @@ app.post("/api/admin/rochester/index/sync", adminAuthMiddleware, async (req, res
   } catch (err) {
     console.error("Rochester index sync error:", err);
     return res.status(500).json({ error: "Failed to sync Rochester index" });
+  }
+});
+
+/** Rochester datasheet RAG — Postman / API testing (same Chroma DB + Xenova embeddings as ingest). */
+function rochesterClientSecretMiddleware(req, res, next) {
+  try {
+    const cfg = getClientConfig("rochester-electronics");
+    const secret =
+      req.headers["x-client-secret"] ||
+      req.headers["x-rochester-client-secret"] ||
+      req.body?.client_secret;
+    assertClientSecret(cfg, secret);
+    return next();
+  } catch {
+    return res.status(401).json({
+      error: "Invalid client secret. Send header x-client-secret (ROCHESTER_CLIENT_SECRET from .env).",
+    });
+  }
+}
+
+app.post("/api/rochester/datasheet-rag/search", rochesterClientSecretMiddleware, async (req, res) => {
+  try {
+    const query = String(req.body?.query || "").trim();
+    const topK = Number(req.body?.topK || req.body?.top_k || process.env.RAG_TOP_K || 8);
+    if (!query) return res.status(400).json({ error: "query is required" });
+    const { searchDatasheetRag } = await import("./rochesterDatasheetRag.js");
+    return res.json(await searchDatasheetRag(query, topK));
+  } catch (err) {
+    console.error("[rochester/datasheet-rag/search]", err);
+    return res.status(500).json({ error: err.message || "Search failed" });
+  }
+});
+
+app.post("/api/rochester/datasheet-rag/ask", rochesterClientSecretMiddleware, async (req, res) => {
+  try {
+    const query = String(req.body?.query || "").trim();
+    const topK = Number(req.body?.topK || req.body?.top_k || process.env.RAG_TOP_K || 8);
+    if (!query) return res.status(400).json({ error: "query is required" });
+    const { answerDatasheetRagWithGroq } = await import("./rochesterDatasheetRag.js");
+    const messages = Array.isArray(req.body?.messages) ? req.body.messages : [];
+    return res.json(
+      await answerDatasheetRagWithGroq(query, topK, {
+        messages,
+        isFollowUp: Boolean(req.body?.isFollowUp),
+        isNarrowFollowUp: Boolean(req.body?.isNarrowFollowUp),
+        topicHint: req.body?.topicHint,
+      })
+    );
+  } catch (err) {
+    console.error("[rochester/datasheet-rag/ask]", err);
+    return res.status(500).json({ error: err.message || "Ask failed" });
   }
 });
 

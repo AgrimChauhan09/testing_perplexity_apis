@@ -3,6 +3,7 @@
  */
 
 import { naturalizeAssistantVoice } from "./assistantVoice.js";
+import { applyRochesterEvidenceSafeguards } from "./rochesterEvidenceValidation.js";
 import { extractPartCandidates } from "./partNumbers.js";
 import {
   extractOutputVoltageHint,
@@ -298,6 +299,11 @@ export function validateRochesterAnswer(text = "", options = {}) {
 
   out = pruneHollowDatasheetSections(out);
   out = naturalizeAssistantVoice(out);
+
+  out = applyRochesterEvidenceSafeguards(out, {
+    searchResults: options.searchResults,
+    userQuery: options.userQuery,
+  });
 
   if (options.requireNextStep && !NEXT_STEP_RE.test(out)) {
     if (!out.includes("contact-us") && !out.includes("Contact Us")) {

@@ -93,7 +93,10 @@ export function buildRochesterProductListAnswer(results = [], userQuery = "", op
   );
   if (!catalogRows.length) return "";
   const rowsForTable = requested ? catalogRows.slice(0, requested) : catalogRows;
-  const table = buildProductListMarkdownTable(rowsForTable, { requestedCount: requested });
+  const table = buildProductListMarkdownTable(rowsForTable, {
+    requestedCount: requested,
+    listingOnly: Boolean(options.listingOnly),
+  });
   if (!table) return "";
   const shown = rowsForTable.length;
   const shortage = requested && catalogRows.length < requested;
@@ -199,6 +202,82 @@ export function buildCatalogPartDetailsTable(results = [], mpn = "") {
   return { table: lines.join("\n"), match, read };
 }
 
+/** User asked for a narrative on one MPN (not stock-only or PDF-only). */
+export function isRochesterPartBriefQuery(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  const part = extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0];
+  if (!part || q.length > 220) return false;
+  if (isRochesterCatalogLookupQuery(q) || isRochesterSpecLookupQuery(q)) return false;
+  return /\b(tell me about|what is|what are|describe|overview|information on|info on)\b/i.test(q);
+}
+
+const FALSE_ABSENCE_RE =
+  /\b(not (?:currently )?(?:in )?continued manufacture|not available from Rochester|not listed by Rochester|cannot find this part|technical characteristics.*not available|not available from the sources)\b/i;
+
+/** Groq sometimes denies a part that catalogue/RAG evidence still lists. */
+export function answerDeniesCatalogListing(text = "", userQuery = "", results = []) {
+  const q = String(userQuery || "").trim();
+  if (!FALSE_ABSENCE_RE.test(String(text || ""))) return false;
+  const part =
+    extractRequestedCatalogPart(q) ||
+    extractPartCandidates(q, { max: 1 })[0] ||
+    "";
+  if (!part) return false;
+  const match = resolveCatalogMatchForRequest(results, part);
+  if (match.listedPart) return true;
+  const prefix = partPrefixKey(part);
+  return (Array.isArray(results) ? results : []).some((row) => {
+    const blob = normalizePartKey(`${row.title || ""} ${row.snippet || ""} ${row.listProductMpn || ""}`);
+    return blob.includes(normalizePartKey(part)) || (prefix.length >= 6 && blob.includes(prefix));
+  });
+}
+
+/** Prose part brief when synthesis contradicts retrieved evidence (no "Introduction" headings). */
+export function buildRochesterPartResearchOverview(results = [], part = "") {
+  const mpn = String(part || "").trim();
+  const { match, read } = buildCatalogPartDetailsTable(results, mpn);
+  const listed = read("Manufacturer OPN") || mpn;
+  const mfr = read("Manufacturer");
+  const desc = read("Description");
+  const cat = read("Category") || read("Technology Subcategory");
+  const pkg = read("Package");
+  const life = read("Manufacturer life cycle");
+  const rohs = read("RoHS");
+  const pageUrl = String(match?.url || pickCatalogPageUrl(results, listed) || "").trim();
+  const pdf = pickBestDatasheetUrl(results, listed);
+
+  const ragRow = (Array.isArray(results) ? results : []).find(
+    (row) =>
+      row.sourceType === "datasheet" &&
+      normalizePartKey(`${row.title || ""} ${row.listProductMpn || ""}`).includes(normalizePartKey(listed))
+  );
+  const ragExcerpt = String(ragRow?.snippet || "")
+    .replace(/^Catalogue record:\s*/i, "")
+    .replace(/Rochester product page \(not the datasheet PDF\):[^\n]+\n?/gi, "")
+    .trim();
+
+  const lead = [];
+  lead.push(
+    `**${listed}**${mfr ? ` is listed by Rochester as a **${mfr}** component` : " is listed in the Rochester catalogue"}${cat ? ` (${cat})` : ""}${desc ? `: ${desc.replace(/\.\s*$/, "")}.` : "."}`
+  );
+  if (life) lead.push(`Catalogue life-cycle field: **${life}**.`);
+  if (pageUrl) lead.push(`See the [Rochester product page](${pageUrl}) for ordering context.`);
+
+  const bullets = [];
+  if (pkg) bullets.push(`- **Package:** ${pkg}`);
+  if (rohs) bullets.push(`- **RoHS:** ${rohs}`);
+  if (read("Technology Group")) bullets.push(`- **Technology group:** ${read("Technology Group")}`);
+
+  let out = lead.join(" ");
+  if (bullets.length) out += `\n\n${bullets.join("\n")}`;
+  if (ragExcerpt && ragExcerpt.length > 80) {
+    out += `\n\n${ragExcerpt.slice(0, 2400).trim()}`;
+  }
+  const ds = formatDatasheetMarkdownSection(listed, pdf?.url);
+  if (ds) out += `\n\n${ds}`;
+  return out.trim();
+}
+
 export function buildRochesterSpecAndDatasheetAnswer(results = [], part = "") {
   const mpn = String(part || "").trim();
   const { table, match, read } = buildCatalogPartDetailsTable(results, mpn);
@@ -260,6 +339,10 @@ export function pickBestDatasheetUrl(results = [], part = "") {
     const url = datasheetUrlFromResult(item);
     if (!url) continue;
     if (!hint) return { url, title: item.title || `${hint} datasheet (PDF)` };
+    const mpn = item.listProductMpn || listedPartFromCatalogItem(item, hint);
+    if (mpn && normalizePartKey(mpn) === normalizePartKey(hint)) {
+      return { url, title: item.title || `${hint} datasheet (PDF)` };
+    }
     const blob = normalizePartKey(`${item.title || ""} ${item.url || ""} ${item.snippet || ""}`);
     if (blob.includes(prefix)) return { url, title: item.title || `${hint} datasheet (PDF)` };
   }

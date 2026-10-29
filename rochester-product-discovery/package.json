@@ -1,0 +1,32 @@
+{
+  "name": "rochester-product-discovery",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "POC: Rochester category/search listing → Commerce Product API → datasheet mapping",
+  "scripts": {
+    "discover": "node src/run.js",
+    "discover:ldo": "node src/run.js --search-term LDO --limit 40",
+    "discover:amplifiers": "node src/run.js --search-term Amplifiers --limit 40",
+    "discover:full-sitemap": "node src/run.js --mode sitemap --full --output-dir ./output/full-catalog --resume",
+    "finalize:full-catalog": "node src/finalizeCheckpoint.js ./output/full-catalog",
+    "download:datasheets": "node src/downloadDatasheets.js --concurrency 10 --pdf-dir ./datasheets",
+    "download:datasheets:smoke": "node src/downloadDatasheets.js --limit 20",
+    "extract:rochester-manufacturer": "node src/extractRochesterManufacturerDatasheets.js",
+    "download:rochester-datasheets": "node src/extractRochesterManufacturerDatasheets.js && node src/downloadRochesterManufacturerDatasheets.js",
+    "rag:prepare": "node src/rag/runPipeline.js",
+    "rag:ingest": "node src/rag/ingestVectors.js",
+    "rag:ingest:reset": "node src/rag/ingestVectors.js --reset",
+    "rag:test-retrieval": "node src/rag/runRetrievalTests.js",
+    "rag:eval": "node src/rag/runEvalSuite.js",
+    "rag:query": "node src/rag/cliQuery.js"
+  },
+  "dependencies": {
+    "@chroma-core/default-embed": "^0.1.9",
+    "@huggingface/transformers": "^4.3.2",
+    "chromadb": "^3.5.0",
+    "dotenv": "^18.0.9",
+    "pdf-parse": "^1.1.1",
+    "pdfjs-dist": "^4.10.38"
+  }
+}

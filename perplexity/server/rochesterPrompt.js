@@ -8,7 +8,9 @@ import {
   isSamePartEquivalenceQuestion,
   resolveComparisonPairFromThread,
 } from "./conversationEntities.js";
+import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
 import { classifyRochesterIntent } from "./rochesterIntent.js";
+import { resolveOrdinalProductIndex } from "./conversationEntities.js";
 import { ROCHESTER_TECHNICAL_ASSISTANT_RULES } from "./rochesterTechnicalAssistantRules.js";
 
 export const ROCHESTER_REFUSAL_LINE = "I couldn't find that information.";
@@ -127,7 +129,8 @@ export const ROCHESTER_SYSTEM_PROMPT =
   "- Near-matches are **possible matches** requiring user confirmation.\n\n" +
   "FORMATTING:\n" +
   "- Output ONLY the final user-facing answer. No planning or meta text.\n" +
-  "- Use ## Technical overview (or ## Technical overview — PartName) for the main spec block; use ## Comparison only when comparing.\n" +
+  "- Use ## Technical overview (or ## Technical overview — PartName) for the main spec block; use bullet lines `- **Label:** value` for specs — not Parameter | Value tables unless the user asked for stock/price/ordering.\n" +
+  "- Use ## Comparison only when the user compares two or more parts.\n" +
   "- Do NOT add ## Official sources in the body — the server appends verified links.\n" +
   "- Do NOT add ## Related questions — end with one conversational next-step question instead (unless the turn instructions say otherwise).\n" +
   "- No horizontal rules (---). No raw URLs in prose (use markdown links).";
@@ -160,11 +163,24 @@ export function buildRochesterTurnInstructions({
   isNarrowFollowUp = false,
   conversationState = null,
   messages = [],
+  datasheetRagMode = false,
+  theoryOnlyTurn = false,
+  mixedTheoryRagTurn = false,
+  productListCount = null,
+  conversationConstraintsText = "",
 } = {}) {
   const q = String(question || "").trim();
   const wantsCommerce = rochesterQueryRequestsCommerce(q);
+  const listCount =
+    productListCount != null && Number(productListCount) > 0
+      ? Math.min(20, Math.max(1, Number(productListCount)))
+      : productListCountFromQuery(q)?.count || null;
   let lines = [];
   const threadMessages = Array.isArray(messages) ? messages : [];
+
+  if (conversationConstraintsText) {
+    lines.push(conversationConstraintsText);
+  }
 
   const userTurnCount = threadMessages.filter((m) => m?.role === "user").length;
   if (
@@ -189,7 +205,7 @@ export function buildRochesterTurnInstructions({
     ].join("\n");
   }
 
-  if (isNarrowFollowUp) {
+  if (isNarrowFollowUp && !datasheetRagMode) {
     const procurement =
       /\b(units?|quantity|qty|supply|fulfill|whole|full)\b/i.test(q) ||
       /\bneed\s+[\d,]+/i.test(q);
@@ -224,7 +240,22 @@ export function buildRochesterTurnInstructions({
       `Follow-up: the active part/topic is ${topicHint}. Resolve pronouns to ${topicHint}. Do not switch parts.`,
       "Do not repeat the prior answer verbatim — answer only what changed in this question."
     );
-  } else if (topicHint && !isFollowUp) {
+  } else if (isFollowUp && listCount) {
+    lines.push(
+      "Follow-up on the prior product list in this thread. Resolve \"first/second/2nd product\" to the ordered MPNs from the previous assistant answer — do not search for unrelated parts."
+    );
+  }
+
+  const ordinalIdx = resolveOrdinalProductIndex(q);
+  if (ordinalIdx >= 0 && conversationState?.priorRecommendedMpns?.length) {
+    const mpn = conversationState.priorRecommendedMpns[ordinalIdx];
+    if (mpn) {
+      lines.push(
+        `ORDINAL FOLLOW-UP: the user means product #${ordinalIdx + 1} in the prior list — **${mpn}**. Answer ONLY about ${mpn} (2–4 sentences for a single facet such as manufacturer). Do not introduce other MPNs.`
+      );
+    }
+  }
+  if (topicHint && !isFollowUp) {
     lines.push(`Primary subject: ${topicHint}. Only attribute facts to this part unless comparing explicitly.`);
   }
 
@@ -276,10 +307,13 @@ export function buildRochesterTurnInstructions({
   }
 
   if (/\b(give|show|list|find)\b.*\b\d+\b.*\bproduct/i.test(q) || /\b\d+\s+products?\b/i.test(q)) {
+    const n = listCount || productListCountFromQuery(q)?.count;
     lines.push(
       wantsCommerce
         ? "Intent: PRODUCT_SEARCH with commerce. List only verified in-stock rows if filtered; stock/price from catalogue only."
-        : "Intent: PRODUCT_SEARCH. Return up to N verified technical matches with a short ## Technical overview each — no stock/price table on this turn. No category-only answers."
+        : n
+          ? `Intent: PRODUCT_SEARCH — return exactly ${n} distinct parts with a Perplexity-style ## section per MPN (intro + bullet specs, NO spec tables).`
+          : "Intent: PRODUCT_SEARCH. Return verified technical matches with a short ## Technical overview each — no stock/price table on this turn. No category-only answers."
     );
   }
   if (/\b(only\s+show|in\s+stock\s+only|available\s+now)\b/i.test(q)) {
@@ -342,7 +376,49 @@ export function buildRochesterTurnInstructions({
     );
   }
 
-  if (wantsCommerce) {
+  if (datasheetRagMode && theoryOnlyTurn) {
+    lines.push(
+      "THEORY / GENERAL ELECTRONICS QUESTION — no datasheet PDF excerpts are attached for this turn.",
+      "Give a clear, accurate technical explanation (definition, operation, comparison) in plain language.",
+      "Do not invent Rochester part numbers or numeric specs without evidence.",
+      "No Parameter | Value tables unless the user asked for specific part data.",
+      "End with ONE optional question about whether they want Rochester catalogue examples."
+    );
+  } else if (datasheetRagMode && mixedTheoryRagTurn) {
+    lines.push(
+      "MIXED THEORY + ROCHESTER PARTS — structure:",
+      "1) Short theory section answering the general concept.",
+      "2) Rochester section using ONLY numbered PDF excerpts for specific parts (one block per MPN).",
+      "Never mix specifications across different part numbers.",
+      "GROUNDING (product sections): use only datasheet evidence for each MPN; omit unknown parameters instead of placeholder rows."
+    );
+  } else if (datasheetRagMode && !wantsCommerce) {
+    if (listCount) {
+      lines.push(
+        `PRODUCT LIST — user asked for ${listCount} distinct Rochester parts.`,
+        `The numbered (OFFICIAL DATASHEET PDF) rows below are ${listCount} different MPNs — you MUST write about all ${listCount}. Never stop at 3 or 4.`,
+        `Opening paragraph: name every MPN and one-line role (memory, MCU, regulator, etc.).`,
+        `Then exactly ${listCount} sections: ## {MPN} — for each: (1) 2–3 sentence introduction, (2) bullet list of confirmed specs using **Label:** value lines (NO markdown tables), (3) optional one-sentence application note.`,
+        "Do NOT use Parameter | Value tables anywhere on this turn.",
+        "End with ONE closing question about availability, pricing, or narrowing the list."
+      );
+    }
+    lines.push(
+      "DATASHEET RAG RESEARCH MODE — PDF excerpts are evidence; you expand them into a full Perplexity-style research report.",
+      "Mandatory depth: multiple paragraphs — RAG text is short; Groq must synthesise readable engineering prose (do not stop at a 2–4 sentence summary).",
+      "SINGLE-PART structure (natural research prose — NO headings titled Introduction or Technical overview):",
+      "- Start with one paragraph (3–4 sentences): what the part is, manufacturer/family, and how it fits the user's question.",
+      "- Then bullet specs from evidence only: `- **Supply voltage:** …`, `- **Package:** …` (NO Parameter | Value tables).",
+      "- Optional short paragraphs on timing, interfaces, or design notes when the PDF/catalog fields support them.",
+      "- If a verified datasheet PDF URL is in the evidence, end with a single markdown link to it.",
+      "- NEVER claim the part is unavailable, not in manufacture, or missing from Rochester when numbered catalogue or PDF evidence lists that MPN.",
+      "Forbidden: Parameter | Value tables, Requirement-match tables, ## Related questions, retrieval/snippet meta.",
+      "Use plain-text timing notation (t_SU, t_hold, f_MAX) — never HTML <sub> or <sup> tags.",
+      "GROUNDING: numeric values must match PDF excerpts exactly; omit unknown parameters instead of placeholder rows.",
+      "Never mention snippets, retrieval, excerpts, or evidence pipelines.",
+      "If the user later asks for stock/price/availability, a compact ## Part details Attribute | Value table is allowed (catalogue fields only)."
+    );
+  } else if (wantsCommerce) {
     lines.push(
       "Use ONLY the numbered results below. User asked for commerce details — answer stock/price/availability from catalogue fields only; compact table allowed. No sales pitch. No ## Related questions."
     );
