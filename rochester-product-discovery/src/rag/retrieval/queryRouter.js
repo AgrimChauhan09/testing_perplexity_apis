@@ -28,7 +28,9 @@ export function classifyRetrievalQuery(query = "") {
   const hasDatasheetCue = DATASHEET_CUES.test(q) || parts.length > 0;
   const parametricMatch =
     PARAMETRIC_PRODUCT_RE.test(q) &&
-    /\b(\d+(?:\.\d+)?)\s*v\b|\b(at least|minimum|>=)\s*\d+\s*(ma|a)\b/i.test(q);
+    (/\b(\d+(?:\.\d+)?)\s*v\b/i.test(q) ||
+      /\b(at least|minimum|>=|rated for)\s*\d+\s*(ma|a)\b/i.test(q) ||
+      /\b\d+\s*mA\b/i.test(q));
 
   if (parametricMatch && !detectedPart) {
     return { route: "parametric", detectedPart: null, theorySpan: null };

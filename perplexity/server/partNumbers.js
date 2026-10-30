@@ -81,6 +81,8 @@ export function extractPartCandidates(text = "", { max = 6 } = {}) {
 
   for (const match of source.matchAll(TOKEN_PATTERN)) {
     pushPartToken(found, seen, match[0], max);
+    const glued = splitGluedSearchVerbToken(match[0]);
+    if (glued) pushPartToken(found, seen, glued, max);
     if (found.length >= max) break;
   }
   if (found.length < max) {
@@ -91,6 +93,15 @@ export function extractPartCandidates(text = "", { max = 6 } = {}) {
   }
 
   return found.slice(0, max);
+}
+
+/** "findstm32l151…" without a space — peel common search verbs off the MPN token. */
+function splitGluedSearchVerbToken(token = "") {
+  const raw = String(token || "").trim();
+  const m = /^(?:find|search|lookup|locate|show|get|need|want)([A-Za-z0-9].+)$/i.exec(raw);
+  if (!m?.[1]) return "";
+  const rest = m[1].replace(/[?.!,]+$/, "").trim();
+  return isPartLikeToken(rest) ? rest : "";
 }
 
 /** Part number in "specs of …" / "details for …" when token rules miss unicode or digit-led OPNs. */
@@ -104,6 +115,14 @@ export function extractRequestedCatalogPart(query = "") {
 
   const [fromTokens] = extractPartCandidates(source, { max: 1 });
   if (fromTokens) return fromTokens;
+
+  const findPart = source.match(
+    /\b(?:find|search|lookup|locate|show|get)\s+([A-Za-z0-9][A-Za-z0-9\-/]+)/i
+  );
+  if (findPart?.[1]) {
+    const candidate = findPart[1].replace(/[?.!,]+$/, "").trim();
+    if (isPartLikeToken(candidate)) return candidate;
+  }
 
   const specOf = source.match(
     /\b(?:spec(?:ification)?s?|details?|info(?:rmation)?|data)\s+(?:of|for|on)\s+([A-Za-z0-9][A-Za-z0-9\-/]+)/i

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { RAG_ROOT } from "../config.js";
+import { queryTokens } from "./tokenize.js";
 
 let rerankerPromise = null;
 let rerankerFailed = false;
@@ -35,6 +36,20 @@ async function getRerankerPipeline(modelId, options = {}) {
   return rerankerPromise;
 }
 
+/** Cheap API-path tie-breaker. Re-embedding every candidate adds 20+ serial model calls. */
+function lightweightRerank(query, candidates, topK) {
+  const terms = queryTokens(query);
+  const scored = candidates.map((candidate) => {
+    const body = `${candidate.product || ""} ${candidate.section || ""} ${candidate.text || ""}`.toLowerCase();
+    const matches = terms.reduce((count, term) => count + (body.includes(term) ? 1 : 0), 0);
+    const lexical = terms.length ? matches / terms.length : 0;
+    const base = candidate.finalScore ?? candidate.rrfScore ?? candidate.similarity ?? 0;
+    return { ...candidate, rerankScore: base + lexical * 0.08, rerankerFallback: "lexical_tiebreak" };
+  });
+  return scored.sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0))
+    .slice(0, topK).map((candidate, index) => ({ ...candidate, rerankRank: index + 1 }));
+}
+
 /**
  * Score query–passage pairs with BGE cross-encoder (candidate set only).
  * Falls back to embedding cosine similarity when the reranker model is unavailable.
@@ -57,7 +72,7 @@ export async function rerankCandidates(
     ? null
     : await getRerankerPipeline(model, rerankOpts);
   if (!pipe) {
-    if (embedder?.embedQuery) {
+    if (process.env.RAG_RERANKER_REEMBED === "1" && embedder?.embedQuery) {
       const qv = await embedder.embedQuery(String(query || "").trim());
       const scored = [];
       for (const c of candidates) {
@@ -76,12 +91,7 @@ export async function rerankCandidates(
       scored.sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0));
       return scored.slice(0, topK).map((c, i) => ({ ...c, rerankRank: i + 1 }));
     }
-    return candidates.slice(0, topK).map((c, i) => ({
-      ...c,
-      rerankScore: c.finalScore ?? c.rrfScore ?? 0,
-      rerankRank: i + 1,
-      rerankerSkipped: true,
-    }));
+    return lightweightRerank(query, candidates, topK);
   }
 
   const q = String(query || "").trim();

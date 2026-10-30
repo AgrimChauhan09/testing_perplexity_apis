@@ -17,6 +17,7 @@
 import { extractPartCandidates, extractRequestedCatalogPart, normalizePartKey } from "./partNumbers.js";
 import {
   isPriorProductListFollowUp,
+  isProcurementQuantityFollowUp,
   requiresFreshCatalogSearch,
 } from "./rochesterProductMemory.js";
 
@@ -107,7 +108,15 @@ export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = 
  * @returns {{ strategy: string, reason: string, commerceSupplement: boolean }}
  */
 export function interpretRochesterRetrievalStrategy(userQuery = "", messages = [], opts = {}) {
+  const topicHint = String(opts.topicHint || "").trim();
   if (isRochesterDatasheetRagMode()) {
+    if (topicHint && isProcurementQuantityFollowUp(userQuery)) {
+      return {
+        strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
+        reason: "quantity_follow_up_live_catalog",
+        commerceSupplement: true,
+      };
+    }
     return {
       strategy: ROCHESTER_RETRIEVAL.DATASHEET_RAG,
       reason: "datasheet_rag_poc",

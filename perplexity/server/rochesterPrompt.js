@@ -10,6 +10,7 @@ import {
 } from "./conversationEntities.js";
 import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
 import { classifyRochesterIntent } from "./rochesterIntent.js";
+import { isProcurementQuantityFollowUp } from "./rochesterProductMemory.js";
 import { resolveOrdinalProductIndex } from "./conversationEntities.js";
 import { ROCHESTER_TECHNICAL_ASSISTANT_RULES } from "./rochesterTechnicalAssistantRules.js";
 
@@ -53,19 +54,19 @@ export function isRochesterParametricEngineeringQuery(question = "") {
 
 const PARAMETRIC_RESEARCH_REPORT_RULES =
   "PARAMETRIC RESEARCH REPORT (mandatory for this turn):\n" +
-  "- NEVER open with \"Here are N verified Rochester products from the live catalogue\" or any catalogue-only intro.\n" +
-  "- Step 1 — Parse hard requirements (output voltage, current, input supply, package, temperature, etc.) from the user message.\n" +
-  "- Step 2 — Evaluate EVERY (ROCHESTER CATALOGUE) row: pass/fail each hard requirement using only published description and catalogue fields.\n" +
-  "- Step 3 — Exclude or call out failures in prose (e.g. 150 mA part when user needs ≥500 mA). Do not list failed parts as confirmed matches.\n" +
-  "- Step 4 — For survivors, state what is verified vs not (e.g. cannot confirm 5 V input range until input operating range is in the data).\n" +
-  "- Opening: 1–2 sentences naming the strongest in-stock technical candidate and the main qualification gap (if any).\n" +
-  "- ## Candidate {product type}s — compact table: # | Part Number | Manufacturer | Technology Subcategory | Description | Stock | Rochester Link (markdown link in last column only; NO Price column unless user asked for pricing).\n" +
-  "- Note under the table that inventory figures are informational, not reservations.\n" +
-  "- ## Preferred candidate: {MPN} — why it leads; ### Part details — Attribute | Value table from verified fields only.\n" +
-  "- Explain fixed vs adjustable output when relevant; call out dropout, input range, thermal limits as \"Not specified in available data.\" when missing.\n" +
-  "- ## Secondary candidate(s) — for other verified options (e.g. out of stock but technically interesting).\n" +
-  "- ## Corrections to previous recommendations — if thread context or weak rows in results suggest earlier parts fail requirements, explain why.\n" +
-  "- ## Recommendation and next step — prioritize technical confirmation before ordering; one clear question or contact-us guidance.\n" +
+  "- Voice: Rochester Electronics technical researcher — calm, first-party, engineering-focused. Never say \"indexed evidence\", \"third-party\", \"verdict\", or echo internal labels like (OFFICIAL DATASHEET PDF).\n" +
+  "- Forbidden openers: **Verdict:**, \"A direct fit from…\", \"Based on indexed…\", or jumping straight into a spec table.\n" +
+  "- Structure (in order):\n" +
+  "  1) **Query context** — one short paragraph restating what the user is trying to solve (bold the key voltages, currents, and device type from their message).\n" +
+  "  2) **Recommendation** — one short paragraph naming the orderable **MPN** (correct category: MOSFET vs linear LDO vs op-amp) and why it satisfies the hard filters.\n" +
+  "  3) ## Technical overview — {MPN} — bullet lines only: `- **Label:** value` from verified excerpt rows; omit unknowns instead of filler rows.\n" +
+  "  4) Optional ## Design note — plain text (no LaTeX): dissipation / thermal caution when Vin, Vout, and load are known.\n" +
+  "- Do NOT use Attribute | Value markdown tables on this turn — bullets only.\n" +
+  "- Do NOT add ## Good alternatives unless the user explicitly asked for alternates.\n" +
+  "- Never recommend ambiguous family tokens (TPS77x33) as the final MPN.\n" +
+  "- If PRIMARY VERIFIED MPN is in the outline below, you MUST recommend it — do not claim \"no matching part\" or \"not in catalogue\".\n" +
+  "- No price/stock/MOQ unless the user asked for commerce this turn.\n" +
+  "- End with ONE clear next-step question (availability, pricing, package, datasheet, or alternates).\n" +
   "- Do NOT add ## Official sources (server appends). No ## Related questions.\n";
 
 export const ROCHESTER_SYSTEM_PROMPT =
@@ -111,7 +112,7 @@ export const ROCHESTER_SYSTEM_PROMPT =
   "- Rank candidates by fit; reject parts that fail current, voltage, or device-type requirements.\n" +
   "- Separate **verified** catalogue/description facts from **unverified** application qualifications (input range, thermal, capacitor network).\n" +
   "- Never dump the raw catalogue as the whole answer.\n" +
-  "- Use sections: opening verdict → ## Candidate … (shortlist table, Stock allowed, Price only if user asked) → ## Preferred candidate → optional ## Secondary → ## Recommendation and next step.\n\n" +
+  "- Parametric shortlists: query context → recommended MPN in prose → ## Technical overview bullets → optional ## Design note → one next-step question. Stock/price tables only when the user asked for commerce.\n\n" +
   "TRUSTED SOURCES ONLY:\n" +
   "- https://www.rocelec.com/ (product pages under /part/, Knowledge Base, Help Center, Resources, Contact)\n" +
   "- Official PDFs on rocelec.widen.net and embed.widencdn.net linked from Rochester catalogue records\n" +
@@ -142,7 +143,7 @@ export function buildRochesterGroundedSynthesisRules() {
     "- EXTRACTED_PRODUCT_DATA = numbered results in the user message, especially (ROCHESTER CATALOGUE) and (OFFICIAL DATASHEET PDF) rows.\n" +
     "- Default turn: B2B technical research — no price/stock/MOQ/packaging-order tables unless the user explicitly asked for commerce in this message.\n" +
     "- Rank and filter candidates against hard requirements before recommending; state which requirement failed for rejected parts (briefly, in prose).\n" +
-    "- PRODUCT_SEARCH / parametric: full research report (candidates table + preferred/secondary + qualification gaps) — never a catalogue-only dump with Price column.\n" +
+    "- PRODUCT_SEARCH / parametric: research report — query context paragraph, recommendation paragraph, ## Technical overview bullet specs, optional ## Design note — verified evidence only; no Attribute | Value tables; no unverified alternative lists.\n" +
     "- DATASHEET_REQUEST: if (OFFICIAL DATASHEET PDF) is present, link it in prose or under ## Datasheet; if absent, no apology about \"couldn't find datasheet on the website\".\n" +
     "- STOCK_PRICE_AVAILABILITY (only when user asked): report catalogue stock/status/price only; label estimates; no sales pitch.\n" +
     "- Compare MOSFETs/drivers under actual VGS and load conditions; do not select parts on VGS(th) alone.\n" +
@@ -168,6 +169,7 @@ export function buildRochesterTurnInstructions({
   mixedTheoryRagTurn = false,
   productListCount = null,
   conversationConstraintsText = "",
+  parametricContext = null,
 } = {}) {
   const q = String(question || "").trim();
   const wantsCommerce = rochesterQueryRequestsCommerce(q);
@@ -205,7 +207,15 @@ export function buildRochesterTurnInstructions({
     ].join("\n");
   }
 
-  if (isNarrowFollowUp && !datasheetRagMode) {
+  if (isFollowUp && topicHint && isProcurementQuantityFollowUp(q)) {
+    lines.push(
+      `QUANTITY / PROCUREMENT FOLLOW-UP for **${topicHint}** only — keep the exact MPN from this thread; never substitute a shorter family name (e.g. STM32L151) for the full orderable part.`,
+      "Use catalogue stock and unit price from EXTRACTED_PRODUCT_DATA. If stock ≥ requested quantity, say yes clearly first.",
+      "Do not claim the part is missing from the catalogue when a (ROCHESTER CATALOGUE) row lists that MPN."
+    );
+  }
+
+  if (isNarrowFollowUp && (!datasheetRagMode || isProcurementQuantityFollowUp(q))) {
     const procurement =
       /\b(units?|quantity|qty|supply|fulfill|whole|full)\b/i.test(q) ||
       /\bneed\s+[\d,]+/i.test(q);
@@ -257,10 +267,21 @@ export function buildRochesterTurnInstructions({
   }
   if (topicHint && !isFollowUp) {
     lines.push(`Primary subject: ${topicHint}. Only attribute facts to this part unless comparing explicitly.`);
+    if (rochesterQueryRequestsCommerce(q)) {
+      lines.push(
+        "NAMED-PART + AVAILABILITY: start with a natural 1–2 sentence introduction (what the part is and why it matters for the user's question), then answer catalogue availability/stock in the same voice — weave **stock** and **unit price** into prose or bullets; do not use template lines like \"You're asking whether Rochester can supply…\".",
+        "Then ## Technical overview — bullet lines `- **Label:** value` for key specs from evidence.",
+        "Include ## Datasheet with a markdown PDF link when a verified URL is in the results.",
+        "Do not end by asking whether to check availability if the user already asked."
+      );
+    }
   }
 
   if (isRochesterParametricEngineeringQuery(q) && !wantsCommerce) {
     lines.push(PARAMETRIC_RESEARCH_REPORT_RULES);
+    if (parametricContext?.addendum) {
+      lines.push(parametricContext.addendum);
+    }
     const minMa = q.match(/\bat least\s+(\d+(?:\.\d+)?)\s*mA\b/i);
     if (minMa) {
       lines.push(
@@ -345,7 +366,7 @@ export function buildRochesterTurnInstructions({
   if (comparison.pair.length === 2) {
     lines.push(
       comparison.clarifyPrompt ||
-        `COMPARISON: **${comparison.pair[0]}** vs **${comparison.pair[1]}** only.`,
+      `COMPARISON: **${comparison.pair[0]}** vs **${comparison.pair[1]}** only.`,
       "Use a compact comparison table for meaningful differences. Never claim the parts are the same SKU unless the records explicitly say so.",
       "Do not introduce other MPNs."
     );
@@ -406,11 +427,11 @@ export function buildRochesterTurnInstructions({
     lines.push(
       "DATASHEET RAG RESEARCH MODE — PDF excerpts are evidence; you expand them into a full Perplexity-style research report.",
       "Mandatory depth: multiple paragraphs — RAG text is short; Groq must synthesise readable engineering prose (do not stop at a 2–4 sentence summary).",
-      "SINGLE-PART structure (natural research prose — NO headings titled Introduction or Technical overview):",
-      "- Start with one paragraph (3–4 sentences): what the part is, manufacturer/family, and how it fits the user's question.",
-      "- Then bullet specs from evidence only: `- **Supply voltage:** …`, `- **Package:** …` (NO Parameter | Value tables).",
-      "- Optional short paragraphs on timing, interfaces, or design notes when the PDF/catalog fields support them.",
-      "- If a verified datasheet PDF URL is in the evidence, end with a single markdown link to it.",
+      "SINGLE-PART structure:",
+      "- Start with a short **Introduction** paragraph: what the part is, manufacturer/family, and how it fits the user's question.",
+      "- Then use `## Technical overview` with evidence-only bullet specs: `- **Supply voltage:** …`, `- **Package:** …` (NO Parameter | Value tables).",
+      "- Optional `## Design notes` for timing, interfaces, or engineering trade-offs supported by the PDF/catalog fields.",
+      "- If a verified datasheet PDF URL is in the evidence, include it under `## Datasheet` as a single markdown link.",
       "- NEVER claim the part is unavailable, not in manufacture, or missing from Rochester when numbered catalogue or PDF evidence lists that MPN.",
       "Forbidden: Parameter | Value tables, Requirement-match tables, ## Related questions, retrieval/snippet meta.",
       "Use plain-text timing notation (t_SU, t_hold, f_MAX) — never HTML <sub> or <sup> tags.",

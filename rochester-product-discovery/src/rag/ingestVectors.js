@@ -4,18 +4,28 @@ import path from "node:path";
 
 import { DEFAULT_OUTPUT_DIR } from "./config.js";
 import { createEmbedder } from "./embeddings/createEmbedder.js";
+import { metadataRecordForIngest } from "./ragChunkMetadata.js";
 import { createVectorStore, loadVectorStoreConfig } from "./vector/vectorStore.js";
+import { applyProfileEnv, resolveManufacturerProfile } from "./manufacturerProfiles.js";
 
 function parseArgs(argv) {
   const opts = {
-    chunksPath: path.join(DEFAULT_OUTPUT_DIR, "chunks.jsonl"),
+    profile: "rei",
+    chunksPath: null,
     reset: false,
   };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--chunks") opts.chunksPath = path.resolve(argv[++i]);
+    if (a === "--profile" && argv[i + 1]) opts.profile = String(argv[++i]).trim().toLowerCase();
+    else if (a === "--chunks") opts.chunksPath = path.resolve(argv[++i]);
     else if (a === "--reset") opts.reset = true;
   }
+  const profile = resolveManufacturerProfile(opts.profile);
+  applyProfileEnv(profile);
+  if (!opts.chunksPath) {
+    opts.chunksPath = path.join(profile.outputDir, "chunks.jsonl");
+  }
+  opts.profileLabel = profile.label;
   return opts;
 }
 
@@ -28,28 +38,13 @@ async function loadChunks(chunksPath) {
 }
 
 function chunkToMetadata(chunk) {
-  const md = chunk.metadata || {};
-  return {
-    chunk_id: chunk.chunk_id || md.chunkId,
-    documentId: md.documentId,
-    productId: md.productId,
-    productName: md.productName,
-    productGeneric: md.productGeneric,
-    series: md.series,
-    manufacturer: md.manufacturer,
-    section: md.section,
-    page: md.page != null ? String(md.page) : null,
-    datasheetUrl: md.datasheetUrl,
-    productUrl: md.productUrl,
-    extractionMode: md.extractionMode,
-    scopeParts: md.scopeParts || null,
-    sectionDeviceHeader: md.sectionDeviceHeader || null,
-    isTable: md.isTable != null ? String(md.isTable) : null,
-  };
+  return metadataRecordForIngest(chunk);
 }
 
 async function main() {
   const opts = parseArgs(process.argv);
+  console.log("[rag:ingest] profile:", opts.profile, opts.profileLabel);
+  console.log("[rag:ingest] chunks:", opts.chunksPath);
   const embedder = createEmbedder();
   const store = await createVectorStore();
   const cfg = loadVectorStoreConfig();

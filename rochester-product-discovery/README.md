@@ -59,24 +59,41 @@ Artifacts:
 
 Options: `--concurrency 8`, `--no-resume`, `--limit N`, `--input <path>`.
 
-## Phase 3 — RAG prep (95 REI PDFs, no embeddings yet)
+## Phase 3 — RAG (PDF → text → chunks → Chroma → Groq)
 
-Processes only `rochester_datasheets/`:
+Same pipeline for each manufacturer folder. Embedding default: **Xenova/all-MiniLM-L6-v2**. Answer synthesis in `perplexity/` uses **Groq `openai/gpt-oss-120b`** with `ROCHESTER_RETRIEVAL_MODE=datasheet_rag`.
+
+| Profile | PDF folder | Mapping | Chroma collection |
+|---------|------------|---------|-------------------|
+| `rei` (default) | `rochester_datasheets/` | `output/rochester-manufacturer/...` | `rochester_datasheets_poc` |
+| `ti` | `Texus_datasheets/` | `output/ti-manufacturer/...` | `ti_datasheets_poc` |
+| `nsc` | `National_Semiconductor/` | `output/nsc-manufacturer/...` | `nsc_datasheets_poc` |
+| `onsemi` | `onsemi_datasheets/` | `output/onsemi-manufacturer/...` | `onsemi_datasheets_poc` |
+
+Flow: **PDF → pdf.js text extract → (Tesseract OCR sidecar if scanned) → clean → section chunks → Xenova embeddings → ChromaDB → hybrid retrieval → Groq.**
+
+Low-text / image PDFs: set `RAG_AUTO_OCR=1` (default). OCR writes `{hash}.ocr.txt` next to the PDF (text only; diagram speckle filtered). Disable with `RAG_AUTO_OCR=0` or `--skip-auto-ocr`.
 
 ```bash
+# Texas Instruments (example)
+npm run rag:prepare:ti
+npm run rag:ingest:ti          # uses CHROMA_* from perplexity/.env
+npm run rag:ingest:ti:reset    # wipe collection first
+
+# Rochester REI
 npm run rag:prepare
+npm run rag:ingest
 ```
 
-Pipeline: PDF extract (per page) → clean → section detect → section-aware chunks (~500–1000 tokens) → join `rochester_manufacturer_datasheet_mapping.json`.
+Optional env (project `.env` or `perplexity/.env`): `RAG_CHROMA_COLLECTION`, `RAG_OCR_RENDER_SCALE`, `RAG_OCR_MAX_PAGES`, `RAG_OCR_MIN_CONFIDENCE`.
 
-Outputs under `output/rag/`:
+Outputs under `output/rag/` or `output/rag/ti/`:
 
 | File | Purpose |
 |------|---------|
-| `chunks.jsonl` | One chunk per line (ready for embedding ingest) |
-| `chunks.json` | Same chunks as array |
-| `extracted/*.json` | Per-PDF cleaned pages + section index |
-| `scanned_or_failed_pdfs.json` | Image-only or unreadable PDFs |
+| `chunks.jsonl` | Chunks for embedding ingest |
+| `extracted/*.json` | Per-PDF cleaned pages |
+| `scanned_or_failed_pdfs.json` | Low-text PDFs (OCR attempted when enabled) |
 | `pipeline_summary.json` | Run stats |
 
-Next phase (not run yet): `src/rag/embedAndIndex.js` — embeddings + vector DB + test query.
+Test retrieval: `npm run rag:query -- "LM317 dropout voltage"` (uses `RAG_CHROMA_COLLECTION` from env).

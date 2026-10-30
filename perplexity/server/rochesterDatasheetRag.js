@@ -14,6 +14,7 @@ import { sliceMessagesForActiveTopicWindow } from "./conversationContext.js";
 import { sanitizeGroundedAnswerText } from "./answerSanitizer.js";
 import { finalizeGroundedSearchAnswer } from "./groundedAnswerFinalize.js";
 import { sanitizeCitationUrl, pickVerifiedDatasheetUrl, datasheetUrlMatchesPart } from "./rochesterDatasheetUrl.js";
+import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import { filterResultsForProductScope } from "../../rochester-product-discovery/src/rag/retrieval/productContextFilter.js";
 import {
   appendRagNumericHint,
@@ -22,9 +23,20 @@ import {
   ragTopK,
 } from "./rochesterRagSynthesis.js";
 import { buildSpecRichSnippet } from "../../rochester-product-discovery/src/rag/retrieval/specEnrichment.js";
+import { extractManufacturerHint } from "./rochesterCommerceIntent.js";
+import { mergeConversationConstraints } from "./rochesterQueryConstraints.js";
+import { resolveComparisonPairFromThread } from "./conversationEntities.js";
 
+const RAG_ORCHESTRATOR_URL = new URL(
+  "../../rochester-product-discovery/src/rag/ragOrchestrator.js",
+  import.meta.url
+).href;
 const RAG_HYBRID_URL = new URL(
   "../../rochester-product-discovery/src/rag/hybridRetrieve.js",
+  import.meta.url
+).href;
+const RAG_PROFILES_URL = new URL(
+  "../../rochester-product-discovery/src/rag/manufacturerProfiles.js",
   import.meta.url
 ).href;
 
@@ -123,7 +135,9 @@ export function ragHitsToSearchResults(hits = []) {
       `REI datasheet ${idx + 1}`;
     const section = h.section ? ` — ${h.section}` : "";
     const page = h.page != null ? ` (p.${h.page})` : "";
-    const verified = pickVerifiedDatasheetUrl([h.datasheet, h.metadata?.datasheetUrl, h.url], part);
+    const verified =
+      pickVerifiedDatasheetUrl([h.datasheet, h.metadata?.datasheetUrl, h.url], part) ||
+      lookupTestpackDatasheetUrl(part);
     return {
       title: `${part}${section}${page}`.trim(),
       url: sanitizeCitationUrl(verified || ""),
@@ -147,7 +161,7 @@ function pickDistinctCatalogProducts(flatResults = [], count = 5) {
     const key = normalizePartKey(part || "");
     if (!key || datasheetUrlByPart.has(key)) continue;
     const ds = sanitizeCitationUrl(row.url || "");
-    if (ds && datasheetUrlMatchesPart(ds, part || row.title)) {
+    if (ds && (datasheetUrlMatchesPart(ds, part || row.title) || lookupTestpackDatasheetUrl(part) === ds)) {
       datasheetUrlByPart.set(key, ds);
     }
   }
@@ -168,7 +182,7 @@ function pickDistinctCatalogProducts(flatResults = [], count = 5) {
       key,
       pageUrl: row.url || "",
       catalogSnippet: row.snippet || "",
-      datasheetUrl: datasheetUrlByPart.get(key) || "",
+      datasheetUrl: datasheetUrlByPart.get(key) || lookupTestpackDatasheetUrl(part) || "",
     });
     if (picked.length >= count) break;
   }
@@ -283,15 +297,35 @@ export async function searchDatasheetRag(query, topK = 5, options = {}) {
   const q = String(query || "").trim();
   if (!q) throw new Error("query is required");
 
-  const { hybridRetrieveFormatted } = await import(RAG_HYBRID_URL);
+  const { orchestratedRetrieve } = await import(RAG_ORCHESTRATOR_URL);
+  const { filterProfilesByManufacturerHint, listDatasheetRagProfiles } = await import(
+    RAG_PROFILES_URL
+  );
   const embedder = await createPerplexityRagEmbedder();
-  const pack = await hybridRetrieveFormatted(q, {
+  const messages = options.messages || [];
+  const constraints = mergeConversationConstraints(messages, q);
+  const conversationState =
+    options.conversationState ||
+    (messages.length ? buildRochesterConversationState(messages, q) : null);
+  const hint = options.manufacturerHint || extractManufacturerHint(q);
+  const profiles = filterProfilesByManufacturerHint(listDatasheetRagProfiles(), hint);
+  const comparison = resolveComparisonPairFromThread(messages, q);
+
+  const pack = await orchestratedRetrieve(q, {
     topK: Math.min(Math.max(1, topK), 20),
     embedder,
+    profiles,
+    constraints,
+    messages,
+    conversationState,
+    hasConversationState: messages.length > 0,
+    manufacturerFilter: conversationState?.manufacturerFilter || null,
+    manufacturerHint: hint,
+    comparisonParts: comparison.needsClarification ? null : comparison.pair,
     skipHfReranker: true,
     forceRag: Boolean(options.forceRag),
-    requestedPart: options.requestedPart || undefined,
-    debug: Boolean(options.debug),
+    requestedPart: options.requestedPart || constraints.namedPart || undefined,
+    debug: Boolean(options.debug || process.env.RAG_RETRIEVAL_DEBUG === "1"),
   });
 
   const hits = pack.results.map((h) => ({
@@ -312,9 +346,13 @@ export async function searchDatasheetRag(query, topK = 5, options = {}) {
     query: q,
     topK: hits.length,
     route: pack.route,
-    intent: pack.route,
+    intent: pack.productionIntent?.intent || pack.route,
+    productionIntent: pack.productionIntent || null,
     requestedPart: pack.requestedPart,
+    comparisonParts: pack.comparisonParts || null,
+    extractedRequirements: pack.extractedRequirements || null,
     numericClock: pack.numericClock,
+    ragProfiles: pack.profiles || profiles.map((p) => p.id),
     debugReport: pack.debugReport,
     scopeValidation: pack.scopeValidation || pack.debugReport?.validation || null,
     results: hits,
@@ -431,6 +469,7 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
   const validated = validateRochesterAnswer(answer, {
     userQuery,
     searchResults,
+    topicHint,
     citationUrls: searchResults.map((r) => r.url).filter(Boolean),
     conversationState,
   });

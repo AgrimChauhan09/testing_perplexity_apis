@@ -15,6 +15,15 @@ import {
   voltageMatches,
 } from "./rochesterCatalogFilters.js";
 import { ROCHESTER_REFUSAL_LINE } from "./rochesterPrompt.js";
+import { repairParametricAnswerProse, presentableParametricHits } from "./parametricPresentation.js";
+import { repairRochesterPartAnswerProse } from "./rochesterPartPresentation.js";
+import {
+  answerDeniesCatalogListing,
+} from "./rochesterDeterministicAnswers.js";
+import {
+  isProcurementQuantityFollowUp,
+  tryAnswerProcurementFromCatalogResults,
+} from "./rochesterProductMemory.js";
 
 export const ROCHESTER_SYNTHESIS_FAILURE_FALLBACK =
   "I found some potentially relevant results but could not generate a verified recommendation. Please share the exact MPN or key requirements, or contact Rochester Electronics for assistance via https://www.rocelec.com/contact-us.";
@@ -196,16 +205,36 @@ export function enforceParametricAnswerConstraints(text = "", options = {}) {
 
   const requiredV = queryWantsFixedOutputVoltageFilter(q) ? extractOutputVoltageHint(q) : null;
   if (requiredV != null) {
+    const verifiedFromEvidence = presentableParametricHits(
+      results,
+      options.parametricRequirements || {}
+    );
     const recommended = extractPartCandidates(out, { max: 8 });
     const bad = recommended.filter((pn) => {
       const got = productOutputVoltageVolts({ fields: { ProductCode: pn, Description: pn } });
       return got != null && Math.abs(got - requiredV) >= 0.26;
     });
+    if (verifiedFromEvidence.length && /couldn't verify|does not appear|no .+ LDO|No matching part found|there is no linear regulator/i.test(out)) {
+      const lead = verifiedFromEvidence.find((item) => item.title && item.title !== "Parametric datasheet match (verified)");
+      if (lead) {
+        issues.push("parametric_verified_overrides_empty_catalog_claim");
+        out = out
+          .replace(/\bNo matching part found[\s\S]*?(?=\n\n(?:Would you like|## |For order|$))/i, "")
+          .replace(/\bthere is no linear regulator[\s\S]*?(?=\n\n(?:Would you like|## |For order|$))/i, "")
+          .replace(/\bNo[\s\S]*?(?=\n\n(?:Would you like|## |For order|$))/i, "")
+          .replace(/^Based on the Rochester catalogue[^\n]+\n+/im, "")
+          .trim();
+      }
+    }
     if (recommended.length && bad.length === recommended.length) {
       issues.push("voltage_mismatch_recommendations");
-      const matching = results.filter((item) => voltageMatches(requiredV, searchHitToCatalogShape(item)));
-      out = matching.length
-        ? buildMatchingPartsFallback(matching, q, requiredV)
+      const matching =
+        verifiedFromEvidence.length ?
+          verifiedFromEvidence
+        : results.filter((item) => voltageMatches(requiredV, searchHitToCatalogShape(item)));
+      out =
+        matching.length ?
+          buildMatchingPartsFallback(matching, q, requiredV)
         : `I couldn't verify a Rochester-listed linear regulator at **${requiredV} V** from the retrieved records. The parts that came back are a different fixed output voltage and should not be used as ${requiredV} V substitutes.\n\nFor order-specific confirmation, contact Rochester Electronics via https://www.rocelec.com/contact-us.`;
     }
   }
@@ -297,6 +326,43 @@ export function validateRochesterAnswer(text = "", options = {}) {
   out = parametric.text;
   issues.push(...parametric.issues);
 
+  if (options.parametricResearch) {
+    out = repairParametricAnswerProse(out, {
+      searchResults: options.searchResults,
+      requirements: options.parametricRequirements || {},
+      requiredOutputV:
+        queryWantsFixedOutputVoltageFilter(String(options.userQuery || "")) ?
+          extractOutputVoltageHint(String(options.userQuery || ""))
+        : null,
+    });
+  } else if (options.repairPartPresentation !== false) {
+    out = repairRochesterPartAnswerProse(out, {
+      searchResults: options.searchResults,
+      userQuery: options.userQuery,
+      topicHint: options.topicHint,
+      conversationState: options.conversationState,
+    });
+  }
+
+  if (
+    isProcurementQuantityFollowUp(String(options.userQuery || "")) &&
+    answerDeniesCatalogListing(out, options.userQuery, options.searchResults)
+  ) {
+    const partHint =
+      String(options.topicHint || "").trim() ||
+      options.conversationState?.partNumbers?.[0] ||
+      "";
+    const fixed = tryAnswerProcurementFromCatalogResults(
+      options.userQuery,
+      partHint,
+      options.searchResults || []
+    );
+    if (fixed) {
+      out = fixed;
+      issues.push("quantity_follow_up_catalog_override");
+    }
+  }
+
   out = pruneHollowDatasheetSections(out);
   out = naturalizeAssistantVoice(out);
 
@@ -320,6 +386,8 @@ export function validateRochesterAnswer(text = "", options = {}) {
     "voltage_mismatch_recommendations",
     "false_mosfet_empty",
     "fixed_output_set_claim",
+    "parametric_verified_overrides_empty_catalog_claim",
+    "quantity_follow_up_catalog_override",
   ]);
   const ok =
     issues.length === 0 || issues.every((i) => allowedIssues.has(i));

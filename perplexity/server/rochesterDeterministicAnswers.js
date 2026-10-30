@@ -8,6 +8,7 @@ import {
   normalizePartKey,
   partPrefixKey,
 } from "./partNumbers.js";
+import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import {
   datasheetUrlFromResult,
   formatDatasheetMarkdownSection,
@@ -346,6 +347,8 @@ export function pickBestDatasheetUrl(results = [], part = "") {
     const blob = normalizePartKey(`${item.title || ""} ${item.url || ""} ${item.snippet || ""}`);
     if (blob.includes(prefix)) return { url, title: item.title || `${hint} datasheet (PDF)` };
   }
+  const mapped = lookupTestpackDatasheetUrl(hint);
+  if (mapped) return { url: mapped, title: `${hint} datasheet (PDF)` };
   return null;
 }
 

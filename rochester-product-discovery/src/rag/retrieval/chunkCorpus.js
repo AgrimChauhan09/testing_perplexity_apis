@@ -3,27 +3,36 @@ import fs from "node:fs/promises";
 /** @typedef {{ chunk_id: string, text: string, metadata: Record<string, unknown> }} ChunkRow */
 
 let corpusPromise = null;
+/** @type {Map<string, Promise<{ rows: ChunkRow[], byId: Map<string, ChunkRow>, count: number }>>} */
+const corpusByPath = new Map();
 
 /**
- * Load chunks.jsonl once (7826 rows) — no re-chunking.
+ * Load chunks.jsonl once per path — no re-chunking.
  * @param {string} chunksPath
- * @returns {Promise<{ rows: ChunkRow[], byId: Map<string, ChunkRow> }>}
+ * @returns {Promise<{ rows: ChunkRow[], byId: Map<string, ChunkRow>, count: number }>}
  */
 export async function loadChunkCorpus(chunksPath) {
-  if (corpusPromise) return corpusPromise;
-  corpusPromise = (async () => {
-    const raw = await fs.readFile(chunksPath, "utf8");
-    const rows = raw
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-    const byId = new Map(rows.map((r) => [r.chunk_id, r]));
-    return { rows, byId, count: rows.length };
-  })();
-  return corpusPromise;
+  const key = String(chunksPath || "").trim();
+  if (!key) throw new Error("chunksPath required");
+  if (!corpusByPath.has(key)) {
+    corpusByPath.set(
+      key,
+      (async () => {
+        const raw = await fs.readFile(key, "utf8");
+        const rows = raw
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line));
+        const byId = new Map(rows.map((r) => [r.chunk_id, r]));
+        return { rows, byId, count: rows.length };
+      })()
+    );
+  }
+  return corpusByPath.get(key);
 }
 
 export function resetCorpusCache() {
+  corpusByPath.clear();
   corpusPromise = null;
 }
 

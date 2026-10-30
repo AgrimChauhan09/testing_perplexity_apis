@@ -1,0 +1,161 @@
+/**
+ * Automatic OCR for image-only / low-text PDFs → {documentId}.ocr.txt sidecars (text only).
+ * Uses pdf.js page render + Tesseract (no diagram extraction — OCR returns recognized text).
+ */
+import fs from "node:fs/promises";
+import path from "node:path";
+import { createCanvas } from "@napi-rs/canvas";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { createWorker } from "tesseract.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { logInfo, logWarn } from "../logger.js";
+import { ocrSidecarPath, parseOcrSidecarText } from "./ocrSidecars.js";
+
+const __ragDir = path.dirname(fileURLToPath(import.meta.url));
+const STANDARD_FONT_DATA_URL = pathToFileURL(
+  path.join(__ragDir, "../../node_modules/pdfjs-dist/standard_fonts/")
+).href;
+
+const GARBAGE_LINE =
+  /^[\s\d|_\-–—·•●◦○□■▲▼◆◇★☆\\\/+=<>{}[\]()^~`"':;,!?@#%&*]+$/;
+
+function envFlag(name, defaultOn = true) {
+  const raw = process.env[name];
+  if (raw == null || raw === "") return defaultOn;
+  return !/^(0|false|no|off)$/i.test(String(raw).trim());
+}
+
+export function autoOcrEnabled() {
+  return envFlag("RAG_AUTO_OCR", true);
+}
+
+function ocrScale() {
+  const n = Number(process.env.RAG_OCR_RENDER_SCALE || 2);
+  return Number.isFinite(n) && n >= 1 && n <= 4 ? n : 2;
+}
+
+function maxPagesPerDoc() {
+  const n = Number(process.env.RAG_OCR_MAX_PAGES || 120);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 120;
+}
+
+function minWordConfidence() {
+  const n = Number(process.env.RAG_OCR_MIN_CONFIDENCE || 55);
+  return Number.isFinite(n) ? n : 55;
+}
+
+/** Drop OCR noise typical of diagrams / speckle (keep spec lines and tables). */
+export function filterOcrText(raw = "") {
+  const lines = String(raw).replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  for (let line of lines) {
+    line = line.replace(/\s+/g, " ").trim();
+    if (!line) continue;
+    if (line.length < 2) continue;
+    if (GARBAGE_LINE.test(line)) continue;
+    const letters = (line.match(/[A-Za-z]/g) || []).length;
+    const digits = (line.match(/\d/g) || []).length;
+    if (letters + digits < 2 && line.length < 8) continue;
+    const alnum = letters + digits;
+    if (alnum / line.length < 0.15 && line.length > 12) continue;
+    out.push(line);
+  }
+  return out.join("\n").trim();
+}
+
+function wordsToLines(data) {
+  const minConf = minWordConfidence();
+  const words = (data.words || []).filter((w) => (w.confidence ?? 0) >= minConf);
+  if (!words.length) {
+    return filterOcrText(data.text || "");
+  }
+  words.sort((a, b) => {
+    const dy = (a.bbox.y0 + a.bbox.y1) / 2 - (b.bbox.y0 + b.bbox.y1) / 2;
+    if (Math.abs(dy) > 8) return dy;
+    return a.bbox.x0 - b.bbox.x0;
+  });
+  const lines = [];
+  let current = [];
+  let lastY = null;
+  for (const w of words) {
+    const y = (w.bbox.y0 + w.bbox.y1) / 2;
+    if (lastY != null && Math.abs(y - lastY) > 10 && current.length) {
+      lines.push(current.join(" "));
+      current = [];
+    }
+    current.push(String(w.text || "").trim());
+    lastY = y;
+  }
+  if (current.length) lines.push(current.join(" "));
+  return filterOcrText(lines.join("\n"));
+}
+
+async function renderPageToPngBuffer(page, scale) {
+  const viewport = page.getViewport({ scale });
+  const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
+  const ctx = canvas.getContext("2d");
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  return canvas.toBuffer("image/png");
+}
+
+/**
+ * Run OCR and write sidecar. Returns parsed sidecar doc or null if OCR produced no text.
+ */
+export async function ensureAutoOcrSidecar(pdfPath, pdfDir, documentId, options = {}) {
+  const sidecar = ocrSidecarPath(pdfDir, documentId);
+  try {
+    await fs.access(sidecar);
+    const raw = await fs.readFile(sidecar, "utf8");
+    const parsed = parseOcrSidecarText(raw, `${documentId}.ocr.txt`);
+    if (parsed.totalChars > 100) return parsed;
+  } catch {
+    /* generate */
+  }
+
+  if (!autoOcrEnabled() && !options.force) return null;
+
+  const buffer = await fs.readFile(pdfPath);
+  const doc = await getDocument({
+    data: new Uint8Array(buffer),
+    useSystemFonts: true,
+    disableFontFace: true,
+    standardFontDataUrl: STANDARD_FONT_DATA_URL,
+  }).promise;
+
+  const scale = ocrScale();
+  const pageLimit = Math.min(doc.numPages, maxPagesPerDoc());
+  const worker = await createWorker("eng", 1, {
+    logger: () => {},
+  });
+
+  const pageTexts = [];
+  try {
+    for (let p = 1; p <= pageLimit; p++) {
+      const page = await doc.getPage(p);
+      const png = await renderPageToPngBuffer(page, scale);
+      const { data } = await worker.recognize(png);
+      const text = wordsToLines(data);
+      pageTexts.push({ page: p, text });
+      if (p % 5 === 0) {
+        logInfo("OCR progress", { documentId: documentId.slice(0, 12), page: p, of: pageLimit });
+      }
+    }
+  } finally {
+    await worker.terminate();
+  }
+
+  const totalChars = pageTexts.reduce((n, pg) => n + pg.text.length, 0);
+  if (totalChars < 80) {
+    logWarn("OCR produced little text", { documentId, totalChars });
+    return null;
+  }
+
+  const body = pageTexts
+    .map((pg) => `=== PAGE ${pg.page} ===\n${pg.text}`)
+    .join("\n\n");
+  await fs.writeFile(sidecar, body, "utf8");
+  logInfo("OCR sidecar written", { documentId, pages: pageTexts.length, totalChars });
+
+  return parseOcrSidecarText(body, `${documentId}.ocr.txt`);
+}

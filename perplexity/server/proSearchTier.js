@@ -44,6 +44,7 @@ import {
 } from "./rochesterCatalogFilters.js";
 import { createTtlCache } from "./ttlCache.js";
 import { sanitizeGroundedAnswerText } from "./answerSanitizer.js";
+import { parametricRagCitationUrls } from "./parametricPresentation.js";
 import { buildRochesterConversationState } from "./rochesterConversationState.js";
 import { resolveCatalogListContinuation } from "./rochesterCatalogContinuation.js";
 import {
@@ -100,7 +101,10 @@ import {
   requiresFreshCatalogSearch,
   isDatasheetForPriorListCheapestFollowUp,
   isPriorProductListFollowUp,
+  isProcurementQuantityFollowUp,
   resolveCheapestPartFromMemory,
+  tryAnswerProcurementFromMemory,
+  tryAnswerProcurementFromCatalogResults,
   tryMemoryDeterministicAnswer,
 } from "./rochesterProductMemory.js";
 import {
@@ -325,11 +329,14 @@ export function formatSearchResultsBlock(results = [], options = {}) {
       );
       // Flag the authoritative document so synthesis prefers it over a
       // marketing page when the two disagree.
-      const label = item.officialTechnicalPdf || item.sourceType === "datasheet"
-        ? `[${idx + 1}] (OFFICIAL DATASHEET PDF) ${title}`
-        : item.sourceType === "catalog"
-          ? `[${idx + 1}] (ROCHESTER CATALOGUE) ${title}`
-          : `[${idx + 1}] ${title}`;
+      const label =
+        item.parametricValidation?.tier === "verified" || item.parametricValidation?.match
+          ? `[${idx + 1}] (OFFICIAL DATASHEET PDF — PARAMETRIC VERIFIED) ${title}`
+          : item.officialTechnicalPdf || item.sourceType === "datasheet"
+            ? `[${idx + 1}] (OFFICIAL DATASHEET PDF) ${title}`
+            : item.sourceType === "catalog"
+              ? `[${idx + 1}] (ROCHESTER CATALOGUE) ${title}`
+              : `[${idx + 1}] ${title}`;
       return `${label}\nURL: ${url}\n${String(snippet).trim()}`;
     })
     .join("\n\n")
@@ -463,6 +470,7 @@ export function buildProSynthesisPayload(
       mixedTheoryRagTurn: Boolean(options.ragMixedTurn),
       productListCount,
       conversationConstraintsText: String(options.conversationConstraintsText || "").trim(),
+      parametricContext: options.parametricContext || null,
     });
   } else if (isNarrowFollowUp) {
     bodyInstructions =
@@ -590,8 +598,13 @@ export function citationsFromSearchResults(
   results = [],
   query = "",
   clientConfig = getClientConfig(),
-  topicHint = ""
+  topicHint = "",
+  options = {}
 ) {
+  if (options.parametricResearch) {
+    const rag = parametricRagCitationUrls(results);
+    if (rag.length) return rag;
+  }
   const ranked = selectResultsForOfficialSources(results, {
     topicHint: String(topicHint || "").trim(),
     query,
@@ -600,6 +613,11 @@ export function citationsFromSearchResults(
     .map((r) => datasheetUrlFromResult(r) || r.url || r.link)
     .filter((u) => u && !isGenericApplicationUrl(u) && !isUnusableSourceUrl(u));
   const companyUrls = filterOfficialCitations(urls, clientConfig).map((source) => source.url);
+  const hint = String(topicHint || "").trim();
+  if (clientConfig?.clientId === "rochester-electronics" && hint) {
+    const pdf = pickBestDatasheetUrl(results, hint)?.url;
+    if (pdf && !companyUrls.includes(pdf)) companyUrls.push(pdf);
+  }
   return [...new Set(companyUrls)];
 }
 
@@ -1083,6 +1101,7 @@ export async function streamProTierAnswer({
   });
 
   let searchResults;
+  let parametricContext = null;
   let catalogResults = [];
   let ragNumericClock = null;
   let ragTheoryOnlyTurn = false;
@@ -1099,8 +1118,17 @@ export async function streamProTierAnswer({
 
       if (parametricTurn) {
         const { searchParametricDatasheetRag } = await import("./rochesterParametricRag.js");
+        const { buildParametricTurnAddendum } = await import("./parametricPresentation.js");
         const parametricOut = await searchParametricDatasheetRag(userQuery, clientConfig);
         searchResults = parametricOut.searchResults;
+        parametricContext = {
+          requirements: parametricOut.requirements,
+          validationSummary: parametricOut.validationSummary,
+          addendum: buildParametricTurnAddendum(
+            parametricOut.searchResults,
+            parametricOut.requirements
+          ),
+        };
         console.info(
           "[Rochester retrieval] " +
             JSON.stringify({
@@ -1127,6 +1155,12 @@ export async function streamProTierAnswer({
             })
         );
       } else {
+        const ragThread = sliceMessagesForActiveTopicWindow(messages);
+        const ragConversationState = buildRochesterConversationState(ragThread, userQuery);
+        const ragCallOpts = {
+          messages: ragThread,
+          conversationState: ragConversationState,
+        };
         const namedPart =
           extractRequestedCatalogPart(userQuery) ||
           extractPartCandidates(userQuery, { max: 1 })[0] ||
@@ -1136,7 +1170,8 @@ export async function streamProTierAnswer({
           ? `${namedPart} recommended operating conditions supply voltage package absolute maximum ratings datasheet`
           : searchQuery || userQuery;
         const ragOut = await searchDatasheetRag(ragQuery, topK, {
-          requestedPart: namedPart || undefined,
+          ...ragCallOpts,
+          requestedPart: namedPart || topicHint || undefined,
         });
         ragNumericClock = ragOut.numericClock ?? null;
         if (ragOut.route === "theory" && !namedPart) {
@@ -1145,8 +1180,9 @@ export async function streamProTierAnswer({
           console.info("[Rochester retrieval] theory-only query — Groq without datasheet RAG evidence");
         } else if (ragOut.route === "theory" && namedPart) {
           const forced = await searchDatasheetRag(ragQuery, topK, {
+            ...ragCallOpts,
             forceRag: true,
-            requestedPart: namedPart,
+            requestedPart: namedPart || topicHint,
           });
           ragNumericClock = forced.numericClock ?? ragNumericClock;
           searchResults = ragHitsToSearchResults(forced.results);
@@ -1165,8 +1201,9 @@ export async function streamProTierAnswer({
             ? `${ragOut.requestedPart} Rochester datasheet specifications`
             : `${userQuery} Rochester parts datasheet`;
           const mixedOut = await searchDatasheetRag(mixedQuery, topK, {
+            ...ragCallOpts,
             forceRag: true,
-            requestedPart: ragOut.requestedPart || undefined,
+            requestedPart: ragOut.requestedPart || topicHint || undefined,
           });
           ragNumericClock = mixedOut.numericClock ?? ragNumericClock;
           searchResults = ragHitsToSearchResults(mixedOut.results);
@@ -1450,6 +1487,20 @@ export async function streamProTierAnswer({
     mergeCatalogIntoMemory(productMemory, catalogResults, topicHint);
   }
 
+  if (
+    isRochesterClient &&
+    !rochesterDeterministicAnswer &&
+    topicHint &&
+    isProcurementQuantityFollowUp(userQuery)
+  ) {
+    const qtyAnswer =
+      tryAnswerProcurementFromMemory(userQuery, topicHint, productMemory, messages) ||
+      tryAnswerProcurementFromCatalogResults(userQuery, topicHint, catalogResults);
+    if (qtyAnswer) {
+      rochesterDeterministicAnswer = qtyAnswer;
+    }
+  }
+
   const configuredBudget = parseBudgetFromEnv(readEnvVar || (() => ""), initialEnv || {});
   let budget =
     clientConfig.clientId === "advanced-energy"
@@ -1547,6 +1598,7 @@ export async function streamProTierAnswer({
     conversationConstraintsText: rochesterActiveConstraints
       ? formatConstraintsForSynthesis(rochesterActiveConstraints)
       : "",
+    parametricContext,
   });
   if (useGroqSynthesis) {
     synthPayload = fitGroqSynthesisPayload(synthPayload, budget);
@@ -1682,7 +1734,10 @@ export async function streamProTierAnswer({
   }
 
   if (useGroqSynthesis) {
-    accumulatedText = sanitizeGroundedAnswerText(accumulatedText);
+    const parametricResearch =
+      clientConfig.clientId === "rochester-electronics" &&
+      isRochesterParametricEngineeringQuery(userQuery);
+    accumulatedText = sanitizeGroundedAnswerText(accumulatedText, { parametricResearch });
   }
 
   // Groq can finish a successful request with reasoning/tool frames but no
@@ -1698,6 +1753,8 @@ export async function streamProTierAnswer({
   }
 
   if (clientConfig.clientId === "rochester-electronics" && useGroqSynthesis && !rochesterListDeterministic) {
+    const parametricResearch =
+      isRochesterParametricEngineeringQuery(userQuery);
     const validated = validateRochesterAnswer(accumulatedText, {
       citationUrls: citationsFromSearchResults(
         searchResults,
@@ -1710,6 +1767,9 @@ export async function streamProTierAnswer({
       conversationState: rochesterState,
       userQuery,
       searchResults,
+      topicHint,
+      parametricResearch,
+      parametricRequirements: parametricContext?.requirements || null,
     });
     accumulatedText = validated.text;
     if (
@@ -1747,13 +1807,19 @@ export async function streamProTierAnswer({
       datasheetOnly: datasheetTurn,
       pruneHollowDatasheet: isRochester,
       companyName: clientName(clientConfig),
+      parametricResearch: isRochesterParametricEngineeringQuery(userQuery),
     });
   }
 
   const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
+  const parametricResearch =
+    isRochester &&
+    isRochesterParametricEngineeringQuery(userQuery);
   let cites = narrowFollowUp
     ? []
-    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, topicHint);
+    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, topicHint, {
+        parametricResearch,
+      });
   if (rochesterProductListCount && isRochester) {
     cites = searchResults.map((r) => datasheetUrlFromResult(r)).filter(Boolean);
     cites = [...new Set(cites)];

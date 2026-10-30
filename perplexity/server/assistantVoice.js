@@ -6,6 +6,14 @@ import { NOT_VERIFIED_IN_SOURCES } from "./rochesterEvidenceValidation.js";
 
 const REPLACEMENTS = [
   [
+    /^\*\*Verdict:\*\*\s*/gim,
+    "",
+  ],
+  [
+    /\n\*\*Verdict:\*\*[^\n]*/gi,
+    "",
+  ],
+  [
     /\bI couldn't find this information on Rochester Electronics'?s? website\.?/gi,
     "I couldn't find that information.",
   ],

@@ -39,6 +39,12 @@ export function buildSpecRichSnippet(text = "", maxChars = 2800) {
 export function expandQueryForSpecs(query = "") {
   const q = String(query || "").trim();
   if (!q) return q;
+  const parametric =
+    /\b(find|recommend|suggest|need|looking for)\b/i.test(q) &&
+    /\b(\d+(?:\.\d+)?)\s*v\b/i.test(q);
+  if (parametric) {
+    return `${q} electrical characteristics recommended operating conditions output current input voltage linear regulator table min typ max`;
+  }
   const specCue =
     /\b(voltage|vcc|vdd|temperature|°c|package|access time|mhz|clock|rating|spec|operating|product|parts?|rochester)\b/i.test(
       q

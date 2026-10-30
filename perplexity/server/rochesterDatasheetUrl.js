@@ -1,4 +1,5 @@
 import { normalizePartKey, partPrefixKey } from "./partNumbers.js";
+import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 
 /**
  * Rochester catalogue often stores manufacturer datasheet URLs with ST.com CMS
@@ -7,6 +8,14 @@ import { normalizePartKey, partPrefixKey } from "./partNumbers.js";
 export function normalizeRochesterDatasheetUrl(url = "") {
   let u = String(url || "").trim();
   if (!u || !/^https?:\/\//i.test(u)) return "";
+
+  // ST AEM datasheet asset (opens on st.com; not the short /resource/en/datasheet redirect).
+  if (
+    /st\.com/i.test(u) &&
+    /\/jcr:content\/translations\/[^/?\s]+\.pdf/i.test(u)
+  ) {
+    return u;
+  }
 
   const stFiles = u.match(/^(https?:\/\/[^?\s]+\/files\/[^/?\s]+\.pdf)/i);
   if (stFiles) return stFiles[1];
@@ -50,6 +59,13 @@ export function isDirectDatasheetPdfUrl(url = "") {
   if (/\.pdf(\?|$)/i.test(u)) return true;
   if (/widen\.net/i.test(u) && /\.pdf/i.test(u)) return true;
   if (/st\.com/i.test(u) && /\/files\/[^/?\s]+\.pdf/i.test(u)) return true;
+  if (/st\.com/i.test(u) && /\/resource\/[^/?\s]+\/[^/?\s]+\.pdf/i.test(u)) return true;
+  if (/ti\.com/i.test(u) && /\/lit\/ds\//i.test(u)) return true;
+  if (/analog\.com/i.test(u) && /\.pdf/i.test(u)) return true;
+  if (/onsemi\.com/i.test(u) && /\.pdf/i.test(u)) return true;
+  if (/nxp\.com/i.test(u) && /\.pdf/i.test(u)) return true;
+  if (/microchip\.com/i.test(u) && /\.pdf/i.test(u)) return true;
+  if (/nexperia\.com/i.test(u) && /\.pdf/i.test(u)) return true;
   return false;
 }
 
@@ -107,6 +123,8 @@ export function pickVerifiedDatasheetUrl(candidates = [], part = "") {
     for (const u of unique) {
       if (datasheetUrlMatchesPart(u, hint)) return u;
     }
+    const mapped = lookupTestpackDatasheetUrl(hint);
+    if (mapped) return mapped;
     return "";
   }
 

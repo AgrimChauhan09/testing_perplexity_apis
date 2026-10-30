@@ -103,6 +103,7 @@ export function textMentionsPart(text = "", token = "") {
 export function metadataMatchesPart(meta = {}, requested = "") {
   if (!requested) return true;
   const fields = [
+    meta.productId,
     meta.productName,
     meta.productGeneric,
     meta.series,

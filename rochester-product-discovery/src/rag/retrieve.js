@@ -1,20 +1,5 @@
 import "./loadEnv.js";
-import { hybridRetrieveFormatted, hybridRetrieveChunks } from "./hybridRetrieve.js";
-
-/**
- * @typedef {object} RetrievalHit
- * @property {string} chunkId
- * @property {string} text
- * @property {number|null} similarity
- * @property {number|null} distance
- * @property {string|null} product
- * @property {string|null} series
- * @property {string|null} section
- * @property {string|number|null} page
- * @property {string|null} datasheet
- * @property {string|null} documentId
- * @property {Record<string, unknown>} metadata
- */
+import { orchestratedRetrieve } from "./ragOrchestrator.js";
 
 /**
  * @param {string} query
@@ -22,10 +7,10 @@ import { hybridRetrieveFormatted, hybridRetrieveChunks } from "./hybridRetrieve.
  * @returns {Promise<RetrievalHit[]>}
  */
 export async function retrieveChunks(query, options = {}) {
-  const pack = await hybridRetrieveChunks(query, options);
+  const pack = await orchestratedRetrieve(query, options);
   return pack.results;
 }
 
 export async function retrieveFormatted(query, options = {}) {
-  return hybridRetrieveFormatted(query, options);
+  return orchestratedRetrieve(query, options);
 }

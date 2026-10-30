@@ -62,6 +62,14 @@
   function isCompanySource(url) {
     if (!cfg.domains.length) return true;
     const host = hostname(url);
+    if (
+      /\.pdf(\?|$)/i.test(String(url || "")) &&
+      /(?:^|\.)st\.com$|(?:^|\.)ti\.com$|(?:^|\.)onsemi\.com$|(?:^|\.)nxp\.com$|(?:^|\.)microchip\.com$|(?:^|\.)analog\.com$|(?:^|\.)nexperia\.com$/i.test(
+        host
+      )
+    ) {
+      return true;
+    }
     return cfg.domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
   }
 

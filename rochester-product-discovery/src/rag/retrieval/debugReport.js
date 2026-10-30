@@ -22,8 +22,13 @@ export function buildRetrievalDebugReport(pack) {
   const retrieved = (pack.debug?.reranked || pack.results || []).map((h, i) => ({
     rank: i + 1,
     chunkId: h.chunkId,
+    vectorScore: h.similarity ?? null,
+    bm25Score: h.bm25Score ?? null,
+    rrfScore: h.rrfScore ?? null,
+    rerankerScore: h.rerankScore ?? null,
     score: h.rerankScore ?? h.finalScore ?? h.hybridScore ?? h.similarity ?? null,
     productName: h.product || h.metadata?.productName,
+    manufacturer: h.metadata?.manufacturer,
     series: h.series || h.metadata?.series,
     page: h.page,
     section: h.section,
@@ -33,10 +38,18 @@ export function buildRetrievalDebugReport(pack) {
 
   return {
     query: pack.query,
+    intent: pack.intent || pack.productionIntent?.intent,
+    productionIntent: pack.productionIntent || null,
     detectedIntent: pack.intent || pack.route,
     route: pack.route,
+    manufacturerFilter: pack.manufacturerFilter || null,
     detectedProduct: pack.requestedPart || pack.detectedPart || null,
+    extractedMpn: pack.requestedPart || null,
     extractedRequirements: pack.extractedRequirements || null,
+    conversationContext: pack.conversationContext || null,
+    parametricValidation: pack.extractedRequirements
+      ? { requirements: pack.extractedRequirements, note: "see parametric search module for rows" }
+      : null,
     retrievedChunks: retrieved,
     finalSelectedChunks: (pack.results || []).map((h, i) => ({
       rank: i + 1,

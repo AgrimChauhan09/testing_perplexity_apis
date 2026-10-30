@@ -127,6 +127,7 @@ function normalizeAssistantHtml(text) {
  */
 export function promoteFactLinesToLists(text) {
   let seenSectionHeading = false;
+  let seenOpeningParagraph = false;
   return String(text || "")
     .split("\n")
     .map((line) => {
@@ -136,7 +137,11 @@ export function promoteFactLinesToLists(text) {
         seenSectionHeading = true;
         return line;
       }
-      if (!seenSectionHeading) return line;
+      if (!seenSectionHeading && trimmed.length > 40 && /\.\s*$/.test(trimmed)) {
+        seenOpeningParagraph = true;
+      }
+      const allowPromotion = seenSectionHeading || seenOpeningParagraph;
+      if (!allowPromotion) return line;
       if (trimmed.includes("|")) return line;
       if (/^[-*+]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed)) return line;
       if (/^\*\*[^*]+\*\*\s*$/.test(trimmed)) return line;

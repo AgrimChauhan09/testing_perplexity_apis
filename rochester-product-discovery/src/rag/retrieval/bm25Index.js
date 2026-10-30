@@ -4,7 +4,23 @@ import { loadChunkCorpus, rowToHit } from "./chunkCorpus.js";
 const K1 = 1.5;
 const B = 0.75;
 
-let indexPromise = null;
+/** @type {Map<string, Promise<Bm25Index>>} */
+const indexByPath = new Map();
+
+export async function getBm25Index(chunksPath) {
+  const key = String(chunksPath || "").trim();
+  if (!key) throw new Error("chunksPath required");
+  if (!indexByPath.has(key)) {
+    indexByPath.set(
+      key,
+      (async () => {
+        const { rows } = await loadChunkCorpus(key);
+        return new Bm25Index(rows);
+      })()
+    );
+  }
+  return indexByPath.get(key);
+}
 
 class Bm25Index {
   /** @param {import('./chunkCorpus.js').ChunkRow[]} rows */
@@ -85,16 +101,6 @@ class Bm25Index {
   }
 }
 
-export async function getBm25Index(chunksPath) {
-  if (!indexPromise) {
-    indexPromise = (async () => {
-      const { rows } = await loadChunkCorpus(chunksPath);
-      return new Bm25Index(rows);
-    })();
-  }
-  return indexPromise;
-}
-
 export async function bm25Search(query, topK, chunksPath) {
   const index = await getBm25Index(chunksPath);
   const hits = index.search(query, topK);
@@ -104,5 +110,5 @@ export async function bm25Search(query, topK, chunksPath) {
 }
 
 export function resetBm25Cache() {
-  indexPromise = null;
+  indexByPath.clear();
 }

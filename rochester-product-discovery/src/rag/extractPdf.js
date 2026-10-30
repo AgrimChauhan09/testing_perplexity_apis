@@ -108,8 +108,13 @@ function alignPageCount(pages, numPages) {
   return pages.slice(0, numPages);
 }
 
-export async function extractAllPdfs(pdfDir) {
-  const files = (await fs.readdir(pdfDir)).filter((f) => f.toLowerCase().endsWith(".pdf"));
+export async function extractAllPdfs(pdfDir, options = {}) {
+  const limit =
+    Number.isFinite(options.limit) && options.limit > 0 ? Math.floor(options.limit) : Infinity;
+  const files = (await fs.readdir(pdfDir))
+    .filter((f) => f.toLowerCase().endsWith(".pdf"))
+    .sort()
+    .slice(0, limit);
   const documents = [];
   const scanned = [];
   const extractErrors = [];
@@ -144,5 +149,8 @@ export async function extractAllPdfs(pdfDir) {
     }
   }
 
-  return { documents, scanned, extractErrors, pdfCount: files.length };
+  const totalOnDisk = (await fs.readdir(pdfDir)).filter((f) =>
+    f.toLowerCase().endsWith(".pdf")
+  ).length;
+  return { documents, scanned, extractErrors, pdfCount: totalOnDisk, processedCount: files.length };
 }

@@ -17,23 +17,26 @@ export function buildDocumentProductIndex(mappingRows = []) {
 
   for (const row of mappingRows) {
     const url = String(row.datasheetUrl || "").trim();
-    if (!url) continue;
-    const documentId = urlHash(url);
+    const explicitId = String(row.documentId || row.localPdfStem || row.pdfStem || "").trim();
+    const documentId = explicitId || (url ? urlHash(url) : "");
+    if (!documentId) continue;
     const product = {
       productId: row.productId,
       productName: row.productName,
       productGeneric: row.series || row.productGeneric || "",
       series: row.series || "",
       manufacturer: row.manufacturer || "",
-      datasheetUrl: url,
+      datasheetUrl: url || null,
       productUrl: row.productUrl || null,
     };
     if (!byDocumentId.has(documentId)) byDocumentId.set(documentId, []);
     byDocumentId.get(documentId).push(product);
 
-    const norm = normalizeDatasheetUrl(url);
-    if (!byUrlHash.has(norm)) byUrlHash.set(norm, []);
-    byUrlHash.get(norm).push(product);
+    if (url) {
+      const norm = normalizeDatasheetUrl(url);
+      if (!byUrlHash.has(norm)) byUrlHash.set(norm, []);
+      byUrlHash.get(norm).push(product);
+    }
   }
 
   return { byDocumentId, byUrlHash };

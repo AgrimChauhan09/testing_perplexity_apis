@@ -100,6 +100,11 @@ export function filterResultsForProductScope(results = [], requestedPart = "", o
     .sort((a, b) => b.fit - a.fit)
     .map((r) => r.hit);
 
+  const metaMatched = results
+    .filter((h) => metadataMatchesPart(h.metadata || {}, requested))
+    .sort((a, b) => scoreProductScopeFit(b, requested) - scoreProductScopeFit(a, requested));
+  if (metaMatched.length) return metaMatched;
+
   return rescored.length ? rescored : [];
 }
 

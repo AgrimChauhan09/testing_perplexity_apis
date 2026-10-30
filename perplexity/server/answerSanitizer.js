@@ -34,7 +34,7 @@ export function stripModelReasoningLeak(text = "") {
   return out.trim();
 }
 
-export function sanitizeGroundedAnswerText(text = "") {
+export function sanitizeGroundedAnswerText(text = "", options = {}) {
   let out = stripModelReasoningLeak(String(text));
   out = out.replace(/【\d+†[^】]*】/g, "");
   out = out.replace(/【[^】]*】/g, "");
@@ -42,10 +42,24 @@ export function sanitizeGroundedAnswerText(text = "") {
   out = out.replace(/[ \t]+\|/g, " |");
   out = out.replace(/\|\s*†[^\n|]*/g, "|");
   out = normalizeAssistantHtml(out);
-  out = promoteParameterSpecTablesToBullets(out);
+  if (!options.parametricResearch) {
+    out = promoteParameterSpecTablesToBullets(out);
+  }
   out = cleanFormattingArtifacts(out);
   out = pruneHollowSpecTableRows(out);
-  out = flattenRochesterResearchHeadings(out);
+  if (!options.parametricResearch) {
+    out = flattenRochesterResearchHeadings(out);
+  }
+  if (options.parametricResearch) {
+    out = out.replace(/\\?\[[\s\S]*?\\?\]/g, (block) =>
+      block
+        .replace(/\\?\[|\\?\]/g, "")
+        .replace(/\\text\{([^}]*)\}/gi, "$1")
+        .replace(/\\times/gi, " x ")
+        .replace(/[{}\\]/g, "")
+        .trim()
+    );
+  }
   out = out.replace(/\n{3,}/g, "\n\n");
   out = naturalizeAssistantVoice(out);
   return out.trim();
@@ -194,6 +208,7 @@ function isParameterStyleTableHeader(line = "") {
   const cells = parseMarkdownTableCells(line).map((c) => c.toLowerCase());
   if (!cells.length) return false;
   const head = cells[0];
+  if (/^attribute\b/.test(head) || /^part\b/.test(head)) return false;
   return /^parameter\b/.test(head) || /^specification\b/.test(head);
 }
 

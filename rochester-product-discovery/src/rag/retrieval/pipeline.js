@@ -23,6 +23,8 @@ import {
   filterResultsForProductScope,
   validateRetrievalProductScope,
 } from "./productContextFilter.js";
+import { filterHitsByManufacturer } from "./manufacturerIsolation.js";
+import { classifyProductionQueryIntent, QueryIntent } from "./queryClassifier.js";
 import { textMentionsPart } from "../partNumbers.js";
 
 function mapVectorHit(h) {
@@ -48,16 +50,25 @@ function mapVectorHit(h) {
 export async function runRetrievalPipeline(query, options = {}) {
   const cfg = { ...loadRetrievalConfig(), ...options.config };
   const routing = classifyRetrievalQuery(query);
+  const productionIntent = classifyProductionQueryIntent(query, {
+    namedPart: options.requestedPart ?? routing.detectedPart,
+    hasConversationState: Boolean(options.hasConversationState),
+  });
   const requestedPart =
     options.requestedPart ?? resolveQueryPart(query) ?? detectQueryProduct(query);
 
-  if (routing.route === "theory" && !options.forceRag) {
+  if (
+    (routing.route === "theory" || productionIntent.intent === QueryIntent.GENERAL_THEORY) &&
+    !options.forceRag &&
+    !requestedPart
+  ) {
     return {
       query,
       route: "theory",
-      intent: "theory",
+      intent: productionIntent.intent,
+      productionIntent,
       requestedPart: null,
-      extractedRequirements: null,
+      extractedRequirements: options.extractedRequirements || null,
       results: [],
       numericClock: null,
       scopeValidation: { pass: true, reason: "theory_no_rag" },
@@ -70,7 +81,9 @@ export async function runRetrievalPipeline(query, options = {}) {
   const store = options.store || (await createVectorStore());
   const searchQuery = expandQueryForSpecs(query);
 
-  const vectorRaw = await store.query(await embedder.embedQuery(searchQuery), cfg.vectorTopK);
+  // A multi-manufacturer request shares one expanded query embedding.
+  const queryEmbedding = options.queryEmbedding || (await embedder.embedQuery(searchQuery));
+  const vectorRaw = await store.query(queryEmbedding, cfg.vectorTopK);
   const vectorHits = vectorRaw.map((h, i) => ({
     ...mapVectorHit(h),
     vectorRank: i + 1,
@@ -99,7 +112,9 @@ export async function runRetrievalPipeline(query, options = {}) {
     { k: cfg.rrfK, topK: cfg.rrfTopK }
   );
 
-  const boosted = applyMetadataBoost(rrfMerged, query).map((h) => ({
+  const boosted = applyMetadataBoost(rrfMerged, query, {
+    manufacturerFilter: options.manufacturerFilter,
+  }).map((h) => ({
     ...h,
     finalScore: (h.finalScore ?? h.rrfScore ?? 0) + numericSpecScore(h.text, h.section),
   }));
@@ -119,6 +134,7 @@ export async function runRetrievalPipeline(query, options = {}) {
   }));
 
   results = filterResultsForProductScope(results, requestedPart);
+  results = filterHitsByManufacturer(results, options.manufacturerFilter);
 
   if (!results.length && requestedPart && cfg.bm25Enabled) {
     const bm25Rescue = await bm25Search(`${requestedPart} specifications electrical`, 24, cfg.chunksPath);
@@ -154,6 +170,7 @@ export async function runRetrievalPipeline(query, options = {}) {
   });
 
   results = filterResultsForProductScope(results, requestedPart);
+  results = filterHitsByManufacturer(results, options.manufacturerFilter);
 
   const scopeValidation = validateRetrievalProductScope(results, requestedPart);
 
@@ -165,10 +182,12 @@ export async function runRetrievalPipeline(query, options = {}) {
   const pack = {
     query,
     route: routing.route === "mixed" ? "mixed" : "rag",
-    intent: routing.route === "mixed" ? "mixed" : "product_rag",
+    intent: productionIntent.intent,
+    productionIntent,
+    manufacturerFilter: options.manufacturerFilter || null,
     requestedPart: requestedPart || null,
     detectedPart: routing.detectedPart,
-    extractedRequirements: null,
+    extractedRequirements: options.extractedRequirements || null,
     results,
     numericClock,
     scopeValidation,

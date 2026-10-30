@@ -1,12 +1,13 @@
 /**
- * Rochester REI datasheet RAG — extract → clean → sections → chunks (no embeddings yet).
- * Every PDF on disk is indexed (metadata fallback when text is missing).
+ * Datasheet RAG — PDF → text (pdf.js / OCR) → clean → sections → chunks (pre-embedding).
+ * Profiles: rei | ti | nsc | onsemi (see manufacturerProfiles.js).
  */
 import "./loadEnv.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ensureAutoOcrSidecar, autoOcrEnabled } from "./autoOcr.js";
 import { cleanDocumentPages } from "./cleanText.js";
 import {
   attachProductMetadata,
@@ -17,31 +18,50 @@ import {
 import { DEFAULT_OUTPUT_DIR, DEFAULT_PDF_DIR, MAPPING_PATHS } from "./config.js";
 import { detectSectionsFromPages } from "./detectSections.js";
 import { extractAllPdfs } from "./extractPdf.js";
-import {
-  EXCLUDED_DOCUMENT_IDS,
-  loadOcrSidecarIfPresent,
-  materializeOcrSidecars,
-} from "./ocrSidecars.js";
+import { loadOcrSidecarIfPresent, materializeOcrSidecars } from "./ocrSidecars.js";
 import {
   buildDocumentProductIndex,
   loadReiMapping,
   productsForDocument,
 } from "./joinMetadata.js";
+import { applyProfileEnv, resolveManufacturerProfile } from "./manufacturerProfiles.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function parseArgs(argv) {
   const opts = {
+    profile: "rei",
     pdfDir: DEFAULT_PDF_DIR,
     outputDir: DEFAULT_OUTPUT_DIR,
     mappingPath: MAPPING_PATHS.reiMapping,
+    defaultManufacturer: "REI",
+    excludedDocumentIds: new Set(),
+    materializeLegacyOcrSources: true,
+    limitDocs: Infinity,
+    skipAutoOcr: false,
   };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--pdf-dir") opts.pdfDir = path.resolve(argv[++i]);
+    if (a === "--profile" && argv[i + 1]) opts.profile = String(argv[++i]).trim().toLowerCase();
+    else if (a === "--pdf-dir") opts.pdfDir = path.resolve(argv[++i]);
     else if (a === "--output-dir") opts.outputDir = path.resolve(argv[++i]);
     else if (a === "--mapping") opts.mappingPath = path.resolve(argv[++i]);
+    else if (a === "--limit-docs" && argv[i + 1]) opts.limitDocs = Number(argv[++i]) || opts.limitDocs;
+    else if (a === "--skip-auto-ocr") opts.skipAutoOcr = true;
   }
+
+  const profile = resolveManufacturerProfile(opts.profile);
+  opts.pdfDir = opts.pdfDir === DEFAULT_PDF_DIR ? profile.pdfDir : opts.pdfDir;
+  opts.outputDir =
+    opts.outputDir === DEFAULT_OUTPUT_DIR ? profile.outputDir : opts.outputDir;
+  opts.mappingPath =
+    opts.mappingPath === MAPPING_PATHS.reiMapping ? profile.mappingPath : opts.mappingPath;
+  opts.defaultManufacturer = profile.defaultManufacturer;
+  opts.excludedDocumentIds = profile.excludedDocumentIds;
+  opts.materializeLegacyOcrSources = profile.materializeLegacyOcrSources;
+  opts.profileLabel = profile.label;
+  opts.chromaCollection = profile.chromaCollection;
+  applyProfileEnv(profile);
   return opts;
 }
 
@@ -63,13 +83,13 @@ function classifyExtraction(doc) {
   return "full";
 }
 
-function buildDocMeta(doc, primary, datasheetName) {
+function buildDocMeta(doc, primary, datasheetName, defaultManufacturer) {
   return {
     documentId: doc.documentId,
     datasheetName,
     fileName: doc.fileName,
     datasheetUrl: primary.datasheetUrl || null,
-    manufacturer: primary.manufacturer || "REI",
+    manufacturer: primary.manufacturer || defaultManufacturer,
     series: primary.series || null,
     pageCount: doc.pageCount,
     extractionMethod: doc.extractionMethod || null,
@@ -107,24 +127,43 @@ function chunkDocument(doc, cleanedPages, docMeta, products) {
     chunkCapApplied = false;
   }
 
-  chunks = attachProductMetadata(chunks, products);
+  chunks = attachProductMetadata(chunks, products, docMeta);
   return { chunks, sectionCount, chunkCapApplied, extractionMode: mode };
+}
+
+async function needsAutoOcr(doc, ocrDoc, opts) {
+  if (ocrDoc || opts.skipAutoOcr || !autoOcrEnabled()) return false;
+  if (doc.likelyScanned) return true;
+  if (doc.totalChars < 500) return true;
+  return false;
 }
 
 async function main() {
   const opts = parseArgs(process.argv);
+  console.log("[rag] Profile:", opts.profile, "—", opts.profileLabel);
   console.log("[rag] PDF dir:", opts.pdfDir);
   console.log("[rag] Output:", opts.outputDir);
+  console.log("[rag] Chroma collection (ingest):", opts.chromaCollection);
+  console.log("[rag] Auto OCR:", autoOcrEnabled() && !opts.skipAutoOcr ? "on" : "off");
 
   const mappingRows = await loadReiMapping(opts.mappingPath, fs);
   const productIndex = buildDocumentProductIndex(mappingRows);
 
-  const ocrWritten = await materializeOcrSidecars(opts.pdfDir);
-  if (ocrWritten.length) {
-    console.log("[rag] OCR sidecars materialized:", ocrWritten.length);
+  let ocrWritten = [];
+  if (opts.materializeLegacyOcrSources) {
+    ocrWritten = await materializeOcrSidecars(opts.pdfDir);
+    if (ocrWritten.length) {
+      console.log("[rag] Legacy OCR sidecars materialized:", ocrWritten.length);
+    }
   }
 
-  const { documents, scanned, extractErrors, pdfCount } = await extractAllPdfs(opts.pdfDir);
+  let { documents, scanned, extractErrors, pdfCount } = await extractAllPdfs(opts.pdfDir, {
+    limit: opts.limitDocs,
+  });
+  if (Number.isFinite(opts.limitDocs) && opts.limitDocs < Infinity) {
+    console.log("[rag] limit-docs:", opts.limitDocs);
+  }
+  let autoOcrApplied = 0;
   const extractedDir = path.join(opts.outputDir, "extracted");
   const allChunks = [];
   const docSummaries = [];
@@ -133,7 +172,7 @@ async function main() {
   const excludedSummaries = [];
 
   for (const doc of documents) {
-    if (EXCLUDED_DOCUMENT_IDS.has(doc.documentId)) {
+    if (opts.excludedDocumentIds.has(doc.documentId)) {
       excludedSummaries.push({
         documentId: doc.documentId,
         fileName: doc.fileName,
@@ -142,7 +181,11 @@ async function main() {
       continue;
     }
 
-    const ocrDoc = await loadOcrSidecarIfPresent(opts.pdfDir, doc.documentId);
+    let ocrDoc = await loadOcrSidecarIfPresent(opts.pdfDir, doc.documentId);
+    if (!ocrDoc && (await needsAutoOcr(doc, ocrDoc, opts))) {
+      ocrDoc = await ensureAutoOcrSidecar(doc.pdfPath, opts.pdfDir, doc.documentId);
+      if (ocrDoc) autoOcrApplied += 1;
+    }
     if (ocrDoc) {
       doc.pages = ocrDoc.pages;
       doc.pageCount = ocrDoc.pageCount;
@@ -172,7 +215,7 @@ async function main() {
       pages: cleanedPages,
     });
 
-    const docMeta = buildDocMeta(doc, primary, datasheetName);
+    const docMeta = buildDocMeta(doc, primary, datasheetName, opts.defaultManufacturer);
     const { chunks, sectionCount, chunkCapApplied, extractionMode } = chunkDocument(
       doc,
       cleanedPages,
@@ -199,7 +242,7 @@ async function main() {
   }
 
   for (const err of extractErrors) {
-    if (EXCLUDED_DOCUMENT_IDS.has(err.documentId)) continue;
+    if (opts.excludedDocumentIds.has(err.documentId)) continue;
     const products = productsForDocument(err.documentId, productIndex);
     const primary = products[0] || {};
     const docMeta = {
@@ -207,13 +250,13 @@ async function main() {
       datasheetName: primary.productName || primary.series || err.fileName,
       fileName: err.fileName,
       datasheetUrl: primary.datasheetUrl || null,
-      manufacturer: primary.manufacturer || "REI",
+      manufacturer: primary.manufacturer || opts.defaultManufacturer,
       series: primary.series || null,
       pageCount: null,
       extractionMethod: null,
     };
     let chunks = buildMetadataFallbackChunks(docMeta, products, err.reason || "extract_error");
-    chunks = attachProductMetadata(chunks, products);
+    chunks = attachProductMetadata(chunks, products, docMeta);
     allChunks.push(...chunks);
     indexedDocumentIds.add(err.documentId);
 
@@ -248,11 +291,18 @@ async function main() {
   await writeJson(path.join(opts.outputDir, "excluded_documents.json"), excludedSummaries);
   await writeJson(path.join(opts.outputDir, "document_summaries.json"), docSummaries);
 
-  const expectedIndexed = pdfCount - EXCLUDED_DOCUMENT_IDS.size;
+  const expectedIndexed =
+    (Number.isFinite(opts.limitDocs) && opts.limitDocs < pdfCount ?
+      opts.limitDocs
+    : pdfCount) - opts.excludedDocumentIds.size;
 
   const summary = {
+    profile: opts.profile,
+    profileLabel: opts.profileLabel,
+    chromaCollection: opts.chromaCollection,
     pdfFilesOnDisk: pdfCount,
-    documentsExcluded: EXCLUDED_DOCUMENT_IDS.size,
+    documentsProcessed: documents.length,
+    documentsExcluded: opts.excludedDocumentIds.size,
     documentsInIndex: indexedDocumentIds.size,
     documentsFullText: docSummaries.filter((d) => d.extractionMode === "full").length,
     documentsSparseText: docSummaries.filter((d) => d.extractionMode === "sparse").length,
@@ -264,8 +314,12 @@ async function main() {
       docSummaries.length ?
         Math.round((allChunks.length / docSummaries.length) * 10) / 10
       : 0,
-    ocrSidecarsApplied: ocrWritten.length,
-    nextSteps: ["npm run rag:ingest", "npm run rag:test-retrieval"],
+    legacyOcrSidecarsApplied: ocrWritten.length,
+    autoOcrApplied,
+    nextSteps: [
+      opts.profile === "rei" ? "npm run rag:ingest" : `npm run rag:ingest:${opts.profile}`,
+      "npm run rag:test-retrieval",
+    ],
     outputFiles: {
       chunksJsonl: path.join(opts.outputDir, "chunks.jsonl"),
       chunksJson: path.join(opts.outputDir, "chunks.json"),
@@ -277,7 +331,7 @@ async function main() {
 
   await writeJson(path.join(opts.outputDir, "pipeline_summary.json"), summary);
 
-  console.log("\n======== Rochester RAG pipeline (pre-embedding) ========");
+  console.log(`\n======== RAG pipeline (${opts.profileLabel}) — pre-embedding ========`);
   console.log(JSON.stringify(summary, null, 2));
 
   if (indexedDocumentIds.size !== expectedIndexed) {

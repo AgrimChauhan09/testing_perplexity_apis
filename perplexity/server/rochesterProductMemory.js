@@ -106,6 +106,7 @@ function fieldKeyFromLabel(label = "") {
   if (/^rohs$/.test(l)) return "rohs";
   if (/lead[- ]?free/.test(l)) return "leadFree";
   if (/availability|^stock/.test(l)) return "stock";
+  if (/inventory on hand|total inventory/.test(l)) return "stock";
   if (/price|pricing/.test(l)) return "price";
   if (/packaging/.test(l)) return "packaging";
   if (/^voltage|^operating voltage/.test(l)) return "voltage";
@@ -448,10 +449,12 @@ export function isStockOrPriceFollowUp(text = "") {
   return /\b(stock|availability|price|pricing|inventory|in stock|how many|units available)\b/.test(q);
 }
 
-/** Supply / fulfill / "whole quantity" follow-ups on the active MPN. */
+/** Supply / fulfill / quantity follow-ups on the active MPN. */
 export function isProcurementQuantityFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 220) return false;
+  if (parseRequestedUnitCount(q)) return true;
+  if (/\bneed\s+[\d,]+/i.test(q)) return true;
   if (/\b(whole|full|entire|all)\s+(of\s+the\s+)?quantity\b/i.test(q)) return true;
   if (/\bcan\s+you\s+supply\b/i.test(q)) return true;
   if (/\b(supply|fulfill|ship|allocate)\b/i.test(q) && /\b(whole|full|all|quantity|that many|those)\b/i.test(q)) {
@@ -486,8 +489,16 @@ export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", 
   const rec = getProductRecord(memory, activePart);
   if (!rec) return null;
 
+  const stockValues = getFieldValues(rec, "stock");
+  let stock = null;
+  for (const v of stockValues) {
+    const n = parseStockCountFromField(v);
+    if (n != null) {
+      stock = n;
+      break;
+    }
+  }
   const stockRaw = getPrimaryField(rec, "stock");
-  const stock = parseStockCountFromField(stockRaw);
   const priceRaw = getPrimaryField(rec, "price");
   const unitPrice = parseUnitPriceUsd(priceRaw);
   const requested =
@@ -853,6 +864,22 @@ export function tryBuildComparisonAnswerFromMemory(userQuery = "", messages = []
   ].join("\n");
 
   return { answer: table };
+}
+
+export function tryAnswerProcurementFromCatalogResults(
+  userQuery = "",
+  activePart = "",
+  catalogResults = []
+) {
+  if (!activePart || !isProcurementQuantityFollowUp(userQuery)) return null;
+  const memory = {
+    byPart: new Map(),
+    userPartOrder: [],
+    assistantProductOrder: [],
+    activePart: "",
+  };
+  mergeCatalogIntoMemory(memory, catalogResults, activePart);
+  return tryAnswerProcurementFromMemory(userQuery, activePart, memory, []);
 }
 
 /** Facet, semantic comparison, or stored-record comparison table — no cross-product mixing. */

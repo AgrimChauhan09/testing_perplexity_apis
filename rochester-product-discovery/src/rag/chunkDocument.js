@@ -2,17 +2,19 @@ import crypto from "node:crypto";
 
 import { chunkCharTargets, tokenEstimate } from "./config.js";
 import { extractPartCandidates } from "./partNumbers.js";
+import { enrichChunkMetadata } from "./ragChunkMetadata.js";
 
 const MAX_CHUNKS_PER_DOC = 120;
 const MIN_CHUNK_CHARS = 400;
 
 const TABLE_PREAMBLE_CUE =
   /\b(?:speed grades?|timing parameters?|clock signals?|instruction cycle|applies to|adsp-|mc\d|table\s+[ivx\d]+)/i;
-const GROUPED_PARTS = /\b[A-Za-z]{2,}[\-/][A-Za-z0-9]+(?:\/[A-Za-z0-9\-]+)+\b/;
+const GROUPED_PARTS = /\b[A-Za-z]{2,}[\-/][A-Za-z0-9]+(?:\/[A-Za-z0-9\-]+)+\b/g;
+const GROUPED_PARTS_TEST = /\b[A-Za-z]{2,}[\-/][A-Za-z0-9]+(?:\/[A-Za-z0-9\-]+)+\b/;
 
 function linesForPreamble(lines, max = 10) {
   const tail = lines.filter((l) => l.trim()).slice(-max);
-  return tail.filter((l) => TABLE_PREAMBLE_CUE.test(l) || GROUPED_PARTS.test(l));
+  return tail.filter((l) => TABLE_PREAMBLE_CUE.test(l) || GROUPED_PARTS_TEST.test(l));
 }
 
 function scopePartsFromText(text = "") {
@@ -344,10 +346,11 @@ export function chunkPagesByCharBudget(pages = [], documentMeta, options = {}) {
 
 export function buildMetadataFallbackChunks(documentMeta, products = [], reason = "no_extractable_text") {
   const primary = products[0] || {};
+  const mfr = primary.manufacturer || documentMeta.manufacturer || "catalog";
   const names = products.map((p) => p.productName).filter(Boolean);
   const related = names.length > 1 ? names.slice(0, 12).join(", ") : null;
   const lines = [
-    "Rochester Electronics (REI) product datasheet record.",
+    `Product datasheet record (${mfr}).`,
     primary.productName ? `Primary part: ${primary.productName}.` : null,
     primary.series ? `Series: ${primary.series}.` : null,
     related ? `Related parts on this datasheet: ${related}.` : null,
@@ -384,25 +387,6 @@ function makeChunkId(documentId, index) {
     .slice(0, 24);
 }
 
-export function attachProductMetadata(chunks, products = []) {
-  const primary = products[0] || {};
-  return chunks.map((c) => ({
-    ...c,
-    metadata: {
-      ...c.metadata,
-      productId: primary.productId || null,
-      productName: primary.productName || null,
-      productGeneric: primary.productGeneric || primary.series || null,
-      manufacturer: primary.manufacturer || "REI",
-      series: primary.series || null,
-      datasheetUrl: primary.datasheetUrl || c.metadata.datasheetUrl || null,
-      productUrl: primary.productUrl || null,
-      relatedProducts: products.map((p) => ({
-        productId: p.productId,
-        productName: p.productName,
-        series: p.series,
-      })),
-      productCount: products.length,
-    },
-  }));
+export function attachProductMetadata(chunks, products = [], documentMeta = {}) {
+  return chunks.map((c) => enrichChunkMetadata(c, products, documentMeta));
 }

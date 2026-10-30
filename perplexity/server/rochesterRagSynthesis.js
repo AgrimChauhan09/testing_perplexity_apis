@@ -10,15 +10,19 @@ export function ragSnippetChars() {
 
 /** Larger Groq budget for Perplexity-depth Rochester research answers. */
 export function ragGroqBudget(baseBudget = {}) {
-  const maxOut = Number(process.env.GROQ_MAX_OUTPUT_TOKENS || 8192);
+  // Eight thousand output tokens are excessive for an interactive product turn.
+  const configured = Number(
+    process.env.RAG_GROQ_MAX_OUTPUT_TOKENS || 2048
+  );
+  const maxOut = Math.min(4096, Math.max(768, Number.isFinite(configured) ? configured : 2048));
   return {
     ...baseBudget,
-    maxOutputTokens: Math.max(maxOut, baseBudget.maxOutputTokens ?? 4096, 4096),
-    maxSearchBlockChars: Math.max(baseBudget.maxSearchBlockChars ?? 5500, 14_000),
-    snippetChars: Math.max(baseBudget.snippetChars ?? 320, ragSnippetChars()),
-    maxAssistantChars: Math.max(baseBudget.maxAssistantChars ?? 1200, 4200),
-    maxInputChars: Math.max(baseBudget.maxInputChars ?? 26_000, 28_000),
-    maxHistoryMessages: Math.max(baseBudget.maxHistoryMessages ?? 6, 20),
+    maxOutputTokens: maxOut,
+    maxSearchBlockChars: Math.min(10_000, Math.max(baseBudget.maxSearchBlockChars ?? 5_500, 7_500)),
+    snippetChars: Math.min(1_800, Math.max(baseBudget.snippetChars ?? 320, ragSnippetChars())),
+    maxAssistantChars: Math.min(2_400, Math.max(baseBudget.maxAssistantChars ?? 1_200, 1_600)),
+    maxInputChars: Math.min(20_000, Math.max(baseBudget.maxInputChars ?? 12_000, 14_000)),
+    maxHistoryMessages: Math.min(10, Math.max(baseBudget.maxHistoryMessages ?? 6, 8)),
   };
 }
 
