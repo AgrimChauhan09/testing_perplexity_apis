@@ -10,6 +10,8 @@ import {
   validateRequirementsAgainstEvidence,
   qualificationTier,
 } from "./retrieval/parametricValidation.js";
+import { isChunkCorpusAvailable } from "./retrieval/chunkCorpus.js";
+import { runRetrievalPipeline } from "./retrieval/pipeline.js";
 import { rerankCandidates } from "./retrieval/bgeReranker.js";
 import {
   isRochesterPolicyOnlyTurn,
@@ -167,6 +169,32 @@ test("ranking prefers 500 mA class over 250 mA for high-current query", async ()
   const sWild = scoreParametricCandidate("TPS77x33", req, "3.3 V LDO");
   assert.ok(s775 > s773);
   assert.ok(s775 > sWild);
+});
+
+test("retrieval skips BM25 when chunks.jsonl is absent (cloud deploy)", async () => {
+  const missing = "/tmp/rochester-rag-missing-chunks-test.jsonl";
+  assert.equal(await isChunkCorpusAvailable(missing), false);
+  const pack = await runRetrievalPipeline("TPS77533 operating voltage", {
+    forceRag: true,
+    requestedPart: "TPS77533",
+    store: {
+      query: async () => [
+        {
+          id: "c1",
+          text: "TPS77533 recommended operating conditions 3.3 V",
+          similarity: 0.92,
+          distance: 0.08,
+          metadata: { productName: "TPS77533", manufacturer: "TIS" },
+        },
+      ],
+    },
+    embedder: { embedQuery: async () => [0.1, 0.2, 0.3] },
+    config: { chunksPath: missing, bm25Enabled: true },
+    skipHfReranker: true,
+    topK: 3,
+  });
+  assert.ok(pack.results.length >= 1);
+  assert.equal(pack.debug?.bm25?.length ?? 0, 0);
 });
 
 test("API rerank uses lightweight exact-term tie-break without re-embedding passages", async () => {

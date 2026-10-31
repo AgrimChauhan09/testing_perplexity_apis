@@ -1,4 +1,4 @@
-import { loadChunkCorpus } from "./chunkCorpus.js";
+import { isChunkCorpusAvailable, loadChunkCorpus } from "./chunkCorpus.js";
 import { chunkScopeIncludesPart } from "../productScope.js";
 import { textMentionsPart } from "../partNumbers.js";
 import { chunkConflictsWithRequestedPart } from "./productContextFilter.js";
@@ -58,6 +58,7 @@ export async function enrichHitsWithDocumentSpecs(
   chunksPath,
   { maxExtraPerDoc = 5, requestedPart = "" } = {}
 ) {
+  if (!(await isChunkCorpusAvailable(chunksPath))) return hits;
   const { rows } = await loadChunkCorpus(chunksPath);
   const seen = new Set(hits.map((h) => h.chunkId));
 

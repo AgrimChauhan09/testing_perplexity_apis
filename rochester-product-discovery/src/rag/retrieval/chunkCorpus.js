@@ -5,6 +5,24 @@ import fs from "node:fs/promises";
 let corpusPromise = null;
 /** @type {Map<string, Promise<{ rows: ChunkRow[], byId: Map<string, ChunkRow>, count: number }>>} */
 const corpusByPath = new Map();
+/** @type {Map<string, boolean>} */
+const availabilityByPath = new Map();
+
+/** Hybrid BM25 needs chunks.jsonl on disk; Chroma Cloud alone is enough for vector retrieval. */
+export async function isChunkCorpusAvailable(chunksPath) {
+  const key = String(chunksPath || "").trim();
+  if (!key) return false;
+  if (availabilityByPath.has(key)) return availabilityByPath.get(key);
+  let ok = false;
+  try {
+    await fs.access(key);
+    ok = true;
+  } catch {
+    ok = false;
+  }
+  availabilityByPath.set(key, ok);
+  return ok;
+}
 
 /**
  * Load chunks.jsonl once per path — no re-chunking.
@@ -14,6 +32,9 @@ const corpusByPath = new Map();
 export async function loadChunkCorpus(chunksPath) {
   const key = String(chunksPath || "").trim();
   if (!key) throw new Error("chunksPath required");
+  if (!(await isChunkCorpusAvailable(key))) {
+    throw new Error(`Chunk corpus not found: ${key}`);
+  }
   if (!corpusByPath.has(key)) {
     corpusByPath.set(
       key,
@@ -33,6 +54,7 @@ export async function loadChunkCorpus(chunksPath) {
 
 export function resetCorpusCache() {
   corpusByPath.clear();
+  availabilityByPath.clear();
   corpusPromise = null;
 }
 
