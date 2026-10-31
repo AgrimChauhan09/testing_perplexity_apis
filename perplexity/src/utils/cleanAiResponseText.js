@@ -111,12 +111,23 @@ function normalizeInlineMath(text) {
   return output.replace(/\\([a-zA-Z]+)\b/g, "$1").replace(/[ \t]{2,}/g, " ");
 }
 
+/** Plain-text timing labels — stream-md does not render HTML sub/sup. */
+function normalizeAssistantHtml(text) {
+  let output = String(text || "");
+  output = output.replace(/t\s*<sub>([^<]+)<\/sub>/gi, (_, s) => `t_${String(s).trim()}`);
+  output = output.replace(/<sub>([^<]+)<\/sub>/gi, (_, s) => String(s).trim());
+  output = output.replace(/<sup>([^<]+)<\/sup>/gi, (_, s) => String(s).trim());
+  output = output.replace(/<\/?(?:em|strong|span|br)\b[^>]*>/gi, "");
+  return output;
+}
+
 /**
  * Model often writes **Label:** paragraphs instead of markdown lists.
  * Convert those (and **Name** is/are… fact lines) so stream-md can render bullets.
  */
 export function promoteFactLinesToLists(text) {
   let seenSectionHeading = false;
+  let seenOpeningParagraph = false;
   return String(text || "")
     .split("\n")
     .map((line) => {
@@ -126,7 +137,11 @@ export function promoteFactLinesToLists(text) {
         seenSectionHeading = true;
         return line;
       }
-      if (!seenSectionHeading) return line;
+      if (!seenSectionHeading && trimmed.length > 40 && /\.\s*$/.test(trimmed)) {
+        seenOpeningParagraph = true;
+      }
+      const allowPromotion = seenSectionHeading || seenOpeningParagraph;
+      if (!allowPromotion) return line;
       if (trimmed.includes("|")) return line;
       if (/^[-*+]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed)) return line;
       if (/^\*\*[^*]+\*\*\s*$/.test(trimmed)) return line;
@@ -149,6 +164,8 @@ export function cleanAiResponseText(rawText) {
   if (!rawText) return "";
 
   let text = String(rawText);
+
+  text = normalizeAssistantHtml(text);
 
   // Math support isn't enabled in the markdown renderer. Prevent raw LaTeX
   // delimiters/commands from appearing literally in answers.

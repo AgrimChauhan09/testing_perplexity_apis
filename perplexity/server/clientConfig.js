@@ -211,6 +211,16 @@ export const CLIENTS = {
     // datasheets are only reachable by searching those hosts; scraping the
     // returned pages for PDF links just buys an empty app shell.
     documentDomains: ["rocelec.widen.net", "embed.widencdn.net"],
+    /** Manufacturer PDFs from testpack / other_product_datasheets RAG (not scraped from rocelec). */
+    manufacturerDatasheetDomains: [
+      "st.com",
+      "ti.com",
+      "onsemi.com",
+      "nxp.com",
+      "microchip.com",
+      "analog.com",
+      "nexperia.com",
+    ],
     crawlLinkedPdfs: false,
     catalog: {
       type: "salesforce-commerce",
@@ -507,7 +517,11 @@ export function normalizeOfficialUrl(urlStr, clientConfig) {
  * company publishes its datasheets on.
  */
 export function citationDomains(clientConfig) {
-  return [...(clientConfig?.domains || []), ...(clientConfig?.documentDomains || [])];
+  return [
+    ...(clientConfig?.domains || []),
+    ...(clientConfig?.documentDomains || []),
+    ...(clientConfig?.manufacturerDatasheetDomains || []),
+  ];
 }
 
 export function isAllowedDomain(urlStr, allowedDomains = []) {

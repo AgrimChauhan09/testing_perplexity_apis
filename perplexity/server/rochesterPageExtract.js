@@ -3,6 +3,7 @@
  */
 
 import crypto from "crypto";
+import { normalizeRochesterPriceTiers } from "./rochesterCatalogFilters.js";
 
 const PAGE_TIMEOUT_MS = 22_000;
 
@@ -29,7 +30,22 @@ async function evaluateDomProductPage(page) {
       const bodyText = document.body?.innerText || "";
       const lines = bodyText.split("\n").map((l) => l.trim()).filter(Boolean);
 
-      let unitPriceUsd = null;
+      const priceTiers = [];
+      // Rochester's page renders tiers as alternating quantity/price lines
+      // (e.g. 25-99, $42.98). Capture the complete ladder, not just the first
+      // currency amount encountered on the page.
+      for (let i = 0; i < lines.length - 1; i += 1) {
+        const qty = /^(\d[\d,]*)(?:\s*[-–]\s*(\d[\d,]*))?\s*(\+)?$/.exec(lines[i]);
+        const price = /^\$\s*([0-9]+(?:\.[0-9]{2})?)\b/.exec(lines[i + 1]);
+        if (!qty || !price) continue;
+        priceTiers.push({
+          minimumQuantity: Number(qty[1].replace(/,/g, "")),
+          maximumQuantity: qty[2] ? Number(qty[2].replace(/,/g, "")) : null,
+          unitPrice: Number(price[1]),
+        });
+      }
+
+      let unitPriceUsd = priceTiers[0]?.unitPrice ?? null;
       for (const line of lines) {
         if (!/\$/.test(line)) continue;
         if (!/price|unit|each|qty|quantity/i.test(line) && !/^\$/.test(line.trim())) continue;
@@ -74,10 +90,11 @@ async function evaluateDomProductPage(page) {
       }
 
       const specText = specBlocks.map((b) => `${b.title}\n${b.text}`).join("\n\n");
-      return { unitPriceUsd, availabilityText, specBlocks, specText, bodySample: bodyText.slice(0, 4000) };
+      return { unitPriceUsd, priceTiers, availabilityText, specBlocks, specText, bodySample: bodyText.slice(0, 4000) };
   });
   return {
     unitPriceUsd: Number.isFinite(data.unitPriceUsd) && data.unitPriceUsd > 0 ? data.unitPriceUsd : null,
+    priceTiers: normalizeRochesterPriceTiers(data.priceTiers || []),
     availabilityText: data.availabilityText || "",
     specBlocks: data.specBlocks || [],
     specText: data.specText || "",
@@ -92,6 +109,7 @@ export async function fetchProductPageBundle(pageUrl) {
   const url = String(pageUrl || "").trim();
   const empty = {
     unitPriceUsd: null,
+    priceTiers: [],
     availabilityText: "",
     specBlocks: [],
     specText: "",
@@ -160,6 +178,7 @@ export async function enrichProductsWithLivePageData(products = [], pageUrlFn, o
           product.fields.UnitPrice__c = { value: String(bundle.unitPriceUsd) };
           product._livePagePriceUsd = bundle.unitPriceUsd;
         }
+        if (bundle?.priceTiers?.length) product._livePagePriceTiers = bundle.priceTiers;
         if (bundle?.availabilityText) product._liveAvailabilityText = bundle.availabilityText;
         if (bundle?.specBlocks?.length) product._pageSpecBlocks = bundle.specBlocks;
         if (bundle?.contentHash) product._pageContentHash = bundle.contentHash;

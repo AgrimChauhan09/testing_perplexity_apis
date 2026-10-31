@@ -1,0 +1,98 @@
+/**
+ * Post-process Rochester Groq answers: datasheet links, section structure (no template intros).
+ */
+import { extractPartCandidates, extractRequestedCatalogPart } from "./partNumbers.js";
+import {
+  isRochesterCatalogLookupQuery,
+  pickBestDatasheetUrl,
+} from "./rochesterDeterministicAnswers.js";
+import { rochesterQueryRequestsCommerce } from "./rochesterPrompt.js";
+import {
+  applyVerifiedDatasheetMarkdown,
+  resolvePartHintForDatasheet,
+} from "./rochesterDatasheetLinkInject.js";
+
+const VERDICT_RE = /^\*\*Verdict:\*\*[^\n]*\n+/im;
+const ASK_AVAIL_CLOSING_RE =
+  /(?:^|\n)(?:Would you like me to check (?:current )?availability and pricing[^?\n]*\??)\s*$/i;
+
+const INJECTED_BOILERPLATE_RE =
+  /^You're asking whether Rochester can supply[\s\S]*?\n\n(?:\*\*Availability:\*\*[\s\S]*?\n\n)?/i;
+
+const GENERIC_OPENERS_RE =
+  /^(?:Below is a structured summary for|Here's a concise technical read on)[^\n]+\n\n/i;
+
+function resolvePartFromOptions(options = {}) {
+  const q = String(options.userQuery || "").trim();
+  const state = options.conversationState;
+  const fromState =
+    state?.partNumbers?.[0] ||
+    state?.priorRecommendedMpns?.[0] ||
+    "";
+  const candidates = [
+    String(options.topicHint || "").trim(),
+    fromState,
+    extractRequestedCatalogPart(q),
+    extractPartCandidates(q, { max: 1 })[0],
+  ].filter(Boolean);
+  if (!candidates.length) return "";
+  return candidates.sort((a, b) => String(b).length - String(a).length)[0];
+}
+
+function ensureTechnicalOverviewHeading(text = "", part = "") {
+  let out = String(text || "").trim();
+  if (!out || /##\s*Technical overview/i.test(out)) return out;
+
+  const bulletIdx = out.search(/\n(?:-\s+\*\*[^*]+:\*\*)/);
+  if (bulletIdx < 0) {
+    const labelBlock = out.search(/\n(?:\*\*[^*]{2,40}:\*\*\s|\*\*[A-Za-z][^*]{2,40}:\*\*)/);
+    if (labelBlock < 0) return out;
+    const head = out.slice(0, labelBlock).trim();
+    const tail = out.slice(labelBlock).trim();
+    const heading = part ? `## Technical overview — ${part}` : "## Technical overview";
+    return `${head}\n\n${heading}\n\n${tail}`.trim();
+  }
+
+  const head = out.slice(0, bulletIdx).trim();
+  const tail = out.slice(bulletIdx).trim();
+  const heading = part ? `## Technical overview — ${part}` : "## Technical overview";
+  return `${head}\n\n${heading}\n\n${tail}`.trim();
+}
+
+/** Fix datasheet links and section structure — do not inject template intros. */
+export function repairRochesterPartAnswerProse(text = "", options = {}) {
+  let out = String(text || "").trim();
+  if (!out) return out;
+
+  const part = resolvePartFromOptions(options);
+  const results = options.searchResults || [];
+  const userQuery = String(options.userQuery || "");
+
+  out = out.replace(INJECTED_BOILERPLATE_RE, "");
+  out = out.replace(GENERIC_OPENERS_RE, "");
+  out = out.replace(VERDICT_RE, "");
+  out = out.replace(/\n\*\*Verdict:\*\*[^\n]*/gi, "");
+  out = out.replace(/^\s*(?:\*\*)?Datasheet\s*\(PDF\)(?:\*\*)?\s*$/gim, "");
+
+  const dsHint = resolvePartHintForDatasheet({
+    topicHint: part,
+    userQuery,
+    conversationState: options.conversationState,
+  });
+  const mpn = dsHint?.part || part;
+  const pdfFromRegistry = dsHint?.url || "";
+  const pdfPick = mpn ? pickBestDatasheetUrl(results, mpn) : null;
+  const pdfUrl = pdfPick?.url || pdfFromRegistry;
+
+  if (mpn && pdfUrl) {
+    out = applyVerifiedDatasheetMarkdown(out, mpn, pdfUrl);
+  }
+
+  out = ensureTechnicalOverviewHeading(out, mpn || part);
+
+  if (isRochesterCatalogLookupQuery(userQuery) || rochesterQueryRequestsCommerce(userQuery)) {
+    out = out.replace(ASK_AVAIL_CLOSING_RE, "").trim();
+  }
+
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}

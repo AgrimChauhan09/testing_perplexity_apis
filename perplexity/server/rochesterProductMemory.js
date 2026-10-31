@@ -5,8 +5,10 @@ import {
   collectRecentAssistantProductOrder,
   collectUserIntroducedParts,
   isComparisonOrPluralReferenceQuery,
+  isOrdinalProductReferenceQuery,
   parseProductListingTableHeader,
   resolveComparisonPairFromThread,
+  resolveOrdinalProductIndex,
 } from "./conversationEntities.js";
 import { collectCanonicalAssistantProductOrder } from "./conversationContext.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
@@ -29,6 +31,7 @@ const FACET_LABEL = {
   leadFree: "Lead-free",
   stock: "Stock",
   price: "Price",
+  priceTiers: "Published price tiers",
   voltage: "Voltage",
   frequency: "Frequency",
   memory: "Memory",
@@ -104,6 +107,8 @@ function fieldKeyFromLabel(label = "") {
   if (/^rohs$/.test(l)) return "rohs";
   if (/lead[- ]?free/.test(l)) return "leadFree";
   if (/availability|^stock/.test(l)) return "stock";
+  if (/inventory on hand|total inventory/.test(l)) return "stock";
+  if (/price\s*(?:tiers?|breaks?|ranges?)/.test(l)) return "priceTiers";
   if (/price|pricing/.test(l)) return "price";
   if (/packaging/.test(l)) return "packaging";
   if (/^voltage|^operating voltage/.test(l)) return "voltage";
@@ -209,9 +214,40 @@ function ingestProductListingTable(memory, body = "") {
   }
 }
 
+/** Per-MPN prose blocks (## MPN or standalone MPN line + Manufacturer: …). */
+function ingestProseProductSections(memory, body = "") {
+  const text = String(body || "");
+  const chunks = text.split(/\n(?=#{1,3}\s+[A-Z0-9]|\n[A-Z0-9][A-Z0-9._\-/]{5,}\s*\n)/);
+  for (const chunk of chunks) {
+    const lines = chunk.trim().split("\n");
+    if (!lines.length) continue;
+    const head = lines[0].trim();
+    let part = "";
+    const heading = /^#{1,3}\s+(.+)$/.exec(head);
+    if (heading) {
+      [part] = extractPartCandidates(heading[1], { max: 1 });
+    } else {
+      [part] = extractPartCandidates(head, { max: 1 });
+    }
+    if (!part) continue;
+    const rec = recordForPart(memory, part);
+    assignProductField(rec, "partNumber", part);
+    const kvLine =
+      /^\s*(?:[-*]\s*)?(?:\*\*)?(Category|Package|Manufacturer|Product family|RoHS|Availability|Stock|Price|Pricing|Voltage|Frequency|Memory|Lead[- ]?free|Life[- ]?cycle)(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+)$/i;
+    for (let i = 1; i < lines.length; i += 1) {
+      const m = kvLine.exec(lines[i].trim());
+      if (!m) continue;
+      const fk = fieldKeyFromLabel(m[1]);
+      if (fk) assignProductField(rec, fk, m[2].replace(/\*+\s*$/, "").trim());
+      else if (/product family/i.test(m[1])) assignProductField(rec, "category", m[2].trim());
+    }
+  }
+}
+
 function ingestAssistantText(memory, text = "", hintPart = "") {
   const body = String(text).replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();
   ingestProductListingTable(memory, body);
+  ingestProseProductSections(memory, body);
   const parts = extractPartCandidates(body, { max: 4 });
   const primary = hintPart || parts[0] || "";
   let tablePartColumns = [];
@@ -224,6 +260,10 @@ function ingestAssistantText(memory, text = "", hintPart = "") {
     if (segment) {
       const [linePart] = extractPartCandidates(segment, { max: 1 });
       if (linePart) ingestAttributesForListLine(memory, segment, linePart);
+    }
+    const dashList = /^([A-Z0-9][A-Z0-9._\-/]{4,})\s*[—–-]\s+(.+)$/.exec(trimmed);
+    if (dashList) {
+      ingestAttributesForListLine(memory, trimmed, dashList[1]);
     }
   }
 
@@ -356,6 +396,12 @@ export function formatFieldAnswer(rec, fieldKey) {
   const vals = getFieldValues(rec, fieldKey);
   if (!vals.length) return null;
   if (vals.length === 1) {
+    if (fieldKey === "manufacturer") {
+      const p = rec.partNumber || "";
+      return p
+        ? `The manufacturer of **${p}** is **${vals[0]}**.`
+        : `Manufacturer: **${vals[0]}**.`;
+    }
     if (fieldKey === "description" && vals[0].length > 120) {
       return `${label}: ${vals[0].slice(0, 117)}…`;
     }
@@ -373,6 +419,10 @@ export function formatFieldAnswer(rec, fieldKey) {
 export function isFacetAttributeFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 200) return false;
+  if (isOrdinalProductReferenceQuery(q)) return true;
+  if (/\b(who|what)\s+is\b/i.test(q) && /\b(manufacturer|category|package|rohs|description|voltage)\b/i.test(q)) {
+    return true;
+  }
   if (requiresFreshCatalogSearch(q)) return false;
   if (/\b(stock|availability|price|pricing|inventory|in stock|units available)\b/i.test(q)) {
     return false;
@@ -401,10 +451,12 @@ export function isStockOrPriceFollowUp(text = "") {
   return /\b(stock|availability|price|pricing|inventory|in stock|how many|units available)\b/.test(q);
 }
 
-/** Supply / fulfill / "whole quantity" follow-ups on the active MPN. */
+/** Supply / fulfill / quantity follow-ups on the active MPN. */
 export function isProcurementQuantityFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 220) return false;
+  if (parseRequestedUnitCount(q)) return true;
+  if (/\bneed\s+[\d,]+/i.test(q)) return true;
   if (/\b(whole|full|entire|all)\s+(of\s+the\s+)?quantity\b/i.test(q)) return true;
   if (/\bcan\s+you\s+supply\b/i.test(q)) return true;
   if (/\b(supply|fulfill|ship|allocate)\b/i.test(q) && /\b(whole|full|all|quantity|that many|those)\b/i.test(q)) {
@@ -434,15 +486,73 @@ function lastRequestedQuantityInThread(messages = []) {
   return null;
 }
 
+function parsePublishedPriceTiers(raw = "") {
+  const tiers = [];
+  const re = /(\d[\d,]*)(?:\s*[-–]\s*(\d[\d,]*))?(\+)?\s*@\s*\$?\s*([0-9]+(?:\.[0-9]+)?)/g;
+  const text = String(raw || "");
+  let match;
+  while ((match = re.exec(text))) {
+    const minQuantity = Number(match[1].replace(/,/g, ""));
+    const maxQuantity = match[2] ? Number(match[2].replace(/,/g, "")) : null;
+    const unitPrice = Number(match[4]);
+    if (!Number.isFinite(minQuantity) || minQuantity < 1 || !Number.isFinite(unitPrice) || unitPrice <= 0) continue;
+    tiers.push({ minQuantity, maxQuantity, unitPrice });
+  }
+  tiers.sort((a, b) => a.minQuantity - b.minQuantity);
+  return tiers;
+}
+
+function priceTiersFromRecord(rec) {
+  const values = getFieldValues(rec, "priceTiers");
+  let best = [];
+  for (const value of values) {
+    const parsed = parsePublishedPriceTiers(value);
+    if (parsed.length > best.length) best = parsed;
+  }
+  return best;
+}
+
+function formatCount(n) {
+  return Number(n).toLocaleString("en-US");
+}
+
+function tierRangeLabel(tier) {
+  if (!tier) return "";
+  if (tier.maxQuantity == null) return `${formatCount(tier.minQuantity)}+`;
+  return `${formatCount(tier.minQuantity)}-${formatCount(tier.maxQuantity)}`;
+}
+
+function tierForQuantity(tiers, quantity) {
+  if (!tiers.length || quantity == null) return null;
+  const qty = Math.floor(quantity);
+  const hit = tiers.find(
+    (tier) => qty >= tier.minQuantity && (tier.maxQuantity == null || qty <= tier.maxQuantity)
+  );
+  if (hit) return hit;
+  if (qty < tiers[0].minQuantity) return tiers[0];
+  return tiers[tiers.length - 1];
+}
+
+function formatUsd(amount) {
+  return `$${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", memory = null, messages = []) {
   if (!memory || !activePart || !isProcurementQuantityFollowUp(userQuery)) return null;
   const rec = getProductRecord(memory, activePart);
   if (!rec) return null;
 
-  const stockRaw = getPrimaryField(rec, "stock");
-  const stock = parseStockCountFromField(stockRaw);
+  const stockValues = getFieldValues(rec, "stock");
+  let stock = null;
+  for (const v of stockValues) {
+    const n = parseStockCountFromField(v);
+    if (n != null) {
+      stock = n;
+      break;
+    }
+  }
   const priceRaw = getPrimaryField(rec, "price");
-  const unitPrice = parseUnitPriceUsd(priceRaw);
+  const tiers = priceTiersFromRecord(rec);
   const requested =
     parseRequestedUnitCount(userQuery) || lastRequestedQuantityInThread(messages);
   const wholeQty =
@@ -452,37 +562,45 @@ export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", 
   const targetQty = wholeQty && stock != null ? stock : requested;
   if (targetQty == null && stock == null) return null;
 
+  const matched = tierForQuantity(tiers, targetQty);
+  const unitPrice = matched?.unitPrice ?? parseUnitPriceUsd(priceRaw);
+
   const lines = [];
   if (stock != null && targetQty != null) {
     if (targetQty <= stock) {
       lines.push(
-        `Yes — Rochester's catalogue shows **${stock.toLocaleString()}** units in stock for **${activePart}**, which covers your request for **${targetQty.toLocaleString()}** units.`
+        `Yes — Rochester's catalogue shows **${formatCount(stock)}** units in stock for **${activePart}**, which covers your request for **${formatCount(targetQty)}** units.`
       );
     } else {
       lines.push(
-        `Rochester's catalogue shows **${stock.toLocaleString()}** units in stock for **${activePart}**; that is below your request for **${targetQty.toLocaleString()}** units. Confirm allocation and lead time with Rochester sales.`
+        `Rochester's catalogue shows **${formatCount(stock)}** units in stock for **${activePart}**. That is below your request for **${formatCount(targetQty)}** units.`
       );
     }
   } else if (stock != null) {
     lines.push(
-      `Rochester's catalogue shows **${stock.toLocaleString()}** units in stock for **${activePart}**.`
+      `Rochester's catalogue shows **${formatCount(stock)}** units in stock for **${activePart}**.`
     );
   }
 
   if (unitPrice != null && targetQty != null) {
     const ext = unitPrice * targetQty;
+    const priceCell = matched ? `${formatUsd(unitPrice)} (${tierRangeLabel(matched)})` : formatUsd(unitPrice);
     lines.push(
       "",
-      "| Quantity | Stock on hand | Unit price (catalogue) | Extended estimate |",
+      "| Quantity | Stock on hand | Unit price | Extended estimate |",
       "| --- | --- | --- | --- |",
-      `| ${targetQty.toLocaleString()} | ${stock != null ? stock.toLocaleString() : "—"} | $${unitPrice.toFixed(2)} | $${ext.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} |`
+      `| ${formatCount(targetQty)} | ${stock != null ? formatCount(stock) : "—"} | ${priceCell} | ${formatUsd(ext)} |`
     );
   }
 
-  lines.push(
-    "",
-    "Large-order allocation and volume pricing must be confirmed with [Rochester Electronics](https://www.rocelec.com/contact-us)."
-  );
+  if (tiers.length) {
+    lines.push("", "Published volume prices:", "", "| Quantity | Unit price |", "| --- | --- |");
+    for (const tier of tiers) {
+      lines.push(`| ${tierRangeLabel(tier)} | ${formatUsd(tier.unitPrice)} |`);
+    }
+  }
+
+  if (!lines.length) return null;
   return lines.join("\n").trim();
 }
 
@@ -644,6 +762,7 @@ export function tryAnswerPriorProductListFollowUp(userQuery = "", memory = null)
 export function requiresFreshCatalogSearch(text = "") {
   const q = String(text || "").trim().toLowerCase();
   if (isPriorProductListFollowUp(text)) return false;
+  if (isOrdinalProductReferenceQuery(text) && facetFieldFromQuery(text)) return false;
   if (
     /\bwithout\s+(performing\s+)?(another\s+)?search\b/.test(q) ||
     /\bfrom (our |the )?conversation\b/.test(q)
@@ -651,7 +770,7 @@ export function requiresFreshCatalogSearch(text = "") {
     return false;
   }
   if (
-    /\b(what was|what is|what's)\s+(?:the\s+)?(manufacturer|package|category|rohs)\b/.test(q) &&
+    /\b(what was|what is|what's|who is)\s+(?:the\s+)?(manufacturer|package|category|rohs)\b/.test(q) &&
     !/\b(current|latest|now|today)\s+(stock|availability|price)\b/.test(q)
   ) {
     return false;
@@ -807,12 +926,38 @@ export function tryBuildComparisonAnswerFromMemory(userQuery = "", messages = []
   return { answer: table };
 }
 
+export function tryAnswerProcurementFromCatalogResults(
+  userQuery = "",
+  activePart = "",
+  catalogResults = []
+) {
+  if (!activePart || !isProcurementQuantityFollowUp(userQuery)) return null;
+  const memory = {
+    byPart: new Map(),
+    userPartOrder: [],
+    assistantProductOrder: [],
+    activePart: "",
+  };
+  mergeCatalogIntoMemory(memory, catalogResults, activePart);
+  return tryAnswerProcurementFromMemory(userQuery, activePart, memory, []);
+}
+
 /** Facet, semantic comparison, or stored-record comparison table — no cross-product mixing. */
 export function tryMemoryDeterministicAnswer(userQuery = "", activePart = "", memory = null, messages = []) {
   const listAnswer = tryAnswerPriorProductListFollowUp(userQuery, memory);
   if (listAnswer) return listAnswer;
 
-  const procurement = tryAnswerProcurementFromMemory(userQuery, activePart, memory, messages);
+  let part = String(activePart || "").trim();
+  const order =
+    memory?.assistantProductOrder?.length >= 2
+      ? memory.assistantProductOrder
+      : collectCanonicalAssistantProductOrder(messages);
+  const ordinalIdx = resolveOrdinalProductIndex(userQuery);
+  if (!part && ordinalIdx >= 0 && order[ordinalIdx]) {
+    part = order[ordinalIdx];
+  }
+
+  const procurement = tryAnswerProcurementFromMemory(userQuery, part, memory, messages);
   if (procurement) return procurement;
 
   const knownOrder =
@@ -830,7 +975,7 @@ export function tryMemoryDeterministicAnswer(userQuery = "", activePart = "", me
   if (comp?.answer) return comp.answer;
   const semantic = trySemanticComparisonAnswer(userQuery, messages, memory);
   if (semantic) return semantic;
-  return tryAnswerFromProductMemory(userQuery, activePart, memory);
+  return tryAnswerFromProductMemory(userQuery, part, memory);
 }
 
 export function formatProductMemoryForSynthesis(memory = null, options = {}) {

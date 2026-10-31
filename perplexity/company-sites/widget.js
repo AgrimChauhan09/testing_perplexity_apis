@@ -62,6 +62,14 @@
   function isCompanySource(url) {
     if (!cfg.domains.length) return true;
     const host = hostname(url);
+    if (
+      /\.pdf(\?|$)/i.test(String(url || "")) &&
+      /(?:^|\.)st\.com$|(?:^|\.)ti\.com$|(?:^|\.)onsemi\.com$|(?:^|\.)nxp\.com$|(?:^|\.)microchip\.com$|(?:^|\.)analog\.com$|(?:^|\.)nexperia\.com$/i.test(
+        host
+      )
+    ) {
+      return true;
+    }
     return cfg.domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
   }
 
@@ -694,14 +702,25 @@
 
   function applyInline(text) {
     let s = String(text || "");
+    const vault = [];
+    const stash = (html) => {
+      const token = `\uE000L${vault.length}\uE001`;
+      vault.push(html);
+      return token;
+    };
+    const unstash = (input) =>
+      input.replace(/\uE000L(\d+)\uE001/g, (_, i) => vault[Number(i)] ?? "");
+
     s = s.replace(
       /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      '<a class="se-inline-link" href="$2" target="_blank" rel="noreferrer">$1</a>'
+      (_, label, url) =>
+        stash(`<a class="se-inline-link" href="${url}" target="_blank" rel="noreferrer">${label}</a>`)
     );
     s = s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
     s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
     s = s.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<em>$2</em>$3");
     s = s.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, "$1<em>$2</em>$3");
+    s = unstash(s);
     s = s.replace(/(^|[^"'>=])(https?:\/\/[^\s<]+)/g, (_, pre, url) => {
       const clean = url.replace(/[),.;]+$/, "");
       const tail = url.slice(clean.length);

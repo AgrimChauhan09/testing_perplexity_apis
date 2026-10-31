@@ -15,7 +15,7 @@ import {
 } from "./conversationContext.js";
 import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
 import { isRochesterCatalogDiscoveryTurn } from "./rochesterCommerceIntent.js";
-import { isPriorProductListFollowUp } from "./rochesterProductMemory.js";
+import { isPriorProductListFollowUp, isProcurementQuantityFollowUp } from "./rochesterProductMemory.js";
 
 const PRONOUN_RE =
   /\b(it|its|it's|this|that|the same|same part|that part|what about it)\b/i;
@@ -62,6 +62,17 @@ export function resolveActivePartForFollowUp(messages = [], userQuery = "") {
   const ordinalIdx = resolveOrdinalProductIndex(q);
   if (ordinalIdx >= 0 && order[ordinalIdx]) {
     return order[ordinalIdx];
+  }
+
+  if (
+    isCompanyFollowUp(q) &&
+    isProcurementQuantityFollowUp(q) &&
+    !extractPartCandidates(q, { max: 1 }).length
+  ) {
+    const introduced = collectUserIntroducedParts(list);
+    if (introduced.length) {
+      return introduced.sort((a, b) => String(b).length - String(a).length)[0];
+    }
   }
 
   if (/\b(that same|the same)\s+product\b/i.test(q)) {
@@ -124,7 +135,7 @@ export function resolveActivePartForFollowUp(messages = [], userQuery = "") {
     for (let i = list.length - 2; i >= 0; i--) {
       if (list[i]?.role !== "assistant") continue;
       const body = stripRelatedQuestionsSection(String(list[i].content || ""));
-      const candidates = extractPartCandidates(body, { max: 3 });
+      const candidates = extractPartCandidates(body, { max: 5 });
       if (candidates.length) {
         return candidates.sort(
           (a, b) => normalizePartKey(b).length - normalizePartKey(a).length

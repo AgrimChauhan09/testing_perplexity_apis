@@ -8,7 +8,10 @@ import {
   isSamePartEquivalenceQuestion,
   resolveComparisonPairFromThread,
 } from "./conversationEntities.js";
+import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
 import { classifyRochesterIntent } from "./rochesterIntent.js";
+import { isProcurementQuantityFollowUp } from "./rochesterProductMemory.js";
+import { resolveOrdinalProductIndex } from "./conversationEntities.js";
 import { ROCHESTER_TECHNICAL_ASSISTANT_RULES } from "./rochesterTechnicalAssistantRules.js";
 
 export const ROCHESTER_REFUSAL_LINE = "I couldn't find that information.";
@@ -51,19 +54,19 @@ export function isRochesterParametricEngineeringQuery(question = "") {
 
 const PARAMETRIC_RESEARCH_REPORT_RULES =
   "PARAMETRIC RESEARCH REPORT (mandatory for this turn):\n" +
-  "- NEVER open with \"Here are N verified Rochester products from the live catalogue\" or any catalogue-only intro.\n" +
-  "- Step 1 — Parse hard requirements (output voltage, current, input supply, package, temperature, etc.) from the user message.\n" +
-  "- Step 2 — Evaluate EVERY (ROCHESTER CATALOGUE) row: pass/fail each hard requirement using only published description and catalogue fields.\n" +
-  "- Step 3 — Exclude or call out failures in prose (e.g. 150 mA part when user needs ≥500 mA). Do not list failed parts as confirmed matches.\n" +
-  "- Step 4 — For survivors, state what is verified vs not (e.g. cannot confirm 5 V input range until input operating range is in the data).\n" +
-  "- Opening: 1–2 sentences naming the strongest in-stock technical candidate and the main qualification gap (if any).\n" +
-  "- ## Candidate {product type}s — compact table: # | Part Number | Manufacturer | Technology Subcategory | Description | Stock | Rochester Link (markdown link in last column only; NO Price column unless user asked for pricing).\n" +
-  "- Note under the table that inventory figures are informational, not reservations.\n" +
-  "- ## Preferred candidate: {MPN} — why it leads; ### Part details — Attribute | Value table from verified fields only.\n" +
-  "- Explain fixed vs adjustable output when relevant; call out dropout, input range, thermal limits as \"Not specified in available data.\" when missing.\n" +
-  "- ## Secondary candidate(s) — for other verified options (e.g. out of stock but technically interesting).\n" +
-  "- ## Corrections to previous recommendations — if thread context or weak rows in results suggest earlier parts fail requirements, explain why.\n" +
-  "- ## Recommendation and next step — prioritize technical confirmation before ordering; one clear question or contact-us guidance.\n" +
+  "- Voice: Rochester Electronics technical researcher — calm, first-party, engineering-focused. Never say \"indexed evidence\", \"third-party\", \"verdict\", or echo internal labels like (OFFICIAL DATASHEET PDF).\n" +
+  "- Forbidden openers: **Verdict:**, \"A direct fit from…\", \"Based on indexed…\", or jumping straight into a spec table.\n" +
+  "- Structure (in order):\n" +
+  "  1) **Query context** — one short paragraph restating what the user is trying to solve (bold the key voltages, currents, and device type from their message).\n" +
+  "  2) **Recommendation** — one short paragraph naming the orderable **MPN** (correct category: MOSFET vs linear LDO vs op-amp) and why it satisfies the hard filters.\n" +
+  "  3) ## Technical overview — {MPN} — bullet lines only: `- **Label:** value` from verified excerpt rows; omit unknowns instead of filler rows.\n" +
+  "  4) Optional ## Design note — plain text (no LaTeX): dissipation / thermal caution when Vin, Vout, and load are known.\n" +
+  "- Do NOT use Attribute | Value markdown tables on this turn — bullets only.\n" +
+  "- Do NOT add ## Good alternatives unless the user explicitly asked for alternates.\n" +
+  "- Never recommend ambiguous family tokens (TPS77x33) as the final MPN.\n" +
+  "- If PRIMARY VERIFIED MPN is in the outline below, you MUST recommend it — do not claim \"no matching part\" or \"not in catalogue\".\n" +
+  "- No price/stock/MOQ unless the user asked for commerce this turn.\n" +
+  "- End with ONE clear next-step question (availability, pricing, package, datasheet, or alternates).\n" +
   "- Do NOT add ## Official sources (server appends). No ## Related questions.\n";
 
 export const ROCHESTER_SYSTEM_PROMPT =
@@ -109,7 +112,7 @@ export const ROCHESTER_SYSTEM_PROMPT =
   "- Rank candidates by fit; reject parts that fail current, voltage, or device-type requirements.\n" +
   "- Separate **verified** catalogue/description facts from **unverified** application qualifications (input range, thermal, capacitor network).\n" +
   "- Never dump the raw catalogue as the whole answer.\n" +
-  "- Use sections: opening verdict → ## Candidate … (shortlist table, Stock allowed, Price only if user asked) → ## Preferred candidate → optional ## Secondary → ## Recommendation and next step.\n\n" +
+  "- Parametric shortlists: query context → recommended MPN in prose → ## Technical overview bullets → optional ## Design note → one next-step question. Stock/price tables only when the user asked for commerce.\n\n" +
   "TRUSTED SOURCES ONLY:\n" +
   "- https://www.rocelec.com/ (product pages under /part/, Knowledge Base, Help Center, Resources, Contact)\n" +
   "- Official PDFs on rocelec.widen.net and embed.widencdn.net linked from Rochester catalogue records\n" +
@@ -127,7 +130,8 @@ export const ROCHESTER_SYSTEM_PROMPT =
   "- Near-matches are **possible matches** requiring user confirmation.\n\n" +
   "FORMATTING:\n" +
   "- Output ONLY the final user-facing answer. No planning or meta text.\n" +
-  "- Use ## Technical overview (or ## Technical overview — PartName) for the main spec block; use ## Comparison only when comparing.\n" +
+  "- Use ## Technical overview (or ## Technical overview — PartName) for the main spec block; use bullet lines `- **Label:** value` for specs — not Parameter | Value tables unless the user asked for stock/price/ordering.\n" +
+  "- Use ## Comparison only when the user compares two or more parts.\n" +
   "- Do NOT add ## Official sources in the body — the server appends verified links.\n" +
   "- Do NOT add ## Related questions — end with one conversational next-step question instead (unless the turn instructions say otherwise).\n" +
   "- No horizontal rules (---). No raw URLs in prose (use markdown links).";
@@ -139,7 +143,7 @@ export function buildRochesterGroundedSynthesisRules() {
     "- EXTRACTED_PRODUCT_DATA = numbered results in the user message, especially (ROCHESTER CATALOGUE) and (OFFICIAL DATASHEET PDF) rows.\n" +
     "- Default turn: B2B technical research — no price/stock/MOQ/packaging-order tables unless the user explicitly asked for commerce in this message.\n" +
     "- Rank and filter candidates against hard requirements before recommending; state which requirement failed for rejected parts (briefly, in prose).\n" +
-    "- PRODUCT_SEARCH / parametric: full research report (candidates table + preferred/secondary + qualification gaps) — never a catalogue-only dump with Price column.\n" +
+    "- PRODUCT_SEARCH / parametric: research report — query context paragraph, recommendation paragraph, ## Technical overview bullet specs, optional ## Design note — verified evidence only; no Attribute | Value tables; no unverified alternative lists.\n" +
     "- DATASHEET_REQUEST: if (OFFICIAL DATASHEET PDF) is present, link it in prose or under ## Datasheet; if absent, no apology about \"couldn't find datasheet on the website\".\n" +
     "- STOCK_PRICE_AVAILABILITY (only when user asked): report catalogue stock/status/price only; label estimates; no sales pitch.\n" +
     "- Compare MOSFETs/drivers under actual VGS and load conditions; do not select parts on VGS(th) alone.\n" +
@@ -160,11 +164,25 @@ export function buildRochesterTurnInstructions({
   isNarrowFollowUp = false,
   conversationState = null,
   messages = [],
+  datasheetRagMode = false,
+  theoryOnlyTurn = false,
+  mixedTheoryRagTurn = false,
+  productListCount = null,
+  conversationConstraintsText = "",
+  parametricContext = null,
 } = {}) {
   const q = String(question || "").trim();
   const wantsCommerce = rochesterQueryRequestsCommerce(q);
+  const listCount =
+    productListCount != null && Number(productListCount) > 0
+      ? Math.min(20, Math.max(1, Number(productListCount)))
+      : productListCountFromQuery(q)?.count || null;
   let lines = [];
   const threadMessages = Array.isArray(messages) ? messages : [];
+
+  if (conversationConstraintsText) {
+    lines.push(conversationConstraintsText);
+  }
 
   const userTurnCount = threadMessages.filter((m) => m?.role === "user").length;
   if (
@@ -189,7 +207,15 @@ export function buildRochesterTurnInstructions({
     ].join("\n");
   }
 
-  if (isNarrowFollowUp) {
+  if (isFollowUp && topicHint && isProcurementQuantityFollowUp(q)) {
+    lines.push(
+      `QUANTITY / PROCUREMENT FOLLOW-UP for **${topicHint}** only — keep the exact MPN from this thread; never substitute a shorter family name (e.g. STM32L151) for the full orderable part.`,
+      "Use catalogue stock and the Price tiers line from EXTRACTED_PRODUCT_DATA. Pick the unit price whose quantity range contains the requested quantity, list those ranges, and if stock ≥ requested quantity, say yes clearly first. Do not say volume pricing must be confirmed with Rochester when a catalogue price is present.",
+      "Do not claim the part is missing from the catalogue when a (ROCHESTER CATALOGUE) row lists that MPN."
+    );
+  }
+
+  if (isNarrowFollowUp && (!datasheetRagMode || isProcurementQuantityFollowUp(q))) {
     const procurement =
       /\b(units?|quantity|qty|supply|fulfill|whole|full)\b/i.test(q) ||
       /\bneed\s+[\d,]+/i.test(q);
@@ -206,8 +232,8 @@ export function buildRochesterTurnInstructions({
         `Follow-up about ${topicHint} (stock / quantity / supply). Resolve "the whole quantity" or "full quantity" from earlier user messages in this thread.`,
         "Do NOT repeat the full ## Part details table from the prior answer.",
         "Start with a direct yes/no: does listed Rochester stock cover the requested quantity?",
-        "You may use one compact markdown table: Quantity needed | Stock on hand | Unit price (catalogue only) | Extended estimate.",
-        "If volume tiers are not in the results, state that and recommend Contact Us for a formal quote. No ## Related questions."
+        "When EXTRACTED_PRODUCT_DATA or the catalogue snippet includes Price tiers, use the unit price whose quantity range contains the requested quantity. Show that unit price, the extended total (quantity × that unit price), and the full published range list. Do not multiply the single lowest Unit price when a matching range is listed.",
+        "State the catalogue stock and that price directly. Do not say volume pricing must be confirmed with Rochester when stock or a published price tier is in the results. No ## Related questions."
       );
       return lines.join("\n");
     }
@@ -224,12 +250,38 @@ export function buildRochesterTurnInstructions({
       `Follow-up: the active part/topic is ${topicHint}. Resolve pronouns to ${topicHint}. Do not switch parts.`,
       "Do not repeat the prior answer verbatim — answer only what changed in this question."
     );
-  } else if (topicHint && !isFollowUp) {
+  } else if (isFollowUp && listCount) {
+    lines.push(
+      "Follow-up on the prior product list in this thread. Resolve \"first/second/2nd product\" to the ordered MPNs from the previous assistant answer — do not search for unrelated parts."
+    );
+  }
+
+  const ordinalIdx = resolveOrdinalProductIndex(q);
+  if (ordinalIdx >= 0 && conversationState?.priorRecommendedMpns?.length) {
+    const mpn = conversationState.priorRecommendedMpns[ordinalIdx];
+    if (mpn) {
+      lines.push(
+        `ORDINAL FOLLOW-UP: the user means product #${ordinalIdx + 1} in the prior list — **${mpn}**. Answer ONLY about ${mpn} (2–4 sentences for a single facet such as manufacturer). Do not introduce other MPNs.`
+      );
+    }
+  }
+  if (topicHint && !isFollowUp) {
     lines.push(`Primary subject: ${topicHint}. Only attribute facts to this part unless comparing explicitly.`);
+    if (rochesterQueryRequestsCommerce(q)) {
+      lines.push(
+        "NAMED-PART + AVAILABILITY: start with a natural 1–2 sentence introduction (what the part is and why it matters for the user's question), then answer catalogue availability/stock in the same voice — weave **stock** and **unit price** into prose or bullets; do not use template lines like \"You're asking whether Rochester can supply…\".",
+        "Then ## Technical overview — bullet lines `- **Label:** value` for key specs from evidence.",
+        "Include ## Datasheet with a markdown PDF link when a verified URL is in the results.",
+        "Do not end by asking whether to check availability if the user already asked."
+      );
+    }
   }
 
   if (isRochesterParametricEngineeringQuery(q) && !wantsCommerce) {
     lines.push(PARAMETRIC_RESEARCH_REPORT_RULES);
+    if (parametricContext?.addendum) {
+      lines.push(parametricContext.addendum);
+    }
     const minMa = q.match(/\bat least\s+(\d+(?:\.\d+)?)\s*mA\b/i);
     if (minMa) {
       lines.push(
@@ -276,10 +328,13 @@ export function buildRochesterTurnInstructions({
   }
 
   if (/\b(give|show|list|find)\b.*\b\d+\b.*\bproduct/i.test(q) || /\b\d+\s+products?\b/i.test(q)) {
+    const n = listCount || productListCountFromQuery(q)?.count;
     lines.push(
       wantsCommerce
         ? "Intent: PRODUCT_SEARCH with commerce. List only verified in-stock rows if filtered; stock/price from catalogue only."
-        : "Intent: PRODUCT_SEARCH. Return up to N verified technical matches with a short ## Technical overview each — no stock/price table on this turn. No category-only answers."
+        : n
+          ? `Intent: PRODUCT_SEARCH — return exactly ${n} distinct parts with a Perplexity-style ## section per MPN (intro + bullet specs, NO spec tables).`
+          : "Intent: PRODUCT_SEARCH. Return verified technical matches with a short ## Technical overview each — no stock/price table on this turn. No category-only answers."
     );
   }
   if (/\b(only\s+show|in\s+stock\s+only|available\s+now)\b/i.test(q)) {
@@ -311,7 +366,7 @@ export function buildRochesterTurnInstructions({
   if (comparison.pair.length === 2) {
     lines.push(
       comparison.clarifyPrompt ||
-        `COMPARISON: **${comparison.pair[0]}** vs **${comparison.pair[1]}** only.`,
+      `COMPARISON: **${comparison.pair[0]}** vs **${comparison.pair[1]}** only.`,
       "Use a compact comparison table for meaningful differences. Never claim the parts are the same SKU unless the records explicitly say so.",
       "Do not introduce other MPNs."
     );
@@ -342,7 +397,60 @@ export function buildRochesterTurnInstructions({
     );
   }
 
-  if (wantsCommerce) {
+  if (datasheetRagMode && theoryOnlyTurn) {
+    lines.push(
+      "THEORY / GENERAL ELECTRONICS QUESTION — no datasheet PDF excerpts are attached for this turn.",
+      "Give a clear, accurate technical explanation (definition, operation, comparison) in plain language.",
+      "Do not invent Rochester part numbers or numeric specs without evidence.",
+      "No Parameter | Value tables unless the user asked for specific part data.",
+      "End with ONE optional question about whether they want Rochester catalogue examples."
+    );
+  } else if (datasheetRagMode && mixedTheoryRagTurn) {
+    lines.push(
+      "MIXED THEORY + ROCHESTER PARTS — structure:",
+      "1) Short theory section answering the general concept.",
+      "2) Rochester section using ONLY numbered PDF excerpts for specific parts (one block per MPN).",
+      "Never mix specifications across different part numbers.",
+      "GROUNDING (product sections): use only datasheet evidence for each MPN; omit unknown parameters instead of placeholder rows."
+    );
+  } else if (
+    datasheetRagMode &&
+    !wantsCommerce &&
+    /\b(obsolete|obsolescence|discontinued|eol|end[- ]of[- ]life|legacy|lifecycle|long[- ]term supply|licensed manufacturing|replicat(?:e|ion)|traceability|certificate of conformance|\bcoc\b|bom|bill of materials|product list|portal workflow)\b/i.test(q)
+  ) {
+    lines.push(
+      "ROCHESTER SERVICE / LIFECYCLE MODE — answer the company-policy or lifecycle question directly from the supplied Rochester policy pages.",
+      "Do NOT discuss a component datasheet, PDF, package, pinout, or replacement MPN unless the user supplied a specific part number.",
+      "Explain the applicable options at a high level (for example authorized inventory, lifecycle assessment, or licensed manufacturing where applicable) without promising availability, replication, compatibility, qualification, or long-term supply for an unspecified part.",
+      "Ask for the original manufacturer MPN, package, annual demand, end-use/qualification needs, and required support horizon as the next step. Do not add a ## Datasheet section."
+    );
+  } else if (datasheetRagMode && !wantsCommerce) {
+    if (listCount) {
+      lines.push(
+        `PRODUCT LIST — user asked for ${listCount} distinct Rochester parts.`,
+        `The numbered (OFFICIAL DATASHEET PDF) rows below are ${listCount} different MPNs — you MUST write about all ${listCount}. Never stop at 3 or 4.`,
+        `Opening paragraph: name every MPN and one-line role (memory, MCU, regulator, etc.).`,
+        `Then exactly ${listCount} sections: ## {MPN} — for each: (1) 2–3 sentence introduction, (2) bullet list of confirmed specs using **Label:** value lines (NO markdown tables), (3) optional one-sentence application note.`,
+        "Do NOT use Parameter | Value tables anywhere on this turn.",
+        "End with ONE closing question about availability, pricing, or narrowing the list."
+      );
+    }
+    lines.push(
+      "DATASHEET RAG RESEARCH MODE — PDF excerpts are evidence; you expand them into a full Perplexity-style research report.",
+      "Mandatory depth: multiple paragraphs — RAG text is short; Groq must synthesise readable engineering prose (do not stop at a 2–4 sentence summary).",
+      "SINGLE-PART structure:",
+      "- Start with a short **Introduction** paragraph: what the part is, manufacturer/family, and how it fits the user's question.",
+      "- Then use `## Technical overview` with evidence-only bullet specs: `- **Supply voltage:** …`, `- **Package:** …` (NO Parameter | Value tables).",
+      "- Optional `## Design notes` for timing, interfaces, or engineering trade-offs supported by the PDF/catalog fields.",
+      "- If a verified datasheet PDF URL is in the evidence, include it under `## Datasheet` as a single markdown link.",
+      "- NEVER claim the part is unavailable, not in manufacture, or missing from Rochester when numbered catalogue or PDF evidence lists that MPN.",
+      "Forbidden: Parameter | Value tables, Requirement-match tables, ## Related questions, retrieval/snippet meta.",
+      "Use plain-text timing notation (t_SU, t_hold, f_MAX) — never HTML <sub> or <sup> tags.",
+      "GROUNDING: numeric values must match PDF excerpts exactly; omit unknown parameters instead of placeholder rows.",
+      "Never mention snippets, retrieval, excerpts, or evidence pipelines.",
+      "If the user later asks for stock/price/availability, a compact ## Part details Attribute | Value table is allowed (catalogue fields only)."
+    );
+  } else if (wantsCommerce) {
     lines.push(
       "Use ONLY the numbered results below. User asked for commerce details — answer stock/price/availability from catalogue fields only; compact table allowed. No sales pitch. No ## Related questions."
     );

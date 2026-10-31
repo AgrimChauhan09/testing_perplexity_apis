@@ -118,7 +118,7 @@ export function classifyRochesterIntent(question = "", conversationState = null)
   ) {
     secondary.push(INTENTS.ENGINEERING_DISCOVERY);
     promptHints.push(
-      "Intent: PRODUCT_SEARCH (parametric). Apply all active constraints as hard filters; recommend only verified matches with ## Technical overview — no stock/price table unless the user asked for availability or pricing."
+      "Intent: PRODUCT_SEARCH (parametric). Apply all active constraints as hard filters; recommend only verified matches. Structure: restate the user's goal in prose, then ## Technical overview bullet specs — no **Verdict:** opener and no Attribute | Value tables unless the user asked for stock/price."
     );
   }
 

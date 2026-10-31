@@ -3,7 +3,20 @@ import { splitEmbeddedRelatedQuestions } from "./answerRelatedQuestions.js";
 import { extractPartCandidates, normalizePartKey, partPrefixKey } from "./partNumbers.js";
 import { naturalizeAssistantVoice } from "./assistantVoice.js";
 import { pruneHollowDatasheetSections } from "./rochesterAnswerValidate.js";
-import { normalizeRochesterDatasheetUrl } from "./rochesterDatasheetUrl.js";
+import { flattenRochesterResearchHeadings } from "./answerSanitizer.js";
+import {
+  isDirectDatasheetPdfUrl,
+  isRochesterProductPageUrl,
+  normalizeRochesterDatasheetUrl,
+  sanitizeCitationUrl,
+  datasheetUrlMatchesPart,
+} from "./rochesterDatasheetUrl.js";
+import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
+import {
+  applyVerifiedDatasheetMarkdown,
+  resolvePartHintForDatasheet,
+} from "./rochesterDatasheetLinkInject.js";
+import { buildParametricDatasheetSourcesMarkdown } from "./parametricPresentation.js";
 
 /** Remove model-written Official sources (often broken after client URL stripping). */
 export function stripOfficialSourcesSection(text = "") {
@@ -67,8 +80,13 @@ export function filterResultsToPart(results = [], query = "") {
 }
 
 function isDatasheetResult(item = {}) {
-  if (item.officialTechnicalPdf || item.sourceType === "datasheet") return true;
-  const blob = `${item.title || ""} ${item.url || item.link || ""}`;
+  const url = sanitizeCitationUrl(String(item.url || item.link || "").trim());
+  if (url && isDirectDatasheetPdfUrl(url)) {
+    const mpn = item.listProductMpn || "";
+    if (mpn && !datasheetUrlMatchesPart(url, mpn)) return false;
+    return true;
+  }
+  const blob = `${item.title || ""} ${url}`;
   return /\.pdf(\?|$)/i.test(blob) && /datasheet|data sheet|dsheet|\bds\b/i.test(blob);
 }
 
@@ -130,12 +148,18 @@ function scoreSearchResult(item = {}, hints = []) {
 
 /** PDF URL from a search/catalog row (officialTechnicalPdf is a boolean flag, not a URL). */
 export function datasheetUrlFromResult(item = {}) {
-  const url = normalizeRochesterDatasheetUrl(String(item?.url || item?.link || "").trim());
+  const explicit = sanitizeCitationUrl(String(item?.datasheetUrl || item?.metadata?.datasheetUrl || "").trim());
+  const url = sanitizeCitationUrl(String(item?.url || item?.link || explicit || "").trim());
   if (!url || !/^https?:\/\//i.test(url) || isUnusableSourceUrl(url)) return "";
-  if (item?.officialTechnicalPdf || item?.sourceType === "datasheet" || /\.pdf(\?|$)/i.test(url)) {
-    return url;
+  if (!isDirectDatasheetPdfUrl(url)) return "";
+  const mpn = String(item.listProductMpn || item.metadata?.productName || "").trim();
+  if (mpn && !datasheetUrlMatchesPart(url, mpn)) {
+    const mapped = lookupTestpackDatasheetUrl(mpn);
+    if (mapped && sanitizeCitationUrl(mapped) === url) return url;
+    if (mapped && !item?.url) return mapped;
+    return "";
   }
-  return "";
+  return url;
 }
 
 /** Truncated CMS paths and other URLs that must not be shown as datasheets. */
@@ -224,7 +248,7 @@ export function formatCatalogKvSnippet(snippet = "") {
 /** ## Datasheet block only when a verified PDF URL exists — never an empty or apology section. */
 export function formatDatasheetMarkdownSection(partLabel = "", pdfUrl = "") {
   const part = String(partLabel || "this part").trim();
-  const url = String(pdfUrl || "").trim();
+  const url = sanitizeCitationUrl(String(pdfUrl || "").trim());
   if (!url || !/^https?:\/\//i.test(url) || isUnusableSourceUrl(url)) return "";
   const verified =
     datasheetUrlFromResult({ url, officialTechnicalPdf: true, sourceType: "datasheet" }) ||
@@ -338,10 +362,34 @@ export function buildOfficialSourcesMarkdown(results = [], options = {}) {
   const seenUrl = new Set();
   const seenTitle = new Set();
 
+  const appendMarkdownBullets = (block = "") => {
+    for (const line of String(block).split("\n")) {
+      const t = line.trim();
+      if (!t.startsWith("- [")) continue;
+      const m = /\[([^\]]+)\]\((https?:\/\/[^)]+)\)/.exec(t);
+      if (!m) continue;
+      const url = sanitizeCitationUrl(m[2]);
+      if (!url || seenUrl.has(normalizeSourceUrlKey(url))) continue;
+      seenUrl.add(normalizeSourceUrlKey(url));
+      lines.push(`- [${m[1]}](${url})`);
+    }
+  };
+
+  if (options.parametricResearch) {
+    appendMarkdownBullets(buildParametricDatasheetSourcesMarkdown(results));
+  }
+
+  const listProductMode = ranked.some((row) => row.listProductMpn);
+
   const usable = (item) => {
-    const url = String(item.url || item.link || "").trim();
+    let url = sanitizeCitationUrl(String(item.url || item.link || "").trim());
     if (!url || isWeakAeUrl(url) || isGenericApplicationUrl(url) || isUnusableSourceUrl(url)) {
       return null;
+    }
+    if (isRochesterProductPageUrl(url)) return null;
+    if (listProductMode || item.listProductMpn) {
+      url = datasheetUrlFromResult(item) || (item.listProductMpn ? "" : url);
+      if (!url || !isDirectDatasheetPdfUrl(url)) return null;
     }
     const title = humanizeSourceTitle(item, url, options.companyName);
     if (isLowValueSourceUrl(url, title) || isGenericRochesterSourceUrl(url, title)) return null;
@@ -368,6 +416,13 @@ export function buildOfficialSourcesMarkdown(results = [], options = {}) {
   if (!lines.some((line) => /\.pdf/i.test(line))) {
     const datasheet = ranked.find((item) => isDatasheetResult(item) && usable(item));
     if (datasheet) append(usable(datasheet));
+  }
+
+  if (!lines.some((line) => /\.pdf/i.test(line)) && topicHint) {
+    const mapped = lookupTestpackDatasheetUrl(topicHint);
+    if (mapped) {
+      append({ url: mapped, title: `${topicHint} datasheet (PDF)` });
+    }
   }
 
   if (lines.length === 1) return "";
@@ -465,6 +520,36 @@ function formatRelatedQuestionsBlock(questions = []) {
   return `\n\n## Related questions\n${list.map((q) => `- ${q}`).join("\n")}`;
 }
 
+function injectVerifiedDatasheetLinks(body = "", searchResults = [], topicHint = "", userQuery = "") {
+  let out = String(body || "");
+  const resolved = resolvePartHintForDatasheet({ topicHint, userQuery });
+  const part = resolved?.part || String(topicHint || "").trim();
+  if (!part) return out;
+
+  const ranked = selectResultsForOfficialSources(searchResults, {
+    topicHint: part,
+    query: `${part} datasheet`,
+  });
+  let pdfUrl = resolved?.url || "";
+  for (const item of ranked) {
+    const url = datasheetUrlFromResult(item);
+    const mpn = String(item.listProductMpn || item.title || "").trim();
+    if (
+      url &&
+      (datasheetUrlMatchesPart(url, part) ||
+        normalizePartKey(mpn) === normalizePartKey(part) ||
+        lookupTestpackDatasheetUrl(part) === url)
+    ) {
+      pdfUrl = url;
+      break;
+    }
+  }
+  if (!pdfUrl) pdfUrl = lookupTestpackDatasheetUrl(part);
+  if (!pdfUrl) return out;
+
+  return applyVerifiedDatasheetMarkdown(out, part, pdfUrl);
+}
+
 /**
  * Standard / Pro grounded Groq: polished body + ranked official links from search API.
  */
@@ -485,6 +570,9 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   const split = splitEmbeddedRelatedQuestions(String(rawText));
   let body = stripOfficialSourcesSection(split.answerText);
   body = polishGroundedAnswerBody(body);
+  if (options.pruneHollowDatasheet) {
+    body = injectVerifiedDatasheetLinks(body, searchResults, topicHint, query);
+  }
   body = body.replace(/\[([^\]]+)\]\(\s*\)/g, "$1");
 
   if (datasheetOnly) {
@@ -493,6 +581,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
 
   if (options.pruneHollowDatasheet) {
     body = pruneHollowDatasheetSections(body);
+    body = flattenRochesterResearchHeadings(body);
   }
 
   const official = buildOfficialSourcesMarkdown(searchResults, {
@@ -500,6 +589,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     topicHint,
     maxItems: 5,
     companyName,
+    parametricResearch: Boolean(options.parametricResearch),
   });
   const related =
     relatedQuestions.length > 0 ? relatedQuestions : split.questions;

@@ -1,0 +1,42 @@
+{
+  "info": {
+    "name": "Rochester Datasheet RAG (POC)",
+    "description": "Requires perplexity server running (npm run dev in perplexity/). Set x-client-secret to ROCHESTER_CLIENT_SECRET."
+  },
+  "item": [
+    {
+      "name": "Search chunks only",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "x-client-secret", "value": "{{rochester_client_secret}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"query\": \"What is the input voltage range of CA3080A?\",\n  \"topK\": 5\n}"
+        },
+        "url": "{{base_url}}/api/rochester/datasheet-rag/search"
+      }
+    },
+    {
+      "name": "Ask (retrieve + Groq answer)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "x-client-secret", "value": "{{rochester_client_secret}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"query\": \"What package is ADSP-2101BPZ-100 available in?\",\n  \"topK\": 5\n}"
+        },
+        "url": "{{base_url}}/api/rochester/datasheet-rag/ask"
+      }
+    }
+  ],
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:3001" },
+    { "key": "rochester_client_secret", "value": "rochester_demo_secret_2026" }
+  ]
+}

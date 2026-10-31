@@ -4100,6 +4100,32 @@ main { overflow: visible; }
   font-weight: 700;
 }
 
+.ae-stream-md li strong,
+.ae-turn-ai-body li strong {
+  display: inline-block;
+  min-width: 9.5em;
+  color: #1e3a5f;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.ae-stream-md h2,
+.ae-turn-ai-body h2 {
+  margin-top: 1.25rem;
+  color: #0f172a;
+}
+
+.ae-stream-md ul,
+.ae-stream-md ol {
+  border-left: 3px solid #cbd5e1;
+  padding-left: 1.1rem;
+  margin-left: 0.15rem;
+  background: linear-gradient(90deg, #f8fafc 0%, transparent 100%);
+  border-radius: 0 6px 6px 0;
+  padding-top: 0.35rem;
+  padding-bottom: 0.35rem;
+}
+
 /* Styled Tables inside AI Markdown Answers */
 .ae-turn-ai-body table,
 .ae-stream-md table {

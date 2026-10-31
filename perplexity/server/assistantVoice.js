@@ -2,8 +2,17 @@
  * Post-process model output so answers read like a direct assistant, not a search summary.
  */
 import { cleanThirdPartyPhrasing } from "./clientConfig.js";
+import { NOT_VERIFIED_IN_SOURCES } from "./rochesterEvidenceValidation.js";
 
 const REPLACEMENTS = [
+  [
+    /^\*\*Verdict:\*\*\s*/gim,
+    "",
+  ],
+  [
+    /\n\*\*Verdict:\*\*[^\n]*/gi,
+    "",
+  ],
   [
     /\bI couldn't find this information on Rochester Electronics'?s? website\.?/gi,
     "I couldn't find that information.",
@@ -26,11 +35,19 @@ const REPLACEMENTS = [
   ],
   [
     /\bNot specified in available [^.]+\.?/gi,
-    "I could not find that specification.",
+    `${NOT_VERIFIED_IN_SOURCES}.`,
   ],
   [
-    /\bnot (?:stated|specified|published|listed) in (?:the )?(?:retrieved |available )?(?:snippets?|search results?|catalogue|documentation)[^.]*\.?/gi,
-    "I could not verify that detail.",
+    /\bI could not find that specification\.?/gi,
+    `${NOT_VERIFIED_IN_SOURCES}.`,
+  ],
+  [
+    /\bNot found in the retrieved datasheet evidence\.?/gi,
+    `${NOT_VERIFIED_IN_SOURCES}.`,
+  ],
+  [
+    /\bnot (?:stated|specified|published|listed) in (?:the )?(?:retrieved |available )?(?:snippets?|search results?|catalogue|documentation|excerpts?|datasheet)[^.]*\.?/gi,
+    `${NOT_VERIFIED_IN_SOURCES}.`,
   ],
   [
     /\b(?:According to|Based on) (?:the )?(?:search results?|website|source|API|snippets?)[^,.\n]*[,.\s]*/gi,
@@ -70,8 +87,20 @@ const REPLACEMENTS = [
     "",
   ],
   [
-    /\bfrom (?:the )?retrieved (?:context|data|results?)[,.]?\s*/gi,
+    /\bfrom (?:the )?retrieved (?:context|data|results?|evidence)[,.]?\s*/gi,
     "",
+  ],
+  [
+    /\b(?:in|from) the (?:extracted )?excerpts\b/gi,
+    "in the datasheet",
+  ],
+  [
+    /\b(?:the )?available datasheet evidence\b/gi,
+    "the datasheet",
+  ],
+  [
+    /\bretrieved (?:datasheet )?evidence\b/gi,
+    "datasheet information",
   ],
   [
     /\bThe retrieved records show\b/gi,

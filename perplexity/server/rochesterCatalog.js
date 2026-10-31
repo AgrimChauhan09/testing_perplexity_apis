@@ -42,6 +42,7 @@ import {
   crawlCommerceSearchPage,
   commerceSearchProductsUrl,
   enrichCrawledProducts,
+  enrichProductsWithSellableStock,
   getRochesterCrawlManifest,
   isRochesterDynamicCrawlerEnabled,
 } from "./rochesterDynamicCrawler.js";
@@ -447,7 +448,7 @@ function mentionsPart(product, part) {
   return blob.includes(key) || (key.length >= 6 && blob.includes(partPrefixKey(key)));
 }
 
-function catalogSnippet(fields) {
+function catalogSnippet(fields, sellableUnits = null) {
   const rows = [
     ["Manufacturer OPN", field(fields, "ProductCode")],
     ["Rochester SKU", field(fields, "StockKeepingUnit") || field(fields, "Name")],
@@ -460,8 +461,11 @@ function catalogSnippet(fields) {
     ["Packaging", [field(fields, "PackagingType__c"), field(fields, "PackagingQuantity__c")].filter(Boolean).join(", qty ")],
     ["RoHS", field(fields, "RoHSCompliance__c")],
     ["Lead-free", field(fields, "LeadFree__c")],
-    ["Availability", formatCatalogStockStatus(fields)],
-    ["Total inventory on hand", field(fields, "TotalInventory__c")],
+    ["Availability", formatCatalogStockStatus(fields, { sellableUnits })],
+    [
+      "Total inventory on hand",
+      sellableUnits != null ? String(sellableUnits) : field(fields, "TotalInventory__c"),
+    ],
     [
       "Unit price",
       field(fields, "UnitPrice__c")
@@ -481,9 +485,23 @@ function catalogSnippet(fields) {
     .join("\n");
 }
 
+function formatPriceTiers(product = {}) {
+  const tiers = Array.isArray(product._guestPriceTiers) && product._guestPriceTiers.length
+    ? product._guestPriceTiers
+    : product._livePagePriceTiers || [];
+  return tiers.map((tier) => {
+    const range = tier.maxQuantity != null
+      ? `${tier.minQuantity}-${tier.maxQuantity}`
+      : `${tier.minQuantity}+`;
+    return `${range} @ $${Number(tier.unitPrice).toFixed(2)}`;
+  }).join(" | ");
+}
+
 function catalogSnippetFromProduct(product) {
   const fields = product.fields || {};
-  let snippet = catalogSnippet(fields);
+  let snippet = catalogSnippet(fields, product._sellableStockUnits);
+  const priceTiers = formatPriceTiers(product);
+  if (priceTiers) snippet += `\nPrice tiers: ${priceTiers}`;
   const blocks = product._pageSpecBlocks || [];
   if (blocks.length) {
     snippet +=
@@ -543,8 +561,8 @@ async function fetchProductsByIds(cfg, productIds, fetchImpl, timeoutMs) {
 async function enrichProductsWithGuestPricing(cfg, products, fetchImpl, timeoutMs) {
   const list = Array.isArray(products) ? products.filter((p) => p?.id) : [];
   if (!list.length) return list;
-  const needsPrice = list.some((p) => !field(p.fields || {}, "UnitPrice__c"));
-  if (!needsPrice) return list;
+  // The pricing endpoint may contain volume breaks even when /products already
+  // contains one display price. Always merge its tier data for a commercial turn.
   const pricing = await crawlCommerceGuestPricing(
     cfg,
     list.map((p) => p.id),
@@ -552,7 +570,15 @@ async function enrichProductsWithGuestPricing(cfg, products, fetchImpl, timeoutM
     timeoutMs,
     getRochesterCrawlManifest()
   );
-  return mergeGuestPricingIntoProducts(list, pricing);
+  let merged = mergeGuestPricingIntoProducts(list, pricing);
+  merged = await enrichProductsWithSellableStock(
+    cfg,
+    merged,
+    fetchImpl,
+    timeoutMs,
+    getRochesterCrawlManifest()
+  );
+  return merged;
 }
 
 function mergeUniqueProductsById(existing = [], incoming = []) {

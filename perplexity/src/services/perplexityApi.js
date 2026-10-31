@@ -60,8 +60,54 @@ function isWeakAeUrl(urlStr) {
   }
 }
 
+function isTrustedResearchSourceUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    const host = u.hostname.toLowerCase();
+    if (isAeUrl(urlStr)) return true;
+    if (host.includes("rocelec.com") || host.includes("widen.net") || host.includes("widencdn.net")) {
+      return true;
+    }
+    if (/\.pdf(\?|$)/i.test(u.pathname) && !/rocelec\.com\/part\//i.test(urlStr)) {
+      return true;
+    }
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
 function isDisplayableSourceUrl(urlStr) {
-  return isAeUrl(urlStr) && !isWeakAeUrl(urlStr);
+  if (!isTrustedResearchSourceUrl(urlStr)) return false;
+  if (isAeUrl(urlStr)) return !isWeakAeUrl(urlStr);
+  return true;
+}
+
+function extractMarkdownLinkSources(text = "") {
+  const sources = [];
+  const seen = new Set();
+  let inOfficial = false;
+  for (const line of String(text || "").split("\n")) {
+    const t = line.trim();
+    if (/^##\s*Official sources\s*$/i.test(t)) {
+      inOfficial = true;
+      continue;
+    }
+    if (inOfficial && /^#{1,6}\s+\S/.test(t) && !/^##\s*Official sources/i.test(t)) {
+      inOfficial = false;
+    }
+    const m = t.match(/^[-*]\s+\[([^\]]+)\]\((https?:\/\/[^)]+)\)/);
+    if (!m) continue;
+    const url = m[2].replace(/[.,;:!?)]+$/, "");
+    if (!isDisplayableSourceUrl(url) || seen.has(url)) continue;
+    seen.add(url);
+    sources.push({
+      title: m[1].trim() || cleanTitleFromUrl(url),
+      url,
+      snippet: "Official product documentation",
+    });
+  }
+  return sources;
 }
 
 function cleanTitleFromUrl(urlStr) {
@@ -374,6 +420,26 @@ export async function askPerplexityApi(
         existingUrls.add(urlStr);
       }
     });
+  }
+
+  for (const s of extractMarkdownLinkSources(rawAnswer)) {
+    if (!existingUrls.has(s.url)) {
+      turnSources.push(s);
+      existingUrls.add(s.url);
+    }
+  }
+
+  const inlinePdf = /\[([^\]]+)\]\((https?:\/\/[^)]+\.pdf[^)]*)\)/gi;
+  let pdfMatch;
+  while ((pdfMatch = inlinePdf.exec(rawAnswer)) !== null) {
+    const url = pdfMatch[2].replace(/[.,;:!?)]+$/, "");
+    if (!isDisplayableSourceUrl(url) || existingUrls.has(url)) continue;
+    turnSources.push({
+      title: pdfMatch[1].trim() || cleanTitleFromUrl(url),
+      url,
+      snippet: "Official product documentation",
+    });
+    existingUrls.add(url);
   }
 
   // Also scan text body for any raw advancedenergy.com URLs

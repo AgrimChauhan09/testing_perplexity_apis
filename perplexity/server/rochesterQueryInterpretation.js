@@ -10,19 +10,40 @@
  *   live stock, price, MOQ, and spec fields and runs by default on every
  *   turn so those columns are never left empty. Set
  *   ROCHESTER_RETRIEVAL_MODE=tavily_only to disable it (debugging only).
+ * - ROCHESTER_RETRIEVAL_MODE=datasheet_rag uses ingested REI PDF chunks in
+ *   Chroma (collection rochester_datasheets_poc) instead of Tavily + crawler;
+ *   Groq still uses the same Rochester system prompt in proSearchTier.js.
  */
 import { extractPartCandidates, extractRequestedCatalogPart, normalizePartKey } from "./partNumbers.js";
 import {
   isPriorProductListFollowUp,
+  isProcurementQuantityFollowUp,
   requiresFreshCatalogSearch,
 } from "./rochesterProductMemory.js";
+import { isRochesterCatalogLookupQuery } from "./rochesterDeterministicAnswers.js";
 
 export const ROCHESTER_RETRIEVAL = {
   TAVILY_WEB: "tavily_web",
   /** Earlier name for the same web-discovery path. */
   PERPLEXITY_WEB: "tavily_web",
   ROCHESTER_COMMERCE: "rochester_commerce",
+  /** Local Chroma chunks from rochester-product-discovery ingest (POC vs Tavily+crawler). */
+  DATASHEET_RAG: "datasheet_rag",
 };
+
+function retrievalMode() {
+  return String(process.env.ROCHESTER_RETRIEVAL_MODE || "").trim().toLowerCase();
+}
+
+/** POC: evidence from ingested REI datasheet RAG only (Groq prompt unchanged). */
+export function isRochesterDatasheetRagMode() {
+  return retrievalMode() === "datasheet_rag";
+}
+
+/** Explicit opt-out: ROCHESTER_RETRIEVAL_MODE=tavily_only disables the commerce crawler. */
+function tavilyOnlyMode() {
+  return retrievalMode() === "tavily_only";
+}
 
 const THEORY_RE =
   /\b(how does|how do|how can|what is|what are|what's|why |explain|describe|tell me about|difference between|compared to|versus)\b/i;
@@ -30,11 +51,6 @@ const LIVE_COMMERCE_RE =
   /\b(stock|inventory|in[- ]?stock|out of stock|availability|available now|unit price|unit cost|pricing|priced|list price|moq|quote|rfq|how much|cost per|lead time|allocate|market price|market pricing|distributor price|unit pricing)\b/i;
 const PRONOUN_COMMERCE_RE =
   /\b(its|their|this part|that part|the same part|this product|that product)\b/i;
-
-/** Explicit opt-out: ROCHESTER_RETRIEVAL_MODE=tavily_only disables the commerce crawler. */
-function tavilyOnlyMode() {
-  return String(process.env.ROCHESTER_RETRIEVAL_MODE || "").toLowerCase() === "tavily_only";
-}
 
 /**
  * True when the guest Commerce API (the crawler) should run to supplement
@@ -49,6 +65,9 @@ function tavilyOnlyMode() {
 export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = {}) {
   const q = String(userQuery || "").trim();
   if (!q) return false;
+  if (isRochesterCatalogLookupQuery(q)) return true;
+  if (isProcurementQuantityFollowUp(q)) return true;
+  if (isRochesterDatasheetRagMode()) return false;
   if (tavilyOnlyMode()) return false;
   if (opts.skipSiteSearch) return false;
 
@@ -92,6 +111,35 @@ export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = 
  * @returns {{ strategy: string, reason: string, commerceSupplement: boolean }}
  */
 export function interpretRochesterRetrievalStrategy(userQuery = "", messages = [], opts = {}) {
+  const topicHint = String(opts.topicHint || "").trim();
+  if (isRochesterCatalogLookupQuery(userQuery)) {
+    return {
+      strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
+      reason: "catalog_part_availability",
+      commerceSupplement: true,
+    };
+  }
+  if (isProcurementQuantityFollowUp(userQuery) && (topicHint || extractPartCandidates(userQuery, { max: 1 })[0])) {
+    return {
+      strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
+      reason: "quantity_pricing_live_catalog",
+      commerceSupplement: true,
+    };
+  }
+  if (isRochesterDatasheetRagMode()) {
+    if (topicHint && isProcurementQuantityFollowUp(userQuery)) {
+      return {
+        strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
+        reason: "quantity_follow_up_live_catalog",
+        commerceSupplement: true,
+      };
+    }
+    return {
+      strategy: ROCHESTER_RETRIEVAL.DATASHEET_RAG,
+      reason: "datasheet_rag_poc",
+      commerceSupplement: false,
+    };
+  }
   const supplement = needsLiveCommerceEvidence(userQuery, messages, opts);
   if (supplement) {
     return {

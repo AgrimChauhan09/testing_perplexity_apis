@@ -3,8 +3,8 @@
  * Re-applied on every synthesis turn so follow-ups do not drop filters.
  */
 
-import { collectUserIntroducedParts } from "./conversationEntities.js";
-import { pickMessageScopeForSearch, sliceMessagesForActiveTopic } from "./conversationContext.js";
+import { collectUserIntroducedParts, parseOrderedProductsFromAssistantBody } from "./conversationEntities.js";
+import { pickMessageScopeForSearch, sliceMessagesForActiveTopic, isStandaloneTopicAnchor } from "./conversationContext.js";
 import { extractPartCandidates } from "./partNumbers.js";
 import { classifyRochesterIntent } from "./rochesterIntent.js";
 
@@ -200,7 +200,9 @@ export function buildRochesterConversationState(messages = [], userQuery = "") {
   state.threadPartHistory = collectUserIntroducedParts(all);
   const q = String(userQuery || "").trim();
   const list = q
-    ? pickMessageScopeForSearch(all, q)
+    ? isStandaloneTopicAnchor(q, all)
+      ? sliceMessagesForActiveTopic(all)
+      : pickMessageScopeForSearch(all, q)
     : sliceMessagesForActiveTopic(all);
 
   for (const msg of list) {
@@ -209,7 +211,12 @@ export function buildRochesterConversationState(messages = [], userQuery = "") {
       applyUserTurn(state, msg.content);
     } else if (msg.role === "assistant") {
       const fromTable = extractMpnsFromAssistantTable(msg.content);
-      if (fromTable.length) state.priorRecommendedMpns = fromTable;
+      const fromList = parseOrderedProductsFromAssistantBody(msg.content);
+      if (fromList.length >= fromTable.length) {
+        state.priorRecommendedMpns = fromList.slice(0, 12);
+      } else if (fromTable.length) {
+        state.priorRecommendedMpns = fromTable;
+      }
     }
   }
 

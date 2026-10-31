@@ -1,0 +1,67 @@
+[
+  {
+    "id": "q01",
+    "query": "What is the maximum operating temperature of the MD8253BJA?",
+    "expectedProduct": "MD8253BJA"
+  },
+  {
+    "id": "q02",
+    "query": "What is the input voltage range of CA3080A?",
+    "expectedProduct": "CA3080A"
+  },
+  {
+    "id": "q03",
+    "query": "What is the max clock frequency for ADSP-2101?",
+    "expectedProduct": "ADSP-2101BPZ-100"
+  },
+  {
+    "id": "q03b",
+    "query": "What package is ADSP-2101BPZ-100 available in?",
+    "expectedProduct": "ADSP-2101BPZ-100"
+  },
+  {
+    "id": "q04",
+    "query": "What are the electrical characteristics of 54LS348BEA?",
+    "expectedProduct": "54LS348BEA"
+  },
+  {
+    "id": "q05",
+    "query": "Absolute maximum ratings for LM107H883",
+    "expectedProduct": "LM107H883"
+  },
+  {
+    "id": "q06",
+    "query": "Recommended operating conditions for N80C186-20 microprocessor",
+    "expectedProduct": "N80C186-20"
+  },
+  {
+    "id": "q07",
+    "query": "P87C52SFAA 8051 family supply voltage and clock frequency limits",
+    "expectedProduct": "P87C52SFAA"
+  },
+  {
+    "id": "q08",
+    "query": "EP610DC-25 EPLD propagation delay or speed grade",
+    "expectedProduct": "EP610DC-25"
+  },
+  {
+    "id": "q09",
+    "query": "MC68040FE40A power consumption or thermal characteristics",
+    "expectedProduct": "MC68040FE40A"
+  },
+  {
+    "id": "q10",
+    "query": "54LS96BEA output voltage and current drive capability",
+    "expectedProduct": "54LS96BEA"
+  },
+  {
+    "id": "q11",
+    "query": "ICM7170 voltage supervisor threshold and reset timing",
+    "expectedProduct": "ICM7170"
+  },
+  {
+    "id": "q12",
+    "query": "MG87C196KD-20 microcontroller features and memory map",
+    "expectedProduct": "MG87C196KD-20"
+  }
+]

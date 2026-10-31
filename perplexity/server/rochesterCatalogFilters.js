@@ -25,8 +25,13 @@ export function parseStockStatus(fields = {}) {
   return stocking ? stocking : "Unknown";
 }
 
-/** Stock column for tables/snippets — quantity when Rochester publishes inventory. */
-export function formatCatalogStockStatus(fields = {}) {
+/** Stock column for tables/snippets — sellable units when Apex inventory is available. */
+export function formatCatalogStockStatus(fields = {}, options = {}) {
+  const sellable = options.sellableUnits;
+  if (Number.isFinite(sellable)) {
+    if (sellable > 0) return `In Stock (${sellable.toLocaleString("en-US")})`;
+    return "Out of Stock";
+  }
   const status = parseStockStatus(fields);
   const inv = Number(readCatalogField(fields, "TotalInventory__c") || "0");
   if (/in stock/i.test(status) && Number.isFinite(inv) && inv > 0) {
@@ -259,6 +264,51 @@ export function productIsSurfaceMount(product) {
   return false;
 }
 
+/** Parse the several tier formats returned by commerce APIs and LWR pages. */
+export function normalizeRochesterPriceTiers(rawTiers = []) {
+  const list = Array.isArray(rawTiers) ? rawTiers : [];
+  const byMinQty = new Map();
+  for (const row of list) {
+    if (!row || typeof row !== "object") continue;
+    const min = Number(
+      row.minimumQuantity ??
+        row.minQuantity ??
+        row.lowerBound ??
+        row.quantity ??
+        row.breakQuantity ??
+        row.startQuantity ??
+        row.qty
+    );
+    const price = Number(
+      String(row.tierUnitPrice ?? row.unitPrice ?? row.price ?? row.amount ?? row.value ?? "").replace(
+        /[^0-9.]/g,
+        ""
+      )
+    );
+    const maxRaw = row.maximumQuantity ?? row.maxQuantity ?? row.endQuantity ?? row.maxQty ?? row.upperBound ?? null;
+    let max = maxRaw == null || maxRaw === "" ? null : Number(String(maxRaw).replace(/[^0-9.]/g, ""));
+    // Salesforce marks the open-ended top break with a sentinel upper bound.
+    if (!Number.isFinite(max) || max >= 1_000_000_000) max = null;
+    if (!Number.isFinite(min) || min < 1 || !Number.isFinite(price) || price <= 0) continue;
+    byMinQty.set(min, { minQuantity: min, maxQuantity: Number.isFinite(max) && max >= min ? max : null, unitPrice: price });
+  }
+  return [...byMinQty.values()].sort((a, b) => a.minQuantity - b.minQuantity);
+}
+
+function collectPriceTierArrays(value, out = [], depth = 0) {
+  if (!value || depth > 4) return out;
+  if (Array.isArray(value)) {
+    for (const item of value) collectPriceTierArrays(item, out, depth + 1);
+    return out;
+  }
+  if (typeof value !== "object") return out;
+  for (const [key, child] of Object.entries(value)) {
+    if (Array.isArray(child) && /tier|break|price/i.test(key)) out.push(...child);
+    else if (child && typeof child === "object") collectPriceTierArrays(child, out, depth + 1);
+  }
+  return out;
+}
+
 /** When the user names a package (SOIC, QFN, …), bias commerce search toward that package + category. */
 /** Merge guest pricing API rows onto commerce product records. */
 export function mergeGuestPricingIntoProducts(products = [], pricingLineItems = []) {
@@ -267,15 +317,24 @@ export function mergeGuestPricingIntoProducts(products = [], pricingLineItems = 
     const id = row?.productId;
     const raw = row?.unitPrice ?? row?.lowestUnitPrice;
     const n = Number(String(raw).replace(/[^0-9.]/g, ""));
-    if (id && Number.isFinite(n) && n > 0) byId.set(id, n);
+    if (!id) continue;
+    const tiers = normalizeRochesterPriceTiers(collectPriceTierArrays(row));
+    if (Number.isFinite(n) && n > 0 || tiers.length) {
+      byId.set(id, { unitPrice: Number.isFinite(n) && n > 0 ? n : tiers[0]?.unitPrice ?? null, tiers });
+    }
   }
   if (!byId.size) return products;
   return products.map((product) => {
-    const price = byId.get(product?.id);
-    if (price == null) return product;
+    const pricing = byId.get(product?.id);
+    if (!pricing) return product;
     const fields = { ...(product.fields || {}) };
-    fields.UnitPrice__c = { value: String(price) };
-    return { ...product, fields, _guestUnitPriceUsd: price };
+    if (pricing.unitPrice != null) fields.UnitPrice__c = { value: String(pricing.unitPrice) };
+    return {
+      ...product,
+      fields,
+      ...(pricing.unitPrice != null ? { _guestUnitPriceUsd: pricing.unitPrice } : {}),
+      ...(pricing.tiers.length ? { _guestPriceTiers: pricing.tiers } : {}),
+    };
   });
 }
 
@@ -564,6 +623,7 @@ export function snippetField(snippet = "", label = "") {
 
 export function buildProductListMarkdownTable(catalogRows = [], options = {}) {
   const requested = options.requestedCount;
+  const listingOnly = Boolean(options.listingOnly);
   const limit = requested && Number.isFinite(requested) ? requested : options.maxRows;
   let rows = dedupeCatalogSearchResults(catalogRows, limit || 20);
   if (limit) rows = rows.slice(0, limit);
@@ -576,6 +636,23 @@ export function buildProductListMarkdownTable(catalogRows = [], options = {}) {
       `Only **${rows.length}** verified Rochester product${rows.length === 1 ? "" : "s"} matched your filters.`
     );
     lines.push("");
+  }
+
+  if (listingOnly) {
+    lines.push(
+      "| # | Part Number | Manufacturer | Description | Product page |",
+      "|---|---|---|---|---|"
+    );
+    rows.forEach((item, idx) => {
+      const sn = item.snippet || "";
+      const part = snippetField(sn, "Manufacturer OPN") || item.title?.split("|")[0]?.trim() || "—";
+      const mfg = snippetField(sn, "Manufacturer") || "—";
+      const desc = (snippetField(sn, "Description") || "—").slice(0, 120);
+      const url = String(item.url || item.link || "").trim();
+      const link = url ? `[Product page](${url})` : "—";
+      lines.push(`| ${idx + 1} | ${part} | ${mfg} | ${desc} | ${link} |`);
+    });
+    return lines.join("\n");
   }
 
   lines.push(

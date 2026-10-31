@@ -54,6 +54,26 @@ export function parseOrderedProductsFromAssistantBody(text = "") {
       continue;
     }
 
+    const mpnLead = /^#{1,3}\s+([A-Z0-9][A-Z0-9._\-/]{4,})\s*$/.exec(trimmed);
+    if (mpnLead) {
+      const [part] = extractPartCandidates(mpnLead[1], { max: 1 });
+      if (part) pushPart(part);
+      continue;
+    }
+
+    const dashList = /^([A-Z0-9][A-Z0-9._\-/]{4,})\s*[—–-]\s+/.exec(trimmed);
+    if (dashList) {
+      const [part] = extractPartCandidates(dashList[1], { max: 1 });
+      if (part) pushPart(part);
+      continue;
+    }
+
+    if (/^[A-Z0-9][A-Z0-9._\-/]{5,}\s*$/.test(trimmed)) {
+      const [part] = extractPartCandidates(trimmed, { max: 1 });
+      if (part) pushPart(part);
+      continue;
+    }
+
     if (!trimmed.includes("|")) continue;
     const cells = trimmed
       .split("|")
@@ -121,7 +141,7 @@ const ORDINAL_INDEX = {
   fifth: 4,
 };
 
-/** Resolve "second product", "3rd part", etc. against an ordered list. */
+/** Resolve "second product", "3rd part", "manufacturer of 2 product", etc. */
 export function resolveOrdinalProductIndex(userQuery = "") {
   const q = String(userQuery || "").toLowerCase();
   if (!/\b(one|part|product|item)\b/.test(q)) return -1;
@@ -130,7 +150,17 @@ export function resolveOrdinalProductIndex(userQuery = "") {
   }
   const m = /\b(\d+)(?:st|nd|rd|th)\b/.exec(q);
   if (m) return Math.max(0, parseInt(m[1], 10) - 1);
+  const digitProduct = /\b(\d{1,2})\s+(?:product|part|item|one)\b/.exec(q);
+  if (digitProduct) return Math.max(0, parseInt(digitProduct[1], 10) - 1);
+  const productDigit = /\b(?:product|part|item)\s+(\d{1,2})\b/.exec(q);
+  if (productDigit) return Math.max(0, parseInt(productDigit[1], 10) - 1);
+  const ofDigit = /\bof\s+(?:the\s+)?(\d{1,2})\s+(?:product|part|item|one)\b/.exec(q);
+  if (ofDigit) return Math.max(0, parseInt(ofDigit[1], 10) - 1);
   return -1;
+}
+
+export function isOrdinalProductReferenceQuery(userQuery = "") {
+  return resolveOrdinalProductIndex(userQuery) >= 0;
 }
 
 /** Parts the assistant clearly discussed (for "both" when user only named one). */

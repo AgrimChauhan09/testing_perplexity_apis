@@ -129,6 +129,7 @@ export async function upsertIndexFromCommerceProduct(product, pageUrl = "") {
     pageCrawledAt: existing?.pageCrawledAt ?? null,
     pageContentHash: existing?.pageContentHash ?? null,
     unitPriceUsd: existing?.unitPriceUsd ?? null,
+    priceTiers: existing?.priceTiers ?? [],
     specBlocks: existing?.specBlocks ?? [],
     sitemapLastmod: existing?.sitemapLastmod ?? null,
     discoveredAt: existing?.discoveredAt ?? Date.now(),
@@ -146,6 +147,7 @@ export async function mergePageExtractIntoIndex(productId, pageExtract = {}) {
     pageCrawledAt: Date.now(),
     pageContentHash: pageExtract.contentHash || existing.pageContentHash,
     unitPriceUsd: pageExtract.unitPriceUsd ?? existing.unitPriceUsd,
+    priceTiers: pageExtract.priceTiers?.length ? pageExtract.priceTiers : existing.priceTiers ?? [],
     stockStatus: pageExtract.availabilityText || existing.stockStatus,
     specBlocks: pageExtract.specBlocks?.length ? pageExtract.specBlocks : existing.specBlocks,
     pageExtract: {
@@ -180,6 +182,7 @@ export async function registerSitemapUrl({ url, lastmod, productId = null, mpn =
     pageCrawledAt: existing?.pageCrawledAt ?? null,
     pageContentHash: existing?.pageContentHash ?? null,
     unitPriceUsd: existing?.unitPriceUsd ?? null,
+    priceTiers: existing?.priceTiers ?? [],
     specBlocks: existing?.specBlocks || [],
     sitemapLastmod: lastmod || null,
     discoveredAt: existing?.discoveredAt ?? Date.now(),

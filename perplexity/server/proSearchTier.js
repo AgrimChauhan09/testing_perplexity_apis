@@ -12,6 +12,7 @@ import {
 } from "./companyPromptRules.js";
 import {
   buildRochesterTurnInstructions,
+  isRochesterParametricEngineeringQuery,
   rochesterQueryRequestsCommerce,
 } from "./rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "./datasheetDiscovery.js";
@@ -25,7 +26,17 @@ import {
   isRochesterCatalogDiscoveryTurn,
   productListCountFromQuery,
 } from "./rochesterCommerceIntent.js";
-import { interpretRochesterRetrievalStrategy } from "./rochesterQueryInterpretation.js";
+import { interpretRochesterRetrievalStrategy, isRochesterDatasheetRagMode } from "./rochesterQueryInterpretation.js";
+import {
+  isRochesterPolicyOnlyTurn,
+  policyEvidenceForRochesterQuery,
+} from "./rochesterPolicyEvidence.js";
+import {
+  appendRagNumericHint,
+  ragGroqBudget,
+  ragSnippetChars,
+  ragTopK,
+} from "./rochesterRagSynthesis.js";
 import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
 import { discoverCandidates, fetchTavilySearchResults, DEFAULT_TAVILY_SEARCH_URL } from "./tavilySearch.js";
@@ -37,6 +48,7 @@ import {
 } from "./rochesterCatalogFilters.js";
 import { createTtlCache } from "./ttlCache.js";
 import { sanitizeGroundedAnswerText } from "./answerSanitizer.js";
+import { parametricRagCitationUrls } from "./parametricPresentation.js";
 import { buildRochesterConversationState } from "./rochesterConversationState.js";
 import { resolveCatalogListContinuation } from "./rochesterCatalogContinuation.js";
 import {
@@ -76,6 +88,9 @@ import {
   buildRochesterProductListAnswer,
   buildRochesterNoVerifiedProductsMessage,
   pickBestDatasheetUrl,
+  answerDeniesCatalogListing,
+  buildRochesterPartResearchOverview,
+  isRochesterPartBriefQuery,
 } from "./rochesterDeterministicAnswers.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 import {
@@ -90,7 +105,10 @@ import {
   requiresFreshCatalogSearch,
   isDatasheetForPriorListCheapestFollowUp,
   isPriorProductListFollowUp,
+  isProcurementQuantityFollowUp,
   resolveCheapestPartFromMemory,
+  tryAnswerProcurementFromMemory,
+  tryAnswerProcurementFromCatalogResults,
   tryMemoryDeterministicAnswer,
 } from "./rochesterProductMemory.js";
 import {
@@ -114,7 +132,19 @@ import {
   shouldContextualizeSearchQuery,
   sliceMessagesForActiveTopic,
   sliceMessagesForActiveTopicWindow,
+  isRefiningPriorProductSearch,
 } from "./conversationContext.js";
+import { isOrdinalProductReferenceQuery, resolveOrdinalProductIndex } from "./conversationEntities.js";
+import {
+  augmentSearchQueryWithConstraints,
+  classifyRochesterQueryIntent,
+  formatConstraintsForSynthesis,
+  mergeConversationConstraints,
+} from "./rochesterQueryConstraints.js";
+import {
+  applyRochesterEvidenceSafeguards,
+  validateRetrievalPayload,
+} from "./rochesterEvidenceValidation.js";
 
 export { extractLastUserQuery };
 
@@ -281,14 +311,21 @@ export function formatSearchResultsBlock(results = [], options = {}) {
     return `No official ${clientName(clientConfig)} pages were returned for this query.`;
   }
   const maxSnippet = options.maxSnippetChars ?? 320;
-  return results
+  const listN = Number(options.productListCount);
+  const listHeader =
+    Number.isFinite(listN) && listN > 0
+      ? `PRODUCT LIST: ${listN} distinct parts below — your answer must include all ${listN} MPNs (one ## section each).\n\n`
+      : "";
+  return (
+    listHeader +
+    results
     .filter((item) => item.sourceType !== "catalog-meta")
     .map((item, idx) => {
       const title = item.title || item.name || `${clientName(clientConfig)} page`;
       const url = item.url || item.link || "";
       const cap =
         item.sourceType === "catalog" || item.officialTechnicalPdf
-          ? Math.max(maxSnippet, 900)
+          ? Math.max(maxSnippet, Number(process.env.RAG_SNIPPET_CHARS || 2800), 900)
           : maxSnippet;
       const snippet = truncateText(
         item.snippet || item.content || item.text || item.description || "",
@@ -296,14 +333,18 @@ export function formatSearchResultsBlock(results = [], options = {}) {
       );
       // Flag the authoritative document so synthesis prefers it over a
       // marketing page when the two disagree.
-      const label = item.officialTechnicalPdf || item.sourceType === "datasheet"
-        ? `[${idx + 1}] (OFFICIAL DATASHEET PDF) ${title}`
-        : item.sourceType === "catalog"
-          ? `[${idx + 1}] (ROCHESTER CATALOGUE) ${title}`
-          : `[${idx + 1}] ${title}`;
+      const label =
+        item.parametricValidation?.tier === "verified" || item.parametricValidation?.match
+          ? `[${idx + 1}] (OFFICIAL DATASHEET PDF — PARAMETRIC VERIFIED) ${title}`
+          : item.officialTechnicalPdf || item.sourceType === "datasheet"
+            ? `[${idx + 1}] (OFFICIAL DATASHEET PDF) ${title}`
+            : item.sourceType === "catalog"
+              ? `[${idx + 1}] (ROCHESTER CATALOGUE) ${title}`
+              : `[${idx + 1}] ${title}`;
       return `${label}\nURL: ${url}\n${String(snippet).trim()}`;
     })
-    .join("\n\n");
+    .join("\n\n")
+  );
 }
 
 function extractGroqStreamText(payload) {
@@ -408,7 +449,15 @@ export function buildProSynthesisPayload(
   const history = trimHistoryForGroq(nonSystem.slice(0, -1), budget || {});
   const question = lastUser ? String(lastUser.content || "").trim() : "";
   const topicHint = options.topicHint || "";
-  const isFollowUp = Boolean(options.isFollowUp && topicHint);
+  const productListCount = options.productListCount ?? null;
+  const isFollowUp = Boolean(
+    options.isFollowUp &&
+      (topicHint ||
+        productListCount ||
+        (clientConfig.clientId === "rochester-electronics" &&
+          (options.conversationState?.priorRecommendedMpns?.length ||
+            options.conversationState?.partNumbers?.length)))
+  );
   const isNarrowFollowUp = Boolean(options.isNarrowFollowUp);
   const topicLabel = formatTopicLabel(topicHint);
   let bodyInstructions;
@@ -420,6 +469,12 @@ export function buildProSynthesisPayload(
       isFollowUp,
       isNarrowFollowUp,
       conversationState: options.conversationState || null,
+      datasheetRagMode: Boolean(options.datasheetRagMode),
+      theoryOnlyTurn: Boolean(options.ragTheoryOnlyTurn),
+      mixedTheoryRagTurn: Boolean(options.ragMixedTurn),
+      productListCount,
+      conversationConstraintsText: String(options.conversationConstraintsText || "").trim(),
+      parametricContext: options.parametricContext || null,
     });
   } else if (isNarrowFollowUp) {
     bodyInstructions =
@@ -547,16 +602,26 @@ export function citationsFromSearchResults(
   results = [],
   query = "",
   clientConfig = getClientConfig(),
-  topicHint = ""
+  topicHint = "",
+  options = {}
 ) {
+  if (options.parametricResearch) {
+    const rag = parametricRagCitationUrls(results);
+    if (rag.length) return rag;
+  }
   const ranked = selectResultsForOfficialSources(results, {
     topicHint: String(topicHint || "").trim(),
     query,
   });
   const urls = ranked
-    .map((r) => r.url || r.link)
+    .map((r) => datasheetUrlFromResult(r) || r.url || r.link)
     .filter((u) => u && !isGenericApplicationUrl(u) && !isUnusableSourceUrl(u));
   const companyUrls = filterOfficialCitations(urls, clientConfig).map((source) => source.url);
+  const hint = String(topicHint || "").trim();
+  if (clientConfig?.clientId === "rochester-electronics" && hint) {
+    const pdf = pickBestDatasheetUrl(results, hint)?.url;
+    if (pdf && !companyUrls.includes(pdf)) companyUrls.push(pdf);
+  }
   return [...new Set(companyUrls)];
 }
 
@@ -734,6 +799,7 @@ export async function streamProTierAnswer({
       isFollowUp,
       isNarrowFollowUp,
       advancedEnergy,
+      messages,
     })
   ) {
     searchQuery = await contextualizeFollowUpSearchQuery({
@@ -757,18 +823,41 @@ export async function streamProTierAnswer({
   }
 
   const isRochesterClient = clientConfig.clientId === "rochester-electronics";
+  const rochesterDatasheetRagMode = isRochesterClient && isRochesterDatasheetRagMode();
   let productMemory = null;
   let memoryFirstAnswer = null;
   let skipSiteSearch = false;
   let requiresFreshSearch = false;
   if (isRochesterClient) {
     productMemory = buildRochesterProductMemory(sliceMessagesForActiveTopicWindow(messages));
+    const newTopicTurn = isStandaloneTopicAnchor(userQuery, messages);
+
+    if (newTopicTurn) {
+      const [freshPart] = extractPartCandidates(userQuery, { max: 1 });
+      topicHint = freshPart || "";
+      isFollowUp = false;
+      isNarrowFollowUp = false;
+      searchQuery = userQuery;
+    } else {
+      const ordinalIdx = resolveOrdinalProductIndex(userQuery);
+      const listOrder = productMemory?.assistantProductOrder || [];
+      if (ordinalIdx >= 0 && listOrder[ordinalIdx]) {
+        topicHint = listOrder[ordinalIdx];
+        isFollowUp = true;
+        isNarrowFollowUp = true;
+        searchQuery = buildPartSearchQuery(userQuery, topicHint);
+      }
+    }
     const requestedPart = extractRequestedCatalogPart(userQuery);
-    let activePart =
-      requestedPart || resolveActivePartForFollowUp(messages, userQuery) || topicHint;
+    let activePart = requestedPart || topicHint;
+    if (!newTopicTurn) {
+      activePart = activePart || resolveActivePartForFollowUp(messages, userQuery) || topicHint;
+    }
     if (
       !requestedPart &&
-      (isRochesterCatalogDiscoveryTurn(userQuery) || isStandaloneTopicAnchor(userQuery))
+      !newTopicTurn &&
+      !isOrdinalProductReferenceQuery(userQuery) &&
+      (isRochesterCatalogDiscoveryTurn(userQuery) || isStandaloneTopicAnchor(userQuery, messages))
     ) {
       activePart = "";
       topicHint = "";
@@ -799,13 +888,18 @@ export async function streamProTierAnswer({
         requiresFreshSearch = true;
       }
     }
+    if (newTopicTurn) {
+      memoryFirstAnswer = null;
+    }
     requiresFreshSearch = requiresFreshCatalogSearch(userQuery);
-    memoryFirstAnswer = tryMemoryDeterministicAnswer(
-      userQuery,
-      topicHint,
-      productMemory,
-      messages
-    );
+    if (!newTopicTurn) {
+      memoryFirstAnswer = tryMemoryDeterministicAnswer(
+        userQuery,
+        topicHint,
+        productMemory,
+        messages
+      );
+    }
     const noSearchRequested = /\bwithout\s+(performing\s+)?(another\s+)?search\b/i.test(userQuery);
     if (memoryFirstAnswer && (!requiresFreshSearch || noSearchRequested)) {
       skipSiteSearch = true;
@@ -823,6 +917,21 @@ export async function streamProTierAnswer({
           searchQuery: skipSiteSearch ? null : searchQuery,
         })
     );
+  }
+
+  let rochesterActiveConstraints = null;
+  let rochesterQueryIntent = null;
+  if (isRochesterClient) {
+    rochesterActiveConstraints = mergeConversationConstraints(messages, userQuery);
+    rochesterQueryIntent = classifyRochesterQueryIntent(userQuery, messages);
+    if (
+      !skipSiteSearch &&
+      rochesterActiveConstraints &&
+      (isRefiningPriorProductSearch(userQuery) ||
+        rochesterQueryIntent.kind === "technical_selection")
+    ) {
+      searchQuery = augmentSearchQueryWithConstraints(searchQuery, rochesterActiveConstraints);
+    }
   }
 
   const rochesterRetrieval = isRochesterClient
@@ -856,7 +965,7 @@ export async function streamProTierAnswer({
     initialEnv?.TAVILY_SEARCH_URL ||
     DEFAULT_TAVILY_SEARCH_URL;
 
-  if (isRochesterClient && !tavilyApiKey) {
+  if (isRochesterClient && !tavilyApiKey && !rochesterDatasheetRagMode) {
     stopHeartbeat();
     res.write(
       `data: ${JSON.stringify({
@@ -926,7 +1035,7 @@ export async function streamProTierAnswer({
   if (
     rochesterState?.searchAugment &&
     rochesterThreadFollowUp &&
-    !isStandaloneTopicAnchor(userQuery)
+    !isStandaloneTopicAnchor(userQuery, messages)
   ) {
     searchQuery = `${searchQuery} ${rochesterState.searchAugment}`.replace(/\s+/g, " ").trim();
   }
@@ -996,8 +1105,161 @@ export async function streamProTierAnswer({
   });
 
   let searchResults;
+  let parametricContext = null;
   let catalogResults = [];
+  let ragNumericClock = null;
+  let ragTheoryOnlyTurn = false;
+  let ragMixedTurn = false;
+  let ragPolicyTurn = false;
+  let rochesterProductListCount = null;
   try {
+    if (rochesterDatasheetRagMode) {
+      const { searchDatasheetRag, searchDatasheetRagForProductList, ragHitsToSearchResults } =
+        await import("./rochesterDatasheetRag.js");
+      const listPlan = productListCountFromQuery(userQuery);
+      if (listPlan?.count) rochesterProductListCount = listPlan.count;
+      const topK = ragTopK();
+      const parametricTurn = isRochesterParametricEngineeringQuery(userQuery);
+      const policyOnlyTurn = isRochesterPolicyOnlyTurn(userQuery, topicHint);
+
+      if (policyOnlyTurn) {
+        // Service/lifecycle questions have no product identity to validate.
+        // Supplying a nearest-neighbour PDF here creates a misleading source.
+        searchResults = policyEvidenceForRochesterQuery(userQuery);
+        ragPolicyTurn = true;
+        console.info(
+          "[Rochester retrieval] " +
+            JSON.stringify({
+              strategy: "official_policy",
+              mode: "service_or_lifecycle",
+              hits: searchResults.length,
+            })
+        );
+      } else if (parametricTurn) {
+        const { searchParametricDatasheetRag } = await import("./rochesterParametricRag.js");
+        const { buildParametricTurnAddendum } = await import("./parametricPresentation.js");
+        const parametricOut = await searchParametricDatasheetRag(userQuery, clientConfig);
+        searchResults = parametricOut.searchResults;
+        parametricContext = {
+          requirements: parametricOut.requirements,
+          validationSummary: parametricOut.validationSummary,
+          addendum: buildParametricTurnAddendum(
+            parametricOut.searchResults,
+            parametricOut.requirements
+          ),
+        };
+        console.info(
+          "[Rochester retrieval] " +
+            JSON.stringify({
+              strategy: "datasheet_rag",
+              mode: "parametric_requirements",
+              requirements: parametricOut.requirements,
+              exactMatches: parametricOut.validationSummary.exactMatches,
+              hits: searchResults.length,
+            })
+        );
+      } else if (listPlan?.count) {
+        searchResults = await searchDatasheetRagForProductList(
+          userQuery,
+          listPlan.count,
+          clientConfig
+        );
+        console.info(
+          "[Rochester retrieval] " +
+            JSON.stringify({
+              strategy: "datasheet_rag",
+              mode: "product_list_plus_specs",
+              count: listPlan.count,
+              hits: searchResults.length,
+            })
+        );
+      } else {
+        const ragThread = sliceMessagesForActiveTopicWindow(messages);
+        const ragConversationState = buildRochesterConversationState(ragThread, userQuery);
+        const ragCallOpts = {
+          messages: ragThread,
+          conversationState: ragConversationState,
+        };
+        const namedPart =
+          extractRequestedCatalogPart(userQuery) ||
+          extractPartCandidates(userQuery, { max: 1 })[0] ||
+          topicHint ||
+          "";
+        const ragQuery = namedPart
+          ? `${namedPart} recommended operating conditions supply voltage package absolute maximum ratings datasheet`
+          : searchQuery || userQuery;
+        const ragOut = await searchDatasheetRag(ragQuery, topK, {
+          ...ragCallOpts,
+          requestedPart: namedPart || topicHint || undefined,
+        });
+        ragNumericClock = ragOut.numericClock ?? null;
+        if (ragOut.route === "theory" && !namedPart) {
+          searchResults = [];
+          ragTheoryOnlyTurn = true;
+          console.info("[Rochester retrieval] theory-only query — Groq without datasheet RAG evidence");
+        } else if (ragOut.route === "theory" && namedPart) {
+          const forced = await searchDatasheetRag(ragQuery, topK, {
+            ...ragCallOpts,
+            forceRag: true,
+            requestedPart: namedPart || topicHint,
+          });
+          ragNumericClock = forced.numericClock ?? ragNumericClock;
+          searchResults = ragHitsToSearchResults(forced.results);
+          console.info(
+            "[Rochester retrieval] " +
+              JSON.stringify({
+                strategy: "datasheet_rag",
+                mode: "part_scoped_rag",
+                hits: searchResults.length,
+                requestedPart: namedPart,
+              })
+          );
+        } else if (ragOut.route === "mixed") {
+          ragMixedTurn = true;
+          const mixedQuery = ragOut.requestedPart
+            ? `${ragOut.requestedPart} Rochester datasheet specifications`
+            : `${userQuery} Rochester parts datasheet`;
+          const mixedOut = await searchDatasheetRag(mixedQuery, topK, {
+            ...ragCallOpts,
+            forceRag: true,
+            requestedPart: ragOut.requestedPart || topicHint || undefined,
+          });
+          ragNumericClock = mixedOut.numericClock ?? ragNumericClock;
+          searchResults = ragHitsToSearchResults(mixedOut.results);
+          console.info(
+            "[Rochester retrieval] " +
+              JSON.stringify({
+                strategy: "datasheet_rag",
+                mode: "mixed_theory_plus_rag",
+                hits: searchResults.length,
+                scopeValidation: mixedOut.scopeValidation,
+              })
+          );
+        } else {
+          searchResults = ragHitsToSearchResults(ragOut.results);
+          console.info(
+            "[Rochester retrieval] " +
+              JSON.stringify({
+                strategy: "datasheet_rag",
+                hits: searchResults.length,
+                topK,
+                requestedPart: ragOut.requestedPart,
+                scopeValidation: ragOut.scopeValidation,
+              })
+          );
+        }
+        if (!ragTheoryOnlyTurn && namedPart && usesRochesterCatalog(clientConfig)) {
+          const catalog = await fetchRochesterCatalogEvidence({
+            query: namedPart,
+            clientConfig,
+          }).catch(() => []);
+          if (catalog.length) {
+            searchResults = dedupeCatalogSearchResults([...catalog, ...searchResults]);
+          }
+        }
+      }
+      catalogResults = [];
+    } else {
     const siteSearch = skipSiteSearch
       ? Promise.resolve([])
       : (async () => {
@@ -1119,12 +1381,22 @@ export async function streamProTierAnswer({
     } else {
       searchResults = await siteSearch;
     }
+    }
   } catch (err) {
     stopHeartbeat();
     res.write(`data: ${JSON.stringify({ error: err.message })}\n\n`);
     res.write("data: [DONE]\n\n");
     res.end();
     return;
+  }
+
+  if (isRochesterClient && Array.isArray(searchResults) && searchResults.length) {
+    const integrity = validateRetrievalPayload(searchResults);
+    if (!integrity.ok) {
+      console.info(
+        "[Rochester source integrity] " + JSON.stringify(integrity.issues.slice(0, 8))
+      );
+    }
   }
 
   if (clientConfig.clientId !== "advanced-energy" && topicHint && !catalogDiscoveryTurn) {
@@ -1159,18 +1431,22 @@ export async function streamProTierAnswer({
   }
 
   if (clientConfig.clientId === "rochester-electronics") {
-    searchResults = rochesterEvidenceForGroq(catalogResults, searchResults, userQuery);
+    if (!rochesterDatasheetRagMode) {
+      searchResults = rochesterEvidenceForGroq(catalogResults, searchResults, userQuery);
+    }
   } else {
     searchResults = [...catalogResults, ...searchResults];
   }
 
-  searchResults = await enrichWithDatasheets({
-    results: searchResults,
-    domains: clientConfig.domains,
-    documentDomains: clientConfig.documentDomains || [],
-    documentDatasheets: await datasheetLookup,
-    crawlLinkedPdfs: clientConfig.crawlLinkedPdfs !== false,
-  });
+  if (!rochesterDatasheetRagMode) {
+    searchResults = await enrichWithDatasheets({
+      results: searchResults,
+      domains: clientConfig.domains,
+      documentDomains: clientConfig.documentDomains || [],
+      documentDatasheets: await datasheetLookup,
+      crawlLinkedPdfs: clientConfig.crawlLinkedPdfs !== false,
+    });
+  }
 
   const isRochester = clientConfig.clientId === "rochester-electronics";
   const datasheetTurn = isRochester && isRochesterDatasheetTurn(userQuery, topicHint);
@@ -1187,7 +1463,7 @@ export async function streamProTierAnswer({
     rochesterDeterministicAnswer = buildRochesterCompliancePolicyAnswer(userQuery);
   } else if (isRochester && isRochesterFulfillmentGuaranteeQuery(userQuery)) {
     rochesterDeterministicAnswer = buildRochesterFulfillmentAnswer();
-  } else if (isRochester && isRochesterSpecAndDatasheetQuery(userQuery)) {
+  } else if (isRochester && isRochesterSpecAndDatasheetQuery(userQuery) && !rochesterDatasheetRagMode) {
     const specPart =
       extractRequestedCatalogPart(userQuery) || extractPartCandidates(userQuery, { max: 1 })[0];
     rochesterDeterministicAnswer = buildRochesterSpecAndDatasheetAnswer(searchResults, specPart);
@@ -1198,13 +1474,16 @@ export async function streamProTierAnswer({
   ) {
     const listAnswer = buildRochesterProductListAnswer(searchResults, userQuery, {
       catalogContinuation: catalogListContinuation,
+      listingOnly:
+        rochesterQueryIntent?.kind === "catalog_list" &&
+        !rochesterQueryRequestsCommerce(userQuery),
     });
     if (listAnswer) {
       rochesterDeterministicAnswer = listAnswer;
     } else if (catalogDiscoveryTurn) {
       rochesterDeterministicAnswer = buildRochesterNoVerifiedProductsMessage(userQuery);
     }
-  } else if (datasheetTurn) {
+  } else if (datasheetTurn && !rochesterDatasheetRagMode) {
     searchResults = await ensureDatasheetEvidence(searchResults, topicHint, clientConfig);
     rochesterDeterministicAnswer = buildRochesterDatasheetAnswer(searchResults, topicHint);
   } else if (catalogLookupTurn && !specLookupTurn && commerceSupplement) {
@@ -1227,28 +1506,48 @@ export async function streamProTierAnswer({
     mergeCatalogIntoMemory(productMemory, catalogResults, topicHint);
   }
 
+  if (
+    isRochesterClient &&
+    topicHint &&
+    isProcurementQuantityFollowUp(userQuery)
+  ) {
+    const qtyAnswer =
+      tryAnswerProcurementFromCatalogResults(userQuery, topicHint, catalogResults) ||
+      tryAnswerProcurementFromMemory(userQuery, topicHint, productMemory, messages);
+    if (qtyAnswer) {
+      rochesterDeterministicAnswer = qtyAnswer;
+    }
+  }
+
   const configuredBudget = parseBudgetFromEnv(readEnvVar || (() => ""), initialEnv || {});
-  // White-label widgets send a longer browser-side history than the React AE
-  // client. Trim their *input* rather than their answer: the completion was
-  // previously capped so low that company answers read as truncated stubs.
-  const budget = clientConfig.clientId === "advanced-energy"
-    ? configuredBudget
-    : {
-        ...configuredBudget,
-        maxInputChars: Math.max(configuredBudget.maxInputChars, 26_000),
-        maxHistoryMessages: Math.max(configuredBudget.maxHistoryMessages, 20),
-        maxAssistantChars: Math.max(configuredBudget.maxAssistantChars, 4_200),
-        maxUserHistoryChars: Math.max(configuredBudget.maxUserHistoryChars, 1_200),
-        maxSearchBlockChars: Math.min(configuredBudget.maxSearchBlockChars, 4_500),
-        maxOutputTokens:
-          clientConfig.clientId === "rochester-electronics"
-            ? Math.max(configuredBudget.maxOutputTokens ?? 4096, 4096)
-            : Math.min(configuredBudget.maxOutputTokens ?? 4096, 2048),
-      };
+  let budget =
+    clientConfig.clientId === "advanced-energy"
+      ? configuredBudget
+      : {
+          ...configuredBudget,
+          maxInputChars: Math.max(configuredBudget.maxInputChars, 26_000),
+          maxHistoryMessages: Math.max(configuredBudget.maxHistoryMessages, 20),
+          maxAssistantChars: Math.max(configuredBudget.maxAssistantChars, 4_200),
+          maxUserHistoryChars: Math.max(configuredBudget.maxUserHistoryChars, 1_200),
+          maxSearchBlockChars: Math.min(configuredBudget.maxSearchBlockChars, 4_500),
+          maxOutputTokens:
+            clientConfig.clientId === "rochester-electronics"
+              ? Math.max(configuredBudget.maxOutputTokens ?? 4096, 4096)
+              : Math.min(configuredBudget.maxOutputTokens ?? 4096, 2048),
+        };
+  if (rochesterDatasheetRagMode) {
+    budget = ragGroqBudget(budget);
+    if (rochesterProductListCount) {
+      budget.maxOutputTokens = Math.max(budget.maxOutputTokens ?? 8192, 10_000);
+      budget.maxSearchBlockChars = Math.max(budget.maxSearchBlockChars ?? 14_000, 18_000);
+    }
+  }
   const snippetCap =
-    searchMode === "pro" || searchMode === "standard"
-      ? Math.max(snippetLimitFromBudget(budget), 640)
-      : snippetLimitFromBudget(budget);
+    rochesterDatasheetRagMode
+      ? Math.max(ragSnippetChars(), snippetLimitFromBudget(budget))
+      : searchMode === "pro" || searchMode === "standard"
+        ? Math.max(snippetLimitFromBudget(budget), 640)
+        : snippetLimitFromBudget(budget);
   // Datasheets are appended after the search hits, so without ranking they are
   // the first thing the input-size trim throws away.
   const evidence = clientConfig.clientId === "advanced-energy"
@@ -1261,10 +1560,14 @@ export async function streamProTierAnswer({
           userQuery,
         })
       : "";
-  const searchBlock = [memoryBlock, formatSearchResultsBlock(evidence, {
-    maxSnippetChars: snippetCap,
-    clientConfig,
-  })].filter(Boolean).join("\n\n");
+  const searchBlock = [memoryBlock, appendRagNumericHint(
+    formatSearchResultsBlock(evidence, {
+      maxSnippetChars: snippetCap,
+      clientConfig,
+      productListCount: rochesterProductListCount,
+    }),
+    ragNumericClock
+  )].filter(Boolean).join("\n\n");
   let accumulatedText = "";
   let lastParsedPayload = null;
   let relatedQuestionsFromStream = [];
@@ -1294,22 +1597,35 @@ export async function streamProTierAnswer({
     budget,
     synthesizer: "groq",
     topicHint:
-      clientConfig.clientId === "rochester-electronics" ? topicHint : catalogDiscoveryTurn ? "" : topicHint,
+      clientConfig.clientId === "rochester-electronics"
+        ? ragPolicyTurn ? "" : topicHint
+        : catalogDiscoveryTurn ? "" : topicHint,
     isFollowUp: synthesisFollowUp,
     isNarrowFollowUp:
       clientConfig.clientId === "rochester-electronics"
-        ? narrowFollowUp
+        ? rochesterDatasheetRagMode
+          ? isNarrowFollowUp
+          : narrowFollowUp
         : catalogDiscoveryTurn
           ? false
           : narrowFollowUp,
     clientConfig,
     conversationState: rochesterState,
+    datasheetRagMode: rochesterDatasheetRagMode,
+    ragTheoryOnlyTurn: ragTheoryOnlyTurn,
+    ragMixedTurn: ragMixedTurn,
+    productListCount: rochesterProductListCount,
+    conversationConstraintsText: rochesterActiveConstraints
+      ? formatConstraintsForSynthesis(rochesterActiveConstraints)
+      : "",
+    parametricContext,
   });
   if (useGroqSynthesis) {
     synthPayload = fitGroqSynthesisPayload(synthPayload, budget);
     const maxOut = budget.maxOutputTokens ?? 4096;
-    const cap = narrowFollowUp ? Math.min(384, maxOut) : maxOut;
-    synthPayload.max_tokens = Math.min(synthPayload.max_tokens || 4096, cap);
+    const cap =
+      narrowFollowUp && !rochesterDatasheetRagMode ? Math.min(384, maxOut) : maxOut;
+    synthPayload.max_tokens = Math.max(synthPayload.max_tokens || 4096, cap);
   }
 
   let pRes;
@@ -1438,7 +1754,10 @@ export async function streamProTierAnswer({
   }
 
   if (useGroqSynthesis) {
-    accumulatedText = sanitizeGroundedAnswerText(accumulatedText);
+    const parametricResearch =
+      clientConfig.clientId === "rochester-electronics" &&
+      isRochesterParametricEngineeringQuery(userQuery);
+    accumulatedText = sanitizeGroundedAnswerText(accumulatedText, { parametricResearch });
   }
 
   // Groq can finish a successful request with reasoning/tool frames but no
@@ -1454,6 +1773,8 @@ export async function streamProTierAnswer({
   }
 
   if (clientConfig.clientId === "rochester-electronics" && useGroqSynthesis && !rochesterListDeterministic) {
+    const parametricResearch =
+      isRochesterParametricEngineeringQuery(userQuery);
     const validated = validateRochesterAnswer(accumulatedText, {
       citationUrls: citationsFromSearchResults(
         searchResults,
@@ -1466,8 +1787,24 @@ export async function streamProTierAnswer({
       conversationState: rochesterState,
       userQuery,
       searchResults,
+      topicHint,
+      parametricResearch,
+      parametricRequirements: parametricContext?.requirements || null,
     });
     accumulatedText = validated.text;
+    if (
+      isRochesterPartBriefQuery(userQuery) &&
+      answerDeniesCatalogListing(accumulatedText, userQuery, searchResults)
+    ) {
+      const briefPart =
+        extractRequestedCatalogPart(userQuery) ||
+        extractPartCandidates(userQuery, { max: 1 })[0] ||
+        topicHint ||
+        "";
+      if (briefPart) {
+        accumulatedText = buildRochesterPartResearchOverview(searchResults, briefPart);
+      }
+    }
   }
 
   let related = sanitizeRelatedQuestions(relatedQuestionsFromStream);
@@ -1485,19 +1822,28 @@ export async function streamProTierAnswer({
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
       query: searchQuery || userQuery,
-      topicHint,
+      topicHint: ragPolicyTurn ? "" : topicHint,
       narrowFollowUp,
       datasheetOnly: datasheetTurn,
       pruneHollowDatasheet: isRochester,
       companyName: clientName(clientConfig),
+      parametricResearch: isRochesterParametricEngineeringQuery(userQuery),
     });
   }
 
   const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
+  const parametricResearch =
+    isRochester &&
+    isRochesterParametricEngineeringQuery(userQuery);
   let cites = narrowFollowUp
     ? []
-    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, topicHint);
-  if (datasheetTurn) {
+    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, ragPolicyTurn ? "" : topicHint, {
+        parametricResearch,
+      });
+  if (rochesterProductListCount && isRochester) {
+    cites = searchResults.map((r) => datasheetUrlFromResult(r)).filter(Boolean);
+    cites = [...new Set(cites)];
+  } else if (datasheetTurn) {
     const pdf = pickBestDatasheetUrl(searchResults, topicHint);
     cites = pdf?.url ? [pdf.url] : [];
   } else if (catalogLookupTurn) {
