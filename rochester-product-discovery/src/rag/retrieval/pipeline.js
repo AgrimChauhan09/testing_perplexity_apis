@@ -2,6 +2,7 @@ import { createEmbedder } from "../embeddings/createEmbedder.js";
 import { createVectorStore } from "../vector/vectorStore.js";
 import { computeMaxClockFromHits } from "../numericClockAnswer.js";
 import { resolveQueryPart } from "../productScope.js";
+import { isChunkCorpusAvailable } from "./chunkCorpus.js";
 import { bm25Search } from "./bm25Index.js";
 import { rerankCandidates } from "./bgeReranker.js";
 import { reciprocalRankFusion } from "./rrf.js";
@@ -81,6 +82,15 @@ export async function runRetrievalPipeline(query, options = {}) {
   const store = options.store || (await createVectorStore());
   const searchQuery = expandQueryForSpecs(query);
 
+  const chunksPath = cfg.chunksPath;
+  const corpusAvailable = chunksPath ? await isChunkCorpusAvailable(chunksPath) : false;
+  const useBm25 = cfg.bm25Enabled && corpusAvailable;
+  if (cfg.bm25Enabled && chunksPath && !corpusAvailable) {
+    console.info(
+      `[RAG] BM25/spec corpus unavailable at ${chunksPath} — using Chroma vector retrieval only.`
+    );
+  }
+
   // A multi-manufacturer request shares one expanded query embedding.
   const queryEmbedding = options.queryEmbedding || (await embedder.embedQuery(searchQuery));
   const vectorRaw = await store.query(queryEmbedding, cfg.vectorTopK);
@@ -90,7 +100,7 @@ export async function runRetrievalPipeline(query, options = {}) {
   }));
 
   let bm25Hits = [];
-  if (cfg.bm25Enabled) {
+  if (useBm25) {
     bm25Hits = await bm25Search(searchQuery, cfg.bm25TopK, cfg.chunksPath);
   }
 
@@ -108,7 +118,7 @@ export async function runRetrievalPipeline(query, options = {}) {
   }));
 
   const rrfMerged = reciprocalRankFusion(
-    cfg.bm25Enabled ? [vectorList, bm25List] : [vectorList],
+    useBm25 ? [vectorList, bm25List] : [vectorList],
     { k: cfg.rrfK, topK: cfg.rrfTopK }
   );
 
@@ -136,7 +146,7 @@ export async function runRetrievalPipeline(query, options = {}) {
   results = filterResultsForProductScope(results, requestedPart);
   results = filterHitsByManufacturer(results, options.manufacturerFilter);
 
-  if (!results.length && requestedPart && cfg.bm25Enabled) {
+  if (!results.length && requestedPart && useBm25) {
     const bm25Rescue = await bm25Search(`${requestedPart} specifications electrical`, 24, cfg.chunksPath);
     const mapped = bm25Rescue.map((h, i) => ({
       chunkId: h.chunkId,
@@ -164,10 +174,12 @@ export async function runRetrievalPipeline(query, options = {}) {
     if (rescue.length) results = rescue;
   }
 
-  results = await enrichHitsWithDocumentSpecs(results, cfg.chunksPath, {
-    maxExtraPerDoc: Number(process.env.RAG_SPEC_EXTRA_CHUNKS || 5),
-    requestedPart: requestedPart || "",
-  });
+  if (corpusAvailable && cfg.chunksPath) {
+    results = await enrichHitsWithDocumentSpecs(results, cfg.chunksPath, {
+      maxExtraPerDoc: Number(process.env.RAG_SPEC_EXTRA_CHUNKS || 5),
+      requestedPart: requestedPart || "",
+    });
+  }
 
   results = filterResultsForProductScope(results, requestedPart);
   results = filterHitsByManufacturer(results, options.manufacturerFilter);
