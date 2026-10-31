@@ -28,6 +28,10 @@ import {
 } from "./rochesterCommerceIntent.js";
 import { interpretRochesterRetrievalStrategy, isRochesterDatasheetRagMode } from "./rochesterQueryInterpretation.js";
 import {
+  isRochesterPolicyOnlyTurn,
+  policyEvidenceForRochesterQuery,
+} from "./rochesterPolicyEvidence.js";
+import {
   appendRagNumericHint,
   ragGroqBudget,
   ragSnippetChars,
@@ -1106,6 +1110,7 @@ export async function streamProTierAnswer({
   let ragNumericClock = null;
   let ragTheoryOnlyTurn = false;
   let ragMixedTurn = false;
+  let ragPolicyTurn = false;
   let rochesterProductListCount = null;
   try {
     if (rochesterDatasheetRagMode) {
@@ -1115,8 +1120,22 @@ export async function streamProTierAnswer({
       if (listPlan?.count) rochesterProductListCount = listPlan.count;
       const topK = ragTopK();
       const parametricTurn = isRochesterParametricEngineeringQuery(userQuery);
+      const policyOnlyTurn = isRochesterPolicyOnlyTurn(userQuery, topicHint);
 
-      if (parametricTurn) {
+      if (policyOnlyTurn) {
+        // Service/lifecycle questions have no product identity to validate.
+        // Supplying a nearest-neighbour PDF here creates a misleading source.
+        searchResults = policyEvidenceForRochesterQuery(userQuery);
+        ragPolicyTurn = true;
+        console.info(
+          "[Rochester retrieval] " +
+            JSON.stringify({
+              strategy: "official_policy",
+              mode: "service_or_lifecycle",
+              hits: searchResults.length,
+            })
+        );
+      } else if (parametricTurn) {
         const { searchParametricDatasheetRag } = await import("./rochesterParametricRag.js");
         const { buildParametricTurnAddendum } = await import("./parametricPresentation.js");
         const parametricOut = await searchParametricDatasheetRag(userQuery, clientConfig);
@@ -1579,7 +1598,9 @@ export async function streamProTierAnswer({
     budget,
     synthesizer: "groq",
     topicHint:
-      clientConfig.clientId === "rochester-electronics" ? topicHint : catalogDiscoveryTurn ? "" : topicHint,
+      clientConfig.clientId === "rochester-electronics"
+        ? ragPolicyTurn ? "" : topicHint
+        : catalogDiscoveryTurn ? "" : topicHint,
     isFollowUp: synthesisFollowUp,
     isNarrowFollowUp:
       clientConfig.clientId === "rochester-electronics"
@@ -1802,7 +1823,7 @@ export async function streamProTierAnswer({
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
       query: searchQuery || userQuery,
-      topicHint,
+      topicHint: ragPolicyTurn ? "" : topicHint,
       narrowFollowUp,
       datasheetOnly: datasheetTurn,
       pruneHollowDatasheet: isRochester,
@@ -1817,7 +1838,7 @@ export async function streamProTierAnswer({
     isRochesterParametricEngineeringQuery(userQuery);
   let cites = narrowFollowUp
     ? []
-    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, topicHint, {
+    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, ragPolicyTurn ? "" : topicHint, {
         parametricResearch,
       });
   if (rochesterProductListCount && isRochester) {

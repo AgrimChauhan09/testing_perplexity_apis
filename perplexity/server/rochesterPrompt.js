@@ -413,6 +413,17 @@ export function buildRochesterTurnInstructions({
       "Never mix specifications across different part numbers.",
       "GROUNDING (product sections): use only datasheet evidence for each MPN; omit unknown parameters instead of placeholder rows."
     );
+  } else if (
+    datasheetRagMode &&
+    !wantsCommerce &&
+    /\b(obsolete|obsolescence|discontinued|eol|end[- ]of[- ]life|legacy|lifecycle|long[- ]term supply|licensed manufacturing|replicat(?:e|ion)|traceability|certificate of conformance|\bcoc\b|bom|bill of materials|product list|portal workflow)\b/i.test(q)
+  ) {
+    lines.push(
+      "ROCHESTER SERVICE / LIFECYCLE MODE — answer the company-policy or lifecycle question directly from the supplied Rochester policy pages.",
+      "Do NOT discuss a component datasheet, PDF, package, pinout, or replacement MPN unless the user supplied a specific part number.",
+      "Explain the applicable options at a high level (for example authorized inventory, lifecycle assessment, or licensed manufacturing where applicable) without promising availability, replication, compatibility, qualification, or long-term supply for an unspecified part.",
+      "Ask for the original manufacturer MPN, package, annual demand, end-use/qualification needs, and required support horizon as the next step. Do not add a ## Datasheet section."
+    );
   } else if (datasheetRagMode && !wantsCommerce) {
     if (listCount) {
       lines.push(

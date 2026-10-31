@@ -11,6 +11,10 @@ import {
   qualificationTier,
 } from "./retrieval/parametricValidation.js";
 import { rerankCandidates } from "./retrieval/bgeReranker.js";
+import {
+  isRochesterPolicyOnlyTurn,
+  policyEvidenceForRochesterQuery,
+} from "../../../perplexity/server/rochesterPolicyEvidence.js";
 
 test("chunk metadata uses catalog manufacturer only", () => {
   const chunk = enrichChunkMetadata(
@@ -181,4 +185,14 @@ test("API rerank uses lightweight exact-term tie-break without re-embedding pass
   );
   assert.equal(ranked[0].chunkId, "exact");
   assert.equal(ranked[0].rerankerFallback, "lexical_tiebreak");
+});
+
+test("generic lifecycle questions use Rochester policy evidence, not a datasheet", () => {
+  const query = "Our component manufacturer has discontinued a part we still need. Can Rochester help?";
+  assert.equal(isRochesterPolicyOnlyTurn(query), true);
+  const sources = policyEvidenceForRochesterQuery(query);
+  assert.ok(sources.length >= 2);
+  assert.ok(sources.every((source) => source.officialPolicyPage));
+  assert.ok(sources.every((source) => !/\.pdf(?:$|\?)/i.test(source.url)));
+  assert.equal(isRochesterPolicyOnlyTurn("What is the operating voltage of AM27C010?"), false);
 });
