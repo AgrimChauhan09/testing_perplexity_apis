@@ -62,11 +62,24 @@
   function isCompanySource(url) {
     if (!cfg.domains.length) return true;
     const host = hostname(url);
+    const u = String(url || "");
     if (
-      /\.pdf(\?|$)/i.test(String(url || "")) &&
+      /\.pdf(\?|$)/i.test(u) &&
       /(?:^|\.)st\.com$|(?:^|\.)ti\.com$|(?:^|\.)onsemi\.com$|(?:^|\.)nxp\.com$|(?:^|\.)microchip\.com$|(?:^|\.)analog\.com$|(?:^|\.)nexperia\.com$/i.test(
         host
       )
+    ) {
+      return true;
+    }
+    if (
+      /(?:^|\.)ti\.com$/i.test(host) &&
+      /\/lit\/ds\//i.test(u)
+    ) {
+      return true;
+    }
+    if (
+      /(?:^|\.)st\.com$/i.test(host) &&
+      (/\/resource\/[^/]+\/datasheet\//i.test(u) || /\/document\/datasheet\//i.test(u))
     ) {
       return true;
     }

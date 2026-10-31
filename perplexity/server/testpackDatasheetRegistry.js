@@ -10,38 +10,67 @@ import { isDirectDatasheetPdfUrl, sanitizeCitationUrl } from "./rochesterDatashe
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const DEFAULT_MAPPING = path.resolve(
+const DISCOVERY_MAPPING = path.resolve(
   __dirname,
   "../../rochester-product-discovery/output/testpack-manufacturer/testpack_datasheet_mapping.json"
 );
 
+/** Shipped with the server so Render/deploy has MPN→PDF URLs without discovery output/. */
+const BUNDLED_MAPPING = path.resolve(__dirname, "data/rochester_datasheet_mapping.json");
+
 let cache = null;
 
-function mappingPath() {
-  return (
-    process.env.TESTPACK_DATASHEET_MAPPING_PATH ||
-    process.env.OTHER_PRODUCT_DATASHEET_MAPPING_PATH ||
-    DEFAULT_MAPPING
-  );
+function mappingPathsToTry() {
+  const fromEnv = [
+    process.env.TESTPACK_DATASHEET_MAPPING_PATH,
+    process.env.OTHER_PRODUCT_DATASHEET_MAPPING_PATH,
+  ]
+    .filter(Boolean)
+    .map((p) => (path.isAbsolute(p) ? p : path.resolve(process.cwd(), p)));
+  const defaults = [DISCOVERY_MAPPING, BUNDLED_MAPPING];
+  const seen = new Set();
+  const out = [];
+  for (const file of [...fromEnv, ...defaults]) {
+    const key = path.normalize(file);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(file);
+  }
+  return out;
+}
+
+function ingestMappingRows(rows, reg) {
+  for (const row of rows) {
+    const url = sanitizeCitationUrl(String(row.datasheetUrl || "").trim());
+    if (!url || !isDirectDatasheetPdfUrl(url)) continue;
+    const part = String(row.productName || "").trim();
+    const docId = String(row.documentId || row.localPdfStem || "").trim();
+    if (part && !reg.byPart.has(normalizePartKey(part))) {
+      reg.byPart.set(normalizePartKey(part), {
+        url,
+        part,
+        manufacturer: row.manufacturer,
+        documentId: docId,
+      });
+    }
+    if (docId && !reg.byDocumentId.has(docId.toLowerCase())) {
+      reg.byDocumentId.set(docId.toLowerCase(), { url, part, documentId: docId });
+    }
+  }
 }
 
 function loadRegistry() {
   if (cache) return cache;
   cache = { byPart: new Map(), byDocumentId: new Map() };
-  const file = mappingPath();
-  try {
-    const raw = fs.readFileSync(file, "utf8");
-    const rows = JSON.parse(raw).mapping || JSON.parse(raw).products || [];
-    for (const row of rows) {
-      const url = sanitizeCitationUrl(String(row.datasheetUrl || "").trim());
-      if (!url || !isDirectDatasheetPdfUrl(url)) continue;
-      const part = String(row.productName || "").trim();
-      const docId = String(row.documentId || row.localPdfStem || "").trim();
-      if (part) cache.byPart.set(normalizePartKey(part), { url, part, manufacturer: row.manufacturer, documentId: docId });
-      if (docId) cache.byDocumentId.set(docId.toLowerCase(), { url, part, documentId: docId });
+  for (const file of mappingPathsToTry()) {
+    try {
+      const raw = fs.readFileSync(file, "utf8");
+      const parsed = JSON.parse(raw);
+      const rows = parsed.mapping || parsed.products || [];
+      ingestMappingRows(rows, cache);
+    } catch {
+      /* optional file */
     }
-  } catch {
-    /* optional file — RAG still works without registry */
   }
   return cache;
 }

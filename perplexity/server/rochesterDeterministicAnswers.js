@@ -9,6 +9,7 @@ import {
   partPrefixKey,
 } from "./partNumbers.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
+import { catalogDatasheetUrlFromSnippet } from "./rochesterDatasheetUrl.js";
 import {
   datasheetUrlFromResult,
   formatDatasheetMarkdownSection,
@@ -346,6 +347,13 @@ export function pickBestDatasheetUrl(results = [], part = "") {
     }
     const blob = normalizePartKey(`${item.title || ""} ${item.url || ""} ${item.snippet || ""}`);
     if (blob.includes(prefix)) return { url, title: item.title || `${hint} datasheet (PDF)` };
+  }
+  for (const item of pool) {
+    if (!(item.officialCatalogRecord || item.sourceType === "catalog")) continue;
+    const fromSnippet = catalogDatasheetUrlFromSnippet(item, hint);
+    if (fromSnippet) {
+      return { url: fromSnippet, title: `${hint} datasheet (PDF)` };
+    }
   }
   const mapped = lookupTestpackDatasheetUrl(hint);
   if (mapped) return { url: mapped, title: `${hint} datasheet (PDF)` };
