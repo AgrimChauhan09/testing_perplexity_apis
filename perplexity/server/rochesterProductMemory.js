@@ -31,6 +31,7 @@ const FACET_LABEL = {
   leadFree: "Lead-free",
   stock: "Stock",
   price: "Price",
+  priceTiers: "Published price tiers",
   voltage: "Voltage",
   frequency: "Frequency",
   memory: "Memory",
@@ -107,6 +108,7 @@ function fieldKeyFromLabel(label = "") {
   if (/lead[- ]?free/.test(l)) return "leadFree";
   if (/availability|^stock/.test(l)) return "stock";
   if (/inventory on hand|total inventory/.test(l)) return "stock";
+  if (/price\s*(?:tiers?|breaks?|ranges?)/.test(l)) return "priceTiers";
   if (/price|pricing/.test(l)) return "price";
   if (/packaging/.test(l)) return "packaging";
   if (/^voltage|^operating voltage/.test(l)) return "voltage";
@@ -484,6 +486,57 @@ function lastRequestedQuantityInThread(messages = []) {
   return null;
 }
 
+function parsePublishedPriceTiers(raw = "") {
+  const tiers = [];
+  const re = /(\d[\d,]*)(?:\s*[-–]\s*(\d[\d,]*))?(\+)?\s*@\s*\$?\s*([0-9]+(?:\.[0-9]+)?)/g;
+  const text = String(raw || "");
+  let match;
+  while ((match = re.exec(text))) {
+    const minQuantity = Number(match[1].replace(/,/g, ""));
+    const maxQuantity = match[2] ? Number(match[2].replace(/,/g, "")) : null;
+    const unitPrice = Number(match[4]);
+    if (!Number.isFinite(minQuantity) || minQuantity < 1 || !Number.isFinite(unitPrice) || unitPrice <= 0) continue;
+    tiers.push({ minQuantity, maxQuantity, unitPrice });
+  }
+  tiers.sort((a, b) => a.minQuantity - b.minQuantity);
+  return tiers;
+}
+
+function priceTiersFromRecord(rec) {
+  const values = getFieldValues(rec, "priceTiers");
+  let best = [];
+  for (const value of values) {
+    const parsed = parsePublishedPriceTiers(value);
+    if (parsed.length > best.length) best = parsed;
+  }
+  return best;
+}
+
+function formatCount(n) {
+  return Number(n).toLocaleString("en-US");
+}
+
+function tierRangeLabel(tier) {
+  if (!tier) return "";
+  if (tier.maxQuantity == null) return `${formatCount(tier.minQuantity)}+`;
+  return `${formatCount(tier.minQuantity)}-${formatCount(tier.maxQuantity)}`;
+}
+
+function tierForQuantity(tiers, quantity) {
+  if (!tiers.length || quantity == null) return null;
+  const qty = Math.floor(quantity);
+  const hit = tiers.find(
+    (tier) => qty >= tier.minQuantity && (tier.maxQuantity == null || qty <= tier.maxQuantity)
+  );
+  if (hit) return hit;
+  if (qty < tiers[0].minQuantity) return tiers[0];
+  return tiers[tiers.length - 1];
+}
+
+function formatUsd(amount) {
+  return `$${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", memory = null, messages = []) {
   if (!memory || !activePart || !isProcurementQuantityFollowUp(userQuery)) return null;
   const rec = getProductRecord(memory, activePart);
@@ -498,9 +551,8 @@ export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", 
       break;
     }
   }
-  const stockRaw = getPrimaryField(rec, "stock");
   const priceRaw = getPrimaryField(rec, "price");
-  const unitPrice = parseUnitPriceUsd(priceRaw);
+  const tiers = priceTiersFromRecord(rec);
   const requested =
     parseRequestedUnitCount(userQuery) || lastRequestedQuantityInThread(messages);
   const wholeQty =
@@ -510,37 +562,45 @@ export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", 
   const targetQty = wholeQty && stock != null ? stock : requested;
   if (targetQty == null && stock == null) return null;
 
+  const matched = tierForQuantity(tiers, targetQty);
+  const unitPrice = matched?.unitPrice ?? parseUnitPriceUsd(priceRaw);
+
   const lines = [];
   if (stock != null && targetQty != null) {
     if (targetQty <= stock) {
       lines.push(
-        `Yes — Rochester's catalogue shows **${stock.toLocaleString()}** units in stock for **${activePart}**, which covers your request for **${targetQty.toLocaleString()}** units.`
+        `Yes — Rochester's catalogue shows **${formatCount(stock)}** units in stock for **${activePart}**, which covers your request for **${formatCount(targetQty)}** units.`
       );
     } else {
       lines.push(
-        `Rochester's catalogue shows **${stock.toLocaleString()}** units in stock for **${activePart}**; that is below your request for **${targetQty.toLocaleString()}** units. Confirm allocation and lead time with Rochester sales.`
+        `Rochester's catalogue shows **${formatCount(stock)}** units in stock for **${activePart}**. That is below your request for **${formatCount(targetQty)}** units.`
       );
     }
   } else if (stock != null) {
     lines.push(
-      `Rochester's catalogue shows **${stock.toLocaleString()}** units in stock for **${activePart}**.`
+      `Rochester's catalogue shows **${formatCount(stock)}** units in stock for **${activePart}**.`
     );
   }
 
   if (unitPrice != null && targetQty != null) {
     const ext = unitPrice * targetQty;
+    const priceCell = matched ? `${formatUsd(unitPrice)} (${tierRangeLabel(matched)})` : formatUsd(unitPrice);
     lines.push(
       "",
-      "| Quantity | Stock on hand | Unit price (catalogue) | Extended estimate |",
+      "| Quantity | Stock on hand | Unit price | Extended estimate |",
       "| --- | --- | --- | --- |",
-      `| ${targetQty.toLocaleString()} | ${stock != null ? stock.toLocaleString() : "—"} | $${unitPrice.toFixed(2)} | $${ext.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} |`
+      `| ${formatCount(targetQty)} | ${stock != null ? formatCount(stock) : "—"} | ${priceCell} | ${formatUsd(ext)} |`
     );
   }
 
-  lines.push(
-    "",
-    "Large-order allocation and volume pricing must be confirmed with [Rochester Electronics](https://www.rocelec.com/contact-us)."
-  );
+  if (tiers.length) {
+    lines.push("", "Published volume prices:", "", "| Quantity | Unit price |", "| --- | --- |");
+    for (const tier of tiers) {
+      lines.push(`| ${tierRangeLabel(tier)} | ${formatUsd(tier.unitPrice)} |`);
+    }
+  }
+
+  if (!lines.length) return null;
   return lines.join("\n").trim();
 }
 

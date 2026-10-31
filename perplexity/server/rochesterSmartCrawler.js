@@ -45,6 +45,7 @@ export async function applySmartPagePolicy(products = [], { retrievalPlan, partP
         product.fields.UnitPrice__c = { value: String(record.unitPriceUsd) };
         product._livePagePriceUsd = record.unitPriceUsd;
       }
+      if (record.priceTiers?.length) product._livePagePriceTiers = record.priceTiers;
       continue;
     }
     needPage.push(product);
@@ -67,6 +68,7 @@ export async function applySmartPagePolicy(products = [], { retrievalPlan, partP
     } else if (product._pageSpecBlocks || product._livePagePriceUsd) {
       await mergePageExtractIntoIndex(product.id, {
         unitPriceUsd: product._livePagePriceUsd,
+        priceTiers: product._livePagePriceTiers,
         availabilityText: product._liveAvailabilityText,
         specBlocks: product._pageSpecBlocks,
         contentHash: product._pageContentHash,

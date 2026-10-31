@@ -477,6 +477,10 @@ export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart
     }
     if (pkg) lead.push(`**Package listed:** ${pkg}.`);
     if (price && !/not shown/i.test(price)) lead.push(`**Unit price (catalogue):** ${price}.`);
+    const tierLine = read("Price tiers") || read("Published price tiers");
+    if (tierLine && !/not shown/i.test(tierLine)) {
+      lead.push(`**Volume pricing:** ${tierLine}.`);
+    }
     const lines = [lead.join(" ")];
     if (match.pageUrl) {
       lines.push("", `[${match.listedPart} – Rochester Electronics](${match.pageUrl})`);

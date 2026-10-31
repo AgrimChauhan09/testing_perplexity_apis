@@ -20,6 +20,7 @@ import {
   isProcurementQuantityFollowUp,
   requiresFreshCatalogSearch,
 } from "./rochesterProductMemory.js";
+import { isRochesterCatalogLookupQuery } from "./rochesterDeterministicAnswers.js";
 
 export const ROCHESTER_RETRIEVAL = {
   TAVILY_WEB: "tavily_web",
@@ -64,6 +65,8 @@ const PRONOUN_COMMERCE_RE =
 export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = {}) {
   const q = String(userQuery || "").trim();
   if (!q) return false;
+  if (isRochesterCatalogLookupQuery(q)) return true;
+  if (isProcurementQuantityFollowUp(q)) return true;
   if (isRochesterDatasheetRagMode()) return false;
   if (tavilyOnlyMode()) return false;
   if (opts.skipSiteSearch) return false;
@@ -109,6 +112,20 @@ export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = 
  */
 export function interpretRochesterRetrievalStrategy(userQuery = "", messages = [], opts = {}) {
   const topicHint = String(opts.topicHint || "").trim();
+  if (isRochesterCatalogLookupQuery(userQuery)) {
+    return {
+      strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
+      reason: "catalog_part_availability",
+      commerceSupplement: true,
+    };
+  }
+  if (isProcurementQuantityFollowUp(userQuery) && (topicHint || extractPartCandidates(userQuery, { max: 1 })[0])) {
+    return {
+      strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
+      reason: "quantity_pricing_live_catalog",
+      commerceSupplement: true,
+    };
+  }
   if (isRochesterDatasheetRagMode()) {
     if (topicHint && isProcurementQuantityFollowUp(userQuery)) {
       return {

@@ -1508,13 +1508,12 @@ export async function streamProTierAnswer({
 
   if (
     isRochesterClient &&
-    !rochesterDeterministicAnswer &&
     topicHint &&
     isProcurementQuantityFollowUp(userQuery)
   ) {
     const qtyAnswer =
-      tryAnswerProcurementFromMemory(userQuery, topicHint, productMemory, messages) ||
-      tryAnswerProcurementFromCatalogResults(userQuery, topicHint, catalogResults);
+      tryAnswerProcurementFromCatalogResults(userQuery, topicHint, catalogResults) ||
+      tryAnswerProcurementFromMemory(userQuery, topicHint, productMemory, messages);
     if (qtyAnswer) {
       rochesterDeterministicAnswer = qtyAnswer;
     }

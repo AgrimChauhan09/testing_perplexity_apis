@@ -93,6 +93,16 @@ export function commerceProductPricingUrl(cfg, productIds = []) {
   return `${cfg.origin}/webruntime/api/services/data/${cfg.apiVersion}/commerce/webstores/${cfg.webstoreId}/pricing/products?${params}`;
 }
 
+/** Per-product pricing includes volume breaks. The bulk productIds call does not. */
+export function commerceProductPricingDetailUrl(cfg, productId) {
+  const params = new URLSearchParams({
+    language: "en-US",
+    asGuest: "true",
+    htmlEncode: "false",
+  });
+  return `${cfg.origin}/webruntime/api/services/data/${cfg.apiVersion}/commerce/webstores/${cfg.webstoreId}/pricing/products/${encodeURIComponent(productId)}?${params}`;
+}
+
 export function commerceBulkProductsUrl(cfg, productIds = []) {
   const params = new URLSearchParams({
     ids: productIds.filter(Boolean).join(","),
@@ -141,6 +151,66 @@ export async function crawlCommerceSearchPage(
 /**
  * @returns {Promise<Array<{ productId: string, unitPrice: string, success?: boolean }>>}
  */
+function pricingRowHasTiers(row) {
+  return Array.isArray(row?.priceAdjustment?.priceAdjustmentTiers) && row.priceAdjustment.priceAdjustmentTiers.length > 0;
+}
+
+/** Sellable stock on the buy box (availableToFulfill), not raw TotalInventory__c onHand. */
+export async function fetchSellableStockUnits(cfg, productId, fetchImpl, timeoutMs) {
+  const id = String(productId || "").trim();
+  if (!id) return null;
+  const url = `${cfg.origin}/webruntime/api/apex/execute?language=en-US&asGuest=true&htmlEncode=false`;
+  const response = await fetchImpl(url, {
+    method: "POST",
+    headers: { ...DEFAULT_HEADERS, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(timeoutMs),
+    body: JSON.stringify({
+      namespace: "",
+      classname: "B2BInventoryController",
+      method: "getProductInventoryDetails",
+      isContinuation: false,
+      cacheable: false,
+      params: { mapParams: { productId: id } },
+    }),
+  });
+  if (!response.ok) return null;
+  const data = await response.json();
+  const n = Number(data?.returnValue?.stockResponse?.totalInventoryToFulFill);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export async function enrichProductsWithSellableStock(
+  cfg,
+  products,
+  fetchImpl,
+  timeoutMs,
+  manifest = null
+) {
+  const list = Array.isArray(products) ? products.filter((p) => p?.id) : [];
+  if (!list.length) return list;
+  const cap = 8;
+  const t0 = Date.now();
+  const pairs = await Promise.all(
+    list.slice(0, cap).map(async (product) => {
+      const units = await fetchSellableStockUnits(cfg, product.id, fetchImpl, timeoutMs).catch(() => null);
+      return [product.id, units];
+    })
+  );
+  const byId = new Map(pairs.filter(([, units]) => units != null));
+  if (manifest && byId.size) {
+    logStep(manifest, "commerce.apex.inventory", {
+      ms: Date.now() - t0,
+      count: byId.size,
+      detail: `ids=${byId.size}`,
+    });
+  }
+  if (!byId.size) return list;
+  return list.map((product) => {
+    const units = byId.get(product.id);
+    return units == null ? product : { ...product, _sellableStockUnits: units };
+  });
+}
+
 export async function crawlCommerceGuestPricing(cfg, productIds, fetchImpl, timeoutMs, manifest = null) {
   const ids = [...new Set(productIds.filter(Boolean))];
   if (!ids.length) return [];
@@ -161,7 +231,29 @@ export async function crawlCommerceGuestPricing(cfg, productIds, fetchImpl, time
       });
     }
   }
-  return rows;
+
+  // Bulk pricing returns one unit price. Volume breaks live on the per-product call.
+  const tierCap = 8;
+  const missing = rows.filter((row) => row?.productId && !pricingRowHasTiers(row)).slice(0, tierCap);
+  if (!missing.length) return rows;
+  const t1 = Date.now();
+  const details = await Promise.all(
+    missing.map(async (row) => {
+      const url = commerceProductPricingDetailUrl(cfg, row.productId);
+      const data = await crawlerFetchJson(url, fetchImpl, timeoutMs).catch(() => null);
+      return data?.productId ? data : null;
+    })
+  );
+  const byId = new Map(details.filter(Boolean).map((row) => [row.productId, row]));
+  if (manifest) {
+    logStep(manifest, "commerce.pricing.product", {
+      ms: Date.now() - t1,
+      count: byId.size,
+      detail: `tierDetails=${missing.length}`,
+    });
+  }
+  if (!byId.size) return rows;
+  return rows.map((row) => byId.get(row.productId) || row);
 }
 
 export async function crawlCommerceBulkProducts(cfg, productIds, fetchImpl, timeoutMs, manifest = null) {

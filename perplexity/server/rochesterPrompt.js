@@ -210,7 +210,7 @@ export function buildRochesterTurnInstructions({
   if (isFollowUp && topicHint && isProcurementQuantityFollowUp(q)) {
     lines.push(
       `QUANTITY / PROCUREMENT FOLLOW-UP for **${topicHint}** only — keep the exact MPN from this thread; never substitute a shorter family name (e.g. STM32L151) for the full orderable part.`,
-      "Use catalogue stock and unit price from EXTRACTED_PRODUCT_DATA. If stock ≥ requested quantity, say yes clearly first.",
+      "Use catalogue stock and the Price tiers line from EXTRACTED_PRODUCT_DATA. Pick the unit price whose quantity range contains the requested quantity, list those ranges, and if stock ≥ requested quantity, say yes clearly first. Do not say volume pricing must be confirmed with Rochester when a catalogue price is present.",
       "Do not claim the part is missing from the catalogue when a (ROCHESTER CATALOGUE) row lists that MPN."
     );
   }
@@ -232,8 +232,8 @@ export function buildRochesterTurnInstructions({
         `Follow-up about ${topicHint} (stock / quantity / supply). Resolve "the whole quantity" or "full quantity" from earlier user messages in this thread.`,
         "Do NOT repeat the full ## Part details table from the prior answer.",
         "Start with a direct yes/no: does listed Rochester stock cover the requested quantity?",
-        "You may use one compact markdown table: Quantity needed | Stock on hand | Unit price (catalogue only) | Extended estimate.",
-        "If volume tiers are not in the results, state that and recommend Contact Us for a formal quote. No ## Related questions."
+        "When EXTRACTED_PRODUCT_DATA or the catalogue snippet includes Price tiers, use the unit price whose quantity range contains the requested quantity. Show that unit price, the extended total (quantity × that unit price), and the full published range list. Do not multiply the single lowest Unit price when a matching range is listed.",
+        "State the catalogue stock and that price directly. Do not say volume pricing must be confirmed with Rochester when stock or a published price tier is in the results. No ## Related questions."
       );
       return lines.join("\n");
     }
