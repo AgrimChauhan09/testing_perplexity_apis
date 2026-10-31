@@ -94,6 +94,24 @@ function partHintInUrlBlob(url = "", part = "") {
   return false;
 }
 
+/** PDF URL from a Rochester commerce catalogue snippet (`Datasheet: https://…`). */
+export function catalogDatasheetUrlFromSnippet(item = {}, partHint = "") {
+  const snippet = String(item?.snippet || "");
+  const raw = snippet.match(/(?:^|\n)Datasheet:\s*(https?:\/\/[^\s]+)/im)?.[1];
+  const url = sanitizeCitationUrl(String(raw || "").trim());
+  if (!url || !isDirectDatasheetPdfUrl(url)) return "";
+  const hint = String(partHint || "").trim();
+  if (!hint) return url;
+  const opn = snippet.match(/Manufacturer OPN:\s*([^\n]+)/i)?.[1]?.trim();
+  const listed = opn || String(item?.title || "").split("|")[0]?.trim();
+  if (listed && normalizePartKey(listed) !== normalizePartKey(hint)) {
+    const prefix = partPrefixKey(hint);
+    const blob = normalizePartKey(`${item.title || ""} ${snippet}`);
+    if (!blob.includes(prefix)) return "";
+  }
+  return url;
+}
+
 /** True when a PDF URL plausibly belongs to the requested MPN (prefix / RE_DSHEET filename). */
 export function datasheetUrlMatchesPart(url = "", part = "") {
   const hint = String(part || "").trim();

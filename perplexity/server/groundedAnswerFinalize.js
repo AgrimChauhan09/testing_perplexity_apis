@@ -10,6 +10,7 @@ import {
   normalizeRochesterDatasheetUrl,
   sanitizeCitationUrl,
   datasheetUrlMatchesPart,
+  catalogDatasheetUrlFromSnippet,
 } from "./rochesterDatasheetUrl.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import {
@@ -152,6 +153,9 @@ export function datasheetUrlFromResult(item = {}) {
   const url = sanitizeCitationUrl(String(item?.url || item?.link || explicit || "").trim());
   if (!url || !/^https?:\/\//i.test(url) || isUnusableSourceUrl(url)) return "";
   if (!isDirectDatasheetPdfUrl(url)) return "";
+  if (item.sourceType === "datasheet" || item.officialTechnicalPdf) {
+    return url;
+  }
   const mpn = String(item.listProductMpn || item.metadata?.productName || "").trim();
   if (mpn && !datasheetUrlMatchesPart(url, mpn)) {
     const mapped = lookupTestpackDatasheetUrl(mpn);
@@ -542,6 +546,15 @@ function injectVerifiedDatasheetLinks(body = "", searchResults = [], topicHint =
     ) {
       pdfUrl = url;
       break;
+    }
+  }
+  if (!pdfUrl) {
+    for (const item of ranked) {
+      const fromSnippet = catalogDatasheetUrlFromSnippet(item, part);
+      if (fromSnippet) {
+        pdfUrl = fromSnippet;
+        break;
+      }
     }
   }
   if (!pdfUrl) pdfUrl = lookupTestpackDatasheetUrl(part);

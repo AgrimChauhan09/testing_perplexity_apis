@@ -298,7 +298,10 @@ function partTokenFromRochesterUrl(url = "") {
  */
 function rochesterEvidenceForGroq(catalogResults = [], searchResults = [], userQuery = "") {
   const catalogPool = [...catalogResults, ...searchResults].filter(
-    (r) => r?.sourceType === "catalog" || r?.officialCatalogRecord
+    (r) =>
+      r?.sourceType === "catalog" ||
+      r?.officialCatalogRecord ||
+      r?.sourceType === "datasheet"
   );
   const requested = productListCountFromQuery(userQuery)?.count;
   const cap = requested || 12;
@@ -1835,9 +1838,18 @@ export async function streamProTierAnswer({
   const parametricResearch =
     isRochester &&
     isRochesterParametricEngineeringQuery(userQuery);
+  const rochesterCitePart =
+    isRochester && !ragPolicyTurn
+      ? String(topicHint || "").trim() ||
+        extractRequestedCatalogPart(userQuery) ||
+        extractPartCandidates(userQuery, { max: 1 })[0] ||
+        ""
+      : ragPolicyTurn
+        ? ""
+        : String(topicHint || "").trim();
   let cites = narrowFollowUp
     ? []
-    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, ragPolicyTurn ? "" : topicHint, {
+    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, rochesterCitePart, {
         parametricResearch,
       });
   if (rochesterProductListCount && isRochester) {
