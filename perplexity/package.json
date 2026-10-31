@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite --port 5174",
     "server": "node server/index.js",
+    "install:discovery": "node scripts/install-discovery-deps.mjs",
+    "postinstall": "npm run install:discovery",
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server/index.js",
