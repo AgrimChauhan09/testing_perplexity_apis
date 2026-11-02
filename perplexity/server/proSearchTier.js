@@ -1096,6 +1096,7 @@ export async function streamProTierAnswer({
   // Widen Google search is a fallback only. The catalogue already has the PDF
   // URL, and a 20s empty site:rocelec.widen.net lookup is what made answers slow.
   const datasheetLookup = catalogLookup.then((rows) => {
+    if (rochesterPerplexitySearch) return [];
     const hasUsablePdf = rows.some((item) => datasheetUrlFromResult(item));
     if (hasUsablePdf) return [];
     const docQuery =
@@ -1456,7 +1457,7 @@ export async function streamProTierAnswer({
     searchResults = [...catalogResults, ...searchResults];
   }
 
-  if (!rochesterDatasheetRagMode) {
+  if (!rochesterDatasheetRagMode && !rochesterPerplexitySearch) {
     searchResults = await enrichWithDatasheets({
       results: searchResults,
       domains: clientConfig.domains,
