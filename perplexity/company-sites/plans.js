@@ -57,7 +57,8 @@
   }
 
   const MODES = [
-    { id: "standard", label: "Standard", subtitle: "Serper live search + Groq 120B synthesis" },
+    // Temporarily hidden from picker — Pro tier is the active dev focus
+    // { id: "standard", label: "Standard", subtitle: "Serper live search + Groq 120B synthesis" },
     { id: "pro", label: "Pro", subtitle: "Search API + Groq — grounded structured answers" },
     { id: "agent", label: "Max", subtitle: "Deep Search — expert multi-step research" },
   ];
@@ -128,13 +129,14 @@
         firstName: "",
         lastName: "",
         plan: "free",
-        mode: "standard",
+        mode: "pro", // was "standard" — Standard hidden from UI for now
       };
     }
   }
 
   let auth = load();
-  let searchMode = canAccess(auth.mode, auth.plan) ? auth.mode : "standard";
+  let searchMode = canAccess(auth.mode, auth.plan) ? auth.mode : "pro"; // was "standard"
+  if (searchMode === "standard") searchMode = "pro"; // Standard not shown in picker
   let upgrading = null;
   let authView = "login";
   let pendingPlan = null;
@@ -649,9 +651,9 @@
         firstName: "",
         lastName: "",
         plan: "free",
-        mode: "standard",
+        mode: "pro", // was "standard"
       };
-      searchMode = "standard";
+      searchMode = "pro"; // was "standard"
       pendingPlan = null;
       save();
       window.dispatchEvent(new CustomEvent("se-auth-changed", { detail: { signedOut: true } }));
@@ -825,9 +827,9 @@
         firstName: "",
         lastName: "",
         plan: "free",
-        mode: "standard",
+        mode: "pro", // was "standard"
       };
-        searchMode = "standard";
+        searchMode = "pro"; // was "standard"
         save();
         window.dispatchEvent(new CustomEvent("se-auth-changed", { detail: { signedOut: true } }));
         render();
@@ -841,7 +843,8 @@
       auth.userId = user.id || auth.userId || "";
       auth.firstName = user.firstName || auth.firstName;
       auth.lastName = user.lastName || auth.lastName;
-      if (!canAccess(searchMode, auth.plan)) searchMode = "standard";
+      if (!canAccess(searchMode, auth.plan)) searchMode = "pro"; // was "standard"
+      if (searchMode === "standard") searchMode = "pro";
       save();
       window.dispatchEvent(new CustomEvent("se-auth-changed"));
       render();

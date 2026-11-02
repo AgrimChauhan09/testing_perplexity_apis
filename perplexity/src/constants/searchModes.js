@@ -52,13 +52,21 @@ export function searchModeDisplayLabel(mode) {
   return "Standard";
 }
 
+/** Picker label when Standard is commented out of SEARCH_TIER_OPTIONS */
+export function searchModeForPicker(mode) {
+  const normalized = normalizeSearchMode(mode);
+  if (SEARCH_TIER_OPTIONS.some((opt) => opt.id === normalized)) return normalized;
+  return "pro";
+}
+
 export const SEARCH_TIER_OPTIONS = [
-  {
-    id: "standard",
-    label: "Standard",
-    subtitle: "Serper live search + Groq 120B synthesis",
-    minPlan: "free",
-  },
+  // Temporarily hidden from picker — Pro tier is the active dev focus
+  // {
+  //   id: "standard",
+  //   label: "Standard",
+  //   subtitle: "Serper live search + Groq 120B synthesis",
+  //   minPlan: "free",
+  // },
   {
     id: "pro",
     label: "Pro",
