@@ -54,7 +54,7 @@ const PRONOUN_COMMERCE_RE =
   /\b(its|their|this part|that part|the same part|this product|that product)\b/i;
 
 const ROCHESTER_COMPANY_INFO_RE =
-  /\b(lifecycle|life[- ]cycle|end[- ]of[- ]life|eol|obsolete|obsolescence|discontinued|long[- ]term supply|sourcing|authorized source|authorized distribution|traceability|traceable|certificate of conformance|\bcoc\b|aerospace|quality policy|quality system|manufacturing services|replication|tls\s*360|help center|knowledge center|support process|return policy|warranty|terms and conditions|company policy|documentation|help)\b/i;
+  /\b(lifecycle|life[- ]cycle|end[- ]of[- ]life|eol|obsolete|obsolescence|discontinued|long[- ]term supply|sourcing|authorized source|authorized distribution|traceability|traceable|certificate of conformance|\bcoc\b|aerospace|quality policy|quality system|manufacturing services|replication|tls\s*360|help center|knowledge center|support|return policy|warranty|terms and conditions|company policy|documentation|help)\b/i;
 const ROCHESTER_LIVE_COMMERCE_RE =
   /\b(stock|inventory|in[- ]?stock|availability|available now|unit price|unit cost|pricing|price|moq|quote|rfq|quantity|lead time|how much)\b/i;
 
