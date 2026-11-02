@@ -26,6 +26,7 @@ export const ROCHESTER_RETRIEVAL = {
   TAVILY_WEB: "tavily_web",
   /** Earlier name for the same web-discovery path. */
   PERPLEXITY_WEB: "tavily_web",
+  PERPLEXITY_SEARCH: "perplexity_search",
   ROCHESTER_COMMERCE: "rochester_commerce",
   /** Local Chroma chunks from rochester-product-discovery ingest (POC vs Tavily+crawler). */
   DATASHEET_RAG: "datasheet_rag",
@@ -52,6 +53,18 @@ const LIVE_COMMERCE_RE =
 const PRONOUN_COMMERCE_RE =
   /\b(its|their|this part|that part|the same part|this product|that product)\b/i;
 
+const ROCHESTER_COMPANY_INFO_RE =
+  /\b(lifecycle|life[- ]cycle|end[- ]of[- ]life|eol|obsolete|obsolescence|discontinued|long[- ]term supply|sourcing|authorized source|authorized distribution|traceability|traceable|certificate of conformance|\bcoc\b|aerospace|quality policy|quality system|manufacturing services|replication|tls\s*360|help center|knowledge center|support process|return policy|warranty|terms and conditions|company policy|documentation requirements)\b/i;
+const ROCHESTER_LIVE_COMMERCE_RE =
+  /\b(stock|inventory|in[- ]?stock|availability|available now|unit price|unit cost|pricing|price|moq|quote|rfq|quantity|lead time|how much)\b/i;
+
+export function isRochesterNonTechnicalSearchQuery(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  if (!q || !ROCHESTER_COMPANY_INFO_RE.test(q)) return false;
+  if (extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 }).length) return false;
+  return true;
+}
+
 /**
  * True when the guest Commerce API (the crawler) should run to supplement
  * Tavily's discovery results with live stock/price/MOQ/spec data.
@@ -70,6 +83,7 @@ export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = 
   if (isRochesterDatasheetRagMode()) return false;
   if (tavilyOnlyMode()) return false;
   if (opts.skipSiteSearch) return false;
+  if (isRochesterNonTechnicalSearchQuery(q) && !ROCHESTER_LIVE_COMMERCE_RE.test(q)) return false;
 
   if (opts.catalogListContinuation && LIVE_COMMERCE_RE.test(q)) {
     return true;
@@ -112,6 +126,13 @@ export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = 
  */
 export function interpretRochesterRetrievalStrategy(userQuery = "", messages = [], opts = {}) {
   const topicHint = String(opts.topicHint || "").trim();
+  if (isRochesterNonTechnicalSearchQuery(userQuery)) {
+    return {
+      strategy: ROCHESTER_RETRIEVAL.PERPLEXITY_SEARCH,
+      reason: "company_policy_sourcing_support",
+      commerceSupplement: needsLiveCommerceEvidence(userQuery, messages, opts),
+    };
+  }
   if (isRochesterCatalogLookupQuery(userQuery)) {
     return {
       strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
