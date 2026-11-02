@@ -27,7 +27,10 @@ import {
   productOutputVoltageVolts,
   snippetField,
 } from "./rochesterCatalogFilters.js";
-import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
+import {
+  catalogRowInStockScore,
+  dedupeCatalogSearchResults,
+} from "./rochesterCatalogExtract.js";
 import {
   buildRochesterCompliancePolicyAnswer,
   isRochesterCompliancePolicyQuery,
@@ -325,6 +328,7 @@ export function isRochesterCatalogLookupQuery(userQuery = "") {
   if (/\b(compare|versus|vs\.?|difference between)\b/i.test(q)) return false;
   return (
     /\b(do you have|have you got|do you carry|do you list|do you stock|in stock|available)\b/i.test(q) ||
+    (/\bstock\b/i.test(q) && part.length >= 6) ||
     (/\b(package|packaging)\b/i.test(q) && /\b(what|which|listed)\b/i.test(q)) ||
     (/^\s*(have|got)\s+/i.test(q) && part.length >= 6)
   );
@@ -338,6 +342,14 @@ export function pickBestDatasheetUrl(results = [], part = "") {
   const prefix = hint ? partPrefixKey(hint) : "";
 
   for (const item of pool) {
+    if (!(item.officialCatalogRecord || item.sourceType === "catalog")) continue;
+    const fromSnippet = catalogDatasheetUrlFromSnippet(item, hint);
+    if (fromSnippet) {
+      return { url: fromSnippet, title: `${hint || "Part"} datasheet (PDF)` };
+    }
+  }
+
+  for (const item of pool) {
     const url = datasheetUrlFromResult(item);
     if (!url) continue;
     if (!hint) return { url, title: item.title || `${hint} datasheet (PDF)` };
@@ -347,13 +359,6 @@ export function pickBestDatasheetUrl(results = [], part = "") {
     }
     const blob = normalizePartKey(`${item.title || ""} ${item.url || ""} ${item.snippet || ""}`);
     if (blob.includes(prefix)) return { url, title: item.title || `${hint} datasheet (PDF)` };
-  }
-  for (const item of pool) {
-    if (!(item.officialCatalogRecord || item.sourceType === "catalog")) continue;
-    const fromSnippet = catalogDatasheetUrlFromSnippet(item, hint);
-    if (fromSnippet) {
-      return { url: fromSnippet, title: `${hint} datasheet (PDF)` };
-    }
   }
   const mapped = lookupTestpackDatasheetUrl(hint);
   if (mapped) return { url: mapped, title: `${hint} datasheet (PDF)` };
@@ -398,19 +403,25 @@ export function resolveCatalogMatchForRequest(results = [], requestedPart = "") 
   let best = null;
   let bestListed = "";
   let exact = false;
+  let bestScore = -1;
 
   for (const item of catalogRows) {
     const listed = listedPartFromCatalogItem(item, req);
     const listedKey = normalizePartKey(listed);
     if (listedKey === reqKey) {
-      best = item;
-      bestListed = listed;
       exact = true;
-      break;
+      const score = catalogRowInStockScore(item);
+      if (!best || score > bestScore) {
+        best = item;
+        bestListed = listed;
+        bestScore = score;
+      }
+      continue;
     }
-    if (!best) {
+    if (!exact && !best) {
       best = item;
       bestListed = listed;
+      bestScore = catalogRowInStockScore(item);
     }
   }
 

@@ -34,7 +34,7 @@ import {
   prioritizeCatalogProductsForDisplay,
   productUnitPriceUsd,
 } from "./rochesterCatalogFilters.js";
-import { catalogFamilyKey } from "./rochesterCatalogExtract.js";
+import { catalogFamilyKey, dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
 import {
   beginRochesterCrawlTrace,
   crawlCommerceBulkProducts,
@@ -436,7 +436,7 @@ function scoreCatalogHit(product, part) {
   if (name === key) score += 10;
   if (sku === key) score += 8;
   if (code.includes(key) || name.includes(key) || sku.includes(key)) score += 4;
-  if (/-rosfgd$/.test(name) || /-rosfgd$/.test(sku)) score -= 3;
+  if (isCatalogProductInStock(product)) score += 20;
   return score;
 }
 
@@ -777,8 +777,15 @@ export async function lookupRochesterCatalog({
     // lookup (including the discovery backfill path) shows "Not shown" for
     // price even though stock/availability come through fine.
     details = await enrichProductsWithGuestPricing(cfg, details, fetchImpl, timeoutMs);
+    details = prioritizeCatalogProductsForDisplay(details, {
+      limit: Math.max(1, details.length),
+      preferInStock: true,
+    });
 
-    return details.flatMap((product) => toSearchResults(product, part, cfg.origin, cfg.productPath));
+    const rows = details.flatMap((product) =>
+      toSearchResults(product, part, cfg.origin, cfg.productPath)
+    );
+    return dedupeCatalogSearchResults(rows, rows.length);
   });
 }
 
@@ -818,14 +825,24 @@ export async function fetchRochesterCommerceSearchResults({
 
   const queryForPart = sanitizePartTypography(query);
   const part = resolveCatalogPartToken(queryForPart, 4);
+  const namedPartInQuery =
+    extractRequestedCatalogPart(queryForPart) ||
+    extractPartCandidates(queryForPart, { max: 1 })[0] ||
+    "";
   const partLookupTurn =
-    part &&
-    (!plan.isBrowseQuery || plan.wantsSpecs || /\b(spec|stock|datasheet|availability)\b/i.test(queryForPart));
-  if (partLookupTurn && !plan.wantsComparison) {
-    const rows = await lookupRochesterCatalog({ query: part, clientConfig, fetchImpl, timeoutMs });
+    Boolean(namedPartInQuery && namedPartInQuery.length >= 6) ||
+    (part &&
+      (!plan.isBrowseQuery ||
+        plan.wantsSpecs ||
+        /\b(spec|stock|datasheet|availability|pieces?|pcs|pricing|price|cost|need\s+\d|\d[\d,]*\s*[-–]?\s*units?\b|build)\b/i.test(
+          queryForPart
+        )));
+  const lookupToken = namedPartInQuery || part;
+  if (partLookupTurn && lookupToken && !plan.wantsComparison) {
+    const rows = await lookupRochesterCatalog({ query: lookupToken, clientConfig, fetchImpl, timeoutMs });
     if (rows.length) {
-      const cap = plan.explicitProductCount ? productLimit * 2 : Math.max(2, productLimit * 2);
-      return rows.slice(0, cap);
+      const cap = plan.explicitProductCount ? productLimit * 2 : Math.max(4, productLimit * 2);
+      return dedupeCatalogSearchResults(rows, cap);
     }
   }
 

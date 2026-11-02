@@ -23,9 +23,15 @@ export function normalizeRochesterDatasheetUrl(url = "") {
   const pdfBeforeJcr = u.match(/^(https?:\/\/[^?\s]+\.pdf)(?=\/jcr:)/i);
   if (pdfBeforeJcr) return pdfBeforeJcr[1];
 
-  if (/widen\.net/i.test(u) && !/\.pdf(\?|$)/i.test(u)) {
-    const widenPdf = u.match(/^(https?:\/\/[^?\s]+\.pdf)/i);
-    if (widenPdf) return widenPdf[1];
+  if (/widen\.net/i.test(u) || /widencdn\.net/i.test(u)) {
+    u = u.replace(/([?&])t\.download=true&?/gi, (_, sep) => (sep === "?" ? "?" : ""));
+    u = u.replace(/\?&/g, "?").replace(/\?$/g, "");
+    if (!/\.pdf(\?|$)/i.test(u) && /\/view\/pdf\//i.test(u)) return u;
+    if (!/\.pdf(\?|$)/i.test(u)) {
+      const widenPdf = u.match(/^(https?:\/\/[^?\s]+\.pdf)/i);
+      if (widenPdf) return widenPdf[1];
+    }
+    return u;
   }
 
   return u;
@@ -57,7 +63,7 @@ export function isDirectDatasheetPdfUrl(url = "") {
   if (!u || !/^https?:\/\//i.test(u)) return false;
   if (isRochesterProductPageUrl(u)) return false;
   if (/\.pdf(\?|$)/i.test(u)) return true;
-  if (/widen\.net/i.test(u) && /\.pdf/i.test(u)) return true;
+  if (/widen\.net/i.test(u) && (/\/view\/pdf\//i.test(u) || /\.pdf/i.test(u))) return true;
   if (/st\.com/i.test(u) && /\/files\/[^/?\s]+\.pdf/i.test(u)) return true;
   if (/st\.com/i.test(u) && /\/resource\/[^/?\s]+\/[^/?\s]+\.pdf/i.test(u)) return true;
   if (/ti\.com/i.test(u) && /\/lit\/ds\//i.test(u)) return true;

@@ -1437,6 +1437,7 @@ export async function streamProTierAnswer({
     if (!rochesterDatasheetRagMode) {
       searchResults = rochesterEvidenceForGroq(catalogResults, searchResults, userQuery);
     }
+    catalogResults = dedupeCatalogSearchResults(catalogResults, 24);
   } else {
     searchResults = [...catalogResults, ...searchResults];
   }
@@ -1489,6 +1490,17 @@ export async function streamProTierAnswer({
   } else if (datasheetTurn && !rochesterDatasheetRagMode) {
     searchResults = await ensureDatasheetEvidence(searchResults, topicHint, clientConfig);
     rochesterDeterministicAnswer = buildRochesterDatasheetAnswer(searchResults, topicHint);
+  } else if (
+    isRochester &&
+    commerceSupplement &&
+    (topicHint || catalogUserPart) &&
+    isProcurementQuantityFollowUp(userQuery)
+  ) {
+    const partForQty = topicHint || catalogUserPart;
+    const qtyAnswer =
+      tryAnswerProcurementFromCatalogResults(userQuery, partForQty, catalogResults) ||
+      tryAnswerProcurementFromMemory(userQuery, partForQty, productMemory, messages);
+    if (qtyAnswer) rochesterDeterministicAnswer = qtyAnswer;
   } else if (catalogLookupTurn && !specLookupTurn && commerceSupplement) {
     rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(
       searchResults,
@@ -1517,7 +1529,7 @@ export async function streamProTierAnswer({
     const qtyAnswer =
       tryAnswerProcurementFromCatalogResults(userQuery, topicHint, catalogResults) ||
       tryAnswerProcurementFromMemory(userQuery, topicHint, productMemory, messages);
-    if (qtyAnswer) {
+    if (qtyAnswer && !rochesterDeterministicAnswer) {
       rochesterDeterministicAnswer = qtyAnswer;
     }
   }
