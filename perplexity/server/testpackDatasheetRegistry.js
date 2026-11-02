@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { normalizePartKey } from "./partNumbers.js";
-import { isDirectDatasheetPdfUrl, sanitizeCitationUrl } from "./rochesterDatasheetUrl.js";
+import { isDirectDatasheetPdfUrl, refineDatasheetUrlForPart, sanitizeCitationUrl } from "./rochesterDatasheetUrl.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -41,17 +41,32 @@ function mappingPathsToTry() {
 
 function ingestMappingRows(rows, reg) {
   for (const row of rows) {
-    const url = sanitizeCitationUrl(String(row.datasheetUrl || "").trim());
-    if (!url || !isDirectDatasheetPdfUrl(url)) continue;
     const part = String(row.productName || "").trim();
+    const rawUrl = String(row.datasheetUrl || "").trim();
+    const url = refineDatasheetUrlForPart(part, rawUrl) || sanitizeCitationUrl(rawUrl);
+    if (!url || !isDirectDatasheetPdfUrl(url)) continue;
     const docId = String(row.documentId || row.localPdfStem || "").trim();
-    if (part && !reg.byPart.has(normalizePartKey(part))) {
-      reg.byPart.set(normalizePartKey(part), {
-        url,
-        part,
-        manufacturer: row.manufacturer,
-        documentId: docId,
-      });
+    const key = normalizePartKey(part);
+    if (part && key) {
+      const existing = reg.byPart.get(key);
+      if (!existing) {
+        reg.byPart.set(key, {
+          url,
+          part,
+          manufacturer: row.manufacturer,
+          documentId: docId,
+        });
+      } else {
+        const better = refineDatasheetUrlForPart(part, url) || url;
+        const existingBetter = refineDatasheetUrlForPart(part, existing.url) || existing.url;
+        if (better !== existingBetter) {
+          const preferNew =
+            /\/resource\/en\/datasheet\//i.test(better) && /\/content\/ccc\//i.test(existingBetter);
+          if (preferNew || better.length > existingBetter.length) {
+            reg.byPart.set(key, { ...existing, url: better, part, documentId: docId || existing.documentId });
+          }
+        }
+      }
     }
     if (docId && !reg.byDocumentId.has(docId.toLowerCase())) {
       reg.byDocumentId.set(docId.toLowerCase(), { url, part, documentId: docId });
@@ -81,7 +96,7 @@ export function lookupTestpackDatasheetUrl(partOrHint = "") {
   if (!key) return "";
   const reg = loadRegistry();
   const direct = reg.byPart.get(key);
-  if (direct?.url) return direct.url;
+  if (direct?.url) return refineDatasheetUrlForPart(partOrHint, direct.url) || direct.url;
   let best = null;
   for (const [k, hit] of reg.byPart) {
     if (k.length < 8) continue;
@@ -89,7 +104,7 @@ export function lookupTestpackDatasheetUrl(partOrHint = "") {
       if (!best || k.length > best.k.length) best = { k, hit };
     }
   }
-  return best?.hit?.url || "";
+  return refineDatasheetUrlForPart(partOrHint, best?.hit?.url || "") || best?.hit?.url || "";
 }
 
 /** Best-matching testpack MPN + PDF URL for synthesis / UI (handles glued "findstm32…" hints). */

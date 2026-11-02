@@ -5,11 +5,12 @@
 import {
   extractPartCandidates,
   extractRequestedCatalogPart,
+  isPartLikeToken,
   normalizePartKey,
   partPrefixKey,
 } from "./partNumbers.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
-import { catalogDatasheetUrlFromSnippet } from "./rochesterDatasheetUrl.js";
+import { catalogDatasheetUrlFromSnippet, datasheetUrlMatchesPart } from "./rochesterDatasheetUrl.js";
 import {
   datasheetUrlFromResult,
   formatDatasheetMarkdownSection,
@@ -19,6 +20,18 @@ import { fetchRochesterCatalogEvidence } from "./rochesterCatalog.js";
 import { rochesterNoMatchGuidance } from "./rochesterAnswerValidate.js";
 import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
 import { resolveCatalogListContinuation } from "./rochesterCatalogContinuation.js";
+import {
+  resolveLikelyCorrectedPartFromThread,
+  resolvePartFromLastAssistant,
+  pickMessageScopeForSearch,
+  isTypoClarificationFollowUp,
+} from "./conversationContext.js";
+import {
+  formatCommerceNumberRuns,
+  formatPriceTiersMarkdownTable,
+  formatUsdAmount,
+  parsePublishedPriceTiers,
+} from "./rochesterPricingPresentation.js";
 import {
   buildProductListMarkdownTable,
   extractMinOutputCurrentMa,
@@ -202,7 +215,14 @@ export function buildCatalogPartDetailsTable(results = [], mpn = "") {
   ];
   for (const [label, value] of attrs) {
     if (!value) continue;
-    lines.push(`| ${label} | ${value} |`);
+    let cell = formatCommerceNumberRuns(value);
+    lines.push(`| ${label} | ${cell.replace(/\|/g, "\\|")} |`);
+  }
+  const tierRaw = read("Price tiers") || read("Published price tiers");
+  const tiers = parsePublishedPriceTiers(tierRaw);
+  if (tiers.length) {
+    lines.push(`| Volume pricing | See table below |`);
+    lines.push(formatPriceTiersMarkdownTable(tiers).trim());
   }
   return { table: lines.join("\n"), match, read };
 }
@@ -307,9 +327,77 @@ export function isRochesterDatasheetTurn(userQuery = "", topicHint = "") {
   if (/\b(datasheet|data\s*sheet|pdf)\b/i.test(q) && /\b(show|get|send|give|link|download|open|view)\b/i.test(q)) {
     return true;
   }
+  if (/\b(datasheet|data\s*sheet|pdf)\b/i.test(q) && /\b(for|of)\b/i.test(q)) return true;
+  if (/\b(datasheet|data\s*sheet|pdf)\b/i.test(q) && /\b(need|want|looking for)\b/i.test(q)) return true;
   if (/\b(show me\s+)?(its|the|their|this)\s+(datasheet|data\s*sheet|pdf)\b/i.test(q)) return true;
   if (/^(datasheet|data\s*sheet|pdf)\s*[\?.!]*$/i.test(q)) return true;
   return false;
+}
+
+export function isRochesterPriorAnswerRecallTurn(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  if (!q) return false;
+  return (
+    /\b(complete|full|exact|correct)\s+part\s+number\b/i.test(q) ||
+    /\bwhat\s+(is\s+the\s+)?part\s+number\s+(you\s+found|did\s+you\s+find)\b/i.test(q) ||
+    /\bwhich\s+part\s+(number\s+)?(did\s+you\s+find|was\s+that|you\s+(found|meant))\b/i.test(q) ||
+    /\bwhat\s+was\s+the\s+(correct|right|full)\s+(mpn|opn|sku)\b/i.test(q) ||
+    /\bpart\s+number\s+you\s+found\b/i.test(q)
+  );
+}
+
+function resolveCatalogMpnForRecall(messages = [], userQuery = "", topicHint = "") {
+  const fromThread =
+    resolveLikelyCorrectedPartFromThread(messages, userQuery) ||
+    resolvePartFromLastAssistant(messages, userQuery);
+  const hint = String(topicHint || "").trim();
+  if (fromThread) return fromThread;
+  if (hint && isPartLikeToken(hint)) return hint;
+  return "";
+}
+
+function userEnteredPartBeforeRecall(messages = [], userQuery = "") {
+  const scope = pickMessageScopeForSearch(messages, userQuery);
+  const history = scope.filter((m) => m?.role === "user").slice(0, -1);
+  for (let i = history.length - 1; i >= 0; i--) {
+    const [part] = extractPartCandidates(String(history[i].content || ""), { max: 1 });
+    if (part && isPartLikeToken(part)) return part;
+  }
+  return "";
+}
+
+/** "What part number did you find?" — one MPN from the active topic, conversational tone. */
+export function buildRochesterPriorAnswerRecallAnswer(messages = [], userQuery = "", topicHint = "") {
+  const q = String(userQuery || "").trim();
+  const listed = resolveCatalogMpnForRecall(messages, userQuery, topicHint);
+  if (!listed) return "";
+
+  const entered = userEnteredPartBeforeRecall(messages, userQuery);
+  const enteredKey = normalizePartKey(entered);
+  const listedKey = normalizePartKey(listed);
+  const suffixFix =
+    entered &&
+    enteredKey !== listedKey &&
+    (listedKey.startsWith(enteredKey) || enteredKey.startsWith(listedKey));
+
+  if (suffixFix || isTypoClarificationFollowUp(q)) {
+    return (
+      `Yes — the character you were missing at the end is what Rochester uses on the full orderable part. ` +
+      `The exact listing is **${listed}**` +
+      (entered && enteredKey !== listedKey ? ` (you entered **${entered}**)` : "") +
+      `.`
+    );
+  }
+
+  if (entered && enteredKey !== listedKey) {
+    return (
+      `The closest exact Rochester catalogue line for what you asked about is **${listed}**` +
+      (entered ? ` — not **${entered}** as typed` : "") +
+      `. Confirm the suffix on the product page before ordering.`
+    );
+  }
+
+  return `The full manufacturer part number from our last answer is **${listed}**.`;
 }
 
 /** "Do you have X?" / stock check on a named OPN — answer from catalogue, not Groq prose. */
@@ -339,7 +427,6 @@ export function pickBestDatasheetUrl(results = [], part = "") {
   const pool = hint
     ? selectResultsForOfficialSources(results, { topicHint: hint, query: `${hint} datasheet` })
     : results;
-  const prefix = hint ? partPrefixKey(hint) : "";
 
   for (const item of pool) {
     if (!(item.officialCatalogRecord || item.sourceType === "catalog")) continue;
@@ -357,8 +444,9 @@ export function pickBestDatasheetUrl(results = [], part = "") {
     if (mpn && normalizePartKey(mpn) === normalizePartKey(hint)) {
       return { url, title: item.title || `${hint} datasheet (PDF)` };
     }
-    const blob = normalizePartKey(`${item.title || ""} ${item.url || ""} ${item.snippet || ""}`);
-    if (blob.includes(prefix)) return { url, title: item.title || `${hint} datasheet (PDF)` };
+    if (datasheetUrlMatchesPart(url, hint)) {
+      return { url, title: item.title || `${hint} datasheet (PDF)` };
+    }
   }
   const mapped = lookupTestpackDatasheetUrl(hint);
   if (mapped) return { url: mapped, title: `${hint} datasheet (PDF)` };
@@ -494,12 +582,14 @@ export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart
     } else if (stock) {
       lead.push(`**Availability:** ${stock}.`);
     }
-    if (price && !/not shown/i.test(price)) lead.push(`**Unit price (catalogue):** ${price}.`);
-    const tierLine = formatCatalogPriceTiers(read("Price tiers") || read("Published price tiers"));
-    if (tierLine && !/not shown/i.test(tierLine)) {
-      lead.push(`**Volume pricing:** ${tierLine}.`);
-    }
+    if (price && !/not shown/i.test(price)) lead.push(`**Unit price (catalogue):** ${formatUsdAmount(Number(String(price).replace(/[^0-9.]/g, ""))) || price}.`);
+    const tierBlock = formatCatalogPriceTiers(read("Price tiers") || read("Published price tiers"));
     const lines = [lead.join(" ")];
+    if (tierBlock && /^\|/.test(tierBlock)) {
+      lines.push("", tierBlock);
+    } else if (tierBlock) {
+      lines.push("", tierBlock);
+    }
     // Availability is a narrow commerce answer. Keep specs, datasheet, and
     // catalogue tables out unless the user explicitly asks for them.
     return lines.join("\n").trim();
@@ -523,15 +613,7 @@ export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart
 }
 
 function formatCatalogPriceTiers(value = "") {
-  const text = String(value || "").trim();
-  if (!text) return "";
-  const withGroupedNumbers = text.replace(/\b\d{4,}\b/g, (raw) =>
-    Number(raw).toLocaleString("en-US")
-  );
-  return withGroupedNumbers
-    .replace(/\s*(?:;|\||•|·)\s*/g, " · ")
-    .replace(/\s*-\s*/g, "–")
-    .replace(/\s*@\s*/g, " @ ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const tiers = parsePublishedPriceTiers(value);
+  if (tiers.length) return formatPriceTiersMarkdownTable(tiers).trim();
+  return formatCommerceNumberRuns(String(value || "").trim());
 }

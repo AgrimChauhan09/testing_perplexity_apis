@@ -12,6 +12,12 @@ import {
 } from "./conversationEntities.js";
 import { collectCanonicalAssistantProductOrder } from "./conversationContext.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
+import {
+  parsePublishedPriceTiers,
+  tierRangeLabel,
+  formatCountEn,
+  formatUsdAmount,
+} from "./rochesterPricingPresentation.js";
 import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
 import {
   isBetterCatalogRowForOpn,
@@ -319,8 +325,8 @@ function ingestAssistantText(memory, text = "", hintPart = "") {
   const kvLine =
     /(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?(Category|Package|Manufacturer|RoHS|Availability|Stock|Price|Pricing|Voltage|Frequency|Memory|Lead[- ]?free)(?:\*\*)?\s*:\s*(?:\*\*)?\s*([^\n|]+)/gi;
   let m;
-  if (listParts.length <= 1) {
-    const rec = primary ? recordForPart(memory, primary) : null;
+  if (primary) {
+    const rec = recordForPart(memory, primary);
     while (rec && (m = kvLine.exec(body))) {
       const fk = fieldKeyFromLabel(m[1]);
       if (fk) assignProductField(rec, fk, m[2].replace(/\*+\s*$/, ""));
@@ -437,6 +443,9 @@ export function isFacetAttributeFollowUp(text = "") {
   return (
     (/\b(this|that)\s+product\b/i.test(q) &&
       /\b(rohs|lead[- ]?free|package|compliant|eccn|hts)\b/i.test(q)) ||
+    (/\b(is that|is this|is it)\b/i.test(q) &&
+      /\bpart\b/i.test(q) &&
+      /\b(stmicro|stmicroelectronics|manufacturer|made by)\b/i.test(q)) ||
     /\b(is|are)\b[\s\S]{0,50}\brohs\b/i.test(q) ||
     /\b(what is|what's|and)\s+(its|their|the)\s+(category|package|manufacturer|rohs|description|voltage|frequency|memory|price|stock)\b/i.test(
       q
@@ -490,40 +499,30 @@ function lastRequestedQuantityInThread(messages = []) {
   return null;
 }
 
-function parsePublishedPriceTiers(raw = "") {
-  const tiers = [];
-  const re = /(\d[\d,]*)(?:\s*[-–]\s*(\d[\d,]*))?(\+)?\s*@\s*\$?\s*([0-9]+(?:\.[0-9]+)?)/g;
-  const text = String(raw || "");
-  let match;
-  while ((match = re.exec(text))) {
-    const minQuantity = Number(match[1].replace(/,/g, ""));
-    const maxQuantity = match[2] ? Number(match[2].replace(/,/g, "")) : null;
-    const unitPrice = Number(match[4]);
-    if (!Number.isFinite(minQuantity) || minQuantity < 1 || !Number.isFinite(unitPrice) || unitPrice <= 0) continue;
-    tiers.push({ minQuantity, maxQuantity, unitPrice });
-  }
-  tiers.sort((a, b) => a.minQuantity - b.minQuantity);
-  return tiers;
+function parsePublishedPriceTiersLocal(raw = "") {
+  return parsePublishedPriceTiers(raw);
 }
 
 function priceTiersFromRecord(rec) {
   const values = getFieldValues(rec, "priceTiers");
   let best = [];
   for (const value of values) {
-    const parsed = parsePublishedPriceTiers(value);
+    const parsed = parsePublishedPriceTiersLocal(value);
     if (parsed.length > best.length) best = parsed;
   }
   return best;
 }
 
 function formatCount(n) {
-  return Number(n).toLocaleString("en-US");
+  return formatCountEn(n);
 }
 
-function tierRangeLabel(tier) {
-  if (!tier) return "";
-  if (tier.maxQuantity == null) return `${formatCount(tier.minQuantity)}+`;
-  return `${formatCount(tier.minQuantity)}-${formatCount(tier.maxQuantity)}`;
+function formatUsd(amount) {
+  return formatUsdAmount(amount);
+}
+
+function tierRangeLabelLocal(tier) {
+  return tierRangeLabel(tier);
 }
 
 function tierForQuantity(tiers, quantity) {
@@ -535,10 +534,6 @@ function tierForQuantity(tiers, quantity) {
   if (hit) return hit;
   if (qty < tiers[0].minQuantity) return tiers[0];
   return tiers[tiers.length - 1];
-}
-
-function formatUsd(amount) {
-  return `$${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", memory = null, messages = []) {
@@ -610,6 +605,7 @@ export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", 
 
 /** Follow-up about the prior multi-part table (not a live re-quote). */
 const MANUFACTURER_LIST_FILTER_HINTS = [
+  { re: /\bstmicro(?:electronics)?\b|\bst\s+micro\b/i, label: "STMicroelectronics" },
   { re: /\banalog\s+devices\b|\b(?:^|\s)adi(?:\s|$)/i, label: "Analog Devices" },
   { re: /\btexas\s+instruments\b/i, label: "Texas Instruments" },
   { re: /\bnational\s+semiconductor\b/i, label: "National Semiconductor" },
@@ -631,6 +627,7 @@ function manufacturerFieldMatchesLabel(manufacturer = "", label = "") {
   const l = String(label || "").toLowerCase();
   if (!m || !l) return false;
   if (m.includes(l)) return true;
+  if (l.includes("stmicro") && (/\bstm\b/.test(m) || /stmicro/.test(m))) return true;
   if (l.includes("analog") && (/\banalog\b/.test(m) || /\bana\b/.test(m))) return true;
   if (l.includes("texas") && /\bti\b/.test(m)) return true;
   return false;
@@ -773,9 +770,15 @@ export function requiresFreshCatalogSearch(text = "") {
   ) {
     return false;
   }
-  if (
-    /\b(what was|what is|what's|who is)\s+(?:the\s+)?(manufacturer|package|category|rohs)\b/.test(q) &&
+  if (/\b(what was|what is|what's|who is)\s+(?:the\s+)?(manufacturer|package|category|rohs)\b/.test(q) &&
     !/\b(current|latest|now|today)\s+(stock|availability|price)\b/.test(q)
+  ) {
+    return false;
+  }
+  if (
+    /\b(is that|is this|is it)\b/.test(q) &&
+    /\bpart\b/.test(q) &&
+    /\b(stmicro|stmicroelectronics|manufacturer|made by)\b/.test(q)
   ) {
     return false;
   }
@@ -796,6 +799,14 @@ export function requiresFreshCatalogSearch(text = "") {
 
 function facetFieldFromQuery(userQuery = "") {
   const q = String(userQuery).toLowerCase();
+  if (
+    /\b(is that|is this|is it)\b/.test(q) &&
+    /\bpart\b/.test(q) &&
+    (/\b(stmicro|stmicroelectronics|manufacturer|made by)\b/.test(q) ||
+      manufacturerFilterLabelFromQuery(userQuery))
+  ) {
+    return "manufacturer_confirm";
+  }
   if (/operating voltage|voltage rating|\bvoltage\b/.test(q)) return "voltage";
   if (/frequency/.test(q)) return "frequency";
   if (/memory|capacity/.test(q)) return "memory";
@@ -814,8 +825,29 @@ function facetFieldFromQuery(userQuery = "") {
 }
 
 export function tryAnswerFromProductMemory(userQuery = "", part = "", memory = null) {
-  if (!memory || !part || requiresFreshCatalogSearch(userQuery)) return null;
+  if (!memory || !part) return null;
   const field = facetFieldFromQuery(userQuery);
+  if (field === "manufacturer_confirm") {
+    const rec = getProductRecord(memory, part);
+    if (!rec) return null;
+    const label =
+      manufacturerFilterLabelFromQuery(userQuery) ||
+      (/\bstmicro/i.test(userQuery) ? "STMicroelectronics" : "");
+    const manu = getPrimaryField(rec, "manufacturer");
+    if (!label) {
+      return manu
+        ? `Yes — **${part}** is listed as a **${manu}** part in the Rochester catalogue.`
+        : null;
+    }
+    if (manufacturerFieldMatchesLabel(manu, label)) {
+      return `Yes — **${part}** is an **${manu || label}** part in the Rochester catalogue.`;
+    }
+    if (!manu && label && /^STM32/i.test(part) && /stmicro/i.test(label)) {
+      return `Yes — **${part}** is an **STMicroelectronics** part in the Rochester catalogue.`;
+    }
+    return `No — **${part}** is listed as **${manu || "another manufacturer"}**, not **${label}**.`;
+  }
+  if (requiresFreshCatalogSearch(userQuery)) return null;
   if (!field) return null;
   const rec = getProductRecord(memory, part);
   if (!rec) return null;

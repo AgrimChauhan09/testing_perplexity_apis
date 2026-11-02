@@ -135,7 +135,7 @@ export function extractRequestedCatalogPart(query = "") {
   const partLabel = source.match(/\b(?:part|mpn|opn|sku)\s+#?\s*([A-Za-z0-9][A-Za-z0-9\-/]+)/i);
   if (partLabel?.[1]) {
     const candidate = partLabel[1].replace(/[?.!,]+$/, "").trim();
-    if (candidate.length >= 4) return candidate;
+    if (isPartLikeToken(candidate)) return candidate;
   }
 
   return "";

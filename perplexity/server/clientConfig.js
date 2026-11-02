@@ -210,7 +210,7 @@ export const CLIENTS = {
     // Part pages are client-rendered and link their PDFs on a Widen CDN, so
     // datasheets are only reachable by searching those hosts; scraping the
     // returned pages for PDF links just buys an empty app shell.
-    documentDomains: ["rocelec.widen.net", "embed.widencdn.net"],
+    documentDomains: ["rocelec.widen.net", "embed.widencdn.net", "widencdn.net"],
     /** Manufacturer PDFs from testpack / other_product_datasheets RAG (not scraped from rocelec). */
     manufacturerDatasheetDomains: [
       "st.com",

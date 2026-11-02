@@ -200,13 +200,13 @@ function applyUserTurn(state, text = "") {
 export function buildRochesterConversationState(messages = [], userQuery = "") {
   const state = emptyState();
   const all = Array.isArray(messages) ? messages : [];
-  state.threadPartHistory = collectUserIntroducedParts(all);
   const q = String(userQuery || "").trim();
   const list = q
     ? isStandaloneTopicAnchor(q, all)
       ? sliceMessagesForActiveTopic(all)
       : pickMessageScopeForSearch(all, q)
     : sliceMessagesForActiveTopic(all);
+  state.threadPartHistory = collectUserIntroducedParts(list);
 
   for (const msg of list) {
     if (!msg) continue;
@@ -285,7 +285,7 @@ export function formatStateForPrompt(state) {
     lines.push(`- Prior recommended parts (order): ${state.priorRecommendedMpns.join(", ")}`);
   }
   if (state.threadPartHistory?.length) {
-    lines.push(`- Parts named in this chat (order): ${state.threadPartHistory.join(", ")}`);
+    lines.push(`- Parts in this topic only (order): ${state.threadPartHistory.join(", ")}`);
   }
   lines.push(
     "- Treat each requirement above as a HARD filter unless the user marked it optional (apply internally — do not print a requirement checklist table).",
