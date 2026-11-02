@@ -5,14 +5,75 @@
 import { citationDomains, getClientConfig, isAllowedDomain } from "./clientConfig.js";
 import {
   isDirectDatasheetPdfUrl,
+  resolveStComDirectPdfUrl,
   sanitizeCitationUrl,
 } from "./rochesterDatasheetUrl.js";
 
-const FETCH_HEADERS = {
-  Accept: "application/pdf,application/octet-stream,*/*;q=0.8",
-  "User-Agent":
-    "Mozilla/5.0 (compatible; RochesterCatalogBot/1.0; +https://www.rocelec.com/)",
-};
+function fetchHeadersForUrl(target = "") {
+  const u = String(target || "").toLowerCase();
+  const base = {
+    Accept: "application/pdf,application/octet-stream,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+  };
+  if (/st\.com/i.test(u)) {
+    return {
+      ...base,
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+      Referer: "https://www.st.com/",
+    };
+  }
+  if (/ti\.com/i.test(u)) {
+    return {
+      ...base,
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+      Referer: "https://www.ti.com/",
+    };
+  }
+  return {
+    ...base,
+    "User-Agent":
+      "Mozilla/5.0 (compatible; RochesterCatalogBot/1.0; +https://www.rocelec.com/)",
+  };
+}
+
+async function fetchDatasheetBytes(target = "") {
+  const primary = sanitizeCitationUrl(target);
+  const candidates = [primary];
+  if (/st\.com/i.test(primary)) {
+    const direct = resolveStComDirectPdfUrl(primary);
+    if (direct && direct !== primary) candidates.unshift(direct);
+  }
+
+  let lastError = null;
+  for (const url of [...new Set(candidates)]) {
+    try {
+      const upstream = await fetch(url, {
+        headers: fetchHeadersForUrl(url),
+        redirect: "follow",
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (!upstream.ok) {
+        lastError = new Error(`Upstream datasheet returned ${upstream.status}.`);
+        continue;
+      }
+      const ct = String(upstream.headers.get("content-type") || "").toLowerCase();
+      const body = Buffer.from(await upstream.arrayBuffer());
+      const looksPdf =
+        ct.includes("pdf") ||
+        (body.length > 4 && body[0] === 0x25 && body[1] === 0x50 && body[2] === 0x44 && body[3] === 0x46);
+      if (ct.includes("text/html") && !looksPdf) {
+        lastError = new Error("Upstream returned HTML instead of a PDF.");
+        continue;
+      }
+      return { body, ct, finalUrl: url };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error("Failed to fetch datasheet.");
+}
 
 function decodeTargetUrl(raw = "") {
   let url = String(raw || "").trim();
@@ -63,23 +124,9 @@ export function registerDatasheetViewRoute(app) {
     }
 
     try {
-      const upstream = await fetch(target, {
-        headers: FETCH_HEADERS,
-        redirect: "follow",
-        signal: AbortSignal.timeout(45_000),
-      });
-      if (!upstream.ok) {
-        res.status(502).send(`Upstream datasheet returned ${upstream.status}.`);
-        return;
-      }
-      const ct = String(upstream.headers.get("content-type") || "").toLowerCase();
-      if (ct.includes("text/html") && !ct.includes("pdf")) {
-        res.status(502).send("Upstream returned HTML instead of a PDF.");
-        return;
-      }
-      const body = Buffer.from(await upstream.arrayBuffer());
+      const { body, ct, finalUrl } = await fetchDatasheetBytes(target);
       const fileName =
-        target
+        finalUrl
           .split("?")[0]
           .split("/")
           .pop()

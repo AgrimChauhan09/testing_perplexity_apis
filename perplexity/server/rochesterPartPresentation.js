@@ -11,6 +11,7 @@ import {
   applyVerifiedDatasheetMarkdown,
   resolvePartHintForDatasheet,
 } from "./rochesterDatasheetLinkInject.js";
+import { isManufacturerBrandConfirmFollowUp } from "./conversationContext.js";
 
 const VERDICT_RE = /^\*\*Verdict:\*\*[^\n]*\n+/im;
 const ASK_AVAIL_CLOSING_RE =
@@ -73,6 +74,12 @@ export function repairRochesterPartAnswerProse(text = "", options = {}) {
   out = out.replace(VERDICT_RE, "");
   out = out.replace(/\n\*\*Verdict:\*\*[^\n]*/gi, "");
   out = out.replace(/^\s*(?:\*\*)?Datasheet\s*\(PDF\)(?:\*\*)?\s*$/gim, "");
+
+  if (isManufacturerBrandConfirmFollowUp(userQuery)) {
+    out = out.replace(/\n##\s*Datasheet[\s\S]*$/i, "").trim();
+    out = out.replace(/\s+\*\*[A-Za-z0-9].*\*\*\s+is\s*$/i, (m) => m.trim());
+    return out.replace(/\n{3,}/g, "\n\n").trim();
+  }
 
   const dsHint = resolvePartHintForDatasheet({
     topicHint: part,

@@ -9,10 +9,21 @@ import {
 } from "./conversationEntities.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 
+export function isManufacturerBrandConfirmFollowUp(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 160) return false;
+  return (
+    /\b(is that|is this|is it)\b/i.test(q) &&
+    /\bpart\b/i.test(q) &&
+    /\b(stmicro|stmicroelectronics|manufacturer|made by)\b/i.test(q)
+  );
+}
+
 function isFacetAttributeFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 160) return false;
   if (isOrdinalProductReferenceQuery(q)) return true;
+  if (isManufacturerBrandConfirmFollowUp(q)) return true;
   if (/\b(who|what)\s+is\b/i.test(q) && /\b(manufacturer|category|package|rohs|description)\b/i.test(q)) {
     return true;
   }
@@ -186,7 +197,7 @@ export function sliceMessagesForActiveTopic(messages = []) {
     if (m?.role !== "user") continue;
     const q = String(m.content || "").trim();
     if (!q) continue;
-    if (isStandaloneTopicAnchor(q, list)) start = i;
+    if (isStandaloneTopicAnchor(q, list.slice(0, i + 1))) start = i;
   }
   return list.slice(start);
 }
@@ -246,7 +257,7 @@ export function listTopicAnchorIndices(messages = []) {
     if (list[i]?.role !== "user") continue;
     const q = String(list[i].content || "").trim();
     if (!q) continue;
-    if (isStandaloneTopicAnchor(q, list)) indices.push(i);
+    if (isStandaloneTopicAnchor(q, list.slice(0, i + 1))) indices.push(i);
   }
   if (!indices.length) {
     const firstUser = list.findIndex((m) => m?.role === "user");
@@ -398,6 +409,10 @@ export function pickMessageScopeForSearch(messages = [], userQuery = "", options
   const anchors = listTopicAnchorIndices(messages);
   if (anchors.length <= 1) return sliceMessagesForActiveTopic(messages);
 
+  if (isPriorAnswerRecallFollowUp(q) || isTypoClarificationFollowUp(q)) {
+    return sliceMessagesForTopicAt(messages, anchors[anchors.length - 1]);
+  }
+
   const anchorIdx = pickTopicAnchorIndexForFollowUp(messages, userQuery);
   return sliceMessagesForTopicAt(messages, anchorIdx);
 }
@@ -539,7 +554,6 @@ export function isDenialReassuranceFollowUp(text = "") {
   return COMPANY_DENIAL_REASSURANCE_FOLLOW_UP.test(q);
 }
 
-/** User asks which MPN the assistant already identified (not a new search). */
 export function isPriorAnswerRecallFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 200) return false;

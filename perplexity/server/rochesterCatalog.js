@@ -11,7 +11,8 @@ import {
   partPrefixKey,
   sanitizePartTypography,
 } from "./partNumbers.js";
-import { normalizeRochesterDatasheetUrl } from "./rochesterDatasheetUrl.js";
+import { normalizeRochesterDatasheetUrl, refineDatasheetUrlForPart } from "./rochesterDatasheetUrl.js";
+import { formatPriceTiersInline } from "./rochesterPricingPresentation.js";
 import {
   planRochesterCommerceSearch,
   scoreCommerceSearchHit,
@@ -489,12 +490,8 @@ function formatPriceTiers(product = {}) {
   const tiers = Array.isArray(product._guestPriceTiers) && product._guestPriceTiers.length
     ? product._guestPriceTiers
     : product._livePagePriceTiers || [];
-  return tiers.map((tier) => {
-    const range = tier.maxQuantity != null
-      ? `${tier.minQuantity}-${tier.maxQuantity}`
-      : `${tier.minQuantity}+`;
-    return `${range} @ $${Number(tier.unitPrice).toFixed(2)}`;
-  }).join(" | ");
+  if (!tiers.length) return "";
+  return formatPriceTiersInline(tiers);
 }
 
 function catalogSnippetFromProduct(product) {
@@ -531,7 +528,8 @@ function toSearchResults(product, part, origin, productPath) {
       officialCatalogRecord: true,
     },
   ];
-  const datasheetUrl = normalizeRochesterDatasheetUrl(field(fields, "DataSheetURL__c"));
+  const rawDatasheetUrl = normalizeRochesterDatasheetUrl(field(fields, "DataSheetURL__c"));
+  const datasheetUrl = refineDatasheetUrlForPart(code, rawDatasheetUrl) || rawDatasheetUrl;
   if (datasheetUrl) {
     results.push({
       title: `${code} datasheet (PDF)`,
@@ -539,6 +537,7 @@ function toSearchResults(product, part, origin, productPath) {
       snippet: `Official Rochester Electronics datasheet for ${code}.`,
       sourceType: "datasheet",
       officialTechnicalPdf: true,
+      listProductMpn: code,
     });
   }
   return results;

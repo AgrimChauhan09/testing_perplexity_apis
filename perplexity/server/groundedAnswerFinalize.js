@@ -11,6 +11,7 @@ import {
   sanitizeCitationUrl,
   datasheetUrlMatchesPart,
   catalogDatasheetUrlFromSnippet,
+  refineDatasheetUrlForPart,
 } from "./rochesterDatasheetUrl.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import {
@@ -19,6 +20,13 @@ import {
 } from "./rochesterDatasheetLinkInject.js";
 import { buildParametricDatasheetSourcesMarkdown } from "./parametricPresentation.js";
 import { rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
+import {
+  formatCommerceNumberRuns,
+  formatPriceTiersInline,
+  formatPriceTiersMarkdownTable,
+  parsePublishedPriceTiers,
+  transformInlinePriceTierContent,
+} from "./rochesterPricingPresentation.js";
 
 /** Remove model-written Official sources (often broken after client URL stripping). */
 export function stripOfficialSourcesSection(text = "") {
@@ -152,12 +160,17 @@ function scoreSearchResult(item = {}, hints = []) {
 export function datasheetUrlFromResult(item = {}) {
   const explicit = sanitizeCitationUrl(String(item?.datasheetUrl || item?.metadata?.datasheetUrl || "").trim());
   const url = sanitizeCitationUrl(String(item?.url || item?.link || explicit || "").trim());
+  const mpn = String(item.listProductMpn || item.metadata?.productName || "").trim();
   if (!url || !/^https?:\/\//i.test(url) || isUnusableSourceUrl(url)) return "";
   if (!isDirectDatasheetPdfUrl(url)) return "";
   if (item.sourceType === "datasheet" || item.officialTechnicalPdf) {
+    if (mpn) {
+      const refined = refineDatasheetUrlForPart(mpn, url);
+      if (refined) return refined;
+      return "";
+    }
     return url;
   }
-  const mpn = String(item.listProductMpn || item.metadata?.productName || "").trim();
   if (mpn && !datasheetUrlMatchesPart(url, mpn)) {
     const mapped = lookupTestpackDatasheetUrl(mpn);
     if (mapped && sanitizeCitationUrl(mapped) === url) return url;
@@ -203,6 +216,9 @@ const CATALOG_SNIPPET_FIELDS = [
   "RoHS",
   "Lead-free",
   "Availability",
+  "Total inventory on hand",
+  "Unit price",
+  "Price tiers",
   "ECCN",
   "HTS",
   "TLS360",
@@ -236,11 +252,20 @@ export function formatCatalogKvSnippet(snippet = "") {
   const bodyRows = rows.filter((r) => !/^datasheet$/i.test(r.label));
 
   const lines = ["## Part details", "", "| Field | Value |", "| --- | --- |"];
+  let pricingTable = "";
   for (const row of bodyRows) {
-    const val = row.value.replace(/\|/g, "\\|");
+    let val = formatCommerceNumberRuns(row.value.replace(/\|/g, "\\|"));
+    if (/^price tiers$/i.test(row.label)) {
+      const tiers = parsePublishedPriceTiers(row.value);
+      if (tiers.length) {
+        val = "See volume pricing table below";
+        pricingTable = formatPriceTiersMarkdownTable(tiers);
+      }
+    }
     lines.push(`| ${row.label} | ${val} |`);
   }
   let out = lines.join("\n");
+  if (pricingTable) out += pricingTable;
 
   const dsBlock = formatDatasheetMarkdownSection(
     rows.find((r) => /manufacturer opn/i.test(r.label))?.value || "this part",
@@ -491,6 +516,7 @@ export function polishGroundedAnswerBody(text = "") {
   if (/Manufacturer OPN:/i.test(out) && !/\|\s*Field\s*\|/i.test(out)) {
     out = formatCatalogKvSnippet(out);
   }
+  out = transformInlinePriceTierContent(out);
   out = out.replace(/,\s*\./g, ".");
   out = out.replace(/\n{3,}/g, "\n\n");
   out = out
@@ -559,8 +585,7 @@ function injectVerifiedDatasheetLinks(body = "", searchResults = [], topicHint =
     if (
       url &&
       (datasheetUrlMatchesPart(url, part) ||
-        normalizePartKey(mpn) === normalizePartKey(part) ||
-        /datasheet/i.test(String(item.title || "")))
+        (mpn && normalizePartKey(mpn) === normalizePartKey(part)))
     ) {
       pdfUrl = url;
       break;
@@ -590,6 +615,13 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
       condenseNarrowFollowUpAnswer(rawText),
       "rochester-electronics"
     );
+  }
+
+  if (options.priorAnswerRecall) {
+    const plain = polishGroundedAnswerBody(
+      stripOfficialSourcesSection(splitEmbeddedRelatedQuestions(String(rawText)).answerText)
+    );
+    return rewriteMarkdownDatasheetLinksForBrowser(plain.trim(), "rochester-electronics");
   }
 
   const split = splitEmbeddedRelatedQuestions(String(rawText));

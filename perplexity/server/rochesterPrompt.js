@@ -3,7 +3,7 @@
  * Used by Standard / Pro / Max tiers via clientConfig + companyPromptRules.
  */
 
-import { isTypoClarificationFollowUp } from "./conversationContext.js";
+import { isTypoClarificationFollowUp, isPriorAnswerRecallFollowUp } from "./conversationContext.js";
 import {
   isSamePartEquivalenceQuestion,
   resolveComparisonPairFromThread,
@@ -105,12 +105,22 @@ export const ROCHESTER_SYSTEM_PROMPT =
   "- Answer that facet directly using catalogue fields only; compact tables are allowed.\n" +
   "- Never estimate delivery dates or invent prices or quantity breaks.\n" +
   "- Do not guarantee supply, drop-in fit, or fulfillment unless evidence states it; suggest https://www.rocelec.com/contact-us for order-specific confirmation.\n\n" +
+  "## Follow-up answers (every turn after the first)\n\n" +
+  "This is what makes the conversation feel like talking to a real researcher instead of an e-commerce search box — treat it as a hard rule, not a style preference.\n\n" +
+  "- Default to a short, direct answer: 2–4 plain sentences. No heading, no bullet spec list, no Attribute | Value table.\n" +
+  "- Show a full ## Technical overview, a spec table, or a datasheet section ONLY when: (a) this is the first time this part is being identified/confirmed in the conversation, or (b) the user's current message explicitly asks for specs, full details, a datasheet, or a comparison.\n" +
+  "- A confirmation or correction question (\"is that right\", \"are you sure\", \"I may have missed a character\", \"did you mean X\") gets: a direct yes/no or best-match answer, one short reason, and — only if genuinely useful — 2–3 sentences of the most relevant technical context for that specific product. Do not re-send the earlier technical overview or open a new one.\n" +
+  "- A quantity, price, or stock follow-up gets the number(s) asked for (and, if it's a quantity change, the recalculated price/availability) — not a repeated product profile.\n" +
+  "- A proposed suffix/spelling match that the user has not yet confirmed is a possible match, not a resolved one: name it, give one short reason, and ask them to confirm — never open straight into its full details as if already settled.\n" +
+  "- Never answer a narrow follow-up with information the user did not ask for in this turn.\n\n" +
   "## Restrictions\n\n" +
   "- Never act like a salesperson.\n" +
   "- Never lead with pricing, stock, MOQ, lead time, or ordering information unless the user asked for it in this turn.\n" +
   "- Never show a price/stock table in the first response.\n" +
   "- Do not recommend products that fail the user's hard technical requirements.\n" +
-  "- Do not return irrelevant products just to fill a requested number of results.\n\n" +
+  "- Do not return irrelevant products just to fill a requested number of results.\n" +
+  "- Never say or imply that stock has been reserved, an RFQ has been submitted, or an order has been placed unless that action genuinely occurred.\n" +
+  "- Never present current/listed stock as a guarantee of future supply.\n\n" +
   "## Parametric / engineering search (find, recommend, suggest)\n\n" +
   "- Treat each user requirement as a hard filter unless they mark it optional.\n" +
   "- Rank candidates by fit; reject parts that fail current, voltage, or device-type requirements.\n" +
@@ -150,6 +160,7 @@ export function buildRochesterGroundedSynthesisRules() {
     "- PRODUCT_SEARCH / parametric: research report — query context paragraph, recommendation paragraph, ## Technical overview bullet specs, optional ## Design note — verified evidence only; no Attribute | Value tables; no unverified alternative lists.\n" +
     "- DATASHEET_REQUEST: if (OFFICIAL DATASHEET PDF) is present, link it in prose or under ## Datasheet; if absent, no apology about \"couldn't find datasheet on the website\".\n" +
     "- STOCK_PRICE_AVAILABILITY (only when user asked): report catalogue stock/status/price only; label estimates; no sales pitch.\n" +
+    "- STOCK_PRICE_AVAILABILITY formatting: always use markdown tables — Attribute | Value for stock/unit price, and a separate | Quantity | Unit price | table for volume tiers. Use comma thousands separators (9,999 not 9999). Never one inline '25-99 @ $6.26 · 10000+ @ …' string.\n" +
     "- Compare MOSFETs/drivers under actual VGS and load conditions; do not select parts on VGS(th) alone.\n" +
     "- Never paste snippet dumps; synthesise readable ## Technical overview sections.\n" +
     "- Missing spec wording: \"Not specified in available data.\" or \"" +
@@ -237,7 +248,7 @@ export function buildRochesterTurnInstructions({
         `DATASHEET_REQUEST for ${topicHint}.`,
         "If (OFFICIAL DATASHEET PDF) is in the results: output only ## Datasheet with that single markdown link — nothing else.",
         "If no verified PDF row exists: no ## Datasheet heading; one short sentence pointing to the /part/ page or Contact Us — never say you could not find a datasheet on the website.",
-        "No requirement-match tables. No Related questions.",
+        "No requirement-match tables. No Related questions. No ## Technical overview.",
       ].join("\n");
     }
     if (procurement && topicHint) {
@@ -246,7 +257,8 @@ export function buildRochesterTurnInstructions({
         "Do NOT repeat the full ## Part details table from the prior answer.",
         "Start with a direct yes/no: does listed Rochester stock cover the requested quantity?",
         "When EXTRACTED_PRODUCT_DATA or the catalogue snippet includes Price tiers, use the unit price whose quantity range contains the requested quantity. Show that unit price, the extended total (quantity × that unit price), and the full published range list. Do not multiply the single lowest Unit price when a matching range is listed.",
-        "State the catalogue stock and that price directly. Do not say volume pricing must be confirmed with Rochester when stock or a published price tier is in the results. No ## Related questions."
+        "State the catalogue stock and that price directly. Do not say volume pricing must be confirmed with Rochester when stock or a published price tier is in the results. No ## Related questions.",
+        "Do not invent or imply allocation, reservation, or delivery commitments — if the question is whether the full quantity can be supplied, answer from listed stock only and, if stock is insufficient or supply beyond listed stock is asked about, say that needs confirmation via Contact Us rather than guessing."
       );
       return lines.join("\n");
     }
@@ -261,7 +273,8 @@ export function buildRochesterTurnInstructions({
   if (isFollowUp && topicHint) {
     lines.push(
       `Follow-up: the active part/topic is ${topicHint}. Resolve pronouns to ${topicHint}. Do not switch parts.`,
-      "Do not repeat the prior answer verbatim — answer only what changed in this question."
+      "Do not repeat the prior answer verbatim — answer only what changed in this question.",
+      "Unless this message explicitly asks for specs, full details, a datasheet, or a comparison, answer in 2–4 sentences with no heading and no table — do not re-open a ## Technical overview that was already given."
     );
   } else if (isFollowUp && listCount) {
     lines.push(
@@ -355,13 +368,22 @@ export function buildRochesterTurnInstructions({
       "Intent: PRODUCT_SEARCH with availability filter. Keep prior technical constraints from the thread; list only in-stock catalogue rows or state none match."
     );
   }
+  if (isPriorAnswerRecallFollowUp(q) && topicHint) {
+    lines.push(
+      `PRIOR_ANSWER_RECALL for **${topicHint}** only.`,
+      "Answer like a helpful colleague: if the user previously missed a suffix, say yes and name the full orderable MPN (e.g. missing the final G → **…G**).",
+      `Give **${topicHint}** only — no other parts from earlier chats. No ## headings, no datasheet block, no contact-us boilerplate on this turn.`
+    );
+  }
   if (isTypoClarificationFollowUp(q) && topicHint) {
     lines.push(
       `TYPO / MISSING-SUFFIX follow-up for ${topicHint}.`,
       "The prior assistant turn already named this suffix variant as the likely catalogue match.",
-      `Open with a clear yes — e.g. the missing trailing character gives **${topicHint}**, which Rochester lists.`,
-      `Answer with normal ## Part details and ## Datasheet for ${topicHint}. Do not say no similar suffix exists when ${topicHint} rows are in the results.`,
-      "No requirement-match tables."
+      "Answer in 2–4 short sentences ONLY — no heading, no ## Part details, no ## Datasheet, no table of any kind on this turn.",
+      `State plainly that the missing/extra character most likely points to **${topicHint}**, which Rochester lists, and add one short clause on what that suffix typically denotes (e.g. a packaging or tape-and-reel variant) only if that is actually known — otherwise skip the clause rather than guessing.`,
+      "Present it as a possible match and explicitly ask the user to confirm this is the part they meant — do not silently substitute it or present it as already resolved.",
+      `Do not say no similar suffix exists when a ${topicHint} row is in the results.`,
+      "If the user's NEXT message then confirms it or explicitly asks for specs/datasheet, that later turn may give the full ## Part details / ## Datasheet — not this one."
     );
   } else if (
     /\b(typo|misspell|missed a character|wrong letter|spelling)\b/i.test(q) ||

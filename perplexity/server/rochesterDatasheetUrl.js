@@ -2,6 +2,70 @@ import { normalizePartKey, partPrefixKey } from "./partNumbers.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 
 /**
+ * Commerce stores Widen *viewer* URLs (/view/pdf/…) that return HTML 200.
+ * Direct PDF bytes are served from /download/rocelec/{id}/{file}.
+ */
+export function resolveWidenViewerToDownloadUrl(url = "") {
+  let u = String(url || "").trim();
+  if (!u) return u;
+
+  let m = u.match(/rocelec\.widen\.net\/view\/pdf\/([^/]+)\/([^/?#]+)/i);
+  if (m) {
+    return `https://rocelec.widen.net/download/rocelec/${m[1]}/${m[2]}`;
+  }
+
+  m = u.match(/embed\.widencdn\.net\/pdf\/plus\/rocelec\/([^/]+)\/([^/?#]+)/i);
+  if (m) {
+    return `https://rocelec.widen.net/download/rocelec/${m[1]}/${m[2]}`;
+  }
+
+  if (/^http:\/\//i.test(u)) {
+    u = u.replace(/^http:/i, "https:");
+  }
+  return u;
+}
+
+/**
+ * ST AEM often exposes translation servlets (.../file.pdf/jcr:content/...).
+ * Browsers and server-side fetch both work more reliably on the direct /files/*.pdf asset.
+ */
+/**
+ * ST `/resource/en/datasheet/*.pdf` URLs fetch reliably; AEM `/content/ccc/.../files/DM*.pdf`
+ * often return 403 to bots. Derive the resource slug from STM32 orderable MPNs when possible.
+ */
+export function stComResourceDatasheetUrlFromPart(part = "") {
+  let p = String(part || "")
+    .trim()
+    .replace(/[\s_-]+/g, "");
+  if (!/^STM32/i.test(p)) return "";
+  p = p.replace(/TR$/i, "");
+  const family =
+    p.match(/^(STM32L\d{3}[A-Z]{2})/i)?.[1] ||
+    p.match(/^(STM32[A-Z0-9]{4,12})/i)?.[1] ||
+    "";
+  if (!family) return "";
+  return `https://www.st.com/resource/en/datasheet/${family.toLowerCase()}.pdf`;
+}
+
+export function resolveStComDirectPdfUrl(url = "") {
+  let u = String(url || "").trim();
+  if (!u || !/st\.com/i.test(u)) return u;
+
+  const pdfBeforeJcr = u.match(/^(https?:\/\/[^?\s]+\.pdf)(?=\/jcr:)/i);
+  if (pdfBeforeJcr) return pdfBeforeJcr[1];
+
+  const stFiles = u.match(/^(https?:\/\/[^?\s]+\/files\/[^/?\s]+\.pdf)/i);
+  if (stFiles) return stFiles[1];
+
+  const shortResource = u.match(
+    /^(https?:\/\/[^?\s]+\/resource\/[^?\s]+\/[^/?\s]+\.pdf)(?:\?|$)/i
+  );
+  if (shortResource) return shortResource[1];
+
+  return u.replace(/^http:/i, "https:");
+}
+
+/**
  * Rochester catalogue often stores manufacturer datasheet URLs with ST.com CMS
  * suffixes (.../file.pdf/jcr:content/...). Browsers need the direct .pdf path.
  */
@@ -9,16 +73,11 @@ export function normalizeRochesterDatasheetUrl(url = "") {
   let u = String(url || "").trim();
   if (!u || !/^https?:\/\//i.test(u)) return "";
 
-  // ST AEM datasheet asset (opens on st.com; not the short /resource/en/datasheet redirect).
-  if (
-    /st\.com/i.test(u) &&
-    /\/jcr:content\/translations\/[^/?\s]+\.pdf/i.test(u)
-  ) {
-    return u;
-  }
+  u = resolveWidenViewerToDownloadUrl(u);
 
-  const stFiles = u.match(/^(https?:\/\/[^?\s]+\/files\/[^/?\s]+\.pdf)/i);
-  if (stFiles) return stFiles[1];
+  if (/st\.com/i.test(u)) {
+    return resolveStComDirectPdfUrl(u);
+  }
 
   const pdfBeforeJcr = u.match(/^(https?:\/\/[^?\s]+\.pdf)(?=\/jcr:)/i);
   if (pdfBeforeJcr) return pdfBeforeJcr[1];
@@ -97,7 +156,50 @@ function partHintInUrlBlob(url = "", part = "") {
     if (fileKey.includes(req) || (prefix.length >= 6 && fileKey.includes(prefix))) return true;
     return false;
   }
+  if (/st\.com/i.test(decoded)) {
+    if (/\/resource\/[^/]+\/datasheet\//i.test(decoded)) {
+      const slug = decoded.split("?")[0].split("/").pop()?.replace(/\.pdf$/i, "") || "";
+      const slugKey = normalizePartKey(slug);
+      if (
+        slugKey &&
+        (blob.includes(slugKey) ||
+          req.includes(slugKey) ||
+          slugKey.includes(req) ||
+          (prefix.length >= 6 && (blob.includes(prefix) || slugKey.includes(prefix))))
+      ) {
+        return true;
+      }
+    }
+    if (/\/files\/[^/]+\.pdf/i.test(decoded)) {
+      const stFile = /\/files\/([A-Za-z0-9._-]+\.pdf)/i.exec(decoded)?.[1] || "";
+      const stKey = normalizePartKey(stFile.replace(/\.pdf$/i, ""));
+      if (stKey && (stKey.includes(req) || req.includes(stKey) || (prefix.length >= 6 && stKey.includes(prefix)))) {
+        return true;
+      }
+      return false;
+    }
+  }
   return false;
+}
+
+/** Prefer fetchable ST resource PDFs when catalogue/RAG stored AEM document paths. */
+export function refineDatasheetUrlForPart(part = "", url = "") {
+  const hint = String(part || "").trim();
+  let u = sanitizeCitationUrl(String(url || "").trim());
+  if (!u || !isDirectDatasheetPdfUrl(u)) return "";
+  if (hint && datasheetUrlMatchesPart(u, hint)) return u;
+
+  if (/st\.com/i.test(u)) {
+    const resource = stComResourceDatasheetUrlFromPart(hint);
+    if (resource && isDirectDatasheetPdfUrl(resource)) {
+      if (!hint || datasheetUrlMatchesPart(resource, hint)) return resource;
+    }
+    if (/\/content\/ccc\//i.test(u) && resource) return resource;
+    if (hint && !datasheetUrlMatchesPart(u, hint)) return resource || "";
+  }
+
+  if (hint && !datasheetUrlMatchesPart(u, hint)) return "";
+  return u;
 }
 
 /** PDF URL from a Rochester commerce catalogue snippet (`Datasheet: https://…`). */
@@ -115,7 +217,7 @@ export function catalogDatasheetUrlFromSnippet(item = {}, partHint = "") {
     const blob = normalizePartKey(`${item.title || ""} ${snippet}`);
     if (!blob.includes(prefix)) return "";
   }
-  return url;
+  return refineDatasheetUrlForPart(hint, url) || url;
 }
 
 /** True when a PDF URL plausibly belongs to the requested MPN (prefix / RE_DSHEET filename). */
@@ -147,7 +249,7 @@ export function pickVerifiedDatasheetUrl(candidates = [], part = "") {
     for (const u of unique) {
       if (datasheetUrlMatchesPart(u, hint)) return u;
     }
-    const mapped = lookupTestpackDatasheetUrl(hint);
+    const mapped = refineDatasheetUrlForPart(hint, lookupTestpackDatasheetUrl(hint));
     if (mapped) return mapped;
     return "";
   }

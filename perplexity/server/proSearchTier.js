@@ -78,6 +78,8 @@ import {
   buildRochesterFulfillmentAnswer,
   buildRochesterSpecAndDatasheetAnswer,
   buildRochesterCompliancePolicyAnswer,
+  buildRochesterPriorAnswerRecallAnswer,
+  isRochesterPriorAnswerRecallTurn,
   isRochesterCompliancePolicyQuery,
   isRochesterFulfillmentGuaranteeQuery,
   isRochesterSpecAndDatasheetQuery,
@@ -135,6 +137,9 @@ import {
   sliceMessagesForActiveTopic,
   sliceMessagesForActiveTopicWindow,
   isRefiningPriorProductSearch,
+  resolveLikelyCorrectedPartFromThread,
+  resolvePartFromLastAssistant,
+  isManufacturerBrandConfirmFollowUp,
 } from "./conversationContext.js";
 import { isOrdinalProductReferenceQuery, resolveOrdinalProductIndex } from "./conversationEntities.js";
 import {
@@ -854,7 +859,7 @@ export async function streamProTierAnswer({
       synthesisModel,
     });
     const contextualPart = extractPartCandidates(searchQuery, { max: 1 })[0];
-    if (contextualPart) {
+    if (contextualPart && !isRochesterPriorAnswerRecallTurn(userQuery)) {
       topicHint = contextualPart;
     } else if (!topicHint) {
       const scope = pickMessageScopeForSearch(messages, userQuery, { advancedEnergy });
@@ -867,6 +872,18 @@ export async function streamProTierAnswer({
 
   const isRochesterClient = clientConfig.clientId === "rochester-electronics";
   const rochesterDatasheetRagMode = isRochesterClient && isRochesterDatasheetRagMode();
+  if (isRochesterClient && isRochesterPriorAnswerRecallTurn(userQuery)) {
+    isNarrowFollowUp = false;
+    isFollowUp = true;
+    const recalled =
+      topicHint ||
+      resolveLikelyCorrectedPartFromThread(messages, userQuery) ||
+      resolvePartFromLastAssistant(messages, userQuery);
+    if (recalled) {
+      topicHint = recalled;
+      searchQuery = buildPartSearchQuery(userQuery, topicHint);
+    }
+  }
   let productMemory = null;
   let memoryFirstAnswer = null;
   let skipSiteSearch = false;
@@ -891,8 +908,17 @@ export async function streamProTierAnswer({
         searchQuery = buildPartSearchQuery(userQuery, topicHint);
       }
     }
-    const requestedPart = extractRequestedCatalogPart(userQuery);
+    const requestedPart = isRochesterPriorAnswerRecallTurn(userQuery)
+      ? ""
+      : extractRequestedCatalogPart(userQuery);
     let activePart = requestedPart || topicHint;
+    if (!activePart && isManufacturerBrandConfirmFollowUp(userQuery)) {
+      activePart =
+        resolveActivePartForFollowUp(messages, userQuery) ||
+        resolvePartFromLastAssistant(messages, userQuery) ||
+        resolveCompanyTopicFromMessages(pickMessageScopeForSearch(messages, userQuery));
+      if (activePart) topicHint = activePart;
+    }
     if (!newTopicTurn) {
       activePart = activePart || resolveActivePartForFollowUp(messages, userQuery) || topicHint;
     }
@@ -1560,7 +1586,13 @@ export async function streamProTierAnswer({
     } else if (catalogDiscoveryTurn) {
       rochesterDeterministicAnswer = buildRochesterNoVerifiedProductsMessage(userQuery);
     }
-  } else if (datasheetTurn && !rochesterDatasheetRagMode) {
+  } else if (isRochester && isRochesterPriorAnswerRecallTurn(userQuery)) {
+    rochesterDeterministicAnswer = buildRochesterPriorAnswerRecallAnswer(
+      messages,
+      userQuery,
+      topicHint
+    );
+  } else if (datasheetTurn) {
     searchResults = await ensureDatasheetEvidence(searchResults, topicHint, clientConfig);
     rochesterDeterministicAnswer = buildRochesterDatasheetAnswer(searchResults, topicHint);
   } else if (
@@ -1883,7 +1915,11 @@ export async function streamProTierAnswer({
         clientConfig,
         topicHint
       ),
-      requireNextStep: !datasheetTurn && !catalogLookupTurn && !memoryFacetTurn,
+      requireNextStep:
+        !datasheetTurn &&
+        !catalogLookupTurn &&
+        !memoryFacetTurn &&
+        !isRochesterPriorAnswerRecallTurn(userQuery),
       turnHint: rochesterState?.intentPrimary || "",
       conversationState: rochesterState,
       userQuery,
@@ -1891,6 +1927,7 @@ export async function streamProTierAnswer({
       topicHint,
       parametricResearch,
       parametricRequirements: parametricContext?.requirements || null,
+      repairPartPresentation: !isRochesterPriorAnswerRecallTurn(userQuery),
     });
     accumulatedText = validated.text;
     if (
@@ -1926,6 +1963,7 @@ export async function streamProTierAnswer({
       topicHint: ragPolicyTurn ? "" : topicHint,
       narrowFollowUp,
       datasheetOnly: datasheetTurn,
+      priorAnswerRecall: isRochesterPriorAnswerRecallTurn(userQuery),
       pruneHollowDatasheet: isRochester,
       companyName: clientName(clientConfig),
       parametricResearch: isRochesterParametricEngineeringQuery(userQuery),
