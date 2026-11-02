@@ -713,6 +713,13 @@
     return `${Math.floor(h / 24)}d ago`;
   }
 
+  function resolveMarkdownHref(rawUrl = "") {
+    const u = String(rawUrl || "").trim();
+    if (!u) return "";
+    if (u.startsWith("/")) return `${location.origin}${u}`;
+    return u;
+  }
+
   function applyInline(text) {
     let s = String(text || "");
     const vault = [];
@@ -724,11 +731,14 @@
     const unstash = (input) =>
       input.replace(/\uE000L(\d+)\uE001/g, (_, i) => vault[Number(i)] ?? "");
 
-    s = s.replace(
-      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      (_, label, url) =>
-        stash(`<a class="se-inline-link" href="${url}" target="_blank" rel="noreferrer">${label}</a>`)
-    );
+    // Server rewrites PDF links to /api/datasheet/view?url=… (relative), not only https://
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, rawUrl) => {
+      const href = resolveMarkdownHref(rawUrl);
+      if (!/^https?:\/\//i.test(href)) return `[${label}](${rawUrl})`;
+      return stash(
+        `<a class="se-inline-link" href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${label}</a>`
+      );
+    });
     s = s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
     s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
     s = s.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<em>$2</em>$3");

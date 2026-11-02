@@ -24,6 +24,7 @@ import {
   isProcurementQuantityFollowUp,
   tryAnswerProcurementFromCatalogResults,
 } from "./rochesterProductMemory.js";
+import { sourcingDocumentationContract } from "./rochesterClaimContext.js";
 
 export const ROCHESTER_SYNTHESIS_FAILURE_FALLBACK =
   "I found some potentially relevant results but could not generate a verified recommendation. Please share the exact MPN or key requirements, or contact Rochester Electronics for assistance via https://www.rocelec.com/contact-us.";
@@ -290,6 +291,13 @@ export function validateRochesterAnswer(text = "", options = {}) {
   }
 
   out = softenUnsupportedClaims(out);
+  if (options.conversationState?.intentPrimary === "SOURCING_DOCUMENTATION_FOLLOWUP") {
+    const contamination = /\b(stock|inventory|price|pricing|moq|eccn|hts|technical overview|voltage|package|datasheet)\b/i;
+    if (contamination.test(out)) {
+      out = sourcingDocumentationContract();
+      issues.push("documentation_follow_up_shape_override");
+    }
+  }
   const beforeRequirementStrip = out;
   out = stripRequirementMatchPresentation(out);
   if (!out.trim() && beforeRequirementStrip.trim()) {
@@ -388,6 +396,7 @@ export function validateRochesterAnswer(text = "", options = {}) {
     "fixed_output_set_claim",
     "parametric_verified_overrides_empty_catalog_claim",
     "quantity_follow_up_catalog_override",
+    "documentation_follow_up_shape_override",
   ]);
   const ok =
     issues.length === 0 || issues.every((i) => allowedIssues.has(i));

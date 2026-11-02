@@ -4,6 +4,7 @@
  */
 
 const INTENTS = {
+  SOURCING_DOCUMENTATION_FOLLOWUP: "SOURCING_DOCUMENTATION_FOLLOWUP",
   EXACT_PART_LOOKUP: "EXACT_PART_LOOKUP",
   COMMERCIAL: "COMMERCIAL",
   ENGINEERING_DISCOVERY: "ENGINEERING_DISCOVERY",
@@ -32,6 +33,21 @@ export function classifyRochesterIntent(question = "", conversationState = null)
 
   if (!q) {
     return { primary: INTENTS.AMBIGUOUS, secondary, promptHints: ["Ask one focused clarifying question."] };
+  }
+
+  if (
+    conversationState?.lastClaimType === "SOURCING_AUTHENTICITY" &&
+    /\b(document(?:ation|s)?|proof|evidence|certificate|coc|traceability|lot(?:\s+code)?|date code|packing|reel)\b/i.test(q) &&
+    /\b(that|this|it|previous|above|claim|sourc|broker|oem|authorized|original manufacturer)\b/i.test(q)
+  ) {
+    return {
+      primary: INTENTS.SOURCING_DOCUMENTATION_FOLLOWUP,
+      secondary,
+      promptHints: [
+        "Intent: SOURCING_DOCUMENTATION_FOLLOWUP. Resolve the reference to the prior sourcing/authenticity claim, not to product specifications.",
+        "Answer only with CoC, lot/date-code traceability, packaging/reel records, and authorized-sourcing policy. Do not include datasheet specs, stock, price, package, ECCN, or HTS.",
+      ],
+    };
   }
 
   if (

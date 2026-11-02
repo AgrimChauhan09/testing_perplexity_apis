@@ -37,6 +37,7 @@ import {
   verifyCompanyClientSecret,
 } from "./companySessionStore.js";
 import { configuredMarketProviders, getMarketAvailability } from "./marketPricingProviders.js";
+import { registerDatasheetViewRoute } from "./datasheetViewRoute.js";
 
 dotenv.config();
 
@@ -46,6 +47,7 @@ const distPath = path.resolve(__dirname, "../dist");
 const companySitesPath = path.resolve(__dirname, "../company-sites");
 
 const app = express();
+registerDatasheetViewRoute(app);
 
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3001;
 

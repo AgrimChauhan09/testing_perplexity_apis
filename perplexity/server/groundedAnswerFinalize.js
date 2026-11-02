@@ -18,6 +18,7 @@ import {
   resolvePartHintForDatasheet,
 } from "./rochesterDatasheetLinkInject.js";
 import { buildParametricDatasheetSourcesMarkdown } from "./parametricPresentation.js";
+import { rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
 
 /** Remove model-written Official sources (often broken after client URL stripping). */
 export function stripOfficialSourcesSection(text = "") {
@@ -585,7 +586,10 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   } = options;
 
   if (narrowFollowUp) {
-    return condenseNarrowFollowUpAnswer(rawText);
+    return rewriteMarkdownDatasheetLinksForBrowser(
+      condenseNarrowFollowUpAnswer(rawText),
+      "rochester-electronics"
+    );
   }
 
   const split = splitEmbeddedRelatedQuestions(String(rawText));
@@ -597,7 +601,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   body = body.replace(/\[([^\]]+)\]\(\s*\)/g, "$1");
 
   if (datasheetOnly) {
-    return body.trim();
+    return rewriteMarkdownDatasheetLinksForBrowser(body.trim(), "rochester-electronics");
   }
 
   if (options.pruneHollowDatasheet) {
@@ -605,13 +609,21 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     body = flattenRochesterResearchHeadings(body);
   }
 
-  const official = buildOfficialSourcesMarkdown(searchResults, {
+  let official = buildOfficialSourcesMarkdown(searchResults, {
     query,
     topicHint,
     maxItems: 5,
     companyName,
     parametricResearch: Boolean(options.parametricResearch),
   });
+  // The answer body already exposes the single canonical PDF. Do not print
+  // the same datasheet a second time under Official sources.
+  if (/^#{1,3}\s*Datasheet\b/im.test(body) && official) {
+    const kept = official
+      .split("\n")
+      .filter((line) => !/datasheet|\.pdf/i.test(line));
+    official = kept.length > 1 ? kept.join("\n") : "";
+  }
   const related =
     relatedQuestions.length > 0 ? relatedQuestions : split.questions;
 
@@ -620,5 +632,5 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   const relatedBlock = formatRelatedQuestionsBlock(related);
   if (relatedBlock) parts.push(relatedBlock.trimStart());
 
-  return parts.join("\n").trim();
+  return rewriteMarkdownDatasheetLinksForBrowser(parts.join("\n").trim(), "rochester-electronics");
 }

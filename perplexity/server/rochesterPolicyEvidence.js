@@ -61,7 +61,7 @@ const POLICY_SOURCES = {
 };
 
 const POLICY_INTENT_RE =
-  /\b(obsolete|obsolescence|discontinued|eol|end[- ]of[- ]life|legacy|lifecycle|long[- ]term supply|licensed manufacturing|replicat(?:e|ion)|authorized(?:\s+source|\s+distribution)?|traceability|traceable|certificate of conformance|\bcoc\b|aerospace[- ]qualified|quality policy|bom|bill of materials|product list|upload|portal workflow)\b/i;
+  /\b(obsolete|obsolescence|discontinued|eol|end[- ]of[- ]life|legacy|lifecycle|long[- ]term supply|licensed manufacturing|replicat(?:e|ion)|authorized(?:\s+source|\s+distribution)?|traceability|traceable|certificate of conformance|\bcoc\b|aerospace[- ]qualified|quality policy|bom|bill of materials|product list|upload|portal workflow|help center|knowledge base|customer support|return policy|warranty|not a broker|broker[- ]sourced|original manufacturer parts?)\b/i;
 const TECHNICAL_DOCUMENT_RE =
   /\b(datasheet|data sheet|\bpdf\b|pinout|package|operating voltage|supply voltage|dropout|rds\(?on\)?|electrical characteristics|timing|temperature rating|specification)\b/i;
 
@@ -69,12 +69,16 @@ const TECHNICAL_DOCUMENT_RE =
  * Company/service questions cannot be grounded by a random product PDF. An
  * explicit technical-document request keeps the normal product RAG path.
  */
-export function isRochesterPolicyOnlyTurn(query = "", topicHint = "") {
+export function isRochesterPolicyOnlyTurn(query = "", topicHint = "", messages = [], conversationState = null) {
   const q = String(query || "").trim();
-  if (!q || !POLICY_INTENT_RE.test(q)) return false;
+  const documentationFollowUp =
+    conversationState?.intentPrimary === "SOURCING_DOCUMENTATION_FOLLOWUP" ||
+    (/\b(document(?:ation|s)?|proof|evidence|certificate|coc|traceability|lot(?:\s+code)?|date code|packing|reel)\b/i.test(q) &&
+      /\b(that|this|it|previous|above|claim|sourc|broker|oem|authorized|original manufacturer)\b/i.test(q));
+  if (!q || (!POLICY_INTENT_RE.test(q) && !documentationFollowUp)) return false;
   // A prior chat topic must not make a policy question inherit an unrelated
   // datasheet. An explicit document/spec request below remains technical.
-  return !TECHNICAL_DOCUMENT_RE.test(q);
+  return documentationFollowUp || !TECHNICAL_DOCUMENT_RE.test(q);
 }
 
 /** Return only official first-party pages relevant to the service question. */
@@ -85,7 +89,7 @@ export function policyEvidenceForRochesterQuery(query = "") {
   if (/replicat|drop[- ]in|pin[- ]compatible|redesign/.test(q)) keys.add("replication");
   if (/long[- ]term|tls\s*360|program/.test(q)) keys.add("tls360");
   if (/industrial/.test(q)) keys.add("industrial");
-  if (/traceab|certificate|\bcoc\b|quality|aerospace/.test(q)) {
+  if (/traceab|certificate|\bcoc\b|quality|aerospace|document|proof|evidence|lot code|date code|packing|reel/.test(q)) {
     keys.add("authorized");
     keys.add("quality");
   }

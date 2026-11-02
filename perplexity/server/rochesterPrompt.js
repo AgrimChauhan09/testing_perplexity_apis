@@ -188,6 +188,15 @@ export function buildRochesterTurnInstructions({
     lines.push(conversationConstraintsText);
   }
 
+  if (conversationState?.intentPrimary === "SOURCING_DOCUMENTATION_FOLLOWUP") {
+    return [
+      "SOURCING_DOCUMENTATION_FOLLOWUP: resolve 'that' to the previous sourcing/authenticity claim, not to the active MPN's technical specifications.",
+      "Answer only with CoC, lot/date-code traceability, packaging/reel/label records, and Rochester's authorized-sourcing policy.",
+      "State clearly that a catalog listing or policy page does not prove a specific shipment; shipment proof must be confirmed for the quoted lot.",
+      "Do NOT include a technical overview, datasheet, stock, price, package, ECCN, HTS, or a table. No next-step question.",
+    ].join("\n");
+  }
+
   const userTurnCount = threadMessages.filter((m) => m?.role === "user").length;
   if (
     conversationState?.promptBlock &&
@@ -403,7 +412,7 @@ export function buildRochesterTurnInstructions({
 
   if (datasheetRagMode && theoryOnlyTurn) {
     lines.push(
-      "THEORY / GENERAL ELECTRONICS QUESTION — no datasheet PDF excerpts are attached for this turn.",
+      "THEORY / GENERAL ELECTRONICS QUESTION — use numbered live search results below when present.",
       "Give a clear, accurate technical explanation (definition, operation, comparison) in plain language.",
       "Do not invent Rochester part numbers or numeric specs without evidence.",
       "No Parameter | Value tables unless the user asked for specific part data.",
@@ -423,7 +432,7 @@ export function buildRochesterTurnInstructions({
     /\b(obsolete|obsolescence|discontinued|eol|end[- ]of[- ]life|legacy|lifecycle|long[- ]term supply|licensed manufacturing|replicat(?:e|ion)|traceability|certificate of conformance|\bcoc\b|bom|bill of materials|product list|portal workflow)\b/i.test(q)
   ) {
     lines.push(
-      "ROCHESTER SERVICE / LIFECYCLE MODE — answer the company-policy or lifecycle question directly from the supplied Rochester policy pages.",
+      "ROCHESTER SERVICE / LIFECYCLE MODE — answer from numbered live search results (Rochester policy, solutions, knowledge base).",
       "Do NOT discuss a component datasheet, PDF, package, pinout, or replacement MPN unless the user supplied a specific part number.",
       "Explain the applicable options at a high level (for example authorized inventory, lifecycle assessment, or licensed manufacturing where applicable) without promising availability, replication, compatibility, qualification, or long-term supply for an unspecified part.",
       "Ask for the original manufacturer MPN, package, annual demand, end-use/qualification needs, and required support horizon as the next step. Do not add a ## Datasheet section."

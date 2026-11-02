@@ -26,9 +26,16 @@ import {
   isRochesterCatalogDiscoveryTurn,
   productListCountFromQuery,
 } from "./rochesterCommerceIntent.js";
-import { interpretRochesterRetrievalStrategy, isRochesterDatasheetRagMode } from "./rochesterQueryInterpretation.js";
 import {
-  isRochesterPolicyOnlyTurn,
+  buildRochesterInformationalSearchQuery,
+  dedupeSearchResultsByUrl,
+  interpretRochesterQueryRoute,
+  interpretRochesterRetrievalStrategy,
+  isRochesterDatasheetRagMode,
+  perplexityDomainFilterForQueryRoute,
+  ROCHESTER_QUERY_ROUTE,
+} from "./rochesterQueryInterpretation.js";
+import {
   policyEvidenceForRochesterQuery,
 } from "./rochesterPolicyEvidence.js";
 import {
@@ -39,13 +46,7 @@ import {
 } from "./rochesterRagSynthesis.js";
 import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
-import { discoverCandidates, fetchTavilySearchResults, DEFAULT_TAVILY_SEARCH_URL } from "./tavilySearch.js";
-import { resolveTavilyApiKey } from "./llmProviderConfig.js";
-import {
-  applySearchResultHardFilters,
-  buildParametricSearchQueries,
-  queryWantsParametricCatalogFallback,
-} from "./rochesterCatalogFilters.js";
+import { queryWantsParametricCatalogFallback } from "./rochesterCatalogFilters.js";
 import { createTtlCache } from "./ttlCache.js";
 import { sanitizeGroundedAnswerText } from "./answerSanitizer.js";
 import { parametricRagCitationUrls } from "./parametricPresentation.js";
@@ -110,6 +111,7 @@ import {
   tryAnswerProcurementFromMemory,
   tryAnswerProcurementFromCatalogResults,
   tryMemoryDeterministicAnswer,
+  isStockOrPriceFollowUp,
 } from "./rochesterProductMemory.js";
 import {
   fitGroqSynthesisPayload,
@@ -212,18 +214,22 @@ export async function fetchPerplexitySearchResults({
   searchUrl = "https://api.perplexity.ai/search",
   domains = AE_DOMAINS,
   maxResults = 10,
+  useDomainFilter = true,
 }) {
+  const body = {
+    query,
+    max_results: Math.min(20, Math.max(1, maxResults)),
+  };
+  if (useDomainFilter && Array.isArray(domains) && domains.length) {
+    body.search_domain_filter = [...domains];
+  }
   const res = await fetch(searchUrl, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      query,
-      max_results: Math.min(20, Math.max(1, maxResults)),
-      search_domain_filter: [...domains],
-    }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(20_000),
   });
   const text = await res.text();
@@ -238,6 +244,40 @@ export async function fetchPerplexitySearchResults({
   }
   const results = Array.isArray(data.results) ? data.results : [];
   return results;
+}
+
+/** Perplexity Search + optional static policy pages for Rochester informational turns. */
+async function fetchRochesterInformationalEvidence({
+  userQuery,
+  topicHint,
+  queryRoute,
+  perplexityApiKey,
+  searchUrl,
+  clientConfig,
+  maxSearchResults,
+}) {
+  const staticPolicy =
+    queryRoute?.kind === "service_policy" ? policyEvidenceForRochesterQuery(userQuery) : [];
+  if (!perplexityApiKey) {
+    return staticPolicy.length ? staticPolicy : [];
+  }
+  const searchQ = buildRochesterInformationalSearchQuery(userQuery, queryRoute, topicHint);
+  const domainFilter = perplexityDomainFilterForQueryRoute(queryRoute, clientConfig);
+  let hits = [];
+  try {
+    hits = await fetchPerplexitySearchResults({
+      query: searchQ,
+      apiKey: perplexityApiKey,
+      searchUrl,
+      domains: domainFilter || AE_DOMAINS,
+      maxResults: maxSearchResults,
+      useDomainFilter: Boolean(domainFilter?.length),
+    });
+  } catch (err) {
+    console.warn("[Rochester informational search] Perplexity failed:", err.message);
+  }
+  if (!hits.length && staticPolicy.length) return staticPolicy;
+  return dedupeSearchResultsByUrl([...staticPolicy, ...hits]);
 }
 
 function clientName(clientConfig) {
@@ -890,6 +930,11 @@ export async function streamProTierAnswer({
         memoryFirstAnswer = null;
         requiresFreshSearch = true;
       }
+      if (!requestedPart && isStockOrPriceFollowUp(userQuery)) {
+        // A live commercial lookup is still required, but the answer must be
+        // only the requested availability/pricing facet—not a fresh part brief.
+        isNarrowFollowUp = true;
+      }
     }
     if (newTopicTurn) {
       memoryFirstAnswer = null;
@@ -945,6 +990,8 @@ export async function streamProTierAnswer({
         requiresFreshCatalogSearch: requiresFreshSearch,
       })
     : null;
+  const rochesterQueryRoute =
+    isRochesterClient ? rochesterRetrieval?.queryRoute || interpretRochesterQueryRoute(userQuery, messages, { topicHint, skipSiteSearch }) : null;
   const commerceSupplement =
     isRochesterClient && Boolean(rochesterRetrieval?.commerceSupplement) && !skipSiteSearch;
   const catalogDiscoveryTurn = commerceSupplement;
@@ -954,12 +1001,15 @@ export async function streamProTierAnswer({
         JSON.stringify({
           strategy: rochesterRetrieval?.strategy,
           reason: rochesterRetrieval?.reason,
-          tavilyPrimary: true,
+          commerceCrawlerOnly: true,
           commerceSupplement,
         })
     );
   }
 
+  /* Tavily product discovery is retired. Rochester product, price, and stock
+     evidence now comes exclusively from the Rochester commerce crawler. */
+  /*
   const tavilyApiKey = isRochesterClient
     ? String(resolveTavilyApiKey(readEnvVar || (() => ""), initialEnv || {}) || "").trim()
     : "";
@@ -968,12 +1018,17 @@ export async function streamProTierAnswer({
     initialEnv?.TAVILY_SEARCH_URL ||
     DEFAULT_TAVILY_SEARCH_URL;
 
-  if (isRochesterClient && !tavilyApiKey && !rochesterDatasheetRagMode) {
+  if (
+    isRochesterClient &&
+    !tavilyApiKey &&
+    !rochesterDatasheetRagMode &&
+    !String(perplexityApiKey || "").trim()
+  ) {
     stopHeartbeat();
     res.write(
       `data: ${JSON.stringify({
         error:
-          "Rochester site search requires Tvailly_API_KEY (or TAVILY_API_KEY) in .env. Groq synthesis is unchanged.",
+          "Rochester requires PERPLEXITY_API_KEY (Search API) and/or TAVILY_API_KEY in .env for site search. Groq synthesis is unchanged.",
       })}\n\n`
     );
     res.write("data: [DONE]\n\n");
@@ -1024,10 +1079,13 @@ export async function streamProTierAnswer({
     );
     return filtered;
   };
+  */
 
   let siteSearchFetch = fetchSearchResults;
   if (isRochesterClient) {
-    siteSearchFetch = rochesterTavilyFetch;
+    // Rochester product facts come only from the commerce crawler. Policy
+    // turns use Perplexity explicitly below; no Tavily request is permitted.
+    siteSearchFetch = async () => [];
   }
 
   const rochesterState =
@@ -1122,19 +1180,30 @@ export async function streamProTierAnswer({
       const listPlan = productListCountFromQuery(userQuery);
       if (listPlan?.count) rochesterProductListCount = listPlan.count;
       const topK = ragTopK();
-      const parametricTurn = isRochesterParametricEngineeringQuery(userQuery);
-      const policyOnlyTurn = isRochesterPolicyOnlyTurn(userQuery, topicHint);
+      const parametricTurn =
+        rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG ||
+        isRochesterParametricEngineeringQuery(userQuery);
+      const informationalTurn =
+        rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED;
 
-      if (policyOnlyTurn) {
-        // Service/lifecycle questions have no product identity to validate.
-        // Supplying a nearest-neighbour PDF here creates a misleading source.
-        searchResults = policyEvidenceForRochesterQuery(userQuery);
-        ragPolicyTurn = true;
+      if (informationalTurn) {
+        searchResults = await fetchRochesterInformationalEvidence({
+          userQuery,
+          topicHint,
+          queryRoute: rochesterQueryRoute,
+          perplexityApiKey,
+          searchUrl,
+          clientConfig,
+          maxSearchResults,
+        });
+        ragPolicyTurn = rochesterQueryRoute?.kind === "service_policy";
+        ragTheoryOnlyTurn = rochesterQueryRoute?.kind === "general_theory";
         console.info(
           "[Rochester retrieval] " +
             JSON.stringify({
-              strategy: "official_policy",
-              mode: "service_or_lifecycle",
+              strategy: "perplexity_informational",
+              kind: rochesterQueryRoute?.kind,
+              reason: rochesterQueryRoute?.reason,
               hits: searchResults.length,
             })
         );
@@ -1263,15 +1332,22 @@ export async function streamProTierAnswer({
       }
       catalogResults = [];
     } else {
+    const informationalTurn =
+      rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED;
+
     const siteSearch = skipSiteSearch
       ? Promise.resolve([])
-      : (async () => {
-          let hits = await runSearch(searchQuery);
-          if (!hits?.length && topicHint && topicHint !== searchQuery) {
-            hits = await runSearch(topicHint);
-          }
-          return hits;
-        })();
+      : informationalTurn
+        ? fetchRochesterInformationalEvidence({
+            userQuery,
+            topicHint,
+            queryRoute: rochesterQueryRoute,
+            perplexityApiKey,
+            searchUrl,
+            clientConfig,
+            maxSearchResults,
+          }).catch(() => [])
+        : Promise.resolve([]);
 
     if (usesRochesterCatalog(clientConfig)) {
       const perplexityDeadlineMs = 32_000;
@@ -1344,9 +1420,6 @@ export async function streamProTierAnswer({
         }
       }
 
-      if (!searchResults.length && !skipSiteSearch) {
-        searchResults = await runSearch(userQuery);
-      }
       if (
         !searchResults.length &&
         !skipSiteSearch &&
@@ -1501,6 +1574,19 @@ export async function streamProTierAnswer({
       tryAnswerProcurementFromCatalogResults(userQuery, partForQty, catalogResults) ||
       tryAnswerProcurementFromMemory(userQuery, partForQty, productMemory, messages);
     if (qtyAnswer) rochesterDeterministicAnswer = qtyAnswer;
+  } else if (
+    isRochester &&
+    commerceSupplement &&
+    topicHint &&
+    isStockOrPriceFollowUp(userQuery)
+  ) {
+    // "stock of this product?" is a narrow follow-up: resolve the active
+    // MPN from conversation state and return catalog facts directly. This
+    // must never fall through to Groq's full commercial-details template.
+    rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(
+      searchResults,
+      topicHint
+    );
   } else if (catalogLookupTurn && !specLookupTurn && commerceSupplement) {
     rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(
       searchResults,

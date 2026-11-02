@@ -6,7 +6,12 @@ import { cleanAiResponseText, promoteFactLinesToLists } from "../utils/cleanAiRe
 
 export const StreamingMarkdown = memo(function StreamingMarkdown({ text }) {
   const stripped = stripCopilotStatusText(text ?? "");
-  const body = promoteFactLinesToLists(cleanAiResponseText(stripped));
+  const cleaned = promoteFactLinesToLists(cleanAiResponseText(stripped))
+    .replace(/\\([\[\]\(\)])/g, "$1");
+  const body = cleaned.replace(
+    /\]\(\/api\/datasheet\/view\?url=([^\s)]+)\)/g,
+    (_, url) => "](" + window.location.origin + "/api/datasheet/view?url=" + url + ")"
+  );
   if (!body.trim()) return null;
   return (
     <StreamMD
