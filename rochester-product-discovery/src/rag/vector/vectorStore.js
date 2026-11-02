@@ -136,6 +136,22 @@ export class LocalVectorStore {
     scored.sort((a, b) => b.similarity - a.similarity);
     return scored.slice(0, topK);
   }
+
+  async deleteByDocumentId(documentId) {
+    const key = String(documentId || "").trim();
+    if (!key) return 0;
+    const before = this.records.length;
+    this.records = this.records.filter((r) => String(r.metadata?.documentId || "") !== key);
+    const removed = before - this.records.length;
+    if (removed > 0) {
+      this.manifest.count = this.records.length;
+      this.manifest.updatedAt = new Date().toISOString();
+      const body = this.records.map((r) => JSON.stringify(r)).join("\n") + "\n";
+      await fs.writeFile(this.recordsPath, body);
+      await fs.writeFile(this.manifestPath, JSON.stringify(this.manifest, null, 2));
+    }
+    return removed;
+  }
 }
 
 export class ChromaCloudStore {
@@ -217,6 +233,18 @@ export class ChromaCloudStore {
     }
     return out;
   }
+
+  async deleteByDocumentId(documentId) {
+    await this.init();
+    const key = String(documentId || "").trim();
+    if (!key) return 0;
+    try {
+      await this.collection.delete({ where: { documentId: key } });
+      return 1;
+    } catch {
+      return 0;
+    }
+  }
 }
 
 export class ChromaHttpStore {
@@ -289,6 +317,18 @@ export class ChromaHttpStore {
       });
     }
     return out;
+  }
+
+  async deleteByDocumentId(documentId) {
+    await this.init();
+    const key = String(documentId || "").trim();
+    if (!key) return 0;
+    try {
+      await this.collection.delete({ where: { documentId: key } });
+      return 1;
+    } catch {
+      return 0;
+    }
   }
 }
 
