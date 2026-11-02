@@ -937,19 +937,19 @@ export async function streamProTierAnswer({
   const rochesterRetrieval = isRochesterClient
     ? interpretRochesterRetrievalStrategy(userQuery, messages, {
         catalogListContinuation,
-        skipSiteSearch,
+        skipSiteSearch: isRochesterNonTechnicalSearchQuery(userQuery) ? false : skipSiteSearch,
         topicHint,
         requiresFreshCatalogSearch: requiresFreshSearch,
       })
     : null;
   const rochesterPerplexitySearch =
-    isRochesterClient &&
-    rochesterRetrieval?.strategy === "perplexity_search" &&
-    !skipSiteSearch;
+    isRochesterClient && rochesterRetrieval?.strategy === "perplexity_search";
+  const rochesterCommerceTopicHint = topicHint;
   if (rochesterPerplexitySearch) {
-    // Company-level questions must not inherit a prior part number/topic.
+    // Company-level questions must not be answered from stale product memory.
+    skipSiteSearch = false;
+    memoryFirstAnswer = null;
     topicHint = "";
-    activePart = "";
   }
   const commerceSupplement =
     isRochesterClient && Boolean(rochesterRetrieval?.commerceSupplement) && !skipSiteSearch;
@@ -1296,7 +1296,7 @@ export async function streamProTierAnswer({
 
       if (commerceSupplement && !skipSiteSearch) {
         const commerceQuery =
-          topicHint ||
+          (rochesterPerplexitySearch ? rochesterCommerceTopicHint : topicHint) ||
           extractRequestedCatalogPart(userQuery) ||
           catalogListContinuation?.baseUserQuery ||
           searchQuery ||
