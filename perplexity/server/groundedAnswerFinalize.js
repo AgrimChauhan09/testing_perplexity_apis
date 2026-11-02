@@ -423,6 +423,15 @@ export function buildOfficialSourcesMarkdown(results = [], options = {}) {
   }
 
   if (!lines.some((line) => /\.pdf/i.test(line)) && topicHint) {
+    for (const item of ranked) {
+      const fromSnippet = catalogDatasheetUrlFromSnippet(item, topicHint);
+      if (fromSnippet) {
+        append({ url: fromSnippet, title: `${topicHint} datasheet (PDF)` });
+        break;
+      }
+    }
+  }
+  if (!lines.some((line) => /\.pdf/i.test(line)) && topicHint) {
     const mapped = lookupTestpackDatasheetUrl(topicHint);
     if (mapped) {
       append({ url: mapped, title: `${topicHint} datasheet (PDF)` });
@@ -534,7 +543,15 @@ function injectVerifiedDatasheetLinks(body = "", searchResults = [], topicHint =
     topicHint: part,
     query: `${part} datasheet`,
   });
-  let pdfUrl = resolved?.url || "";
+  let pdfUrl = "";
+  for (const item of ranked) {
+    if (!(item.officialCatalogRecord || item.sourceType === "catalog")) continue;
+    const fromSnippet = catalogDatasheetUrlFromSnippet(item, part);
+    if (fromSnippet) {
+      pdfUrl = fromSnippet;
+      break;
+    }
+  }
   for (const item of ranked) {
     const url = datasheetUrlFromResult(item);
     const mpn = String(item.listProductMpn || item.title || "").trim();
@@ -542,19 +559,10 @@ function injectVerifiedDatasheetLinks(body = "", searchResults = [], topicHint =
       url &&
       (datasheetUrlMatchesPart(url, part) ||
         normalizePartKey(mpn) === normalizePartKey(part) ||
-        lookupTestpackDatasheetUrl(part) === url)
+        /datasheet/i.test(String(item.title || "")))
     ) {
       pdfUrl = url;
       break;
-    }
-  }
-  if (!pdfUrl) {
-    for (const item of ranked) {
-      const fromSnippet = catalogDatasheetUrlFromSnippet(item, part);
-      if (fromSnippet) {
-        pdfUrl = fromSnippet;
-        break;
-      }
     }
   }
   if (!pdfUrl) pdfUrl = lookupTestpackDatasheetUrl(part);

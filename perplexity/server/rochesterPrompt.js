@@ -30,8 +30,12 @@ const MISSING_PRODUCT_BLOCK =
 /** User explicitly asked for commerce fields in this message (not the default B2B research turn). */
 export function rochesterQueryRequestsCommerce(question = "") {
   const q = String(question || "");
-  return /\b(stock|in stock|availability|available now|price|pricing|moq|quote|rfq|cost|lead time|how much|unit price|qty|quantity needed)\b/i.test(
-    q
+  return (
+    /\b(stock|in stock|availability|available now|price|pricing|moq|quote|rfq|cost|lead time|how much|unit price|qty|quantity needed)\b/i.test(
+      q
+    ) ||
+    /\b(pieces?|pcs)\b/i.test(q) ||
+    /\bneed\s+[\d,]+\b/i.test(q)
   );
 }
 

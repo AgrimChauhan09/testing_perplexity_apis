@@ -188,10 +188,15 @@ export async function enrichProductsWithSellableStock(
 ) {
   const list = Array.isArray(products) ? products.filter((p) => p?.id) : [];
   if (!list.length) return list;
-  const cap = 8;
+  const sorted = [...list].sort((a, b) => {
+    const ia = Number(a?.fields?.TotalInventory__c?.value ?? a?.fields?.TotalInventory__c ?? 0);
+    const ib = Number(b?.fields?.TotalInventory__c?.value ?? b?.fields?.TotalInventory__c ?? 0);
+    return ib - ia;
+  });
+  const cap = Math.min(sorted.length, 12);
   const t0 = Date.now();
   const pairs = await Promise.all(
-    list.slice(0, cap).map(async (product) => {
+    sorted.slice(0, cap).map(async (product) => {
       const units = await fetchSellableStockUnits(cfg, product.id, fetchImpl, timeoutMs).catch(() => null);
       return [product.id, units];
     })

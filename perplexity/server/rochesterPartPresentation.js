@@ -80,9 +80,8 @@ export function repairRochesterPartAnswerProse(text = "", options = {}) {
     conversationState: options.conversationState,
   });
   const mpn = dsHint?.part || part;
-  const pdfFromRegistry = dsHint?.url || "";
   const pdfPick = mpn ? pickBestDatasheetUrl(results, mpn) : null;
-  const pdfUrl = pdfPick?.url || pdfFromRegistry;
+  const pdfUrl = pdfPick?.url || "";
 
   if (mpn && pdfUrl) {
     out = applyVerifiedDatasheetMarkdown(out, mpn, pdfUrl);

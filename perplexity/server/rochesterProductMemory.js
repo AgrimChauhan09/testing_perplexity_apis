@@ -13,6 +13,10 @@ import {
 import { collectCanonicalAssistantProductOrder } from "./conversationContext.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
+import {
+  isBetterCatalogRowForOpn,
+  partFromCatalogRow,
+} from "./rochesterCatalogExtract.js";
 
 function extractLastUserQuery(messages = []) {
   const lastUser = [...messages].reverse().find((m) => m?.role === "user");
@@ -1020,9 +1024,20 @@ export function formatProductMemoryForSynthesis(memory = null, options = {}) {
 
 export function mergeCatalogIntoMemory(memory, catalogResults = [], part = "") {
   if (!memory) return;
+  const focusKey = part ? normalizePartKey(part) : "";
+  const bestByOpn = new Map();
   for (const item of catalogResults) {
-    const hint = part || extractPartCandidates(`${item.title} ${item.snippet}`, { max: 1 })[0];
-    if (!hint) continue;
-    ingestCatalogSnippet(memory, hint, item.snippet);
+    if (item?.sourceType !== "catalog" && !item?.officialCatalogRecord) continue;
+    const opn = partFromCatalogRow(item);
+    if (!opn) continue;
+    const key = normalizePartKey(opn);
+    if (focusKey && key !== focusKey) continue;
+    const prev = bestByOpn.get(key);
+    if (!prev || isBetterCatalogRowForOpn(item, prev)) bestByOpn.set(key, item);
+  }
+  for (const item of bestByOpn.values()) {
+    const opn = partFromCatalogRow(item);
+    if (!opn) continue;
+    ingestCatalogSnippet(memory, opn, item.snippet);
   }
 }
