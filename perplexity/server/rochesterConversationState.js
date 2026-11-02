@@ -7,6 +7,7 @@ import { collectUserIntroducedParts, parseOrderedProductsFromAssistantBody } fro
 import { pickMessageScopeForSearch, sliceMessagesForActiveTopic, isStandaloneTopicAnchor } from "./conversationContext.js";
 import { extractPartCandidates } from "./partNumbers.js";
 import { classifyRochesterIntent } from "./rochesterIntent.js";
+import { extractLastRochesterClaim } from "./rochesterClaimContext.js";
 
 const FLASH_RE = /\b(?:at least|>=|≥|minimum|min\.?)\s*(\d+(?:\.\d+)?)\s*(?:kb|k\s*b)\s*(?:of\s+)?flash\b/i;
 const FLASH_RE2 = /\bflash\b[^.]{0,40}\b(?:at least|>=|≥|minimum)\s*(\d+(?:\.\d+)?)\s*(?:kb|k\s*b)\b/i;
@@ -40,6 +41,8 @@ function emptyState() {
     removedConstraints: [],
     intentPrimary: null,
     intentSecondary: [],
+    lastClaimType: null,
+    lastClaimText: "",
   };
 }
 
@@ -221,6 +224,9 @@ export function buildRochesterConversationState(messages = [], userQuery = "") {
   }
 
   const lastUser = [...list].reverse().find((m) => m?.role === "user");
+  const lastClaim = extractLastRochesterClaim(list.slice(0, -1));
+  state.lastClaimType = lastClaim.type;
+  state.lastClaimText = lastClaim.text;
   const classified = classifyRochesterIntent(lastUser?.content || "", state);
   state.intentPrimary = classified.primary;
   state.intentSecondary = classified.secondary;

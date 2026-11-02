@@ -494,19 +494,14 @@ export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart
     } else if (stock) {
       lead.push(`**Availability:** ${stock}.`);
     }
-    if (pkg) lead.push(`**Package listed:** ${pkg}.`);
     if (price && !/not shown/i.test(price)) lead.push(`**Unit price (catalogue):** ${price}.`);
-    const tierLine = read("Price tiers") || read("Published price tiers");
+    const tierLine = formatCatalogPriceTiers(read("Price tiers") || read("Published price tiers"));
     if (tierLine && !/not shown/i.test(tierLine)) {
       lead.push(`**Volume pricing:** ${tierLine}.`);
     }
     const lines = [lead.join(" ")];
-    if (match.pageUrl) {
-      lines.push("", `[${match.listedPart} – Rochester Electronics](${match.pageUrl})`);
-    }
-    const ds = formatDatasheetMarkdownSection(match.listedPart, match.pdfUrl);
-    if (ds) lines.push("", ds);
-    if (table) lines.push("", table);
+    // Availability is a narrow commerce answer. Keep specs, datasheet, and
+    // catalogue tables out unless the user explicitly asks for them.
     return lines.join("\n").trim();
   }
 
@@ -525,4 +520,18 @@ export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart
     "If you meant a different suffix, share the full manufacturer OPN or a datasheet scan and I can check again."
   );
   return lines.join("\n").trim();
+}
+
+function formatCatalogPriceTiers(value = "") {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  const withGroupedNumbers = text.replace(/\b\d{4,}\b/g, (raw) =>
+    Number(raw).toLocaleString("en-US")
+  );
+  return withGroupedNumbers
+    .replace(/\s*(?:;|\||•|·)\s*/g, " · ")
+    .replace(/\s*-\s*/g, "–")
+    .replace(/\s*@\s*/g, " @ ")
+    .replace(/\s+/g, " ")
+    .trim();
 }

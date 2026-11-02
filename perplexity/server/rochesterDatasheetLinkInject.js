@@ -29,6 +29,22 @@ export function applyVerifiedDatasheetMarkdown(out = "", part = "", pdfUrl = "")
   const label = `${mpn} datasheet (PDF)`;
   const linkMd = `[${label}](${url})`;
 
+  // The model can cite an ST PDF while the catalogue carries Rochester's
+  // Widen PDF. Keep one canonical link for the part instead of showing both.
+  text = text.replace(
+    /^#{1,3}\s*Datasheet[^\n]*\n[\s\S]*?(?=\n#{1,3}\s+\S|\n*$)/i,
+    "## Datasheet\n\n" + linkMd
+  );
+  text = text
+    .split("\n")
+    .filter((line) => {
+      const isDatasheetLink =
+        /\[[^\]]*(?:datasheet|PDF)[^\]]*\]\(https?:\/\/[^)]+\)/i.test(line);
+      return !isDatasheetLink || line.includes(url);
+    })
+    .join("\n")
+    .trim();
+
   text = text.replace(
     /\[([^\]]*(?:datasheet|PDF)[^\]]*)\]\(\s*\)/gi,
     linkMd
