@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import AeIcon from "../AeIcon";
 import {
   canAccessSearchMode,
-  normalizeSearchMode,
+  searchModeForPicker,
   SEARCH_TIER_OPTIONS,
 } from "../../constants/searchModes";
 import { normalizeUserPlan } from "../../constants/userPlan";
@@ -27,9 +27,9 @@ export default function SearchModelPicker({
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
   const plan = normalizeUserPlan(userPlan);
-  const normalizedMode = normalizeSearchMode(searchMode);
+  const pickerMode = searchModeForPicker(searchMode);
   const activeOption =
-    SEARCH_TIER_OPTIONS.find((opt) => opt.id === normalizedMode) || SEARCH_TIER_OPTIONS[0];
+    SEARCH_TIER_OPTIONS.find((opt) => opt.id === pickerMode) || SEARCH_TIER_OPTIONS[0];
 
   useEffect(() => {
     if (!open) return undefined;
@@ -88,7 +88,7 @@ export default function SearchModelPicker({
             <div className="ae-model-picker-menu-head">Choose search mode</div>
             {SEARCH_TIER_OPTIONS.map((option) => {
               const locked = !canAccessSearchMode(option.id, plan);
-              const selected = option.id === normalizedMode;
+              const selected = option.id === pickerMode;
               return (
                 <button
                   key={option.id}
