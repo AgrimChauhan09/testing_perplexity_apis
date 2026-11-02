@@ -26,11 +26,8 @@ import {
   isRochesterCatalogDiscoveryTurn,
   productListCountFromQuery,
 } from "./rochesterCommerceIntent.js";
-import { interpretRochesterRetrievalStrategy, isRochesterDatasheetRagMode } from "./rochesterQueryInterpretation.js";
-import {
-  isRochesterPolicyOnlyTurn,
-  policyEvidenceForRochesterQuery,
-} from "./rochesterPolicyEvidence.js";
+import { interpretRochesterRetrievalStrategy, isRochesterDatasheetRagMode, isRochesterNonTechnicalSearchQuery } from "./rochesterQueryInterpretation.js";
+import { isRochesterPolicyOnlyTurn } from "./rochesterPolicyEvidence.js";
 import {
   appendRagNumericHint,
   ragGroqBudget,
@@ -945,6 +942,15 @@ export async function streamProTierAnswer({
         requiresFreshCatalogSearch: requiresFreshSearch,
       })
     : null;
+  const rochesterPerplexitySearch =
+    isRochesterClient &&
+    rochesterRetrieval?.strategy === "perplexity_search" &&
+    !skipSiteSearch;
+  if (rochesterPerplexitySearch) {
+    // Company-level questions must not inherit a prior part number/topic.
+    topicHint = "";
+    activePart = "";
+  }
   const commerceSupplement =
     isRochesterClient && Boolean(rochesterRetrieval?.commerceSupplement) && !skipSiteSearch;
   const catalogDiscoveryTurn = commerceSupplement;
@@ -968,7 +974,7 @@ export async function streamProTierAnswer({
     initialEnv?.TAVILY_SEARCH_URL ||
     DEFAULT_TAVILY_SEARCH_URL;
 
-  if (isRochesterClient && !tavilyApiKey && !rochesterDatasheetRagMode) {
+  if (isRochesterClient && !tavilyApiKey && !rochesterDatasheetRagMode && !rochesterPerplexitySearch) {
     stopHeartbeat();
     res.write(
       `data: ${JSON.stringify({
@@ -1027,7 +1033,9 @@ export async function streamProTierAnswer({
 
   let siteSearchFetch = fetchSearchResults;
   if (isRochesterClient) {
-    siteSearchFetch = rochesterTavilyFetch;
+    siteSearchFetch = rochesterPerplexitySearch
+      ? fetchPerplexitySearchResults
+      : rochesterTavilyFetch;
   }
 
   const rochesterState =
@@ -1062,7 +1070,7 @@ export async function streamProTierAnswer({
       });
     if (bypassSearchCache) return exec();
     return searchResultsCache.resolve(
-      `${clientConfig.clientId}|${searchMode}|${maxSearchResults}|${String(query).toLowerCase()}`,
+      `${clientConfig.clientId}|${rochesterPerplexitySearch ? "perplexity" : searchMode}|${maxSearchResults}|${String(query).toLowerCase()}`,
       exec
     );
   };
@@ -1123,12 +1131,18 @@ export async function streamProTierAnswer({
       if (listPlan?.count) rochesterProductListCount = listPlan.count;
       const topK = ragTopK();
       const parametricTurn = isRochesterParametricEngineeringQuery(userQuery);
-      const policyOnlyTurn = isRochesterPolicyOnlyTurn(userQuery, topicHint);
+      const policyOnlyTurn = isRochesterPolicyOnlyTurn(userQuery, topicHint) || isRochesterNonTechnicalSearchQuery(userQuery);
 
       if (policyOnlyTurn) {
         // Service/lifecycle questions have no product identity to validate.
         // Supplying a nearest-neighbour PDF here creates a misleading source.
-        searchResults = policyEvidenceForRochesterQuery(userQuery);
+        searchResults = await fetchPerplexitySearchResults({
+          query: searchQuery || userQuery,
+          apiKey: perplexityApiKey,
+          searchUrl,
+          domains: [...new Set([...(clientConfig.domains || []), "knowledge.rocelec.com"])],
+          maxResults: maxSearchResults,
+        });
         ragPolicyTurn = true;
         console.info(
           "[Rochester retrieval] " +
