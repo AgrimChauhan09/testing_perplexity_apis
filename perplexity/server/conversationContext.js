@@ -602,6 +602,47 @@ export function isTypoClarificationFollowUp(text = "") {
 }
 
 /**
+ * Rochester catalogue MPN for follow-ups after a suffix / typo correction.
+ * Prefer the assistant's listed line over the user's mistyped OPN (e.g. …MMNTXG not …MMNTX).
+ */
+export function resolveAuthoritativeListedMpnFromThread(messages = [], userQuery = "") {
+  const corrected = resolveLikelyCorrectedPartFromThread(messages, userQuery);
+  if (corrected) return corrected;
+
+  const scoped = pickMessageScopeForSearch(
+    messages,
+    userQuery || extractLastUserQuery(messages)
+  );
+  const history = scoped
+    .filter((m) => m && (m.role === "user" || m.role === "assistant"))
+    .slice(0, -1);
+
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role !== "assistant") continue;
+    const body = stripRelatedQuestionsSection(String(history[i].content || ""));
+
+    const closest = body.match(/closest catalogue match is \*\*([^*]+)\*\*/i);
+    if (closest?.[1]?.trim()) return closest[1].trim();
+
+    const exactListing = body.match(/exact listing is \*\*([^*]+)\*\*/i);
+    if (exactListing?.[1]?.trim()) return exactListing[1].trim();
+
+    const fullMpn = body.match(/full manufacturer part number[^*]*\*\*([^*]+)\*\*/i);
+    if (fullMpn?.[1]?.trim()) return fullMpn[1].trim();
+
+    const parts = extractPartCandidates(body, { max: 8 });
+    if (parts.length) {
+      return parts.sort(
+        (a, b) => normalizePartKey(b).length - normalizePartKey(a).length
+      )[0];
+    }
+    break;
+  }
+
+  return resolvePartFromLastAssistant(messages, userQuery);
+}
+
+/**
  * When the assistant already suggested a suffix variant (e.g. …MMNTXG for …MMNTX),
  * use that catalogue MPN on the typo follow-up instead of re-searching the wrong OPN.
  */
@@ -882,7 +923,10 @@ function resolveCompanySearchQuery(messages, userQuery) {
   let topicHint =
     resolveActivePartForFollowUp(messages, userQuery) ||
     resolveCompanyTopicFromMessages(topicScope);
-  if (isTypoClarificationFollowUp(userQuery) || isPriorAnswerRecallFollowUp(userQuery)) {
+  const authoritative = resolveAuthoritativeListedMpnFromThread(messages, userQuery);
+  if (authoritative) {
+    topicHint = authoritative;
+  } else if (isTypoClarificationFollowUp(userQuery) || isPriorAnswerRecallFollowUp(userQuery)) {
     const corrected =
       resolveLikelyCorrectedPartFromThread(messages, userQuery) ||
       resolvePartFromLastAssistant(messages, userQuery);

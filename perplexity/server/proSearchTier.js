@@ -79,6 +79,7 @@ import {
   buildRochesterSpecAndDatasheetAnswer,
   buildRochesterCompliancePolicyAnswer,
   buildRochesterPriorAnswerRecallAnswer,
+  buildRochesterTypoSuffixFollowUpAnswer,
   isRochesterPriorAnswerRecallTurn,
   isRochesterCompliancePolicyQuery,
   isRochesterFulfillmentGuaranteeQuery,
@@ -138,8 +139,10 @@ import {
   sliceMessagesForActiveTopicWindow,
   isRefiningPriorProductSearch,
   resolveLikelyCorrectedPartFromThread,
+  resolveAuthoritativeListedMpnFromThread,
   resolvePartFromLastAssistant,
   isManufacturerBrandConfirmFollowUp,
+  isTypoClarificationFollowUp,
 } from "./conversationContext.js";
 import { isOrdinalProductReferenceQuery, resolveOrdinalProductIndex } from "./conversationEntities.js";
 import {
@@ -920,7 +923,13 @@ export async function streamProTierAnswer({
       if (activePart) topicHint = activePart;
     }
     if (!newTopicTurn) {
-      activePart = activePart || resolveActivePartForFollowUp(messages, userQuery) || topicHint;
+      const authoritative = resolveAuthoritativeListedMpnFromThread(messages, userQuery);
+      if (authoritative && !requestedPart) {
+        activePart = authoritative;
+        topicHint = authoritative;
+      } else if (!activePart) {
+        activePart = resolveActivePartForFollowUp(messages, userQuery) || topicHint;
+      }
     }
     if (
       !requestedPart &&
@@ -1592,6 +1601,17 @@ export async function streamProTierAnswer({
       userQuery,
       topicHint
     );
+  } else if (isRochester && isTypoClarificationFollowUp(userQuery)) {
+    const listed =
+      topicHint || resolveAuthoritativeListedMpnFromThread(messages, userQuery);
+    if (listed) {
+      rochesterDeterministicAnswer = buildRochesterTypoSuffixFollowUpAnswer(
+        messages,
+        userQuery,
+        listed,
+        searchResults
+      );
+    }
   } else if (datasheetTurn) {
     searchResults = await ensureDatasheetEvidence(searchResults, topicHint, clientConfig);
     rochesterDeterministicAnswer = buildRochesterDatasheetAnswer(searchResults, topicHint);
@@ -1908,6 +1928,7 @@ export async function streamProTierAnswer({
   if (clientConfig.clientId === "rochester-electronics" && useGroqSynthesis && !rochesterListDeterministic) {
     const parametricResearch =
       isRochesterParametricEngineeringQuery(userQuery);
+    const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
     const validated = validateRochesterAnswer(accumulatedText, {
       citationUrls: citationsFromSearchResults(
         searchResults,
@@ -1919,7 +1940,8 @@ export async function streamProTierAnswer({
         !datasheetTurn &&
         !catalogLookupTurn &&
         !memoryFacetTurn &&
-        !isRochesterPriorAnswerRecallTurn(userQuery),
+        !isRochesterPriorAnswerRecallTurn(userQuery) &&
+        !typoSuffixTurn,
       turnHint: rochesterState?.intentPrimary || "",
       conversationState: rochesterState,
       userQuery,
@@ -1927,7 +1949,8 @@ export async function streamProTierAnswer({
       topicHint,
       parametricResearch,
       parametricRequirements: parametricContext?.requirements || null,
-      repairPartPresentation: !isRochesterPriorAnswerRecallTurn(userQuery),
+      repairPartPresentation:
+        !isRochesterPriorAnswerRecallTurn(userQuery) && !typoSuffixTurn,
     });
     accumulatedText = validated.text;
     if (
@@ -1957,6 +1980,7 @@ export async function streamProTierAnswer({
   }
 
   if (useGroqSynthesis && !rochesterListDeterministic && !isRochesterCompliancePolicyQuery(userQuery)) {
+    const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
       query: searchQuery || userQuery,
@@ -1964,6 +1988,7 @@ export async function streamProTierAnswer({
       narrowFollowUp,
       datasheetOnly: datasheetTurn,
       priorAnswerRecall: isRochesterPriorAnswerRecallTurn(userQuery),
+      typoSuffixTurn,
       pruneHollowDatasheet: isRochester,
       companyName: clientName(clientConfig),
       parametricResearch: isRochesterParametricEngineeringQuery(userQuery),
