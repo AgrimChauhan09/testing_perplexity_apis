@@ -30,6 +30,28 @@ function parseTemperatureRange(q = "") {
   return { tempMinC: low, tempMaxC: high };
 }
 
+/** Single-point minimum operating temperature (e.g. "needs to operate at −40°C"). */
+export function parseOperatingTempMinCFromQuery(text = "") {
+  const q = String(text || "").replace(/\u2212/g, "-");
+  const span = parseTemperatureRange(q);
+  if (span.tempMinC != null && span.tempMaxC != null) {
+    return Math.min(span.tempMinC, span.tempMaxC);
+  }
+  const operateAt = q.match(
+    /\b(?:must|should|needs?\s+to|has\s+to|required\s+to)\s+(?:operate|work|run|function|survive)\s+(?:at|down\s+to|from|over|up\s+to|between)\s*(-?\d+)\s*(?:°|deg(?:ree)?s?\s*)?c\b/i
+  );
+  if (operateAt) return Number(operateAt[1]);
+  if (/\b(?:operate|operating)\s+at\b/i.test(q)) {
+    const m = q.match(/(-?\d+)\s*(?:°|deg(?:ree)?s?\s*)?c\b/i);
+    if (m) return Number(m[1]);
+  }
+  if (/\b(?:temp|temperature|industrial|extended|cold)\b/i.test(q)) {
+    const m = q.match(/(-?\d+)\s*(?:°|deg(?:ree)?s?\s*)?c\b/i);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
 const MIN_CURRENT_RE =
   /\b(?:at least|minimum|≥|>=|min\.?)\s*(\d+(?:\.\d+)?)\s*(ma|a|ua|µa|μa)\b/i;
 
@@ -77,6 +99,10 @@ export function extractConstraintsFromText(text = "") {
   const temp = parseTemperatureRange(q);
   out.tempMinC = temp.tempMinC;
   out.tempMaxC = temp.tempMaxC;
+  const tempMinOnly = parseOperatingTempMinCFromQuery(q);
+  if (tempMinOnly != null && out.tempMinC == null) {
+    out.tempMinC = tempMinOnly;
+  }
 
   return out;
 }
@@ -166,6 +192,8 @@ export function formatConstraintsForSynthesis(constraints = {}) {
   if (c.packageHints?.length) lines.push(`Package preferences: ${c.packageHints.join(", ")}`);
   if (c.tempMinC != null && c.tempMaxC != null) {
     lines.push(`Operating temperature span mentioned: ${c.tempMinC} °C to ${c.tempMaxC} °C`);
+  } else if (c.tempMinC != null) {
+    lines.push(`Minimum operating temperature required: ${c.tempMinC} °C`);
   }
   if (!lines.length) return "";
   return (

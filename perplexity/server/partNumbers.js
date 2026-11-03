@@ -54,10 +54,60 @@ export function isPartLikeToken(token = "") {
   if (NON_PART_TOKENS.has(lower)) return false;
   if (STANDARD_TOKEN.test(lower)) return false;
   if (AMBIGUOUS_STANDARD_TOKEN.test(lower)) return false;
+  if (/^(?:com\/)?part\//i.test(raw)) return false;
+
+  // CDN/DAM asset ids in PDF URLs (e.g. widenet …/mvjd1j55ya/) — not manufacturer OPNs.
+  if (!/^5962-|^3B47-|^ROCHESTER-TEST-/i.test(raw)) {
+    const upper = (raw.match(/[A-Z]/g) || []).length;
+    if (upper < 2 && raw.length >= 8 && /[a-z].*\d|\d.*[a-z]/i.test(compact)) {
+      return false;
+    }
+  }
 
   // A product code carries digits past the leading letters ("lcm300"), unlike
   // an ordinary word that merely happens to end in a number ("step2").
   return /\d/.test(raw.slice(1));
+}
+
+/** Remove URLs before tokenizing so path segments are not treated as MPNs. */
+export function stripUrlsForPartExtraction(text = "") {
+  return String(text || "")
+    .replace(/https?:\/\/[^\s)\]>]+/gi, " ")
+    .replace(/\[[^\]]*\]\([^)]+\)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Prefer parts the user named in-thread over longer accidental tokens from assistant URLs. */
+export function preferPartCandidate(candidates = [], preferParts = []) {
+  const list = Array.isArray(candidates) ? candidates.filter(Boolean) : [];
+  if (!list.length) return "";
+  const prefer = new Set(
+    (Array.isArray(preferParts) ? preferParts : []).map((p) => normalizePartKey(p)).filter(Boolean)
+  );
+  const ranked = [...list].sort((a, b) => {
+    const aHit = prefer.has(normalizePartKey(a)) ? 1 : 0;
+    const bHit = prefer.has(normalizePartKey(b)) ? 1 : 0;
+    if (aHit !== bHit) return bHit - aHit;
+    return normalizePartKey(b).length - normalizePartKey(a).length;
+  });
+  return ranked[0] || "";
+}
+
+/** Strip catalogue URL path junk so UI shows TPS77533PWP, not com/part/TPS77533PWP. */
+export function sanitizeDisplayMpn(token = "") {
+  let raw = String(token || "").trim();
+  if (!raw) return "";
+  raw = raw.replace(/^https?:\/\/[^/]+\//i, "").replace(/^www\./i, "");
+  const pathTail = /(?:^|\/)part\/([^/?#\s]+)$/i.exec(raw);
+  if (pathTail?.[1]) raw = pathTail[1];
+  raw = raw.replace(/^(?:com\/)?part\//i, "");
+  const salesforceSlug = /^01t[\w]+-(.+)$/i.exec(raw);
+  if (salesforceSlug?.[1] && isPartLikeToken(salesforceSlug[1])) return salesforceSlug[1];
+  if (isPartLikeToken(raw)) return raw;
+  const [candidate] = extractPartCandidates(raw, { max: 1 });
+  if (candidate) return candidate;
+  return raw.replace(/^(?:com\/)?part\//i, "").trim();
 }
 
 /** Part numbers, series, and program codes named in free text, newest first. */
@@ -70,7 +120,7 @@ function pushPartToken(found, seen, token, max) {
 }
 
 export function extractPartCandidates(text = "", { max = 6 } = {}) {
-  const source = sanitizePartTypography(text);
+  const source = sanitizePartTypography(stripUrlsForPartExtraction(text));
   const found = [];
   const seen = new Set();
 

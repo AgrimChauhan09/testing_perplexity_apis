@@ -87,7 +87,7 @@ export function classifyRochesterIntent(question = "", conversationState = null)
   ) {
     secondary.push(INTENTS.COMMERCIAL);
     promptHints.push(
-      "Intent: STOCK_PRICE_AVAILABILITY. User asked for commerce — report only catalogue stock/price; compact table OK; no sales pitch; separate listed stock from supply guarantees."
+      "Intent: STOCK_PRICE_AVAILABILITY. User asked for commerce — report only catalogue stock/price in plain prose (no markdown tables); no sales pitch; separate listed stock from supply guarantees."
     );
   }
 

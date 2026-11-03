@@ -14,6 +14,7 @@ import { extractPartCandidates, extractRequestedCatalogPart, normalizePartKey } 
 import {
   isPriorProductListFollowUp,
   isProcurementQuantityFollowUp,
+  isStockOrPriceFollowUp,
   requiresFreshCatalogSearch,
 } from "./rochesterProductMemory.js";
 import { isRochesterCatalogLookupQuery } from "./rochesterDeterministicAnswers.js";
@@ -55,7 +56,7 @@ function tavilyOnlyMode() {
 const THEORY_RE =
   /\b(how does|how do|how can|what is|what are|what's|why |explain|describe|tell me about|difference between|compared to|versus)\b/i;
 const LIVE_COMMERCE_RE =
-  /\b(stock|inventory|in[- ]?stock|out of stock|availability|available now|unit price|unit cost|pricing|priced|list price|moq|quote|rfq|how much|cost per|lead time|allocate|market price|market pricing|distributor price|unit pricing)\b/i;
+  /\b(stock|inventory|in[- ]?stock|out of stock|availability|available now|unit price|unit cost|pricing|priced|list price|moq|quote|rfq|how much|\bcost\b|cost per|lead time|allocate|market price|market pricing|distributor price|unit pricing)\b/i;
 const PRONOUN_COMMERCE_RE =
   /\b(its|their|this part|that part|the same part|this product|that product)\b/i;
 
@@ -118,7 +119,7 @@ export function interpretRochesterQueryRoute(userQuery = "", messages = [], opts
   }
 
   if (
-    isProcurementQuantityFollowUp(q) &&
+    (isProcurementQuantityFollowUp(q) || isStockOrPriceFollowUp(q)) &&
     (topicHint || extractPartCandidates(q, { max: 1 })[0])
   ) {
     return { route: ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE, kind: "quantity_pricing", reason: "procurement_follow_up" };
@@ -207,6 +208,7 @@ export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = 
 
   if (isRochesterCatalogLookupQuery(q)) return true;
   if (isProcurementQuantityFollowUp(q)) return true;
+  if (isStockOrPriceFollowUp(q) && normalizePartKey(opts.topicHint || "").length >= 6) return true;
   if (isRochesterDatasheetRagMode()) {
     return queryRoute.route === ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE;
   }

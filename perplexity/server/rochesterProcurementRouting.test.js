@@ -1,0 +1,202 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  isProcurementQuantityFollowUp,
+  tryAnswerProcurementFromMemory,
+  tryMemoryDeterministicAnswer,
+  buildRochesterProductMemory,
+} from "./rochesterProductMemory.js";
+import { normalizePartKey } from "./partNumbers.js";
+import { sanitizeDisplayMpn } from "./partNumbers.js";
+import { interpretRochesterRetrievalStrategy } from "./rochesterQueryInterpretation.js";
+import { buildRochesterConversationState } from "./rochesterConversationState.js";
+import { resolveAuthoritativeListedMpnFromThread } from "./conversationContext.js";
+import { parseOperatingTempMinCFromQuery } from "./rochesterQueryConstraints.js";
+import {
+  tryAnswerEngineeringConstraintFollowUp,
+  extractOperatingTemperatureRangeC,
+} from "./rochesterEngineeringConstraintAnswer.js";
+
+function productMemory(part, { stock, price }) {
+  return {
+    byPart: new Map([
+      [normalizePartKey(part), {
+        partNumber: part,
+        fields: {
+          stock: { values: [stock] },
+          price: { values: [price] },
+        },
+      }],
+    ]),
+    userPartOrder: [part],
+    assistantProductOrder: [part],
+    activePart: part,
+  };
+}
+
+test("operating temperature follow-up is not treated as procurement quantity", () => {
+  assert.equal(isProcurementQuantityFollowUp("It needs to operate at −40°C."), false);
+  assert.equal(isProcurementQuantityFollowUp("It needs to operate at -40°C."), false);
+  assert.equal(isProcurementQuantityFollowUp("I need 5,000 pieces of STM806SM6F."), true);
+});
+
+test("quantity-only Rochester follow-up is commerce, not a product-list request", () => {
+  assert.equal(isProcurementQuantityFollowUp("I need 2,000 units."), true);
+  assert.equal(isProcurementQuantityFollowUp("What would that cost?"), true);
+  assert.equal(isProcurementQuantityFollowUp("What would be the cost ??"), true);
+  assert.equal(isProcurementQuantityFollowUp("How much is that?"), true);
+  assert.equal(isProcurementQuantityFollowUp("What is the extended cost?"), true);
+});
+
+test("quantity-only follow-up produces deterministic strict-commerce prose", () => {
+  const part = "GENERICPART123";
+  const answer = tryAnswerProcurementFromMemory(
+    "I need 2,000 units.",
+    part,
+    productMemory(part, { stock: "5,000", price: "$1.25" }),
+    []
+  );
+
+  assert.match(answer, /5,000.*GENERICPART123.*2,000/is);
+  assert.match(answer, /\$1\.25/);
+  assert.match(answer, /\$2,500\.00/);
+  assert.doesNotMatch(answer, /\|\s*Quantity\s*\|/i);
+  assert.doesNotMatch(answer, /##\s*(Technical overview|Datasheet|Part details)/i);
+});
+
+test("cost follow-up reuses the quantity from the preceding user turn", () => {
+  const part = "GENERICPART123";
+  const thread = [
+    { role: "user", content: "I need 5,000 pieces of GENERICPART123." },
+    { role: "assistant", content: "Rochester lists GENERICPART123." },
+    { role: "user", content: "What would that cost?" },
+  ];
+  const answer = tryAnswerProcurementFromMemory(
+    "What would that cost?",
+    part,
+    productMemory(part, { stock: "6,091", price: "$1.27" }),
+    thread
+  );
+
+  assert.match(answer, /5,000/);
+  assert.match(answer, /\$1\.27/);
+  assert.match(answer, /\$6,350\.00/);
+  assert.doesNotMatch(answer, /not verified in retrieved sources/i);
+});
+
+test("what would be the cost wording reuses prior quantity", () => {
+  const part = "STM806SM6F";
+  const answer = tryAnswerProcurementFromMemory(
+    "what would be the cost ??",
+    part,
+    productMemory(part, { stock: "6,091", price: "$1.27" }),
+    [
+      { role: "user", content: "I need 5,000 pieces of STM806SM6F." },
+      { role: "assistant", content: "estimated extended price of about $6,350.00" },
+      { role: "user", content: "what would be the cost ??" },
+    ]
+  );
+
+  assert.match(answer, /5,000/);
+  assert.match(answer, /\$6,350\.00/);
+  assert.doesNotMatch(answer, /2FMVJD/i);
+});
+
+test("active commerce context survives a cost follow-up and routes to live catalogue", () => {
+  const part = "GENERICPART123";
+  const messages = [
+    { role: "user", content: `I need 5,000 pieces of ${part}.` },
+    { role: "assistant", content: `Rochester lists ${part} at $1.27 each.` },
+    { role: "user", content: "What would be the cost ??" },
+  ];
+  const state = buildRochesterConversationState(messages);
+  const route = interpretRochesterRetrievalStrategy("What would be the cost ??", messages, {
+    topicHint: part,
+  });
+
+  assert.equal(state.partNumbers.at(-1), part);
+  assert.equal(state.quantity, "5000");
+  assert.equal(route.strategy, "rochester_commerce");
+  assert.equal(route.reason, "quantity_pricing_live_catalog");
+});
+
+test("authoritative MPN ignores widenet asset ids in prior assistant datasheet links", () => {
+  const part = "STM806SM6F";
+  const messages = [
+    { role: "user", content: "I need 5,000 pieces of STM806SM6F." },
+    {
+      role: "assistant",
+      content:
+        `Yes — **6,091** in stock for **${part}**. Extended **$6,350.00**.\n\n## Datasheet\n\n[${part} datasheet (PDF)](https://rocelec.widen.net/download/rocelec/mvjd1j55ya/STM806.pdf)`,
+    },
+    { role: "user", content: "What would that cost?" },
+  ];
+  assert.equal(resolveAuthoritativeListedMpnFromThread(messages, "What would that cost?"), part);
+});
+
+test("memory + prior assistant prose answers cost follow-up without catalogue search", () => {
+  const part = "STM806SM6F";
+  const thread = [
+    { role: "user", content: "I need 5,000 pieces of STM806SM6F." },
+    {
+      role: "assistant",
+      content:
+        "Yes — Rochester's catalogue shows **6,091** units in stock for **STM806SM6F**, which covers your request for **5,000** units.\n\nAt **5,000** pieces, the applicable unit price is **$1.27** (1,000–9,999 quantity tier), for an estimated extended price of about **$6,350.00** before shipping.",
+    },
+    { role: "user", content: "What would that cost?" },
+  ];
+  const memory = buildRochesterProductMemory(thread);
+  const answer = tryMemoryDeterministicAnswer("What would that cost?", part, memory, thread);
+  assert.match(answer, /\$6,350\.00/);
+  assert.match(answer, /5,000/);
+  assert.doesNotMatch(answer, /2FMVJD/i);
+});
+
+test("parseOperatingTempMinCFromQuery reads unicode minus follow-ups", () => {
+  assert.equal(parseOperatingTempMinCFromQuery("It needs to operate at −40°C."), -40);
+});
+
+test("engineering temp follow-up answers yes when datasheet range includes -40C", () => {
+  const part = "TPS77533PWP";
+  const messages = [
+    { role: "user", content: "Find a 3.3 V linear regulator that can supply at least 500 mA from a 5 V input." },
+    { role: "assistant", content: `Recommendation: **${part}** meets the requirements.` },
+    { role: "user", content: "It needs to operate at −40°C." },
+  ];
+  const searchResults = [
+    {
+      title: `${part} — Recommended operating conditions`,
+      sourceType: "datasheet",
+      snippet:
+        "Operating free-air temperature range TA -40°C to 125°C. Output voltage 3.3 V fixed.",
+      listProductMpn: part,
+    },
+  ];
+  const answer = tryAnswerEngineeringConstraintFollowUp(
+    "It needs to operate at −40°C.",
+    part,
+    messages,
+    searchResults
+  );
+  assert.match(answer, /Yes/i);
+  assert.match(answer, /TPS77533PWP/);
+  assert.match(answer, /-40|−40/);
+  assert.doesNotMatch(answer, /not listed/i);
+});
+
+test("extractOperatingTemperatureRangeC parses TA range lines", () => {
+  const range = extractOperatingTemperatureRangeC(
+    "Operating free-air temperature range TA -40°C to 125°C"
+  );
+  assert.equal(range.minC, -40);
+  assert.equal(range.maxC, 125);
+});
+
+test("sanitizeDisplayMpn strips catalogue path prefixes", () => {
+  assert.equal(sanitizeDisplayMpn("com/part/TPS77533PWP"), "TPS77533PWP");
+  assert.equal(
+    sanitizeDisplayMpn("01t4w00000PQWSgAAP-TPS77533PWP"),
+    "TPS77533PWP"
+  );
+});

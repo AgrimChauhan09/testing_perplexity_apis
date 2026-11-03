@@ -255,7 +255,10 @@ function ingestProseProductSections(memory, body = "") {
 }
 
 function ingestAssistantText(memory, text = "", hintPart = "") {
-  const body = String(text).replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();
+  const body = String(text)
+    .replace(/\n##\s*Related questions[\s\S]*$/i, "")
+    .replace(/\n##\s*Datasheet[\s\S]*$/i, "")
+    .trim();
   ingestProductListingTable(memory, body);
   ingestProseProductSections(memory, body);
   const parts = extractPartCandidates(body, { max: 4 });
@@ -331,6 +334,7 @@ function ingestAssistantText(memory, text = "", hintPart = "") {
       const fk = fieldKeyFromLabel(m[1]);
       if (fk) assignProductField(rec, fk, m[2].replace(/\*+\s*$/, ""));
     }
+    ingestCommerceProse(memory, body, primary);
   }
 
   const memFromDesc = /\b(\d+\s*k\s*[×x]\s*\d+|\d+\s*kb(?:it)?|\d+\s*mb)\b/i.exec(body);
@@ -339,6 +343,33 @@ function ingestAssistantText(memory, text = "", hintPart = "") {
   }
 
   if (primary) recordForPart(memory, primary);
+}
+
+/** Commerce-style assistant prose (stock/price sentences without "Stock:" labels). */
+function ingestCommerceProse(memory, body = "", part = "") {
+  const rec = recordForPart(memory, part);
+  if (!rec || !body) return;
+  const text = String(body);
+  const stockListed = /\blists?\s+([\d,]+)\s+in stock\b/i.exec(text);
+  if (stockListed) assignProductField(rec, "stock", stockListed[1].replace(/,/g, ""));
+  const stockPlain = /\b([\d,]+)\s+units?\s+in stock\b/i.exec(text);
+  if (stockPlain && !getPrimaryField(rec, "stock")) {
+    assignProductField(rec, "stock", stockPlain[1].replace(/,/g, ""));
+  }
+  if (!getPrimaryField(rec, "stock")) {
+    const stockShort = /\b([\d,]+)\s+in stock\b/i.exec(text);
+    if (stockShort) assignProductField(rec, "stock", stockShort[1].replace(/,/g, ""));
+  }
+  const unitPrice = /\bat\s+\$([\d,.]+)\s+each\b/i.exec(text);
+  if (unitPrice) assignProductField(rec, "price", `$${unitPrice[1]}`);
+  const unitPriceBold = /unit price is \*\*\$([\d,.]+)\*\*/i.exec(text);
+  if (unitPriceBold && !getPrimaryField(rec, "price")) {
+    assignProductField(rec, "price", `$${unitPriceBold[1]}`);
+  }
+  const eachBold = /\*\*\$([\d,.]+)\*\*\s*\([^)]*quantity tier\)/i.exec(text);
+  if (eachBold && !getPrimaryField(rec, "price")) {
+    assignProductField(rec, "price", `$${eachBold[1]}`);
+  }
 }
 
 /** Build memory from the full thread (each MPN keeps its own attribute map). */
@@ -459,17 +490,60 @@ export function isFacetAttributeFollowUp(text = "") {
   );
 }
 
+/** Temperature/voltage/current/etc. — not a procurement quantity. */
+export function isEngineeringSpecNumericTurn(text = "") {
+  const q = String(text || "").trim();
+  if (!q) return false;
+  if (/[°º]\s*[cf]\b|[°º][cf]\b/i.test(q)) return true;
+  if (/\b(?:celsius|fahrenheit|kelvin)\b/i.test(q)) return true;
+  if (
+    /\b(?:operat(?:e|ing|ion)|storage|ambient|junction|extended|industrial|military)\b/i.test(q) &&
+    /\b(?:temp|temperature)\b/i.test(q)
+  ) {
+    return true;
+  }
+  if (/\b(?:must|should|needs?\s+to|has\s+to)\s+(?:operate|work|run|function|survive)\s+(?:at|down\s+to|from|over|up\s+to|between)\b/i.test(q)) {
+    return true;
+  }
+  if (/\b(?:operate|operating)\s+at\b/i.test(q)) return true;
+  if (
+    /\b[-−]?\d+(?:\.\d+)?\s*(?:mv|v|kv|ma|ua|µa|a|hz|khz|mhz|ghz|pf|nf|uf|µf|mf|uh|mh|ppm|db|ohm|Ω|kohm|mohm|bits?)\b/i.test(q)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function isStockOrPriceFollowUp(text = "") {
   const q = String(text || "").trim().toLowerCase();
-  return /\b(stock|availability|price|pricing|inventory|in stock|how many|units available)\b/.test(q);
+  if (!q || q.length > 160) return false;
+  return (
+    /\b(stock|availability|price|pricing|inventory|in stock|how many|units available|cost)\b/.test(q) ||
+    /\bhow much\b/.test(q) ||
+    /\bwhat would (?:be )?(?:the )?(?:that|it|this )?cost\b/.test(q) ||
+    /\bwhat(?:'s| is) the (cost|price)\b/.test(q)
+  );
 }
 
 /** Supply / fulfill / quantity follow-ups on the active MPN. */
 export function isProcurementQuantityFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 220) return false;
+  if (isEngineeringSpecNumericTurn(q)) return false;
   if (parseRequestedUnitCount(q)) return true;
   if (/\bneed\s+[\d,]+/i.test(q)) return true;
+  // The quantity can be stated on the preceding turn: "I need 5,000 pieces"
+  // → "What would that cost?". Route this as procurement so the live
+  // catalogue price tier is used instead of a datasheet-RAG response.
+  if (
+    /\b(?:what|how much)\s+(?:would|will|does)\s+(?:be\s+)?(?:the\s+)?(?:total\s+)?cost\b/i.test(q) ||
+    /\b(?:what|how much)\s+(?:would|will|does)\s+(?:that|it|this)\s+(?:cost|be)\b/i.test(q) ||
+    /\bhow\s+much\s+(?:is|for|would)\s+(?:that|it|this|the\s+cost)\b/i.test(q) ||
+    /\b(?:what(?:'s|\s+is)\s+(?:the\s+)?)?(?:total|extended)\s+cost\b/i.test(q) ||
+    /\b(?:what(?:'s|\s+is)\s+(?:the\s+)?)extended\s+price\b/i.test(q)
+  ) {
+    return true;
+  }
   if (/\b(whole|full|entire|all)\s+(of\s+the\s+)?quantity\b/i.test(q)) return true;
   if (/\bcan\s+you\s+supply\b/i.test(q)) return true;
   if (/\b(supply|fulfill|ship|allocate)\b/i.test(q) && /\b(whole|full|all|quantity|that many|those)\b/i.test(q)) {
@@ -484,9 +558,22 @@ function parseStockCountFromField(stockRaw = "") {
 }
 
 function parseRequestedUnitCount(text = "") {
-  const q = String(text || "").replace(/,/g, "");
-  const m = q.match(/\b(\d{1,9})\s*(?:units?|pcs|pieces?)?\b/i);
-  return m ? parseInt(m[1], 10) : null;
+  const raw = String(text || "");
+  if (isEngineeringSpecNumericTurn(raw)) return null;
+  const q = raw.replace(/,/g, "");
+
+  let m = q.match(/\b(\d{1,9})\s*(?:units?|pcs|pieces?|qty)\b/i);
+  if (m) return parseInt(m[1], 10);
+
+  m = q.match(
+    /\b(?:need|order|buy|want|purchase|require)\s+(?!to\b)(?:about|around|approximately\s+)?(\d{1,9})\b/i
+  );
+  if (m) return parseInt(m[1], 10);
+
+  m = q.match(/\b(\d{1,9})\s*[- ]?\s*(?:unit|units)\s*build\b/i);
+  if (m) return parseInt(m[1], 10);
+
+  return null;
 }
 
 function lastRequestedQuantityInThread(messages = []) {
@@ -536,8 +623,19 @@ function tierForQuantity(tiers, quantity) {
   return tiers[tiers.length - 1];
 }
 
+function parseReelQuantityFromPackaging(packagingRaw = "") {
+  const text = String(packagingRaw || "");
+  const m = text.replace(/,/g, "").match(/(\d{1,9})\s*(?:units?\s*)?(?:per\s*)?reel/i);
+  if (m) return parseInt(m[1], 10);
+  const m2 = text.replace(/,/g, "").match(/reel[^0-9]{0,24}(\d{1,9})/i);
+  return m2 ? parseInt(m2[1], 10) : null;
+}
+
+/** STRICT COMMERCE MODE prose — no markdown tables (matches rochesterPrompt.js). */
 export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", memory = null, messages = []) {
-  if (!memory || !activePart || !isProcurementQuantityFollowUp(userQuery)) return null;
+  const qtyFollowUp = isProcurementQuantityFollowUp(userQuery);
+  const priceFollowUp = isStockOrPriceFollowUp(userQuery);
+  if (!memory || !activePart || (!qtyFollowUp && !priceFollowUp)) return null;
   const rec = getProductRecord(memory, activePart);
   if (!rec) return null;
 
@@ -554,53 +652,79 @@ export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", 
   const tiers = priceTiersFromRecord(rec);
   const requested =
     parseRequestedUnitCount(userQuery) || lastRequestedQuantityInThread(messages);
-  const wholeQty =
+  const wholeQtyPhrase =
     /\b(whole|full|entire|all)\s+(of\s+the\s+)?quantity\b/i.test(userQuery) ||
-    /\bsupply\s+the\s+whole\b/i.test(userQuery);
+    /\bsupply\s+the\s+whole\b/i.test(userQuery) ||
+    /\b(can|could)\s+you\s+supply\b/i.test(userQuery);
 
-  const targetQty = wholeQty && stock != null ? stock : requested;
+  let targetQty = requested;
+  if (wholeQtyPhrase) {
+    const priorQty = lastRequestedQuantityInThread(messages);
+    targetQty = priorQty ?? (stock != null ? stock : requested);
+  }
   if (targetQty == null && stock == null) return null;
 
   const matched = tierForQuantity(tiers, targetQty);
   const unitPrice = matched?.unitPrice ?? parseUnitPriceUsd(priceRaw);
+  const tierLabel = matched ? tierRangeLabel(matched) : "";
+  const packaging = getPrimaryField(rec, "packaging");
+  const reelQty = parseReelQuantityFromPackaging(packaging);
 
-  const lines = [];
+  const paragraphs = [];
+
   if (stock != null && targetQty != null) {
     if (targetQty <= stock) {
-      lines.push(
+      paragraphs.push(
         `Yes — Rochester's catalogue shows **${formatCount(stock)}** units in stock for **${activePart}**, which covers your request for **${formatCount(targetQty)}** units.`
       );
     } else {
-      lines.push(
-        `Rochester's catalogue shows **${formatCount(stock)}** units in stock for **${activePart}**. That is below your request for **${formatCount(targetQty)}** units.`
+      paragraphs.push(
+        `Rochester's catalogue shows **${formatCount(stock)}** units in stock for **${activePart}**. That is below your request for **${formatCount(targetQty)}** units; supply beyond listed stock requires confirmation through Rochester Contact Us.`
       );
     }
   } else if (stock != null) {
-    lines.push(
+    paragraphs.push(
       `Rochester's catalogue shows **${formatCount(stock)}** units in stock for **${activePart}**.`
     );
   }
 
   if (unitPrice != null && targetQty != null) {
     const ext = unitPrice * targetQty;
-    const priceCell = matched ? `${formatUsd(unitPrice)} (${tierRangeLabel(matched)})` : formatUsd(unitPrice);
-    lines.push(
-      "",
-      "| Quantity | Stock on hand | Unit price | Extended estimate |",
-      "| --- | --- | --- | --- |",
-      `| ${formatCount(targetQty)} | ${stock != null ? formatCount(stock) : "—"} | ${priceCell} | ${formatUsd(ext)} |`
+    const tierPhrase = tierLabel ? ` (${tierLabel} quantity tier)` : "";
+    paragraphs.push(
+      `At **${formatCount(targetQty)}** pieces, the applicable unit price is **${formatUsd(unitPrice)}**${tierPhrase}, for an estimated extended price of about **${formatUsd(ext)}** before shipping, taxes, and order fees.`
+    );
+  } else if (unitPrice != null) {
+    paragraphs.push(
+      `Rochester lists **${activePart}** at **${formatUsd(unitPrice)}** each` +
+        (stock != null ? ` with **${formatCount(stock)}** units in stock` : "") +
+        `. Share a quantity if you need an extended total.`
     );
   }
 
-  if (tiers.length) {
-    lines.push("", "Published volume prices:", "", "| Quantity | Unit price |", "| --- | --- |");
-    for (const tier of tiers) {
-      lines.push(`| ${tierRangeLabel(tier)} | ${formatUsd(tier.unitPrice)} |`);
+  if (
+    wholeQtyPhrase &&
+    reelQty &&
+    targetQty != null &&
+    stock != null &&
+    targetQty <= stock
+  ) {
+    const fullReels = Math.floor(targetQty / reelQty);
+    if (fullReels >= 1) {
+      paragraphs.push(
+        `Packaging is listed at **${formatCount(reelQty)}** units per reel, so **${formatCount(targetQty)}** units would be **${formatCount(fullReels)}** full reel(s).`
+      );
     }
   }
 
-  if (!lines.length) return null;
-  return lines.join("\n").trim();
+  if (paragraphs.length) {
+    paragraphs.push(
+      "I'd verify live stock and obtain a formal quote from Rochester before committing, since inventory and pricing can change."
+    );
+  }
+
+  if (!paragraphs.length) return null;
+  return paragraphs.join("\n\n").trim();
 }
 
 /** Follow-up about the prior multi-part table (not a live re-quote). */
@@ -965,9 +1089,12 @@ export function tryBuildComparisonAnswerFromMemory(userQuery = "", messages = []
 export function tryAnswerProcurementFromCatalogResults(
   userQuery = "",
   activePart = "",
-  catalogResults = []
+  catalogResults = [],
+  messages = []
 ) {
-  if (!activePart || !isProcurementQuantityFollowUp(userQuery)) return null;
+  if (!activePart || (!isProcurementQuantityFollowUp(userQuery) && !isStockOrPriceFollowUp(userQuery))) {
+    return null;
+  }
   const memory = {
     byPart: new Map(),
     userPartOrder: [],
@@ -975,7 +1102,35 @@ export function tryAnswerProcurementFromCatalogResults(
     activePart: "",
   };
   mergeCatalogIntoMemory(memory, catalogResults, activePart);
-  return tryAnswerProcurementFromMemory(userQuery, activePart, memory, []);
+  return tryAnswerProcurementFromMemory(userQuery, activePart, memory, messages);
+}
+
+/** Cost/qty follow-up when catalogue search was skipped but the prior assistant turn already quoted stock/price. */
+export function tryAnswerCommerceFromPriorAssistant(userQuery = "", activePart = "", messages = []) {
+  if (!isProcurementQuantityFollowUp(userQuery) && !isStockOrPriceFollowUp(userQuery)) {
+    return null;
+  }
+  const list = Array.isArray(messages) ? messages : [];
+  let part = String(activePart || "").trim();
+  if (!part) part = collectUserIntroducedParts(list).at(-1) || "";
+  if (!part) return null;
+
+  for (let i = list.length - 2; i >= 0; i--) {
+    if (list[i]?.role !== "assistant") continue;
+    const body = String(list[i].content || "");
+    if (!/\bin stock\b/i.test(body) && !/\$[\d,.]+/.test(body)) continue;
+    const memory = {
+      byPart: new Map(),
+      userPartOrder: collectUserIntroducedParts(list),
+      assistantProductOrder: [],
+      activePart: part,
+    };
+    ingestAssistantText(memory, body, part);
+    const answer = tryAnswerProcurementFromMemory(userQuery, part, memory, list);
+    if (answer) return answer;
+    break;
+  }
+  return null;
 }
 
 /** Facet, semantic comparison, or stored-record comparison table — no cross-product mixing. */
@@ -995,6 +1150,9 @@ export function tryMemoryDeterministicAnswer(userQuery = "", activePart = "", me
 
   const procurement = tryAnswerProcurementFromMemory(userQuery, part, memory, messages);
   if (procurement) return procurement;
+
+  const priorCommerce = tryAnswerCommerceFromPriorAssistant(userQuery, part, messages);
+  if (priorCommerce) return priorCommerce;
 
   const knownOrder =
     memory?.assistantProductOrder?.length >= 2

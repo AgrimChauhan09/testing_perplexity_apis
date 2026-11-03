@@ -504,6 +504,25 @@ export function isRochesterSpecLookupQuery(userQuery = "") {
   return /\b(spec|specs|specification|details?|technical data)\b/i.test(q);
 }
 
+/** User message is essentially an MPN (incl. after "which part?" clarification) — not a table/commerce turn. */
+export function isBarePartNumberTurn(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  const part = extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0];
+  if (!part || q.length > 120) return false;
+  if (/\b(table|tabular|as a table|in a table|attribute\s*\|\s*value|spreadsheet)\b/i.test(q)) {
+    return false;
+  }
+  if (isRochesterCatalogLookupQuery(q) || isRochesterSpecLookupQuery(q)) return false;
+  if (/\b(do you have|in stock|price|pricing|quantity|units?|available)\b/i.test(q)) return false;
+  const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const remainder = q
+    .replace(new RegExp(escaped, "gi"), "")
+    .replace(/[^\w\s?]/g, " ")
+    .trim();
+  const words = remainder.split(/\s+/).filter(Boolean);
+  return words.length <= 4;
+}
+
 export function isRochesterCatalogLookupQuery(userQuery = "") {
   const q = String(userQuery || "").trim();
   const part = extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0];
@@ -664,9 +683,8 @@ export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart
   }
 
   if (match.exact) {
-    const { table, read } = buildCatalogPartDetailsTable(results, req);
+    const { read } = buildCatalogPartDetailsTable(results, req);
     const stock = read("Availability");
-    const pkg = read("Package");
     const inv = read("Total inventory on hand");
     const price = read("Unit price");
     const lead = [];
@@ -678,17 +696,13 @@ export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart
     } else if (stock) {
       lead.push(`**Availability:** ${stock}.`);
     }
-    if (price && !/not shown/i.test(price)) lead.push(`**Unit price (catalogue):** ${formatUsdAmount(Number(String(price).replace(/[^0-9.]/g, ""))) || price}.`);
-    const tierBlock = formatCatalogPriceTiers(read("Price tiers") || read("Published price tiers"));
-    const lines = [lead.join(" ")];
-    if (tierBlock && /^\|/.test(tierBlock)) {
-      lines.push("", tierBlock);
-    } else if (tierBlock) {
-      lines.push("", tierBlock);
+    if (price && !/not shown/i.test(price)) {
+      lead.push(
+        `**Unit price (catalogue):** ${formatUsdAmount(Number(String(price).replace(/[^0-9.]/g, ""))) || price}.`
+      );
     }
-    // Availability is a narrow commerce answer. Keep specs, datasheet, and
-    // catalogue tables out unless the user explicitly asks for them.
-    return lines.join("\n").trim();
+    // Availability-only commerce: prose only — no volume-pricing tables (STRICT COMMERCE MODE).
+    return lead.join(" ").trim();
   }
 
   const lines = [

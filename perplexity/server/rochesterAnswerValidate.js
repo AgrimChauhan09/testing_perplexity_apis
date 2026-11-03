@@ -22,6 +22,7 @@ import {
 } from "./rochesterDeterministicAnswers.js";
 import {
   isProcurementQuantityFollowUp,
+  isStockOrPriceFollowUp,
   tryAnswerProcurementFromCatalogResults,
 } from "./rochesterProductMemory.js";
 import { sourcingDocumentationContract } from "./rochesterClaimContext.js";
@@ -353,8 +354,10 @@ export function validateRochesterAnswer(text = "", options = {}) {
   }
 
   if (
-    isProcurementQuantityFollowUp(String(options.userQuery || "")) &&
-    answerDeniesCatalogListing(out, options.userQuery, options.searchResults)
+    (isProcurementQuantityFollowUp(String(options.userQuery || "")) ||
+      isStockOrPriceFollowUp(String(options.userQuery || ""))) &&
+    (answerDeniesCatalogListing(out, options.userQuery, options.searchResults) ||
+      /not verified in retrieved sources/i.test(out))
   ) {
     const partHint =
       String(options.topicHint || "").trim() ||

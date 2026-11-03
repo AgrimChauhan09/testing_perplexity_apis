@@ -520,7 +520,9 @@ export function polishGroundedAnswerBody(text = "", options = {}) {
   ) {
     out = formatCatalogKvSnippet(out);
   }
-  out = transformInlinePriceTierContent(out);
+  if (!options.skipPriceTierTables) {
+    out = transformInlinePriceTierContent(out);
+  }
   out = out.replace(/,\s*\./g, ".");
   out = out.replace(/\n{3,}/g, "\n\n");
   out = out
@@ -614,7 +616,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     companyName,
   } = options;
 
-  if (narrowFollowUp) {
+  if (narrowFollowUp && !options.commerceProseTurn) {
     return rewriteMarkdownDatasheetLinksForBrowser(
       condenseNarrowFollowUpAnswer(rawText),
       "rochester-electronics"
@@ -624,7 +626,9 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   if (options.priorAnswerRecall || options.typoSuffixTurn) {
     const plain = polishGroundedAnswerBody(
       stripOfficialSourcesSection(splitEmbeddedRelatedQuestions(String(rawText)).answerText),
-      { skipCatalogKvTable: Boolean(options.typoSuffixTurn) }
+      {
+        skipCatalogKvTable: Boolean(options.typoSuffixTurn || options.barePartNarrativeTurn),
+      }
     );
     return rewriteMarkdownDatasheetLinksForBrowser(plain.trim(), "rochester-electronics");
   }
@@ -632,8 +636,12 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   const split = splitEmbeddedRelatedQuestions(String(rawText));
   let body = stripOfficialSourcesSection(split.answerText);
   body = polishGroundedAnswerBody(body, {
-    skipCatalogKvTable: Boolean(options.typoSuffixTurn),
+    skipCatalogKvTable: Boolean(options.typoSuffixTurn || options.barePartNarrativeTurn),
+    skipPriceTierTables: Boolean(options.commerceProseTurn),
   });
+  if (options.barePartNarrativeTurn) {
+    body = body.replace(/\n##\s*Part details[\s\S]*?(?=\n##\s+[A-Za-z]|\s*$)/i, "\n\n").trim();
+  }
   if (options.pruneHollowDatasheet) {
     body = injectVerifiedDatasheetLinks(body, searchResults, topicHint, query);
   }
