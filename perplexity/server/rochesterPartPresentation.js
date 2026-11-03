@@ -11,7 +11,7 @@ import {
   applyVerifiedDatasheetMarkdown,
   resolvePartHintForDatasheet,
 } from "./rochesterDatasheetLinkInject.js";
-import { isManufacturerBrandConfirmFollowUp } from "./conversationContext.js";
+import { isManufacturerBrandConfirmFollowUp, isTypoClarificationFollowUp } from "./conversationContext.js";
 
 const VERDICT_RE = /^\*\*Verdict:\*\*[^\n]*\n+/im;
 const ASK_AVAIL_CLOSING_RE =
@@ -90,11 +90,15 @@ export function repairRochesterPartAnswerProse(text = "", options = {}) {
   const pdfPick = mpn ? pickBestDatasheetUrl(results, mpn) : null;
   const pdfUrl = pdfPick?.url || "";
 
-  if (mpn && pdfUrl) {
+  if (mpn && pdfUrl && !isTypoClarificationFollowUp(userQuery)) {
+    out = applyVerifiedDatasheetMarkdown(out, mpn, pdfUrl);
+  } else if (mpn && pdfUrl && isTypoClarificationFollowUp(userQuery) && !/##\s*Datasheet/i.test(out)) {
     out = applyVerifiedDatasheetMarkdown(out, mpn, pdfUrl);
   }
 
-  out = ensureTechnicalOverviewHeading(out, mpn || part);
+  if (!isTypoClarificationFollowUp(userQuery)) {
+    out = ensureTechnicalOverviewHeading(out, mpn || part);
+  }
 
   if (isRochesterCatalogLookupQuery(userQuery) || rochesterQueryRequestsCommerce(userQuery)) {
     out = out.replace(ASK_AVAIL_CLOSING_RE, "").trim();

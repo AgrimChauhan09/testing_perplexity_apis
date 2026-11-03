@@ -506,14 +506,18 @@ function stripUnusableBareUrls(text = "") {
 }
 
 /** Tighten Groq markdown before appending server-built sources. */
-export function polishGroundedAnswerBody(text = "") {
+export function polishGroundedAnswerBody(text = "", options = {}) {
   let out = String(text);
   out = out.replace(/\r\n/g, "\n");
   out = out.replace(/^\s*---\s*$/gm, "");
   out = out.replace(/\n---\s*\n/g, "\n\n");
   out = stripStraySourceBullets(out);
   out = stripUnusableBareUrls(out);
-  if (/Manufacturer OPN:/i.test(out) && !/\|\s*Field\s*\|/i.test(out)) {
+  if (
+    !options.skipCatalogKvTable &&
+    /Manufacturer OPN:/i.test(out) &&
+    !/\|\s*Field\s*\|/i.test(out)
+  ) {
     out = formatCatalogKvSnippet(out);
   }
   out = transformInlinePriceTierContent(out);
@@ -617,16 +621,19 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     );
   }
 
-  if (options.priorAnswerRecall) {
+  if (options.priorAnswerRecall || options.typoSuffixTurn) {
     const plain = polishGroundedAnswerBody(
-      stripOfficialSourcesSection(splitEmbeddedRelatedQuestions(String(rawText)).answerText)
+      stripOfficialSourcesSection(splitEmbeddedRelatedQuestions(String(rawText)).answerText),
+      { skipCatalogKvTable: Boolean(options.typoSuffixTurn) }
     );
     return rewriteMarkdownDatasheetLinksForBrowser(plain.trim(), "rochester-electronics");
   }
 
   const split = splitEmbeddedRelatedQuestions(String(rawText));
   let body = stripOfficialSourcesSection(split.answerText);
-  body = polishGroundedAnswerBody(body);
+  body = polishGroundedAnswerBody(body, {
+    skipCatalogKvTable: Boolean(options.typoSuffixTurn),
+  });
   if (options.pruneHollowDatasheet) {
     body = injectVerifiedDatasheetLinks(body, searchResults, topicHint, query);
   }

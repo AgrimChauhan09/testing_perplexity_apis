@@ -227,6 +227,59 @@ export function buildCatalogPartDetailsTable(results = [], mpn = "") {
   return { table: lines.join("\n"), match, read };
 }
 
+const CLOSEST_MATCH_DETERMINISTIC_OPENERS = [
+  (entered, listed) =>
+    `We do not list **${entered}** exactly on Rochester's catalogue. You may have missed a letter, digit, or packaging suffix — the closest match to what you entered is **${listed}**.`,
+  (entered, listed) =>
+    `**${entered}** is not listed exactly on rocelec.com. The nearest Rochester catalogue line is **${listed}** — confirm the full OPN before ordering.`,
+  (entered, listed) =>
+    `Rochester does not show **${entered}** as an exact orderable part. The closest catalogue match is **${listed}** (suffix or packaging may differ from what you typed).`,
+  (entered, listed) =>
+    `I could not find **${entered}** verbatim on Rochester Electronics. A missing character at the end is common; the closest listed part is **${listed}**.`,
+  (entered, listed) =>
+    `There is no exact hit for **${entered}** in our catalogue. The best suffix match we list is **${listed}**.`,
+  (entered, listed) =>
+    `Your entry **${entered}** does not match a Rochester line exactly — double-check spelling and suffix. The closest match is **${listed}**.`,
+];
+
+function pickClosestMatchOpener(entered = "", listed = "") {
+  const list = CLOSEST_MATCH_DETERMINISTIC_OPENERS;
+  const fn = list[Math.floor(Math.random() * list.length)];
+  return fn(String(entered).trim(), String(listed).trim());
+}
+
+/** 2–3 verified sentences about the listed MPN for typo / closest-match turns. */
+function buildListedPartSummaryBlurb(results = [], listedPart = "") {
+  const mpn = String(listedPart || "").trim();
+  if (!mpn) return "";
+  const { read } = buildCatalogPartDetailsTable(results, mpn);
+  const sentences = [];
+  const desc = read("Description");
+  const mfg = read("Manufacturer");
+  const cat = read("Category") || read("Technology Subcategory");
+  const pkg = read("Package");
+  if (desc) {
+    sentences.push(desc.replace(/\s+/g, " ").trim());
+  } else if (mfg && cat) {
+    sentences.push(`${mfg} — ${cat}.`);
+  } else if (cat) {
+    sentences.push(cat);
+  }
+  if (pkg) sentences.push(`Listed package: ${pkg}.`);
+  const stock = read("Availability");
+  const inv = read("Total inventory on hand");
+  if (/in stock/i.test(stock || "")) {
+    sentences.push(
+      inv
+        ? `Rochester lists it in stock (${inv} units on hand in the catalogue).`
+        : "Rochester lists it as in stock on the catalogue."
+    );
+  } else if (stock) {
+    sentences.push(`Catalogue availability: ${stock}.`);
+  }
+  return sentences.filter(Boolean).slice(0, 3).join(" ");
+}
+
 /** User asked for a narrative on one MPN (not stock-only or PDF-only). */
 export function isRochesterPartBriefQuery(userQuery = "") {
   const q = String(userQuery || "").trim();
@@ -398,6 +451,49 @@ export function buildRochesterPriorAnswerRecallAnswer(messages = [], userQuery =
   }
 
   return `The full manufacturer part number from our last answer is **${listed}**.`;
+}
+
+/** "I may have missed a character" — confirm suffix fix + 2–3 lines on the listed MPN + optional datasheet. */
+export function buildRochesterTypoSuffixFollowUpAnswer(
+  messages = [],
+  userQuery = "",
+  topicHint = "",
+  results = []
+) {
+  const listed =
+    String(topicHint || "").trim() ||
+    resolveCatalogMpnForRecall(messages, userQuery, topicHint);
+  if (!listed) return "";
+
+  const entered = userEnteredPartBeforeRecall(messages, userQuery);
+  const enteredKey = normalizePartKey(entered);
+  const listedKey = normalizePartKey(listed);
+  const blurb = buildListedPartSummaryBlurb(results, listed);
+
+  let opener;
+  if (entered && enteredKey !== listedKey) {
+    opener =
+      `Yes — you likely missed a character or suffix at the end of the part number. Rochester lists **${listed}**` +
+      ` (you entered **${entered}**). The extra characters usually denote packaging or the full manufacturer OPN.`;
+  } else {
+    opener =
+      `Yes — the full orderable part on Rochester's catalogue is **${listed}**. It may differ from what you typed by a trailing suffix or packaging code.`;
+  }
+
+  const lines = [opener];
+  if (blurb) lines.push("", blurb);
+  const match = resolveCatalogMatchForRequest(results, listed);
+  const pageUrl = match.pageUrl || pickCatalogPageUrl(results, listed);
+  if (pageUrl) {
+    lines.push("", `[${listed} – Rochester Electronics](${pageUrl})`);
+  }
+  const ds = formatDatasheetMarkdownSection(listed, match.pdfUrl || pickBestDatasheetUrl(results, listed)?.url);
+  if (ds) lines.push("", ds);
+  lines.push(
+    "",
+    `Does **${listed}** match the component you need? If not, share the full marking from the part or a datasheet scan.`
+  );
+  return lines.join("\n").trim();
 }
 
 /** "Do you have X?" / stock check on a named OPN — answer from catalogue, not Groq prose. */
@@ -596,10 +692,10 @@ export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart
   }
 
   const lines = [
-    `We do **not** list **${req}** exactly.`,
+    pickClosestMatchOpener(req, match.listedPart),
     "",
-    `The closest catalogue match is **${match.listedPart}** (suffix or packaging may differ from what you entered — confirm before ordering).`,
-  ];
+    buildListedPartSummaryBlurb(results, match.listedPart),
+  ].filter(Boolean);
   if (match.pageUrl) {
     lines.push("", `[${match.listedPart} – Rochester Electronics](${match.pageUrl})`);
   }
@@ -607,7 +703,7 @@ export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart
   if (ds) lines.push("", ds);
   lines.push(
     "",
-    "If you meant a different suffix, share the full manufacturer OPN or a datasheet scan and I can check again."
+    "Does **" + match.listedPart + "** look like the part you meant? If not, share the full manufacturer OPN or a datasheet scan and I can check again."
   );
   return lines.join("\n").trim();
 }
