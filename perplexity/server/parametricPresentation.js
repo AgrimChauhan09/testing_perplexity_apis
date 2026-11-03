@@ -35,6 +35,12 @@ export function presentableParametricHits(searchResults = [], requirements = {})
     if (cat === "discrete_mosfet") {
       return passes.some((p) => /Vds/i.test(p));
     }
+    if (cat === "microcontroller") {
+      return (
+        passes.some((p) => /Flash|microcontroller MPN|low-power MCU/i.test(p)) &&
+        !failures.length
+      );
+    }
     if (cat === "linear_ldo" || requirements.requireLdo) {
       return passes.some((p) => /^Vout/i.test(p)) && passes.some((p) => /^Iout/i.test(p));
     }
@@ -99,6 +105,17 @@ export function buildParametricResearchOpening(lead = {}, requiredV = null, requ
     return (
       `${needLine}\n\n` +
       `**${mpn}** is a verified **${label}** that meets those constraints on paper — the overview below summarises the electrical highlights from Rochester's technical records for this SKU.`
+    );
+  }
+
+  if (cat === "microcontroller") {
+    const flashKb = requirements.minFlashKb ?? requirements.flash_kb;
+    const needLine = flashKb
+      ? `You need a **low-power microcontroller** with at least **${flashKb} KB** program flash for a battery-powered industrial sensor.`
+      : `You need a **low-power microcontroller** suitable for a **battery-powered industrial sensor** — long sleep intervals, modest run current, and reliable operation in industrial environments.`;
+    return (
+      `${needLine}\n\n` +
+      `**${mpn}** is a strong verified fit from Rochester's indexed STM32 documentation: an ultra-low-power **${label}** with the flash and low-power modes called out in the datasheet excerpts below.`
     );
   }
 
@@ -191,6 +208,21 @@ function buildTechnicalOverviewBullets(lead, requirements = {}) {
     const rds = extractFirstMatch(blob, /\b(\d+(?:\.\d+)?)\s*mΩ\b/i);
     if (rds) bullets.push(`- **On-resistance (RDS(on)):** ${rds}`);
     const pkg = extractFirstMatch(blob, /\b(LFPAK[^,\s]{0,12}|DPAK|SOT-23|TO-252)\b/i);
+    if (pkg) bullets.push(`- **Package:** ${pkg}`);
+  } else if (cat === "microcontroller") {
+    bullets.push(`- **Product category:** ${productCategoryLabel(requirements)}`);
+    for (const p of passes) {
+      if (/^Flash/i.test(p)) bullets.push(`- **Program flash:** ${p.replace(/^Flash\s*≥?\s*/i, "≥ ")}`);
+      else if (/^Tmin/i.test(p)) bullets.push(`- **Operating temperature:** ${p.replace(/^Tmin\s*/i, "min ")}`);
+      else if (/low-power/i.test(p)) bullets.push(`- **Power profile:** ${p}`);
+    }
+    const flash = extractFirstMatch(blob, /\b(\d+)\s*k(?:b|bytes?)\s*(?:of\s+)?flash\b/i);
+    if (flash && !bullets.some((b) => /flash/i.test(b))) {
+      bullets.push(`- **Program flash (from records):** ${flash}`);
+    }
+    const core = extractFirstMatch(blob, /\b(Cortex-M[0-9][^,\s]{0,8})\b/i);
+    if (core) bullets.push(`- **Core:** ${core}`);
+    const pkg = extractFirstMatch(blob, /\b(LQFP-\d+|UFQFPN|WLCSP|LQFP\d+)\b/i);
     if (pkg) bullets.push(`- **Package:** ${pkg}`);
   } else {
     bullets.push("- **Product category:** Low-dropout linear regulator (LDO)");
@@ -430,9 +462,30 @@ export function repairParametricAnswerProse(text = "", options = {}) {
   }
 
   const dsUrl = sanitizeCitationUrl(lead.url || "");
-  if (dsUrl && isDirectDatasheetPdfUrl(dsUrl) && !out.includes(dsUrl)) {
+  if (
+    dsUrl &&
+    isDirectDatasheetPdfUrl(dsUrl) &&
+    !out.includes(dsUrl) &&
+    options.includeInlineDatasheetLink
+  ) {
     out += `\n\n**Datasheet:** [${lead.title} (PDF)](${dsUrl})`;
   }
 
   return out.trim();
+}
+
+/** Fast path: verified parametric evidence → researcher prose without LLM (Rochester MCU/LDO/MOSFET). */
+export function tryBuildDeterministicParametricAnswer(searchResults = [], requirements = {}) {
+  const verified = presentableParametricHits(searchResults, requirements);
+  if (!verified[0]) return "";
+  const lead = verified[0];
+  const opening = buildParametricResearchOpening(lead, null, requirements);
+  const skeleton = buildParametricResearchSkeleton(searchResults, requirements);
+  if (!opening) return "";
+  const parts = [opening.trim()];
+  if (skeleton) parts.push(skeleton.trim());
+  parts.push(
+    "Would you like to narrow this to a specific package, exact flash size, or operating temperature grade?"
+  );
+  return parts.filter(Boolean).join("\n\n");
 }

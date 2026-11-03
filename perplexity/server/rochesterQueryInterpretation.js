@@ -19,6 +19,7 @@ import {
 } from "./rochesterProductMemory.js";
 import { isRochesterCatalogLookupQuery } from "./rochesterDeterministicAnswers.js";
 import { isRochesterParametricEngineeringQuery } from "./rochesterPrompt.js";
+import { buildMergedParametricUserQuery } from "./rochesterQueryConstraints.js";
 import { isRochesterPolicyOnlyTurn } from "./rochesterPolicyEvidence.js";
 import { isSourcingDocumentationFollowUp } from "./rochesterClaimContext.js";
 
@@ -135,7 +136,11 @@ export function interpretRochesterQueryRoute(userQuery = "", messages = [], opts
     }
   }
 
-  if (isRochesterParametricEngineeringQuery(q)) {
+  const mergedParametricQ = buildMergedParametricUserQuery(messages, q);
+  if (
+    isRochesterParametricEngineeringQuery(q) ||
+    (mergedParametricQ && mergedParametricQ !== q && isRochesterParametricEngineeringQuery(mergedParametricQ))
+  ) {
     return { route: ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG, kind: "parametric", reason: "parametric_engineering" };
   }
 

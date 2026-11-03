@@ -507,7 +507,7 @@ export function isEngineeringSpecNumericTurn(text = "") {
   }
   if (/\b(?:operate|operating)\s+at\b/i.test(q)) return true;
   if (
-    /\b[-−]?\d+(?:\.\d+)?\s*(?:mv|v|kv|ma|ua|µa|a|hz|khz|mhz|ghz|pf|nf|uf|µf|mf|uh|mh|ppm|db|ohm|Ω|kohm|mohm|bits?)\b/i.test(q)
+    /\b[-−]?\d+(?:\.\d+)?\s*(?:mv|v|kv|ma|ua|µa|a|hz|khz|mhz|ghz|pf|nf|uf|µf|mf|uh|mh|ppm|db|ohm|Ω|kohm|mohm|bits?|kb|mb)\b/i.test(q)
   ) {
     return true;
   }

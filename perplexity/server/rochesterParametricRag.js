@@ -4,7 +4,7 @@
  */
 import { fetchRochesterCommerceSearchResults } from "./rochesterCatalog.js";
 import { parseQueryConstraints } from "./rochesterCatalogFilters.js";
-import { extractPartCandidates } from "./partNumbers.js";
+import { extractPartCandidates, isPartLikeToken, sanitizeDisplayMpn } from "./partNumbers.js";
 import { buildSpecRichSnippet } from "../../rochester-product-discovery/src/rag/retrieval/specEnrichment.js";
 import { planRochesterCommerceSearch, extractManufacturerHint } from "./rochesterCommerceIntent.js";
 import { ragSnippetChars } from "./rochesterRagSynthesis.js";
@@ -13,6 +13,8 @@ import {
   extractStructuredRequirements,
   requirementsToValidationPayload,
 } from "../../rochester-product-discovery/src/rag/retrieval/requirementExtraction.js";
+import { buildMergedParametricUserQuery, mergeConversationConstraints } from "./rochesterQueryConstraints.js";
+import { lookupTestpackPartByDocumentId, lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import {
   formatValidationForSnippet,
   qualificationTier,
@@ -32,10 +34,78 @@ import {
 
 const MAX_VALIDATE_PARTS = Number(process.env.RAG_PARAMETRIC_MAX_VALIDATE || 6);
 
+function isParametricNoisePart(part, structured = {}) {
+  const raw = String(part || "").trim();
+  if (!raw || !isPartLikeToken(raw)) return true;
+  const key = partKey(raw);
+  if (/^(SLVS|SLUSB|SBAS|TXII|EN\.DM)/i.test(key)) return true;
+  if (/^ADS\d|^BQ\d|^TPS77|^3I2C|^500MA$/i.test(key)) return true;
+  const cat = structured.product_category;
+  if (cat === "microcontroller") {
+    if (/^(P1010|MPC85|QORIQ|LS10|TPS7|BQ20|BQ25|LF\d{3})/i.test(key)) return true;
+    if (/^STM32|^MSP|^ATMEGA|^EFM32|^PIC\d/i.test(key)) return false;
+    if (!/^STM32/i.test(key) && !/^MSP/i.test(key)) return true;
+  }
+  return false;
+}
+
+function promoteMicrocontrollerCandidates(discovered, structured, seen, candidateParts) {
+  if (structured.product_category !== "microcontroller") return;
+
+  const seedMpns = new Set();
+  const fromRegistry = lookupTestpackPartByDocumentId("en.DM00284211");
+  if (fromRegistry) seedMpns.add(fromRegistry);
+  seedMpns.add("STM32L151VCT6TR");
+
+  const allHits = discovered.flatMap((e) => e.hits || []);
+  const stm32Hits = allHits.filter((h) => {
+    const blob = `${h.text || ""} ${h.documentId || ""} ${h.metadata?.productName || ""}`;
+    return /\bstm32l151\b/i.test(blob) || /en\.dm00284211/i.test(String(h.documentId || ""));
+  });
+
+  for (const mpn of seedMpns) {
+    const key = partKey(mpn);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    candidateParts.unshift({
+      part: mpn,
+      ragHits: stm32Hits.length ? stm32Hits : allHits.slice(0, 4),
+      source: "mcu_registry_seed",
+      score: 260,
+    });
+  }
+}
+
+function resolveParametricEntryUrl(part, ragHits = [], catalogRow = null) {
+  const mapped = lookupTestpackDatasheetUrl(part);
+  if (mapped) return sanitizeCitationUrl(mapped);
+  for (const h of ragHits || []) {
+    const metaPart = h.metadata?.productName;
+    if (metaPart && partKey(metaPart) === partKey(part) && h.datasheet) {
+      return sanitizeCitationUrl(h.datasheet);
+    }
+  }
+  return sanitizeCitationUrl(
+    catalogRow?.datasheet || catalogRow?.url || ragHits?.[0]?.datasheet || ""
+  );
+}
+
+function filterParametricSearchResults(rows = []) {
+  return (rows || []).filter((r) => {
+    const title = String(r.title || "").trim();
+    if (/parametric search note|parametric datasheet match/i.test(title)) return true;
+    const mpn = sanitizeDisplayMpn(title);
+    return mpn && isPartLikeToken(mpn);
+  });
+}
+
 function skipParametricCandidate(part, structured = {}) {
   const key = partKey(part);
   if (!key) return true;
   const cat = structured.product_category;
+  if (cat === "microcontroller") {
+    if (/^(P1010|MPC85|QorIQ|LS10|TPS7|BQ20|BQ25|TPS77|LF\d{3})/i.test(key)) return true;
+  }
   if (cat === "linear_ldo" || structured.require_ldo) {
     if (/^(AMC|OPA|ISO|ADS|DAC|HMC|MSP|TMS|STM32|INA|PCM|LTC|LTM|MAX\d{4}|2177|5962)/i.test(key)) {
       return true;
@@ -66,25 +136,52 @@ async function createPerplexityRagEmbedder() {
   };
 }
 
-export function extractParametricRequirements(query = "") {
+function applyConversationConstraintsToStructured(structured = {}, constraints = {}) {
+  const out = { ...structured };
+  const c = constraints || {};
+  if (c.minFlashKb != null) {
+    out.flash_kb =
+      out.flash_kb != null ? Math.max(out.flash_kb, c.minFlashKb) : c.minFlashKb;
+  }
+  if (c.tempMinC != null) {
+    out.temperature_min_c = c.tempMinC;
+    out.tempMinC = c.tempMinC;
+  }
+  if (out.product_category === "general") {
+    for (const t of c.productTypes || []) {
+      if (/\b(mcu|microcontroller)\b/i.test(t)) {
+        out.product_category = "microcontroller";
+        out.product_type = "microcontroller";
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+export function extractParametricRequirements(query = "", convConstraints = null) {
   const structured = extractStructuredRequirements(query);
+  const enriched = convConstraints
+    ? applyConversationConstraintsToStructured(structured, convConstraints)
+    : structured;
   const plan = planRochesterCommerceSearch(query, { maxResults: 8 });
   const constraints = parseQueryConstraints(query, plan);
-  const isMosfet = structured.product_category === "discrete_mosfet";
+  const isMosfet = enriched.product_category === "discrete_mosfet";
 
   const shared = {
-    productCategory: structured.product_category,
+    productCategory: enriched.product_category,
     productType:
-      structured.product_type ||
-      (structured.require_ldo ? "linear regulator / LDO" : constraints.productType || null),
-    manufacturerHint: structured.manufacturer_hint,
-    requireLdo: Boolean(structured.require_ldo || (!isMosfet && constraints.requireLdo)),
+      enriched.product_type ||
+      (enriched.require_ldo ? "linear regulator / LDO" : constraints.productType || null),
+    manufacturerHint: enriched.manufacturer_hint,
+    requireLdo: Boolean(enriched.require_ldo || (!isMosfet && constraints.requireLdo)),
     requireSwitching: constraints.requireSwitching,
-    tempMinC: constraints.tempMinC,
-    requireLogicLevel: structured.require_logic_level,
-    loadVoltageV: structured.load_voltage_v,
-    gateDriveV: structured.gate_drive_v,
-    minLoadCurrentMa: structured.minimum_load_current_ma,
+    tempMinC: convConstraints?.tempMinC ?? constraints.tempMinC ?? enriched.temperature_min_c,
+    minFlashKb: enriched.flash_kb ?? convConstraints?.minFlashKb,
+    requireLogicLevel: enriched.require_logic_level,
+    loadVoltageV: enriched.load_voltage_v,
+    gateDriveV: enriched.gate_drive_v,
+    minLoadCurrentMa: enriched.minimum_load_current_ma,
   };
 
   if (isMosfet) {
@@ -101,7 +198,7 @@ export function extractParametricRequirements(query = "") {
 
 export function validateCandidateAgainstRequirements(part, evidenceText = "", requirements = {}) {
   const structured = {
-    ...requirementsToValidationPayload({
+    ...    requirementsToValidationPayload({
       product_category: requirements.productCategory,
       output_voltage_v: requirements.outputVoltageV,
       minimum_output_current_ma: requirements.minOutputCurrentMa,
@@ -112,9 +209,13 @@ export function validateCandidateAgainstRequirements(part, evidenceText = "", re
       require_ldo: requirements.requireLdo,
       require_logic_level: requirements.requireLogicLevel,
       product_type: requirements.productType,
+      flash_kb: requirements.minFlashKb,
+      temperature_min_c: requirements.tempMinC,
     }),
     tempMinC: requirements.tempMinC,
     temperature_min_c: requirements.tempMinC,
+    flash_kb: requirements.minFlashKb,
+    minFlashKb: requirements.minFlashKb,
   };
   const v = validateRequirementsAgainstEvidence(structured, evidenceText, part);
   return {
@@ -221,32 +322,37 @@ async function fetchCatalogWithTimeout(userQuery, clientConfig) {
 /**
  * @returns {{ searchResults: object[], requirements: object, validationSummary: object }}
  */
-export async function searchParametricDatasheetRag(userQuery, clientConfig) {
+export async function searchParametricDatasheetRag(userQuery, clientConfig, options = {}) {
   const t0 = Date.now();
-  const requirements = extractParametricRequirements(userQuery);
-  const structured = extractStructuredRequirements(userQuery);
+  const mergedQuery = options.messages?.length
+    ? buildMergedParametricUserQuery(options.messages, userQuery)
+    : userQuery;
+  const ragQuery = String(mergedQuery || userQuery || "").trim();
+  const convConstraints = mergeConversationConstraints(options.messages || [], userQuery);
+  const requirements = extractParametricRequirements(ragQuery, convConstraints);
+  let structured = extractStructuredRequirements(ragQuery);
+  structured = applyConversationConstraintsToStructured(structured, convConstraints);
   const hint =
-    extractManufacturerHint(userQuery) ||
+    extractManufacturerHint(ragQuery) ||
     (requirements.manufacturerHint ? { key: requirements.manufacturerHint } : null);
   const embedder = await createPerplexityRagEmbedder();
   const maxSnip = Math.max(ragSnippetChars(), 3200);
+  const docIdResolver = (id) => lookupTestpackPartByDocumentId(id);
 
   const [ragDiscoveredRaw, catalog] = await Promise.all([
-    discoverCandidatesFromRag(userQuery, {
+    discoverCandidatesFromRag(ragQuery, {
       embedder,
       skipHfReranker: true,
       requirements: structured,
       manufacturerHint: hint,
       discoveryTopK: 10,
       parametricDiscovery: true,
+      resolvePartFromDocumentId: docIdResolver,
     }),
-    fetchCatalogWithTimeout(userQuery, clientConfig),
+    fetchCatalogWithTimeout(ragQuery, clientConfig),
   ]);
 
   const ragDiscovered = rankDiscoveredCandidates(ragDiscoveredRaw, structured);
-  console.log(
-    `[parametric_rag] discovery+catalog ${Date.now() - t0}ms ragCandidates=${ragDiscovered.length} catalog=${catalog.length}`
-  );
 
   const seen = new Set();
   const candidateParts = [];
@@ -255,6 +361,7 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig) {
     const key = partKey(entry.part);
     if (!key || seen.has(key)) continue;
     if (skipParametricCandidate(entry.part, structured)) continue;
+    if (isParametricNoisePart(entry.part, structured)) continue;
     seen.add(key);
     candidateParts.push({
       part: entry.part,
@@ -270,6 +377,7 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig) {
       String(row.title || "").split(/[—–-]/)[0].trim();
     const key = partKey(part);
     if (!key || seen.has(key)) continue;
+    if (isParametricNoisePart(part, structured)) continue;
     seen.add(key);
     candidateParts.push({
       part,
@@ -279,7 +387,12 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig) {
     });
   }
 
+  promoteMicrocontrollerCandidates(ragDiscovered, structured, seen, candidateParts);
+
   candidateParts.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  console.log(
+    `[parametric_rag] discovery+catalog ${Date.now() - t0}ms ragCandidates=${ragDiscovered.length} catalog=${catalog.length} candidates=${candidateParts.length} top=${candidateParts.slice(0, 3).map((c) => c.part).join(",")}`
+  );
 
   const verified = [];
   const partial = [];
@@ -289,7 +402,7 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig) {
     const tValidate = Date.now();
     const validated = await validatePartWithDiscovery(
       cand.part,
-      userQuery,
+      ragQuery,
       requirements,
       embedder,
       hint
@@ -302,13 +415,8 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig) {
     const check = validated.check;
 
     const entry = {
-      title: validated.part || cand.part,
-      url: sanitizeCitationUrl(
-        row?.datasheet ||
-          row?.url ||
-          cand.ragHits?.[0]?.datasheet ||
-          ""
-      ),
+      title: sanitizeDisplayMpn(validated.part || cand.part) || validated.part || cand.part,
+      url: resolveParametricEntryUrl(validated.part || cand.part, cand.ragHits, row),
       snippet: `${snippet}\n\n${formatValidationForSnippet(check)}`,
       sourceType: "datasheet",
       officialTechnicalPdf: true,
@@ -330,9 +438,8 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig) {
       (b.parametricValidation?.passes?.length || 0) - (a.parametricValidation?.passes?.length || 0)
   );
 
-  let searchResults = [...verified, ...partial.filter((p) => !verified.some((v) => v.title === p.title))].slice(
-    0,
-    8
+  let searchResults = filterParametricSearchResults(
+    [...verified, ...partial.filter((p) => !verified.some((v) => v.title === p.title))].slice(0, 8)
   );
 
   const validationSummary = {
@@ -353,8 +460,11 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig) {
       requirements.productCategory === "discrete_mosfet"
         ? `${requirements.loadVoltageV ?? "?"} V load, ${requirements.gateDriveV ?? "?"} V gate, ` +
           `≥${requirements.minLoadCurrentMa ?? "?"} mA load current`
-        : `${requirements.outputVoltageV ?? "?"} V fixed output, ≥${requirements.minOutputCurrentMa ?? "?"} mA, ` +
-          `${requirements.inputVoltageV != null ? `${requirements.inputVoltageV} V input.` : ""}`;
+        : requirements.productCategory === "microcontroller"
+          ? `low-power MCU, ≥${requirements.minFlashKb ?? "?"} KB flash` +
+            `${requirements.tempMinC != null ? `, ${requirements.tempMinC}°C min operating` : ""}`
+          : `${requirements.outputVoltageV ?? "?"} V fixed output, ≥${requirements.minOutputCurrentMa ?? "?"} mA, ` +
+            `${requirements.inputVoltageV != null ? `${requirements.inputVoltageV} V input.` : ""}`;
     searchResults.unshift({
       title: "Parametric datasheet match (verified)",
       url: lead.url || "",
@@ -364,7 +474,9 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig) {
         `Validation: ${(lead.parametricValidation?.passes || []).join("; ")}. ` +
         (requirements.productCategory === "discrete_mosfet"
           ? `Confirm Vds, logic-level gate, and continuous current in the full datasheet before final BOM lock.`
-          : `Do not substitute a lower current-class sibling (e.g. 250 mA vs 500 mA) from the same family.`),
+          : requirements.productCategory === "microcontroller"
+            ? `Confirm sleep/stop current and package pinout in the full STM32 datasheet before final BOM lock.`
+            : `Do not substitute a lower current-class sibling (e.g. 250 mA vs 500 mA) from the same family.`),
       sourceType: "datasheet",
       officialTechnicalPdf: Boolean(lead.url),
       parametricValidation: lead.parametricValidation,

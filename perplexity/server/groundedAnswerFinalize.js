@@ -383,6 +383,7 @@ function humanizeSourceTitle(item = {}, url = "", companyName = "Advanced Energy
 
 /** Markdown ## Official sources from ranked search JSON (exact URLs). */
 export function buildOfficialSourcesMarkdown(results = [], options = {}) {
+  if (options.omitOfficialSources) return "";
   const maxItems = options.maxItems ?? 5;
   const query = options.query ?? "";
   const topicHint = String(options.topicHint || "").trim();
@@ -642,7 +643,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   if (options.barePartNarrativeTurn) {
     body = body.replace(/\n##\s*Part details[\s\S]*?(?=\n##\s+[A-Za-z]|\s*$)/i, "\n\n").trim();
   }
-  if (options.pruneHollowDatasheet) {
+  if (options.pruneHollowDatasheet && !options.omitOfficialSources) {
     body = injectVerifiedDatasheetLinks(body, searchResults, topicHint, query);
   }
   body = body.replace(/\[([^\]]+)\]\(\s*\)/g, "$1");
@@ -662,6 +663,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     maxItems: 5,
     companyName,
     parametricResearch: Boolean(options.parametricResearch),
+    omitOfficialSources: Boolean(options.omitOfficialSources),
   });
   // The answer body already exposes the single canonical PDF. Do not print
   // the same datasheet a second time under Official sources.

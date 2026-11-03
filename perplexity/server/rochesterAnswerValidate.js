@@ -81,7 +81,7 @@ const INTERNAL_LEAK_RE =
   /\b(CONFIRM_ABSENCE|Classified intent \(internal\)|ACTIVE CONVERSATION CONSTRAINTS)/i;
 
 const NEXT_STEP_RE =
-  /\b(contact|share|provide|confirm|let me know|next step|verify|quote|datasheet|clarif|possible match|no exact match)\b/i;
+  /\b(would you like|contact|share|provide|confirm|let me know|next step|verify|quote|datasheet|clarif|possible match|no exact match)\b/i;
 
 const HOLLOW_DATASHEET_APOLOGY_RE =
   /\b(?:I|we) (?:couldn't|could not|can't|cannot) find[^\n]*(?:datasheet|data sheet|Certificate of Conformance|CoC)\b[^\n]*\.?/gi;

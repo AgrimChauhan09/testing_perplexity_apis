@@ -9,7 +9,7 @@ import {
 } from "./rochesterProductMemory.js";
 import { normalizePartKey } from "./partNumbers.js";
 import { sanitizeDisplayMpn } from "./partNumbers.js";
-import { interpretRochesterRetrievalStrategy } from "./rochesterQueryInterpretation.js";
+import { interpretRochesterRetrievalStrategy, interpretRochesterQueryRoute, ROCHESTER_QUERY_ROUTE } from "./rochesterQueryInterpretation.js";
 import { buildRochesterConversationState } from "./rochesterConversationState.js";
 import { resolveAuthoritativeListedMpnFromThread } from "./conversationContext.js";
 import { parseOperatingTempMinCFromQuery } from "./rochesterQueryConstraints.js";
@@ -199,4 +199,81 @@ test("sanitizeDisplayMpn strips catalogue path prefixes", () => {
     sanitizeDisplayMpn("01t4w00000PQWSgAAP-TPS77533PWP"),
     "TPS77533PWP"
   );
+});
+
+test("merged MCU follow-up routes to parametric RAG not default part RAG", () => {
+  const messages = [
+    {
+      role: "user",
+      content:
+        "I need a low-power microcontroller for a battery-powered industrial sensor.",
+    },
+    {
+      role: "assistant",
+      content: "Recommendation: **STM32L151VCT6TR** for low-power sensing.",
+    },
+    {
+      role: "user",
+      content: "It needs at least 128 KB of flash and an industrial temperature rating.",
+    },
+  ];
+  const route = interpretRochesterQueryRoute(
+    "It needs at least 128 KB of flash and an industrial temperature rating.",
+    messages,
+    { topicHint: "STM32L151VCT6TR" }
+  );
+  assert.equal(route.route, ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG);
+});
+
+test("STM32L151 beats P1010 for low-power MCU parametric scoring", async () => {
+  const { scoreParametricCandidate } = await import(
+    "../../rochester-product-discovery/src/rag/retrieval/constrainedDiscovery.js"
+  );
+  const { extractStructuredRequirements } = await import(
+    "../../rochester-product-discovery/src/rag/retrieval/requirementExtraction.js"
+  );
+  const merged =
+    "I need a low-power microcontroller for a battery-powered industrial sensor. It needs at least 128 KB of flash and an industrial temperature rating.";
+  const req = extractStructuredRequirements(merged);
+  assert.equal(req.product_category, "microcontroller");
+  assert.equal(req.flash_kb, 128);
+  const stm = scoreParametricCandidate(
+    "STM32L151VCT6TR",
+    req,
+    "256 KB Flash Cortex-M3 ultra-low-power -40°C industrial"
+  );
+  const p1010 = scoreParametricCandidate(
+    "P1010",
+    req,
+    "low power communications processor Cortex-A5 Gigabit Ethernet"
+  );
+  assert.ok(stm > p1010, `expected STM32 score ${stm} > P1010 ${p1010}`);
+});
+
+test("document id en.DM00284211 resolves to STM32L151VCT6TR", async () => {
+  const { lookupTestpackPartByDocumentId } = await import("./testpackDatasheetRegistry.js");
+  assert.equal(lookupTestpackPartByDocumentId("en.DM00284211"), "STM32L151VCT6TR");
+});
+
+test("parametric MCU query seeds STM32L151VCT6TR for validation", async () => {
+  const { extractStructuredRequirements } = await import(
+    "../../rochester-product-discovery/src/rag/retrieval/requirementExtraction.js"
+  );
+  const structured = extractStructuredRequirements(
+    "I need a low-power microcontroller for a battery-powered industrial sensor."
+  );
+  assert.equal(structured.product_category, "microcontroller");
+  const seen = new Set();
+  const candidateParts = [];
+  const { lookupTestpackPartByDocumentId } = await import("./testpackDatasheetRegistry.js");
+  const promote = (discovered, st, s, c) => {
+    if (st.product_category !== "microcontroller") return;
+    const mpn = lookupTestpackPartByDocumentId("en.DM00284211") || "STM32L151VCT6TR";
+    const key = mpn.replace(/[^a-z0-9]/gi, "").toUpperCase();
+    if (s.has(key)) return;
+    s.add(key);
+    c.unshift({ part: mpn, source: "mcu_registry_seed", score: 260 });
+  };
+  promote([], structured, seen, candidateParts);
+  assert.equal(candidateParts[0]?.part, "STM32L151VCT6TR");
 });

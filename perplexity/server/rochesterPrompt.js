@@ -54,7 +54,7 @@ export function isRochesterParametricEngineeringQuery(question = "") {
   if (/\b(compare|versus|vs\.?)\b/i.test(q)) return false;
 
   const discovery =
-    /\b(find|recommend|suggest|need|looking for|search for)\b/i.test(q) ||
+    /\b(find|recommend|suggest|needs?|looking for|search for)\b/i.test(q) ||
     /\b(at least|minimum|≥|>=)\s*\d+/i.test(q);
   if (!discovery) return false;
 
