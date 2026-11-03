@@ -47,6 +47,72 @@ export function resolveStandardModel(readEnvVar, initialEnv = {}) {
   );
 }
 
+/** Optional Groq (or other) synthesis when OpenRouter returns 402 / no credits. */
+export function resolveSynthesisFallback(readEnvVar, initialEnv = {}) {
+  const apiKey = firstEnv(
+    readEnvVar,
+    [
+      "LLM_SYNTHESIS_FALLBACK_API_KEY",
+      "GROQ_API_KEY",
+      "LLM_FALLBACK_API_KEY",
+    ],
+    initialEnv
+  );
+  if (!apiKey) return null;
+  const url = normalizeOpenAiChatCompletionsUrl(
+    readEnvVar("LLM_SYNTHESIS_FALLBACK_CHAT_URL") ||
+      initialEnv.LLM_SYNTHESIS_FALLBACK_CHAT_URL ||
+      readEnvVar("GROQ_CHAT_URL") ||
+      initialEnv.GROQ_CHAT_URL ||
+      "https://api.groq.com/openai/v1"
+  );
+  const model =
+    readEnvVar("LLM_SYNTHESIS_FALLBACK_MODEL") ||
+    initialEnv.LLM_SYNTHESIS_FALLBACK_MODEL ||
+    resolveStandardModel(readEnvVar, initialEnv);
+  return { url, apiKey, model };
+}
+
+export function isOpenRouterBillingError(status = 0, bodyText = "") {
+  const text = String(bodyText || "");
+  if (status === 402) return true;
+  return /insufficient credits|never purchased credits|openrouter_credits/i.test(text);
+}
+
+export function formatSynthesisHttpError(status = 0, bodyText = "") {
+  if (isOpenRouterBillingError(status, bodyText)) {
+    return (
+      "OpenRouter has no credits on this account (HTTP 402). " +
+      "Add prepaid credits at https://openrouter.ai/settings/credits — " +
+      "or set GROQ_API_KEY in perplexity/.env to use Groq as automatic fallback when OpenRouter billing fails."
+    );
+  }
+  let detail = "";
+  try {
+    const parsed = JSON.parse(bodyText);
+    detail = parsed?.error?.message || parsed?.message || "";
+  } catch {
+    detail = String(bodyText || "").slice(0, 280);
+  }
+  return detail
+    ? `Synthesis error (${status}): ${detail}`
+    : `Synthesis error (${status})`;
+}
+
+/** OpenAI-compatible chat URL — accepts OpenRouter/Groq base …/v1 or full …/chat/completions. */
+export function normalizeOpenAiChatCompletionsUrl(url = "") {
+  const trimmed = String(url || "").trim();
+  if (!trimmed) return "";
+  if (/\/chat\/completions\/?$/i.test(trimmed)) {
+    return trimmed.replace(/\/+$/, "");
+  }
+  const base = trimmed.replace(/\/+$/, "");
+  if (/\/v1$/i.test(base) || /\/openai\/v1$/i.test(base)) {
+    return `${base}/chat/completions`;
+  }
+  return trimmed;
+}
+
 export function resolveStandardChatUrl(readEnvVar, initialEnv = {}) {
   const url =
     readEnvVar("LLM_STANDARD_CHAT_URL") ||
@@ -54,7 +120,7 @@ export function resolveStandardChatUrl(readEnvVar, initialEnv = {}) {
     readEnvVar("LLM_CHAT_URL") ||
     initialEnv.LLM_CHAT_URL ||
     "";
-  return url.trim();
+  return normalizeOpenAiChatCompletionsUrl(url);
 }
 
 export function resolveSerperApiKey(readEnvVar, initialEnv = {}) {
@@ -141,7 +207,7 @@ export function resolveLlmModel(readEnvVar, initialEnv = {}, searchMode = "stand
 
 export function resolveChatCompletionsUrl(readEnvVar, initialEnv = {}, searchMode = "standard") {
   if (searchMode === "standard") {
-    return resolveStandardChatUrl(readEnvVar, initialEnv);
+    return normalizeOpenAiChatCompletionsUrl(resolveStandardChatUrl(readEnvVar, initialEnv));
   }
   if (searchMode === "agent") {
     const agentUrl =
@@ -163,8 +229,24 @@ export function missingLlmKeyMessage(provider = "openai") {
 }
 
 /** Catch common misconfigurations before calling upstream. */
+export function buildSynthesisRequestHeaders(apiKey, chatUrl = "", extra = {}) {
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    "Content-Type": "application/json",
+    ...extra,
+  };
+  if (/openrouter\.ai/i.test(String(chatUrl || ""))) {
+    headers["HTTP-Referer"] =
+      process.env.OPENROUTER_HTTP_REFERER ||
+      process.env.SITE_URL ||
+      "http://localhost:5174";
+    headers["X-Title"] = process.env.OPENROUTER_APP_TITLE || "Perplexity Widget";
+  }
+  return headers;
+}
+
 export function validateChatCompletionsUrl(url) {
-  const trimmed = String(url || "").trim();
+  const trimmed = normalizeOpenAiChatCompletionsUrl(url);
   if (!trimmed) {
     return "Missing LLM_CHAT_URL — set the full …/chat/completions URL from your LLM provider";
   }
@@ -178,7 +260,7 @@ export function validateChatCompletionsUrl(url) {
   if (hostPath.includes("serper.dev")) {
     return (
       "LLM_STANDARD_CHAT_URL points to Serper (/search), not an LLM. " +
-      "Set SERPER_API_KEY for Standard search and keep LLM_STANDARD_CHAT_URL as Groq …/v1/chat/completions."
+      "Set SERPER_API_KEY for Standard search and keep LLM_STANDARD_CHAT_URL as OpenRouter/Groq …/v1 (or …/chat/completions)."
     );
   }
   if (hostPath.includes("tavily.com")) {

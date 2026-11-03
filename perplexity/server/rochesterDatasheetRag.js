@@ -10,6 +10,13 @@ import { buildRochesterConversationState } from "./rochesterConversationState.js
 import { validateRochesterAnswer } from "./rochesterAnswerValidate.js";
 import { buildProSynthesisPayload, formatSearchResultsBlock } from "./proSearchTier.js";
 import { parseBudgetFromEnv, fitGroqSynthesisPayload } from "./groqContextBudget.js";
+import {
+  buildSynthesisRequestHeaders,
+  formatSynthesisHttpError,
+  isOpenRouterBillingError,
+  normalizeOpenAiChatCompletionsUrl,
+  resolveSynthesisFallback,
+} from "./llmProviderConfig.js";
 import { sliceMessagesForActiveTopicWindow } from "./conversationContext.js";
 import { sanitizeGroundedAnswerText } from "./answerSanitizer.js";
 import { finalizeGroundedSearchAnswer } from "./groundedAnswerFinalize.js";
@@ -359,14 +366,16 @@ export async function searchDatasheetRag(query, topK = 5, options = {}) {
   };
 }
 
-function groqConfig(env = process.env) {
-  const url =
+function synthesisLlmConfig(env = process.env) {
+  const url = normalizeOpenAiChatCompletionsUrl(
     env.LLM_STANDARD_CHAT_URL ||
-    env.LLM_CHAT_URL ||
-    env.RAG_LLM_CHAT_URL ||
-    "https://api.groq.com/openai/v1/chat/completions";
+      env.LLM_CHAT_URL ||
+      env.RAG_LLM_CHAT_URL ||
+      "https://openrouter.ai/api/v1"
+  );
   const apiKey =
     env.SUPERDEV_API_KEY ||
+    env.OPENROUTER_API_KEY ||
     env.LLM_API_KEY ||
     env.RAG_LLM_API_KEY ||
     "";
@@ -393,7 +402,7 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
       messages
     : [{ role: "user", content: userQuery }];
 
-  const { url, apiKey, model } = groqConfig();
+  const { url, apiKey, model } = synthesisLlmConfig();
   if (!apiKey) {
     return {
       ...retrieval,
@@ -401,7 +410,7 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
       searchResults,
       answer: null,
       synthesisError:
-        "Set SUPERDEV_API_KEY and LLM_STANDARD_CHAT_URL in perplexity/.env (same as Rochester Groq UI).",
+        "Set SUPERDEV_API_KEY (OpenRouter) and LLM_STANDARD_CHAT_URL in perplexity/.env.",
     };
   }
 
@@ -440,30 +449,56 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
   synthPayload = fitGroqSynthesisPayload(synthPayload, budget);
   synthPayload.max_tokens = budget.maxOutputTokens ?? 8192;
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(synthPayload),
-    signal: AbortSignal.timeout(120_000),
-  });
+  const readEnv = (key) => process.env[key] || "";
+  const fallback = resolveSynthesisFallback(readEnv, process.env);
+  const postSynth = (targetUrl, targetKey, payload) =>
+    fetch(targetUrl, {
+      method: "POST",
+      headers: buildSynthesisRequestHeaders(targetKey, targetUrl),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(120_000),
+    });
 
-  const data = await response.json().catch(() => ({}));
+  let response = await postSynth(url, apiKey, synthPayload);
+  let errBody = "";
+  if (!response.ok) {
+    errBody = await response.text().catch(() => "");
+    if (
+      fallback &&
+      isOpenRouterBillingError(response.status, errBody) &&
+      /openrouter\.ai/i.test(url)
+    ) {
+      response = await postSynth(fallback.url, fallback.apiKey, {
+        ...synthPayload,
+        model: fallback.model,
+      });
+      errBody = response.ok ? "" : await response.text().catch(() => errBody);
+    }
+  }
+
+  let parsed = {};
+  if (response.ok) {
+    parsed = JSON.parse(await response.text().catch(() => "{}"));
+  } else if (errBody) {
+    try {
+      parsed = JSON.parse(errBody);
+    } catch {
+      parsed = {};
+    }
+  }
   if (!response.ok) {
     return {
       ...retrieval,
       retrievalMode: "datasheet_rag",
       searchResults,
       answer: null,
-      synthesisError: data.error?.message || response.statusText,
+      synthesisError: formatSynthesisHttpError(response.status, errBody),
     };
   }
 
   let answer =
-    data.choices?.[0]?.message?.content?.trim() ||
-    data.choices?.[0]?.text?.trim() ||
+    parsed.choices?.[0]?.message?.content?.trim() ||
+    parsed.choices?.[0]?.text?.trim() ||
     "";
 
   const validated = validateRochesterAnswer(answer, {

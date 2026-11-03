@@ -25,6 +25,11 @@ import {
   buildWebSearchOptions,
   validateOpenRouterWebSetup,
 } from "./llmProviderConfig.js";
+import {
+  isRochesterPipelineDebug,
+  logRochesterPipeline,
+  summarizeUiMessages,
+} from "./rochesterPipelineDebug.js";
 import { getUserById } from "./userStore.js";
 import {
   agentAccessError,
@@ -399,7 +404,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             res.write(
               `data: ${JSON.stringify({
                 error:
-                  "Pro requires PERPLEXITY_API_KEY (Search API) and SUPERDEV_API_KEY (Groq synthesis)",
+                  "Pro requires PERPLEXITY_API_KEY (Search API) and SUPERDEV_API_KEY (OpenRouter synthesis)",
               })}\n\n`
             );
             res.write("data: [DONE]\n\n");
@@ -410,12 +415,23 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             stopHeartbeat();
             res.write(
               `data: ${JSON.stringify({
-                error: "Set SUPERDEV_API_KEY and LLM_STANDARD_CHAT_URL for Groq synthesis on Pro",
+                error: "Set SUPERDEV_API_KEY and LLM_STANDARD_CHAT_URL for OpenRouter synthesis on Pro",
               })}\n\n`
             );
             res.write("data: [DONE]\n\n");
             res.end();
             return;
+          }
+
+          if (isRochesterPipelineDebug() && clientConfig.clientId === "rochester-electronics") {
+            logRochesterPipeline("DIRECTLINE_UI", {
+              tier: "pro",
+              userQuery,
+              messageCount: messages.length,
+              uiThread: summarizeUiMessages(messages, 12),
+              synthesisModel,
+              synthesisUrl,
+            });
           }
 
           const proResult = await streamProTierAnswer({
@@ -554,7 +570,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               res.write(
                 `data: ${JSON.stringify({
                   error:
-                    "Set SUPERDEV_API_KEY (Groq gsk-…) on LLM_STANDARD_CHAT_URL for grounded answer synthesis.",
+                    "Set SUPERDEV_API_KEY (OpenRouter sk-or-…) and LLM_STANDARD_CHAT_URL for grounded answer synthesis.",
                 })}\n\n`
               );
               res.write("data: [DONE]\n\n");
@@ -571,6 +587,17 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               initialEnv.LLM_STANDARD_SEARCH_MAX_RESULTS ||
               "8";
             const maxSearchResults = Math.min(20, Math.max(1, parseInt(maxSearchRaw, 10) || 8));
+
+            if (isRochesterPipelineDebug() && clientConfig.clientId === "rochester-electronics") {
+              logRochesterPipeline("DIRECTLINE_UI", {
+                tier: "standard",
+                userQuery,
+                messageCount: messages.length,
+                uiThread: summarizeUiMessages(messages, 12),
+                synthesisModel,
+                synthesisUrl: resolveStandardChatUrl(readEnvVar, initialEnv),
+              });
+            }
 
             const standardResult = await streamProTierAnswer({
               res,

@@ -64,7 +64,6 @@ import {
 import {
   filterResultsToPart,
   finalizeGroundedSearchAnswer,
-  formatCatalogKvSnippet,
   isGenericApplicationUrl,
   isUnusableSourceUrl,
   rankSearchResultsForQuery,
@@ -95,12 +94,16 @@ import {
   answerDeniesCatalogListing,
   buildRochesterPartResearchOverview,
   isRochesterPartBriefQuery,
+  isBarePartNumberTurn,
 } from "./rochesterDeterministicAnswers.js";
+import { tryAnswerEngineeringConstraintFollowUp } from "./rochesterEngineeringConstraintAnswer.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
+import { collectUserIntroducedParts } from "./conversationEntities.js";
 import {
   extractPartCandidates,
   extractRequestedCatalogPart,
   normalizePartKey,
+  sanitizeDisplayMpn,
 } from "./partNumbers.js";
 import {
   buildRochesterProductMemory,
@@ -111,11 +114,20 @@ import {
   isPriorProductListFollowUp,
   isProcurementQuantityFollowUp,
   resolveCheapestPartFromMemory,
-  tryAnswerProcurementFromMemory,
   tryAnswerProcurementFromCatalogResults,
+  tryAnswerProcurementFromMemory,
+  tryAnswerCommerceFromPriorAssistant,
   tryMemoryDeterministicAnswer,
   isStockOrPriceFollowUp,
+  isEngineeringSpecNumericTurn,
 } from "./rochesterProductMemory.js";
+import {
+  isRochesterPipelineDebug,
+  logRochesterPipeline,
+  summarizeEvidenceRows,
+  summarizeOpenRouterPayload,
+  summarizeUiMessages,
+} from "./rochesterPipelineDebug.js";
 import {
   fitGroqSynthesisPayload,
   parseBudgetFromEnv,
@@ -125,6 +137,13 @@ import {
   trimHistoryForGroq,
   truncateText,
 } from "./groqContextBudget.js";
+import {
+  buildSynthesisRequestHeaders,
+  formatSynthesisHttpError,
+  isOpenRouterBillingError,
+  normalizeOpenAiChatCompletionsUrl,
+  resolveSynthesisFallback,
+} from "./llmProviderConfig.js";
 import {
   buildPartSearchQuery,
   extractLastUserQuery,
@@ -178,10 +197,7 @@ async function contextualizeFollowUpSearchQuery({
   try {
     const response = await fetch(synthesisUrl, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${synthesisApiKey}`,
-        "Content-Type": "application/json",
-      },
+      headers: buildSynthesisRequestHeaders(synthesisApiKey, synthesisUrl),
       body: JSON.stringify({
         model: synthesisModel,
         temperature: 0,
@@ -344,6 +360,17 @@ function partTokenFromRochesterUrl(url = "") {
  * `catalogResults` should be populated for essentially every turn, so no
  * stock/price/spec column should come back empty anymore.
  */
+function rochesterCatalogRowsFromResults(results = []) {
+  return (Array.isArray(results) ? results : []).filter(
+    (r) => r?.sourceType === "catalog" || r?.officialCatalogRecord
+  );
+}
+
+function rochesterCatalogEvidenceForProcurement(catalogResults = [], searchResults = []) {
+  if (Array.isArray(catalogResults) && catalogResults.length) return catalogResults;
+  return rochesterCatalogRowsFromResults(searchResults);
+}
+
 function rochesterEvidenceForGroq(catalogResults = [], searchResults = [], userQuery = "") {
   const catalogPool = [...catalogResults, ...searchResults].filter(
     (r) =>
@@ -438,7 +465,7 @@ export function buildSearchEvidenceFallback(
         .trim();
       const lines = [
         snippet
-          ? formatCatalogKvSnippet(snippet)
+          ? `Rochester Electronics lists **${partLabel}** on the official catalogue.`
           : `Rochester Electronics lists **${partLabel}** on rocelec.com.`,
       ];
       if (pageUrl) {
@@ -832,6 +859,7 @@ export async function streamProTierAnswer({
   keywordSearch = null,
 }) {
   const useGroqSynthesis = synthesisKind !== "perplexity";
+  synthesisUrl = normalizeOpenAiChatCompletionsUrl(synthesisUrl);
   const bypassSearchCache =
     Boolean(requestPayload?.skip_cache) ||
     clientConfig.clientId === "rochester-electronics";
@@ -841,17 +869,38 @@ export async function streamProTierAnswer({
     resolveGroundedSearchQuery(messages, {
       advancedEnergy: clientConfig.clientId === "advanced-energy",
     });
+  let pipelineCommerceQuery = "";
+  if (isRochesterPipelineDebug() && clientConfig.clientId === "rochester-electronics") {
+    logRochesterPipeline("UI_INPUT", {
+      searchMode,
+      userQuery,
+      messageCount: messages.length,
+      uiThread: summarizeUiMessages(messages, 10),
+      resolvedSearchQuery: searchQuery,
+      resolvedTopicHint: topicHint || null,
+      isFollowUp,
+      isNarrowFollowUp,
+    });
+  }
   const advancedEnergy = clientConfig.clientId === "advanced-energy";
   if (clientConfig.clientId === "rochester-electronics") {
     catalogListContinuation = resolveCatalogListContinuation(messages, userQuery);
   }
+  const rochesterCommerceFollowUp =
+    clientConfig.clientId === "rochester-electronics" &&
+    isFollowUp &&
+    (isProcurementQuantityFollowUp(userQuery) ||
+      isStockOrPriceFollowUp(userQuery) ||
+      rochesterQueryRequestsCommerce(userQuery));
+  const threadUserParts = rochesterCommerceFollowUp ? collectUserIntroducedParts(messages) : [];
   if (
     shouldContextualizeSearchQuery(userQuery, {
       isFollowUp,
       isNarrowFollowUp,
       advancedEnergy,
       messages,
-    })
+    }) &&
+    !(rochesterCommerceFollowUp && threadUserParts.length)
   ) {
     searchQuery = await contextualizeFollowUpSearchQuery({
       messages,
@@ -862,8 +911,28 @@ export async function streamProTierAnswer({
       synthesisModel,
     });
     const contextualPart = extractPartCandidates(searchQuery, { max: 1 })[0];
+    const userPartKeys = new Set(threadUserParts.map((p) => normalizePartKey(p)));
+    if (contextualPart && userPartKeys.size && !userPartKeys.has(normalizePartKey(contextualPart))) {
+      const anchor =
+        resolveAuthoritativeListedMpnFromThread(messages, userQuery) || threadUserParts.at(-1);
+      if (anchor) searchQuery = buildPartSearchQuery(userQuery, anchor);
+    }
     if (contextualPart && !isRochesterPriorAnswerRecallTurn(userQuery)) {
-      topicHint = contextualPart;
+      const commerceFollowUp =
+        rochesterQueryRequestsCommerce(userQuery) ||
+        isStockOrPriceFollowUp(userQuery) ||
+        isProcurementQuantityFollowUp(userQuery);
+      const authoritative =
+        clientConfig.clientId === "rochester-electronics"
+          ? resolveAuthoritativeListedMpnFromThread(messages, userQuery)
+          : "";
+      if (commerceFollowUp && (authoritative || topicHint)) {
+        topicHint = authoritative || topicHint;
+      } else if (!topicHint) {
+        topicHint = contextualPart;
+      } else if (!commerceFollowUp) {
+        topicHint = contextualPart;
+      }
     } else if (!topicHint) {
       const scope = pickMessageScopeForSearch(messages, userQuery, { advancedEnergy });
       topicHint = advancedEnergy
@@ -935,6 +1004,8 @@ export async function streamProTierAnswer({
       !requestedPart &&
       !newTopicTurn &&
       !isOrdinalProductReferenceQuery(userQuery) &&
+      !isProcurementQuantityFollowUp(userQuery) &&
+      !isStockOrPriceFollowUp(userQuery) &&
       (isRochesterCatalogDiscoveryTurn(userQuery) || isStandaloneTopicAnchor(userQuery, messages))
     ) {
       activePart = "";
@@ -954,7 +1025,7 @@ export async function streamProTierAnswer({
       }
     }
     if (activePart) {
-      topicHint = activePart;
+      topicHint = sanitizeDisplayMpn(activePart) || activePart;
       searchQuery =
         requestedPart && /\b(spec|specification|details)\b/i.test(userQuery)
           ? requestedPart
@@ -965,10 +1036,15 @@ export async function streamProTierAnswer({
         memoryFirstAnswer = null;
         requiresFreshSearch = true;
       }
-      if (!requestedPart && isStockOrPriceFollowUp(userQuery)) {
-        // A live commercial lookup is still required, but the answer must be
-        // only the requested availability/pricing facet—not a fresh part brief.
-        isNarrowFollowUp = true;
+      if (
+        !requestedPart &&
+        (isStockOrPriceFollowUp(userQuery) ||
+          isProcurementQuantityFollowUp(userQuery) ||
+          rochesterQueryRequestsCommerce(userQuery))
+      ) {
+        // STRICT COMMERCE MODE needs multi-paragraph prose — not narrow 520-char condense.
+        isNarrowFollowUp = false;
+        isFollowUp = true;
       }
     }
     if (newTopicTurn) {
@@ -988,18 +1064,40 @@ export async function streamProTierAnswer({
       skipSiteSearch = true;
       isFollowUp = true;
       const wideMemoryAnswer = /^## Comparison/m.test(memoryFirstAnswer);
-      isNarrowFollowUp = !wideMemoryAnswer;
+      const commerceMemoryAnswer =
+        isProcurementQuantityFollowUp(userQuery) || isStockOrPriceFollowUp(userQuery);
+      isNarrowFollowUp = !wideMemoryAnswer && !commerceMemoryAnswer;
     }
-    console.info(
-      "[Rochester follow-up] " +
-        JSON.stringify({
-          resolvedMpn: topicHint || null,
-          memoryHit: Boolean(memoryFirstAnswer),
-          skipSiteSearch,
-          requiresFreshSearch,
-          searchQuery: skipSiteSearch ? null : searchQuery,
-        })
-    );
+    if (isRochesterPipelineDebug()) {
+      logRochesterPipeline("FOLLOWUP_RESOLVED", {
+        userQuery,
+        resolvedMpn: topicHint || null,
+        searchQuery: skipSiteSearch ? null : searchQuery,
+        memoryHit: Boolean(memoryFirstAnswer),
+        memoryFirstAnswerPreview: memoryFirstAnswer
+          ? String(memoryFirstAnswer).slice(0, 200)
+          : null,
+        skipSiteSearch,
+        requiresFreshSearch,
+        isFollowUp,
+        isNarrowFollowUp,
+        procurementQtyFollowUp: isProcurementQuantityFollowUp(userQuery),
+        stockPriceFollowUp: isStockOrPriceFollowUp(userQuery),
+        engineeringSpecTurn: isEngineeringSpecNumericTurn(userQuery),
+        commerceQuery: rochesterQueryRequestsCommerce(userQuery),
+      });
+    } else {
+      console.info(
+        "[Rochester follow-up] " +
+          JSON.stringify({
+            resolvedMpn: topicHint || null,
+            memoryHit: Boolean(memoryFirstAnswer),
+            skipSiteSearch,
+            requiresFreshSearch,
+            searchQuery: skipSiteSearch ? null : searchQuery,
+          })
+      );
+    }
   }
 
   let rochesterActiveConstraints = null;
@@ -1031,15 +1129,31 @@ export async function streamProTierAnswer({
     isRochesterClient && Boolean(rochesterRetrieval?.commerceSupplement) && !skipSiteSearch;
   const catalogDiscoveryTurn = commerceSupplement;
   if (isRochesterClient) {
-    console.info(
-      "[Rochester retrieval] " +
-        JSON.stringify({
-          strategy: rochesterRetrieval?.strategy,
-          reason: rochesterRetrieval?.reason,
-          commerceCrawlerOnly: true,
-          commerceSupplement,
-        })
-    );
+    if (isRochesterPipelineDebug()) {
+      logRochesterPipeline("RETRIEVAL_PLAN", {
+        userQuery,
+        topicHint: topicHint || null,
+        searchQuery,
+        skipSiteSearch,
+        strategy: rochesterRetrieval?.strategy,
+        reason: rochesterRetrieval?.reason,
+        commerceSupplement,
+        queryRoute: rochesterQueryRoute,
+        datasheetRagMode: rochesterDatasheetRagMode,
+        perplexitySearchUrl: searchUrl,
+        maxSearchResults,
+      });
+    } else {
+      console.info(
+        "[Rochester retrieval] " +
+          JSON.stringify({
+            strategy: rochesterRetrieval?.strategy,
+            reason: rochesterRetrieval?.reason,
+            commerceCrawlerOnly: true,
+            commerceSupplement,
+          })
+      );
+    }
   }
 
   /* Tavily product discovery is retired. Rochester product, price, and stock
@@ -1233,15 +1347,27 @@ export async function streamProTierAnswer({
         });
         ragPolicyTurn = rochesterQueryRoute?.kind === "service_policy";
         ragTheoryOnlyTurn = rochesterQueryRoute?.kind === "general_theory";
-        console.info(
-          "[Rochester retrieval] " +
-            JSON.stringify({
-              strategy: "perplexity_informational",
-              kind: rochesterQueryRoute?.kind,
-              reason: rochesterQueryRoute?.reason,
-              hits: searchResults.length,
-            })
-        );
+        if (isRochesterPipelineDebug()) {
+          logRochesterPipeline("PERPLEXITY_SEARCH", {
+            mode: "informational_rag",
+            userQuery,
+            topicHint: topicHint || null,
+            kind: rochesterQueryRoute?.kind,
+            searchUrl,
+            hits: searchResults.length,
+            rows: summarizeEvidenceRows(searchResults, 10),
+          });
+        } else {
+          console.info(
+            "[Rochester retrieval] " +
+              JSON.stringify({
+                strategy: "perplexity_informational",
+                kind: rochesterQueryRoute?.kind,
+                reason: rochesterQueryRoute?.reason,
+                hits: searchResults.length,
+              })
+          );
+        }
       } else if (parametricTurn) {
         const { searchParametricDatasheetRag } = await import("./rochesterParametricRag.js");
         const { buildParametricTurnAddendum } = await import("./parametricPresentation.js");
@@ -1292,14 +1418,28 @@ export async function streamProTierAnswer({
           extractPartCandidates(userQuery, { max: 1 })[0] ||
           topicHint ||
           "";
-        const ragQuery = namedPart
-          ? `${namedPart} recommended operating conditions supply voltage package absolute maximum ratings datasheet`
-          : searchQuery || userQuery;
+        const ragQuery =
+          namedPart && isEngineeringSpecNumericTurn(userQuery)
+            ? `${namedPart} operating junction temperature range recommended operating conditions absolute maximum ratings datasheet`
+            : namedPart
+              ? `${namedPart} recommended operating conditions supply voltage package absolute maximum ratings datasheet`
+              : searchQuery || userQuery;
         const ragOut = await searchDatasheetRag(ragQuery, topK, {
           ...ragCallOpts,
           requestedPart: namedPart || topicHint || undefined,
         });
         ragNumericClock = ragOut.numericClock ?? null;
+        if (isRochesterPipelineDebug()) {
+          logRochesterPipeline("DATASHEET_RAG", {
+            userQuery,
+            ragQuery,
+            namedPart: namedPart || topicHint || null,
+            route: ragOut.route,
+            requestedPart: ragOut.requestedPart,
+            chunkHits: ragOut.results?.length ?? 0,
+            scopeValidation: ragOut.scopeValidation || null,
+          });
+        }
         if (ragOut.route === "theory" && !namedPart) {
           searchResults = [];
           ragTheoryOnlyTurn = true;
@@ -1362,10 +1502,13 @@ export async function streamProTierAnswer({
           }).catch(() => []);
           if (catalog.length) {
             searchResults = dedupeCatalogSearchResults([...catalog, ...searchResults]);
+            catalogResults = dedupeCatalogSearchResults(catalog, 24);
           }
         }
       }
-      catalogResults = [];
+      if (!catalogResults.length) {
+        catalogResults = rochesterCatalogRowsFromResults(searchResults);
+      }
     } else {
     const informationalTurn =
       rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED;
@@ -1390,6 +1533,17 @@ export async function streamProTierAnswer({
       const siteHits = await withDeadline(siteSearch, perplexityDeadlineMs, []);
       searchResults = siteHits;
       catalogResults = [];
+      if (isRochesterPipelineDebug() && siteHits.length) {
+        logRochesterPipeline("PERPLEXITY_SEARCH", {
+          mode: "site_search_non_rag",
+          userQuery,
+          topicHint: topicHint || null,
+          searchQuery,
+          searchUrl,
+          hits: siteHits.length,
+          rows: summarizeEvidenceRows(siteHits, 10),
+        });
+      }
 
       if (commerceSupplement && !skipSiteSearch) {
         const commerceQuery =
@@ -1398,6 +1552,15 @@ export async function streamProTierAnswer({
           catalogListContinuation?.baseUserQuery ||
           searchQuery ||
           userQuery;
+        pipelineCommerceQuery = commerceQuery;
+        if (isRochesterPipelineDebug()) {
+          logRochesterPipeline("COMMERCE_CRAWLER_QUERY", {
+            commerceQuery,
+            topicHint: topicHint || null,
+            userQuery,
+            searchQuery,
+          });
+        }
         const commerceHits = await withDeadline(
           fetchRochesterCommerceSearchResults({
             query: commerceQuery,
@@ -1412,6 +1575,14 @@ export async function streamProTierAnswer({
         catalogResults = commerceHits.filter(
           (row) => row.sourceType === "catalog" || row.officialCatalogRecord
         );
+        if (isRochesterPipelineDebug()) {
+          logRochesterPipeline("COMMERCE_CRAWLER_RESULTS", {
+            commerceQuery: pipelineCommerceQuery,
+            rawHits: commerceHits.length,
+            catalogRows: catalogResults.length,
+            rows: summarizeEvidenceRows(catalogResults, 12),
+          });
+        }
 
         // Targeted backfill: the commerce API's keyword search above can
         // miss parametric/theory-style queries (e.g. "3.3V regulator that
@@ -1535,7 +1706,15 @@ export async function streamProTierAnswer({
     if (onTopic.matched) {
       searchResults = onTopic.results;
     } else if (catalogResults.length) {
-      searchResults = [];
+      const isRochester = clientConfig.clientId === "rochester-electronics";
+      const datasheetRows = searchResults.filter(
+        (r) => r.sourceType === "datasheet" || r.officialTechnicalPdf
+      );
+      if (isRochester && datasheetRows.length) {
+        searchResults = dedupeCatalogSearchResults([...catalogResults, ...datasheetRows], 24);
+      } else {
+        searchResults = [];
+      }
     } else {
       searchResults = onTopic.results;
     }
@@ -1557,6 +1736,24 @@ export async function streamProTierAnswer({
       documentDomains: clientConfig.documentDomains || [],
       documentDatasheets: await datasheetLookup,
       crawlLinkedPdfs: clientConfig.crawlLinkedPdfs !== false,
+    });
+  }
+
+  if (isRochesterPipelineDebug() && clientConfig.clientId === "rochester-electronics") {
+    logRochesterPipeline("EVIDENCE_ARRAY", {
+      userQuery,
+      searchQuery,
+      topicHint: topicHint || null,
+      pipelineCommerceQuery: pipelineCommerceQuery || null,
+      skipSiteSearch,
+      perplexityOrSiteHits: summarizeEvidenceRows(
+        searchResults.filter((r) => r.sourceType !== "catalog" && !r.officialCatalogRecord),
+        8
+      ),
+      catalogHits: summarizeEvidenceRows(catalogResults, 12),
+      mergedSearchResults: summarizeEvidenceRows(searchResults, 15),
+      catalogCount: catalogResults.length,
+      searchResultsCount: searchResults.length,
     });
   }
 
@@ -1618,27 +1815,13 @@ export async function streamProTierAnswer({
   } else if (
     isRochester &&
     commerceSupplement &&
-    (topicHint || catalogUserPart) &&
-    isProcurementQuantityFollowUp(userQuery)
-  ) {
-    const partForQty = topicHint || catalogUserPart;
-    const qtyAnswer =
-      tryAnswerProcurementFromCatalogResults(userQuery, partForQty, catalogResults) ||
-      tryAnswerProcurementFromMemory(userQuery, partForQty, productMemory, messages);
-    if (qtyAnswer) rochesterDeterministicAnswer = qtyAnswer;
-  } else if (
-    isRochester &&
-    commerceSupplement &&
     topicHint &&
-    isStockOrPriceFollowUp(userQuery)
+    isStockOrPriceFollowUp(userQuery) &&
+    !isProcurementQuantityFollowUp(userQuery) &&
+    /\b(stock|availability|in stock|inventory)\b/i.test(userQuery) &&
+    !/\bcost\b/i.test(userQuery)
   ) {
-    // "stock of this product?" is a narrow follow-up: resolve the active
-    // MPN from conversation state and return catalog facts directly. This
-    // must never fall through to Groq's full commercial-details template.
-    rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(
-      searchResults,
-      topicHint
-    );
+    rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(searchResults, topicHint);
   } else if (catalogLookupTurn && !specLookupTurn && commerceSupplement) {
     rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(
       searchResults,
@@ -1655,22 +1838,79 @@ export async function streamProTierAnswer({
       !/^## Comparison/m.test(memoryFirstAnswer)
   );
 
-  if (productMemory && catalogResults.length) {
-    mergeCatalogIntoMemory(productMemory, catalogResults, topicHint);
+  if (productMemory && (catalogResults.length || searchResults.length)) {
+    mergeCatalogIntoMemory(
+      productMemory,
+      rochesterCatalogEvidenceForProcurement(catalogResults, searchResults),
+      topicHint
+    );
+  }
+
+  // A quantity-only follow-up has no MPN of its own.  Do not leave it to
+  // Groq/RAG synthesis after the live catalogue has already supplied the
+  // active part's stock and price: the model can otherwise treat the RAG
+  // excerpt as the only evidence and falsely say that the established MPN is
+  // unavailable.  This also guarantees the strict-commerce no-table shape.
+  if (
+    isRochesterClient &&
+    !rochesterDeterministicAnswer &&
+    (isProcurementQuantityFollowUp(userQuery) || isStockOrPriceFollowUp(userQuery))
+  ) {
+    const partForQuantity = topicHint || catalogUserPart;
+    const quantityAnswer =
+      tryAnswerProcurementFromCatalogResults(
+        userQuery,
+        partForQuantity,
+        rochesterCatalogEvidenceForProcurement(catalogResults, searchResults),
+        messages
+      ) ||
+      tryAnswerProcurementFromMemory(
+        userQuery,
+        partForQuantity,
+        productMemory,
+        messages
+      ) ||
+      tryAnswerCommerceFromPriorAssistant(userQuery, partForQuantity, messages);
+    if (quantityAnswer) rochesterDeterministicAnswer = quantityAnswer;
   }
 
   if (
     isRochesterClient &&
-    topicHint &&
-    isProcurementQuantityFollowUp(userQuery)
+    !rochesterDeterministicAnswer &&
+    isEngineeringSpecNumericTurn(userQuery) &&
+    topicHint
   ) {
-    const qtyAnswer =
-      tryAnswerProcurementFromCatalogResults(userQuery, topicHint, catalogResults) ||
-      tryAnswerProcurementFromMemory(userQuery, topicHint, productMemory, messages);
-    if (qtyAnswer && !rochesterDeterministicAnswer) {
-      rochesterDeterministicAnswer = qtyAnswer;
-    }
+    const engineeringAnswer = tryAnswerEngineeringConstraintFollowUp(
+      userQuery,
+      topicHint,
+      messages,
+      searchResults
+    );
+    if (engineeringAnswer) rochesterDeterministicAnswer = engineeringAnswer;
   }
+
+  if (isRochesterPipelineDebug() && isRochesterClient) {
+    logRochesterPipeline("ANSWER_PATH", {
+      userQuery,
+      topicHint: topicHint || null,
+      deterministic: Boolean(rochesterDeterministicAnswer),
+      deterministicPreview: rochesterDeterministicAnswer
+        ? String(rochesterDeterministicAnswer).slice(0, 350)
+        : null,
+      willCallOpenRouter: !rochesterDeterministicAnswer && useGroqSynthesis,
+      rochesterCommerceSynthesisTurn:
+        rochesterQueryRequestsCommerce(userQuery) ||
+        isProcurementQuantityFollowUp(userQuery) ||
+        isStockOrPriceFollowUp(userQuery),
+      engineeringSpecTurn: isEngineeringSpecNumericTurn(userQuery),
+    });
+  }
+
+  const rochesterCommerceSynthesisTurn =
+    isRochesterClient &&
+    (rochesterQueryRequestsCommerce(userQuery) ||
+      isProcurementQuantityFollowUp(userQuery) ||
+      isStockOrPriceFollowUp(userQuery));
 
   const configuredBudget = parseBudgetFromEnv(readEnvVar || (() => ""), initialEnv || {});
   let budget =
@@ -1729,6 +1969,14 @@ export async function streamProTierAnswer({
   if (rochesterDeterministicAnswer) {
     stopHeartbeat();
     accumulatedText = rochesterDeterministicAnswer;
+    if (isRochesterPipelineDebug() && isRochester) {
+      logRochesterPipeline("DETERMINISTIC_ANSWER", {
+        userQuery,
+        topicHint: topicHint || null,
+        chars: accumulatedText.length,
+        preview: accumulatedText.slice(0, 500),
+      });
+    }
     res.write(`data: ${JSON.stringify(toSonarDeltaFrame(accumulatedText))}\n\n`);
   } else {
   const synthesisMessages = Array.isArray(requestPayload.messages)
@@ -1777,23 +2025,37 @@ export async function streamProTierAnswer({
     synthPayload = fitGroqSynthesisPayload(synthPayload, budget);
     const maxOut = budget.maxOutputTokens ?? 4096;
     const cap =
-      narrowFollowUp && !rochesterDatasheetRagMode ? Math.min(384, maxOut) : maxOut;
+      narrowFollowUp && !rochesterDatasheetRagMode && !rochesterCommerceSynthesisTurn
+        ? Math.min(384, maxOut)
+        : maxOut;
     synthPayload.max_tokens = Math.max(synthPayload.max_tokens || 4096, cap);
   }
 
+  if (isRochesterPipelineDebug() && isRochester) {
+    logRochesterPipeline("OPENROUTER_REQUEST", summarizeOpenRouterPayload(synthPayload, {
+      synthesisUrl,
+      searchBlockChars: searchBlock.length,
+      searchBlockPreview: searchBlock,
+    }));
+  }
+
   let pRes;
-  try {
-    pRes = await fetch(synthesisUrl, {
+  const synthesisFallback = resolveSynthesisFallback(readEnvVar, initialEnv);
+  const postSynthesis = (url, apiKey, payload) =>
+    fetch(url, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${synthesisApiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(synthPayload),
+      headers: buildSynthesisRequestHeaders(apiKey, url),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(120_000),
     });
+
+  try {
+    pRes = await postSynthesis(synthesisUrl, synthesisApiKey, synthPayload);
   } catch (err) {
     stopHeartbeat();
+    if (isRochesterPipelineDebug() && isRochester) {
+      logRochesterPipeline("OPENROUTER_ERROR", { message: err.message || String(err) });
+    }
     res.write(`data: ${JSON.stringify({ error: err.message || "Synthesis request failed" })}\n\n`);
     res.write("data: [DONE]\n\n");
     res.end();
@@ -1801,7 +2063,37 @@ export async function streamProTierAnswer({
   }
 
   if (!pRes.ok) {
-    const errText = await pRes.text().catch(() => "");
+    let errText = await pRes.text().catch(() => "");
+    if (
+      synthesisFallback &&
+      isOpenRouterBillingError(pRes.status, errText) &&
+      /openrouter\.ai/i.test(synthesisUrl)
+    ) {
+      console.warn(
+        "[Synthesis] OpenRouter billing error (402); retrying with LLM_SYNTHESIS_FALLBACK / GROQ_API_KEY"
+      );
+      const fallbackPayload = { ...synthPayload, model: synthesisFallback.model };
+      try {
+        pRes = await postSynthesis(
+          synthesisFallback.url,
+          synthesisFallback.apiKey,
+          fallbackPayload
+        );
+        if (pRes.ok) {
+          errText = "";
+        } else {
+          errText = await pRes.text().catch(() => errText);
+        }
+      } catch (fallbackErr) {
+        stopHeartbeat();
+        res.write(
+          `data: ${JSON.stringify({ error: fallbackErr.message || "Fallback synthesis failed" })}\n\n`
+        );
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
+    }
     const overCapacity =
       useGroqSynthesis &&
       (pRes.status === 413 || /too large|rate_limit_exceeded|tokens per minute/i.test(errText));
@@ -1813,15 +2105,11 @@ export async function streamProTierAnswer({
       );
       if (info.waitMs) await new Promise((resolve) => setTimeout(resolve, info.waitMs));
       try {
-        pRes = await fetch(synthesisUrl, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${synthesisApiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(shrinkGroqPayloadForCapacity(synthPayload, info)),
-          signal: AbortSignal.timeout(120_000),
-        });
+        pRes = await postSynthesis(
+          synthesisUrl,
+          synthesisApiKey,
+          shrinkGroqPayloadForCapacity(synthPayload, info)
+        );
       } catch (err) {
         stopHeartbeat();
         res.write(`data: ${JSON.stringify({ error: err.message || "Synthesis request failed" })}\n\n`);
@@ -1833,11 +2121,17 @@ export async function streamProTierAnswer({
     if (!pRes.ok) {
       stopHeartbeat();
       const retryText = overCapacity ? await pRes.text().catch(() => "") : errText;
+      if (isRochesterPipelineDebug() && isRochester) {
+        logRochesterPipeline("OPENROUTER_HTTP_ERROR", {
+          status: pRes.status,
+          bodyPreview: retryText.slice(0, 600),
+        });
+      }
       res.write(
         `data: ${JSON.stringify({
           error: overCapacity
             ? "The answer service is busy. Ask this question again in a few seconds."
-            : `Synthesis error (${pRes.status}): ${retryText || pRes.statusText}`,
+            : formatSynthesisHttpError(pRes.status, retryText),
         })}\n\n`
       );
       res.write("data: [DONE]\n\n");
@@ -1906,6 +2200,15 @@ export async function streamProTierAnswer({
   }
   }
 
+  if (isRochesterPipelineDebug() && isRochester && !rochesterDeterministicAnswer) {
+    logRochesterPipeline("OPENROUTER_RAW_RESPONSE", {
+      userQuery,
+      topicHint: topicHint || null,
+      answerChars: accumulatedText.length,
+      answerPreview: accumulatedText.slice(0, 600),
+    });
+  }
+
   if (useGroqSynthesis) {
     const parametricResearch =
       clientConfig.clientId === "rochester-electronics" &&
@@ -1953,6 +2256,15 @@ export async function streamProTierAnswer({
         !isRochesterPriorAnswerRecallTurn(userQuery) && !typoSuffixTurn,
     });
     accumulatedText = validated.text;
+    if (isRochesterPipelineDebug()) {
+      logRochesterPipeline("FINAL_ANSWER", {
+        userQuery,
+        topicHint: topicHint || null,
+        validationIssues: validated.issues,
+        chars: accumulatedText.length,
+        preview: accumulatedText.slice(0, 600),
+      });
+    }
     if (
       isRochesterPartBriefQuery(userQuery) &&
       answerDeniesCatalogListing(accumulatedText, userQuery, searchResults)
@@ -1981,14 +2293,17 @@ export async function streamProTierAnswer({
 
   if (useGroqSynthesis && !rochesterListDeterministic && !isRochesterCompliancePolicyQuery(userQuery)) {
     const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
+    const barePartNarrativeTurn = isBarePartNumberTurn(userQuery);
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
       query: searchQuery || userQuery,
       topicHint: ragPolicyTurn ? "" : topicHint,
-      narrowFollowUp,
+      narrowFollowUp: narrowFollowUp && !rochesterCommerceSynthesisTurn,
+      commerceProseTurn: rochesterCommerceSynthesisTurn,
       datasheetOnly: datasheetTurn,
       priorAnswerRecall: isRochesterPriorAnswerRecallTurn(userQuery),
       typoSuffixTurn,
+      barePartNarrativeTurn,
       pruneHollowDatasheet: isRochester,
       companyName: clientName(clientConfig),
       parametricResearch: isRochesterParametricEngineeringQuery(userQuery),

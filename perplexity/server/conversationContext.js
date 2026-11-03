@@ -47,7 +47,13 @@ function isFacetAttributeFollowUp(text = "") {
   );
 }
 import { extractProductHintsFromQuery } from "./groundedAnswerFinalize.js";
-import { extractPartCandidates, normalizePartKey, partPrefixKey } from "./partNumbers.js";
+import {
+  extractPartCandidates,
+  normalizePartKey,
+  partPrefixKey,
+  preferPartCandidate,
+  stripUrlsForPartExtraction,
+} from "./partNumbers.js";
 
 /** Chip suggestions must not become the "active part" for the next user question. */
 export function stripRelatedQuestionsSection(content = "") {
@@ -536,7 +542,7 @@ const COMPANY_FOLLOW_UP_PRONOUN =
 const COMPANY_FOLLOW_UP_LEAD =
   /^(and|also|what about|how about|then|so|ok|okay|but|why|how|does|do|is|are|can|could|which|more|tell me more|explain)\b/i;
 const COMPANY_SPEC_FOLLOW_UP =
-  /\b(datasheet|package|pinout|pin count|pins?|stock|availability|price|pricing|lifecycle|rohs|lead[- ]free|ecc\s*n|msl|moisture|packaging|lead time|moq|voltage|current|temperature|replacement|alternative|cross reference|units?|quantity|qty|pieces?|pcs|order|quote|supply|ship|allocate|fulfill)\b/i;
+  /\b(datasheet|package|pinout|pin count|pins?|stock|availability|price|pricing|cost|lifecycle|rohs|lead[- ]free|ecc\s*n|msl|moisture|packaging|lead time|moq|voltage|current|temperature|replacement|alternative|cross reference|units?|quantity|qty|pieces?|pcs|order|quote|supply|ship|allocate|fulfill)\b/i;
 
 const COMPANY_PROCUREMENT_FOLLOW_UP =
   /\b\d[\d,]*\s*units?\b|\bneed\s+[\d,]+|\b(want|require)\s+[\d,]+\s*(units?|pcs?|pieces?)?\b|\b(whole|full)\s+quantity\b|\b(supply|fulfill|ship)\b.*\b(whole|full|all|quantity|units?)\b|\b(can|could)\s+(i|we)\s+get\b|\bfor\s+a\s+prototype\b|\banother\s+[\d,]+\b|\bprototype\b[^.]{0,40}\b(later|\d)/i;
@@ -572,17 +578,22 @@ export function resolvePartFromLastAssistant(messages = [], userQuery = "") {
     messages,
     userQuery || extractLastUserQuery(messages)
   );
+  const userParts = collectUserIntroducedParts(scoped);
   const history = scoped
     .filter((m) => m && (m.role === "user" || m.role === "assistant"))
     .slice(0, -1);
   for (let i = history.length - 1; i >= 0; i--) {
     if (history[i].role !== "assistant") continue;
-    const body = stripRelatedQuestionsSection(String(history[i].content || ""));
-    const parts = extractPartCandidates(body, { max: 4 });
-    if (!parts.length) continue;
-    return parts.sort(
-      (a, b) => normalizePartKey(b).length - normalizePartKey(a).length
-    )[0];
+    const body = stripUrlsForPartExtraction(
+      stripRelatedQuestionsSection(String(history[i].content || ""))
+    );
+    const bold = [...body.matchAll(/\*\*([^*]{4,28})\*\*/g)]
+      .map((m) => m[1].trim())
+      .filter((t) => extractPartCandidates(t, { max: 1 })[0]);
+    const parts = extractPartCandidates(body, { max: 8 });
+    const merged = [...bold, ...parts];
+    if (!merged.length) continue;
+    return preferPartCandidate(merged, userParts);
   }
   return "";
 }
@@ -613,13 +624,23 @@ export function resolveAuthoritativeListedMpnFromThread(messages = [], userQuery
     messages,
     userQuery || extractLastUserQuery(messages)
   );
+  const userParts = collectUserIntroducedParts(scoped);
+  if (userParts.length === 1) return userParts[0];
+  if (userParts.length > 1) {
+    const lastUserPart = [...scoped].reverse().find((m) => m?.role === "user");
+    const [fromLast] = extractPartCandidates(String(lastUserPart?.content || ""), { max: 1 });
+    if (fromLast) return fromLast;
+  }
+
   const history = scoped
     .filter((m) => m && (m.role === "user" || m.role === "assistant"))
     .slice(0, -1);
 
   for (let i = history.length - 1; i >= 0; i--) {
     if (history[i].role !== "assistant") continue;
-    const body = stripRelatedQuestionsSection(String(history[i].content || ""));
+    const body = stripUrlsForPartExtraction(
+      stripRelatedQuestionsSection(String(history[i].content || ""))
+    );
 
     const closest = body.match(/closest catalogue match is \*\*([^*]+)\*\*/i);
     if (closest?.[1]?.trim()) return closest[1].trim();
@@ -630,16 +651,23 @@ export function resolveAuthoritativeListedMpnFromThread(messages = [], userQuery
     const fullMpn = body.match(/full manufacturer part number[^*]*\*\*([^*]+)\*\*/i);
     if (fullMpn?.[1]?.trim()) return fullMpn[1].trim();
 
+    const forPart = body.match(/\bfor \*\*([^*]+)\*\*/i);
+    if (forPart?.[1]?.trim()) {
+      const [p] = extractPartCandidates(forPart[1], { max: 1 });
+      if (p) return p;
+    }
+
     const parts = extractPartCandidates(body, { max: 8 });
     if (parts.length) {
-      return parts.sort(
-        (a, b) => normalizePartKey(b).length - normalizePartKey(a).length
-      )[0];
+      return preferPartCandidate(parts, userParts);
     }
     break;
   }
 
-  return resolvePartFromLastAssistant(messages, userQuery);
+  return preferPartCandidate(
+    userParts.length ? userParts : [],
+    userParts
+  ) || resolvePartFromLastAssistant(messages, userQuery);
 }
 
 /**

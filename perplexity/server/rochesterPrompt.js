@@ -8,10 +8,11 @@ import { classifyRochesterIntent } from "./rochesterIntent.js";
 import {
   isProcurementQuantityFollowUp,
   isStockOrPriceFollowUp,
+  isEngineeringSpecNumericTurn,
 } from "./rochesterProductMemory.js";
 import { resolveOrdinalProductIndex } from "./conversationEntities.js";
 import { extractPartCandidates } from "./partNumbers.js";
-import { isRochesterCatalogLookupQuery } from "./rochesterDeterministicAnswers.js";
+import { isRochesterCatalogLookupQuery, isBarePartNumberTurn } from "./rochesterDeterministicAnswers.js";
 import { ROCHESTER_TECHNICAL_ASSISTANT_RULES } from "./rochesterTechnicalAssistantRules.js";
 
 export const ROCHESTER_REFUSAL_LINE = "I couldn't find that information.";
@@ -31,6 +32,12 @@ UNDER-SPECIFIED / FRAGMENT FOLLOW-UPS:
 /** User explicitly requested commerce fields in the current message. */
 export function rochesterQueryRequestsCommerce(question = "") {
   const q = String(question || "");
+  if (
+    isEngineeringSpecNumericTurn(q) &&
+    !/\b(stock|in stock|availability|price|pricing|moq|quote|rfq|cost|lead time|how much|unit price|qty|quantity needed|pieces?|pcs)\b/i.test(q)
+  ) {
+    return false;
+  }
   return (
     /\b(stock|in stock|availability|available now|price|pricing|moq|quote|rfq|cost|lead time|how much|unit price|qty|quantity needed)\b/i.test(q) ||
     /\b(pieces?|pcs)\b/i.test(q) ||
@@ -89,6 +96,20 @@ PART TECHNICAL DEEP-DIVE — RESEARCHER MODE:
 - End with one useful next-step question (compare, narrow spec, or quote/stock only if natural).
 `;
 
+const ROCHESTER_BARE_PART_NARRATIVE_RULES = `
+BARE PART NUMBER / MPN CLARIFICATION TURN:
+- The user supplied an orderable MPN (often answering "which part number?" or pasting only the part).
+- Write like a technical researcher, not a catalogue dump.
+- Structure:
+  1) Two to four sentences: what the device is, core function, and typical use (verified facts only).
+  2) ## Technical overview — MPN with 6–12 bullets as \`- **Label:** value\` (manufacturer, category, key electrical specs, package, applications when known).
+  3) Optional ## Design note (one short paragraph) when datasheet evidence supports it.
+  4) Rochester product-page link and ## Datasheet with one verified PDF when available.
+- Do NOT use ## Part details, Field | Value tables, Attribute | Value tables, or markdown tables unless the user explicitly asked for a table in this message.
+- Do not paste raw catalogue key:value lines; synthesize readable prose and bullets.
+- Mention stock or unit price only in one short clause if listed — not as the main body.
+`;
+
 /** User wants researcher-depth specs on the active MPN (not commerce-only, not PDF-only). */
 export function isPartTechnicalDeepDiveRequest(question = "") {
   const q = String(question || "").trim();
@@ -115,7 +136,7 @@ export function isPartTechnicalDeepDiveRequest(question = "") {
  * Used for stock, quantity, pieces, unit build, price, availability, and procurement follow-ups.
  */
 const ROCHESTER_QUANTITY_COMMERCE_RULES = `
-QUANTITY / STOCK / PRICE — STRICT COMMERCE MODE:
+QUANTITY / STOCK / PRICE / cost /— STRICT COMMERCE MODE:
 
 Trigger this mode when the user asks about:
 - "I need X pieces of this part"
@@ -124,12 +145,24 @@ Trigger this mode when the user asks about:
 - "Find PART for an X-unit build"
 - "Do you have any available?"
 - "How much stock do you have?"
-- Any follow-up that changes, confirms, or asks about quantity, pieces, stock, availability, unit price, or extended price.
+- Any follow-up that changes, confirms, or asks about quantity, pieces, stock, availability, unit price, extended price, or total cost (e.g. "What would that cost?", "How much would it cost?", "What's the price for that?").
+- "Can you supply the whole quantity?" / "Can you supply the full quantity?" / "Can you fulfill the whole order?" / "Can you supply that quantity?" / "Can you supply all of it?" / "Can you ship the full amount?" / "Will you have enough to cover my quantity?" / similar supply-or-fulfillment questions where the required quantity was stated earlier in the thread.
+
+WHOLE-QUANTITY / FULL-SUPPLY QUESTIONS (when listed stock ≥ the user's requirement from this message or conversation history):
+- Resolve the active **MPN** and the **required quantity** (current message, or the latest quantity the user gave, e.g. 2,000 units).
+- Answer in **plain prose** (typically 3–4 short paragraphs, no headings, no tables).
+- Paragraph 1: Confirm Yes/No whether listed stock covers the full requirement; name **MPN** and both numbers with comma thousands separators.
+- Paragraph 2: State the applicable published **price tier** (quantity range), **unit price**, and **extended estimate** (qty × unit price). Mention that shipping, taxes, and order fees are excluded unless catalogue states otherwise.
+- Paragraph 3 (only if packaging/reel quantity is in EXTRACTED_PRODUCT_DATA): Brief tape-and-reel or packaging note (e.g. units per reel and how many full reels the order represents). Omit this paragraph if packaging is not listed.
+- Paragraph 4: One sentence that inventory and pricing should be reconfirmed with Rochester (formal quote / live stock) before committing — do not guarantee allocation or shipment.
+- Include one markdown link to the Rochester product page when a verified URL is in the evidence (label may be rocelec or the MPN); at most two links total on the turn.
+- If listed stock is **below** the required quantity, do not say Yes for full supply; state listed stock vs requirement and direct excess quantity to Rochester Contact Us.
+- Do not ask "which part number?" when the thread already established an active MPN.
 
 RESPONSE SCOPE:
-- Answer ONLY availability, listed stock, unit price, applicable price tier, extended price, and—only if explicitly asked—lead time.
+- Answer ONLY availability, listed stock, unit price, applicable price tier, extended price, packaging/reel facts when listed, and—only if explicitly asked—lead time.
 - Do NOT provide a technical overview.
-- Do NOT provide manufacturer, category, package, operating voltage, function, RoHS, moisture sensitivity, lifecycle status, datasheet, SKU, OPN breakdown, applications, or design notes.
+- Do NOT provide manufacturer, category, package pitch, operating voltage, function, RoHS, moisture sensitivity, lifecycle status, datasheet, SKU, OPN breakdown, applications, or design notes (except packaging quantity / reel count when directly relevant to supply).
 - Do NOT show a part-specification table.
 - Do NOT show a Parameter | Value table.
 - Do NOT add ## Technical overview, ## Part details, ## Datasheet, or ## Related questions.
@@ -141,10 +174,11 @@ STOCK AND PRICE RULES:
 - Use only stock, status, unit price, and published quantity price tiers present in EXTRACTED_PRODUCT_DATA.
 - Select the published unit-price tier whose quantity range contains the requested quantity.
 - Calculate extended price as: requested quantity × applicable unit price.
+- PRIOR COMMERCE CONTEXT IS EVIDENCE: When the immediately relevant conversation already established an active MPN, requested quantity, and verified catalogue price or tier, a follow-up such as "What would that cost?", "How much is that?", or "What about 500 pieces instead?" must reuse those facts and calculate or recalculate the extended amount. Never answer "not verified in retrieved sources" merely because the current retrieval block is a datasheet excerpt or omits the price tier. Refresh live commerce data when available; if it is unavailable, clearly label the carried-forward catalogue price as the prior listed price rather than denying it.
 - Use comma thousands separators for quantities and prices, e.g. 5,000 pcs and $31,300.
 - If stock is insufficient, do not claim the full quantity can be supplied. State that supply beyond listed stock requires confirmation through Rochester Contact Us.
 - If no stock or price field is available, state exactly what is missing; never estimate or invent a number.
-- End with at most one short next-step question when useful (wording comes from PHRASING FOR THIS TURN below).
+- End with at most one short next-step question when useful (wording comes from PHRASING FOR THIS TURN below), or close with the formal-quote reconfirmation sentence instead of a question.
 
 Use the PHRASING FOR THIS TURN block appended to these rules on each commerce call. Same catalogue facts; match that turn's sentence shape. Do not default to one repeated opener every time.
 
@@ -192,6 +226,33 @@ const COMMERCE_QTY_CHANGE_FOLLOWUP_VARIANTS = [
   'Updated quantity X on **MPN**—catalogue stock X,XXX at $X.XX per unit, estimated extended price about $X,XXX, subject to confirmation of current pricing and lead time.',
 ];
 
+/** "Can you supply the whole quantity?" and similar — multi-paragraph supply confirmation. */
+const COMMERCE_WHOLE_QUANTITY_SUPPLY_VARIANTS = [
+  `Yes. Rochester Electronics lists **X,XXX units** of **MPN** in stock, so it can supply your full requirement of **X,XXX units** from available inventory.
+
+At the **X,XXX–X,XXX-unit** price tier, the cost is **$X.XX each**, or approximately **$XX,XXX** for **X,XXX units** before shipping, taxes, and any order fees. [MPN on Rochester](PRODUCT_PAGE_URL)
+
+The parts are supplied in tape-and-reel packaging at **X,XXX units per reel**, so **X,XXX units** would be **N full reel(s)**. I'd still verify live stock and obtain a formal quote from Rochester before committing, since inventory and pricing can change. [MPN on Rochester](PRODUCT_PAGE_URL)`,
+
+  `Yes — Rochester's catalogue shows **X,XXX units** of **MPN** in stock, which covers your **X,XXX-unit** requirement from listed inventory.
+
+Using the published **X,XXX–X,XXX** quantity tier, the unit price is **$X.XX**, for an estimated **$XX,XXX** line total before shipping, taxes, and fees. [MPN – Rochester](PRODUCT_PAGE_URL)
+
+Packaging is listed as tape-and-reel at **X,XXX units per reel** (**N reel(s)** for **X,XXX units**). Confirm current stock and request a formal quotation through Rochester before placing an order. [MPN – Rochester](PRODUCT_PAGE_URL)`,
+
+  `Rochester lists enough **MPN** inventory (**X,XXX units** on hand) to supply the full **X,XXX units** you asked about.
+
+The applicable tier for **X,XXX pieces** is **$X.XX each** (tier **X,XXX–X,XXX**), roughly **$XX,XXX** extended before shipping and taxes. [rocelec](PRODUCT_PAGE_URL)
+
+If reel quantity is **X,XXX units per reel**, **X,XXX units** aligns with **N full reel(s)**. Treat catalogue stock and price as indicative until Rochester confirms live availability and quotes the order.`,
+
+  `Yes. Based on the Rochester catalogue, **MPN** has **X,XXX units** in stock — sufficient for your **X,XXX-unit** requirement.
+
+Unit pricing in the **X,XXX–X,XXX** band is **$X.XX**, so **X,XXX units** is about **$XX,XXX** before shipping, taxes, and order charges. [MPN product page](PRODUCT_PAGE_URL)
+
+When packaging shows **X,XXX units per reel**, order quantity **X,XXX** corresponds to **N full reel(s)**. I recommend confirming inventory and pricing with Rochester Contact Us or a formal quote before you commit.`,
+];
+
 function pickRandomCommerceVariant(variants = []) {
   const list = Array.isArray(variants) ? variants.filter(Boolean) : [];
   if (!list.length) return "";
@@ -201,28 +262,30 @@ function pickRandomCommerceVariant(variants = []) {
 /** One random phrasing bundle per commerce synthesis turn. */
 function buildCommercePhrasingDirective() {
   return [
-    "PHRASING FOR THIS TURN (mandatory shape — substitute real MPN, stock, unit price, qty, and totals from EXTRACTED_PRODUCT_DATA only):",
+    "PHRASING FOR THIS TURN (mandatory shape — substitute real MPN, stock, unit price, qty, totals, tier range, reel math, and PRODUCT_PAGE_URL from EXTRACTED_PRODUCT_DATA only):",
     `- Stock covers requested quantity: ${pickRandomCommerceVariant(COMMERCE_STOCK_COVERS_QTY_VARIANTS)}`,
     `- Availability only (no quantity in the question): ${pickRandomCommerceVariant(COMMERCE_AVAILABILITY_ONLY_VARIANTS)}`,
     `- Listed stock below requested quantity: ${pickRandomCommerceVariant(COMMERCE_STOCK_INSUFFICIENT_VARIANTS)}`,
     `- User changed or restated quantity (follow-up): ${pickRandomCommerceVariant(COMMERCE_QTY_CHANGE_FOLLOWUP_VARIANTS)}`,
+    `- Whole quantity / "can you supply the full amount?" (stock ≥ requirement): ${pickRandomCommerceVariant(COMMERCE_WHOLE_QUANTITY_SUPPLY_VARIANTS)}`,
     `- Optional single closing question: ${pickRandomCommerceVariant(COMMERCE_CLOSING_QUESTION_VARIANTS)}`,
-    "Pick the row that matches the situation. Write 1-3 sentences in that shape only. Do not add ## Datasheet or ## Technical overview on this turn.",
+    "For whole-quantity supply questions, prefer the WHOLE QUANTITY variant (multi-paragraph prose). Replace PRODUCT_PAGE_URL with the verified rocelec.com/part/… URL from evidence; omit reel paragraph if units-per-reel is not listed. Pick the row that matches the situation. Do not add ## Datasheet or ## Technical overview on this turn.",
   ].join("\n");
 }
 
 function buildCommerceTurnContextLines(topicHint = "", { forNarrowFollowUp = false } = {}) {
   const resolveMpn = forNarrowFollowUp
     ? topicHint
-      ? `ACTIVE MPN: **${topicHint}**. Keep this exact MPN; never shorten it to a family name.`
-      : "ACTIVE MPN: resolve the exact MPN from the current message or conversation history."
+      ? `ACTIVE MPN: **${topicHint}**. Keep this exact MPN; never shorten it to a family name. Do not ask which part number the user means — this turn continues that same MPN.`
+      : "ACTIVE MPN: resolve the exact MPN from the current message or conversation history before answering."
     : topicHint
-      ? `ACTIVE MPN: **${topicHint}**. Keep this exact MPN; never substitute a family name.`
-      : "ACTIVE MPN: resolve the exact MPN from the user question or conversation history.";
+      ? `ACTIVE MPN: **${topicHint}**. Keep this exact MPN; never substitute a family name. Do not ask which part number the user means.`
+      : "ACTIVE MPN: resolve the exact MPN from the user question or conversation history before answering.";
 
   const qtyLines = forNarrowFollowUp
     ? [
         "REQUESTED QUANTITY: resolve the latest quantity from the current message or conversation history.",
+        'If the user asks to "supply the whole/full quantity" or similar, treat that as the latest stated quantity (not entire listed stock unless no prior qty exists).',
         "If the current message does not state a quantity, answer availability and unit price only; do not calculate an extended price.",
         "If quantity is specified, use the applicable published price tier and calculate the extended price.",
       ]
@@ -323,6 +386,7 @@ ${ROCHESTER_CLOSEST_MATCH_TYPO_RULES}
    - Important design considerations
 3. Include Rochester product-page and datasheet markdown links when available.
 4. End with one relevant next-step question.
+- When the user's message is only an MPN (or they paste a part number after you asked which part), use BARE PART NUMBER / MPN CLARIFICATION rules: narrative + ## Technical overview bullets — never a ## Part details or Field | Value table unless they explicitly asked for a table.
 
 ### Follow-up turns
 - Default to 2-4 direct sentences.
@@ -408,6 +472,7 @@ ROCHESTER GROUNDED SYNTHESIS:
 - For STOCK_PRICE_AVAILABILITY, use the STRICT COMMERCE MODE rules: report only availability, stock, applicable unit price, extended price when quantity is known, and lead time only if explicitly requested.
 - For PART TECHNICAL DEEP-DIVE turns (more details, specs, specifications, tell me more about this/that part), follow PART TECHNICAL DEEP-DIVE — RESEARCHER MODE: engineering-first ## Technical overview, not stock/HTS/price bullet lists unless commerce was requested.
 - When the user's OPN is not exact but a close catalogue suffix exists, use CLOSEST-MATCH / POSSIBLE-TYPO rules: not found exactly, possible missed character, name LISTED_MPN, 2–3 verified sentences, confirm before treating as final.
+- BARE PART NUMBER turns (user message is essentially only an MPN): researcher prose + ## Technical overview bullets; no Attribute | Value or Field | Value tables unless the user explicitly requested a table.
 - Do not paste raw snippets; synthesize readable prose.
 - Never mention snippets, retrieval, evidence pipelines, or search.
 - Missing facts: "Not specified in available data." or "${ROCHESTER_REFUSAL_LINE}"
@@ -465,6 +530,18 @@ export function buildRochesterTurnInstructions({
     lines.push(conversationState.promptBlock);
   }
 
+  // 1b. Bare MPN only (user pastes part after "which part number?" etc.) — researcher prose, not tables.
+  if (!wantsCommerce && isBarePartNumberTurn(q)) {
+    const [part] = extractPartCandidates(q, { max: 1 });
+    const mpn = topicHint || part || "";
+    return [
+      mpn
+        ? `BARE PART NUMBER TURN for **${mpn}**. User supplied the MPN; identify and explain this part for an engineer.`
+        : "BARE PART NUMBER TURN: user supplied an MPN — identify and explain it for an engineer.",
+      ROCHESTER_BARE_PART_NARRATIVE_RULES.trim(),
+    ].join("\n\n");
+  }
+
   // 2. Confirmation of absence.
   if (
     isFollowUp &&
@@ -509,11 +586,12 @@ export function buildRochesterTurnInstructions({
   }
 
   const commerceFacetTurn =
-    wantsCommerce ||
-    isProcurementQuantityFollowUp(q) ||
-    isStockOrPriceFollowUp(q) ||
-    /\b(units?|quantity|qty|supply|fulfill|whole|full|pieces?|pcs)\b/i.test(q) ||
-    /\bneed\s+[\d,]+/i.test(q);
+    !isEngineeringSpecNumericTurn(q) &&
+    (wantsCommerce ||
+      isProcurementQuantityFollowUp(q) ||
+      isStockOrPriceFollowUp(q) ||
+      /\b(units?|quantity|qty|supply|fulfill|whole|full|pieces?|pcs)\b/i.test(q) ||
+      /\bneed\s+[\d,]+/i.test(q));
 
   const [namedPartInQuery] = extractPartCandidates(q, { max: 1 });
   if (
