@@ -75,6 +75,7 @@ export function extractConstraintsFromText(text = "") {
     packageHints: [],
     tempMinC: null,
     tempMaxC: null,
+    minFlashKb: null,
     namedPart: "",
   };
   if (!q) return out;
@@ -102,6 +103,18 @@ export function extractConstraintsFromText(text = "") {
   const tempMinOnly = parseOperatingTempMinCFromQuery(q);
   if (tempMinOnly != null && out.tempMinC == null) {
     out.tempMinC = tempMinOnly;
+  }
+  if (/\bindustrial\s+temperature\b/i.test(q) && out.tempMinC == null) {
+    out.tempMinC = -40;
+  }
+
+  const flashMin = q.match(
+    /\b(?:at least|minimum|≥|>=)\s*(\d+(?:\.\d+)?)\s*(kb|mb)\s*(?:of\s+)?flash\b/i
+  );
+  if (flashMin) {
+    const n = Number(flashMin[1]);
+    const unit = String(flashMin[2] || "kb").toLowerCase();
+    out.minFlashKb = unit === "mb" ? Math.round(n * 1024) : Math.round(n);
   }
 
   return out;
@@ -139,6 +152,7 @@ export function mergeConversationConstraints(messages = [], userQuery = "") {
       packageHints: mergeArrays(merged.packageHints, chunk.packageHints, replacePrior),
       tempMinC: mergeScalar(merged.tempMinC, chunk.tempMinC, replacePrior),
       tempMaxC: mergeScalar(merged.tempMaxC, chunk.tempMaxC, replacePrior),
+      minFlashKb: mergeScalar(merged.minFlashKb, chunk.minFlashKb, replacePrior),
       namedPart: chunk.namedPart || merged.namedPart,
     };
   }
@@ -154,6 +168,7 @@ export function classifyRochesterQueryIntent(userQuery = "", messages = []) {
     constraints.outputVoltageV != null ||
     constraints.minOutputCurrentMa != null ||
     constraints.tempMinC != null ||
+    constraints.minFlashKb != null ||
     constraints.productTypes.length > 0;
 
   if (listPlan?.count && !hasHardElectrical) {
@@ -178,8 +193,23 @@ export function augmentSearchQueryWithConstraints(baseQuery = "", constraints = 
   for (const p of c.packageHints || []) parts.push(p);
   if (c.tempMinC != null && c.tempMaxC != null) {
     parts.push(`${c.tempMinC}C to ${c.tempMaxC}C`);
+  } else if (c.tempMinC != null) {
+    parts.push(`${c.tempMinC}C min`);
   }
+  if (c.minFlashKb != null) parts.push(`${c.minFlashKb} KB flash minimum`);
   return parts.filter(Boolean).join(" ").trim();
+}
+
+/** Full engineering-selection text for parametric RAG (cumulative user turns in topic). */
+export function buildMergedParametricUserQuery(messages = [], userQuery = "") {
+  const scoped = sliceMessagesForActiveTopicWindow(messages);
+  const userLines = scoped
+    .filter((m) => m?.role === "user")
+    .map((m) => String(m.content || "").trim())
+    .filter(Boolean);
+  const tail = String(userQuery || "").trim();
+  if (tail && userLines[userLines.length - 1] !== tail) userLines.push(tail);
+  return userLines.join(" ").replace(/\s+/g, " ").trim().slice(0, 900);
 }
 
 /** Human-readable block for Groq turn instructions (internal — not shown verbatim to user). */
@@ -195,6 +225,7 @@ export function formatConstraintsForSynthesis(constraints = {}) {
   } else if (c.tempMinC != null) {
     lines.push(`Minimum operating temperature required: ${c.tempMinC} °C`);
   }
+  if (c.minFlashKb != null) lines.push(`Minimum program flash: ${c.minFlashKb} KB`);
   if (!lines.length) return "";
   return (
     "ACTIVE TECHNICAL CONSTRAINTS (from this conversation — treat as hard filters unless evidence proves a row fails):\n" +

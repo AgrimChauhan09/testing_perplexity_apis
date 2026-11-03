@@ -95,7 +95,9 @@ import {
   buildRochesterPartResearchOverview,
   isRochesterPartBriefQuery,
   isBarePartNumberTurn,
+  rochesterUserRequestedOfficialSources,
 } from "./rochesterDeterministicAnswers.js";
+import { tryBuildDeterministicParametricAnswer } from "./parametricPresentation.js";
 import { tryAnswerEngineeringConstraintFollowUp } from "./rochesterEngineeringConstraintAnswer.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 import { collectUserIntroducedParts } from "./conversationEntities.js";
@@ -166,6 +168,7 @@ import {
 import { isOrdinalProductReferenceQuery, resolveOrdinalProductIndex } from "./conversationEntities.js";
 import {
   augmentSearchQueryWithConstraints,
+  buildMergedParametricUserQuery,
   classifyRochesterQueryIntent,
   formatConstraintsForSynthesis,
   mergeConversationConstraints,
@@ -1331,7 +1334,10 @@ export async function streamProTierAnswer({
       const topK = ragTopK();
       const parametricTurn =
         rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG ||
-        isRochesterParametricEngineeringQuery(userQuery);
+        isRochesterParametricEngineeringQuery(userQuery) ||
+        isRochesterParametricEngineeringQuery(
+          buildMergedParametricUserQuery(messages, userQuery)
+        );
       const informationalTurn =
         rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED;
 
@@ -1371,7 +1377,7 @@ export async function streamProTierAnswer({
       } else if (parametricTurn) {
         const { searchParametricDatasheetRag } = await import("./rochesterParametricRag.js");
         const { buildParametricTurnAddendum } = await import("./parametricPresentation.js");
-        const parametricOut = await searchParametricDatasheetRag(userQuery, clientConfig);
+        const parametricOut = await searchParametricDatasheetRag(userQuery, clientConfig, { messages });
         searchResults = parametricOut.searchResults;
         parametricContext = {
           requirements: parametricOut.requirements,
@@ -1878,7 +1884,8 @@ export async function streamProTierAnswer({
     isRochesterClient &&
     !rochesterDeterministicAnswer &&
     isEngineeringSpecNumericTurn(userQuery) &&
-    topicHint
+    topicHint &&
+    rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG
   ) {
     const engineeringAnswer = tryAnswerEngineeringConstraintFollowUp(
       userQuery,
@@ -1887,6 +1894,19 @@ export async function streamProTierAnswer({
       searchResults
     );
     if (engineeringAnswer) rochesterDeterministicAnswer = engineeringAnswer;
+  }
+
+  if (
+    isRochesterClient &&
+    !rochesterDeterministicAnswer &&
+    parametricContext?.requirements &&
+    rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG
+  ) {
+    const parametricAnswer = tryBuildDeterministicParametricAnswer(
+      searchResults,
+      parametricContext.requirements
+    );
+    if (parametricAnswer) rochesterDeterministicAnswer = parametricAnswer;
   }
 
   if (isRochesterPipelineDebug() && isRochesterClient) {
@@ -2294,6 +2314,7 @@ export async function streamProTierAnswer({
   if (useGroqSynthesis && !rochesterListDeterministic && !isRochesterCompliancePolicyQuery(userQuery)) {
     const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
     const barePartNarrativeTurn = isBarePartNumberTurn(userQuery);
+    const wantOfficialSources = rochesterUserRequestedOfficialSources(userQuery, topicHint);
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
       query: searchQuery || userQuery,
@@ -2307,10 +2328,13 @@ export async function streamProTierAnswer({
       pruneHollowDatasheet: isRochester,
       companyName: clientName(clientConfig),
       parametricResearch: isRochesterParametricEngineeringQuery(userQuery),
+      omitOfficialSources: isRochester && !wantOfficialSources,
     });
   }
 
   const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
+  const wantOfficialSources =
+    isRochester && rochesterUserRequestedOfficialSources(userQuery, topicHint);
   const parametricResearch =
     isRochester &&
     isRochesterParametricEngineeringQuery(userQuery);
@@ -2323,11 +2347,12 @@ export async function streamProTierAnswer({
       : ragPolicyTurn
         ? ""
         : String(topicHint || "").trim();
-  let cites = narrowFollowUp
-    ? []
-    : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, rochesterCitePart, {
-        parametricResearch,
-      });
+  let cites =
+    narrowFollowUp || !wantOfficialSources
+      ? []
+      : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, rochesterCitePart, {
+          parametricResearch,
+        });
   if (rochesterProductListCount && isRochester) {
     cites = searchResults.map((r) => datasheetUrlFromResult(r)).filter(Boolean);
     cites = [...new Set(cites)];

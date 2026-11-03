@@ -371,6 +371,18 @@ export function buildRochesterSpecAndDatasheetAnswer(results = [], part = "") {
 
 export { buildRochesterCompliancePolicyAnswer, isRochesterCompliancePolicyQuery };
 
+/** User asked for PDF/datasheet links or named a specific orderable part. */
+export function rochesterUserRequestedOfficialSources(userQuery = "", topicHint = "") {
+  const q = String(userQuery || "").trim();
+  if (isRochesterDatasheetTurn(q, topicHint)) return true;
+  if (extractRequestedCatalogPart(q)) return true;
+  if (/\b(datasheet|data\s*sheet|\bpdf\b)\b/i.test(q)) return true;
+  if (topicHint && isPartLikeToken(String(topicHint))) {
+    if (/\b(spec|package|pinout|stock|price|compare|alternative)\b/i.test(q)) return true;
+  }
+  return false;
+}
+
 /** User wants the PDF only — not a full part brief or source dump. */
 export function isRochesterDatasheetTurn(userQuery = "", topicHint = "") {
   const q = String(userQuery || "").trim();

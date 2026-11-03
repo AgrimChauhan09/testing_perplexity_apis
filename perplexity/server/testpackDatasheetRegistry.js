@@ -135,6 +135,13 @@ export function lookupTestpackDatasheetByDocumentId(documentId = "") {
   return loadRegistry().byDocumentId.get(id)?.url || "";
 }
 
+/** Resolve ST/TI document id (e.g. en.DM00284211) to orderable MPN from bundled mapping. */
+export function lookupTestpackPartByDocumentId(documentId = "") {
+  const id = String(documentId || "").trim().toLowerCase();
+  if (!id) return "";
+  return loadRegistry().byDocumentId.get(id)?.part || "";
+}
+
 /** All testpack rows (for diagnostics / official sources backfill). */
 export function listTestpackDatasheetEntries() {
   return [...loadRegistry().byPart.values()];
