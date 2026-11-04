@@ -5,10 +5,15 @@
 
 import { ChromaClient } from "chromadb";
 import { getClientChromaOptions, getClientConfig } from "./clientConfig.js";
+import {
+  dedupeSearchResultsByUrl,
+  interpretRochesterQueryRoute,
+  isWeakRochesterDatasheetRagEvidence,
+} from "./rochesterQueryInterpretation.js";
 import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
 import { buildRochesterConversationState } from "./rochesterConversationState.js";
 import { validateRochesterAnswer } from "./rochesterAnswerValidate.js";
-import { buildProSynthesisPayload, formatSearchResultsBlock } from "./proSearchTier.js";
+import { buildProSynthesisPayload, formatSearchResultsBlock, fetchRochesterRagPerplexityFallback } from "./proSearchTier.js";
 import { parseBudgetFromEnv, fitGroqSynthesisPayload } from "./groqContextBudget.js";
 import {
   buildSynthesisRequestHeaders,
@@ -20,6 +25,12 @@ import {
 import { sliceMessagesForActiveTopicWindow } from "./conversationContext.js";
 import { sanitizeGroundedAnswerText } from "./answerSanitizer.js";
 import { finalizeGroundedSearchAnswer } from "./groundedAnswerFinalize.js";
+import {
+  buildRochesterNearMissEvidenceAnswer,
+  resolveEvidencePartMatch,
+  shouldReplaceWithNearMissEvidenceAnswer,
+  isNearMissPartEvidenceTurn,
+} from "./rochesterDeterministicAnswers.js";
 import { sanitizeCitationUrl, pickVerifiedDatasheetUrl, datasheetUrlMatchesPart } from "./rochesterDatasheetUrl.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import { filterResultsForProductScope } from "../../rochester-product-discovery/src/rag/retrieval/productContextFilter.js";
@@ -394,13 +405,61 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
   const userQuery = String(query || "").trim();
   const retrieval = await searchDatasheetRag(userQuery, topK);
   const clientConfig = getClientConfig("rochester-electronics");
-  const searchResults = ragHitsToSearchResults(retrieval.results);
+  let searchResults = ragHitsToSearchResults(retrieval.results);
+  let ragPerplexityFallbackTurn = false;
   const rawMessages = Array.isArray(options.messages) ? options.messages : [];
   const messages = rawMessages.length ? sliceMessagesForActiveTopicWindow(rawMessages) : [];
   const requestMessages =
     messages.length ?
       messages
     : [{ role: "user", content: userQuery }];
+
+  const requestedPart =
+    retrieval.requestedPart ||
+    extractPartCandidates(userQuery, { max: 1 })[0] ||
+    "";
+  const topicHintEarly =
+    options.topicHint ||
+    retrieval.results[0]?.product ||
+    extractPartCandidates(userQuery, { max: 1 })[0] ||
+    "";
+  const queryRoute = interpretRochesterQueryRoute(userQuery, messages, { topicHint: topicHintEarly });
+  const perplexityApiKey =
+    process.env.PERPLEXITY_API_KEY ||
+    process.env.PPLX_API_KEY ||
+    process.env.SUPERDEV_API_KEY ||
+    "";
+  const searchUrl =
+    process.env.PERPLEXITY_SEARCH_URL ||
+    process.env.STANDARD_SEARCH_URL ||
+    "https://api.perplexity.ai/search";
+  const maxSearchResults = Number(process.env.STANDARD_SEARCH_MAX_RESULTS || 8);
+
+  if (
+    isWeakRochesterDatasheetRagEvidence({
+      searchResults,
+      ragRoute: retrieval.route || retrieval.productionIntent?.route,
+      scopeValidation: retrieval.scopeValidation,
+      userQuery,
+      queryRoute,
+      ragTheoryOnlyTurn: String(retrieval.route || "").toLowerCase() === "theory",
+    })
+  ) {
+    const fallbackHits = await fetchRochesterRagPerplexityFallback({
+      userQuery,
+      messages,
+      topicHint: topicHintEarly,
+      perplexityApiKey,
+      searchUrl,
+      clientConfig,
+      maxSearchResults,
+      queryRoute,
+    });
+    if (fallbackHits.length) {
+      searchResults = dedupeSearchResultsByUrl([...fallbackHits, ...searchResults]);
+      ragPerplexityFallbackTurn = true;
+    }
+  }
 
   const { url, apiKey, model } = synthesisLlmConfig();
   if (!apiKey) {
@@ -414,10 +473,12 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
     };
   }
 
+  const evidenceMatch = resolveEvidencePartMatch(searchResults, requestedPart);
   const topicHint =
     options.topicHint ||
-    extractPartCandidates(userQuery, { max: 1 })[0] ||
+    evidenceMatch.listedPart ||
     retrieval.results[0]?.product ||
+    extractPartCandidates(userQuery, { max: 1 })[0] ||
     "";
 
   const conversationState = buildRochesterConversationState(requestMessages, userQuery);
@@ -443,6 +504,10 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
       isNarrowFollowUp: false,
       conversationState,
       datasheetRagMode: true,
+      ragPerplexityFallbackTurn,
+      ragTheoryOnlyTurn:
+        ragPerplexityFallbackTurn ||
+        String(retrieval.route || "").toLowerCase() === "theory",
     }
   );
   synthPayload.stream = false;
@@ -504,23 +569,40 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
   const validated = validateRochesterAnswer(answer, {
     userQuery,
     searchResults,
-    topicHint,
+    topicHint: evidenceMatch.listedPart || topicHint,
     citationUrls: searchResults.map((r) => r.url).filter(Boolean),
     conversationState,
   });
 
   let displayText = sanitizeGroundedAnswerText(validated.text);
+  if (
+    shouldReplaceWithNearMissEvidenceAnswer(
+      displayText,
+      searchResults,
+      requestedPart,
+      userQuery
+    )
+  ) {
+    const nearMiss = buildRochesterNearMissEvidenceAnswer(
+      searchResults,
+      requestedPart,
+      userQuery
+    );
+    if (nearMiss) displayText = nearMiss;
+  }
   displayText = finalizeGroundedSearchAnswer(displayText, searchResults, {
     query: userQuery,
-    topicHint,
+    topicHint: evidenceMatch.listedPart || topicHint,
     companyName: clientConfig.defaultSource?.title || "Rochester Electronics",
     pruneHollowDatasheet: true,
+    nearMissTurn: isNearMissPartEvidenceTurn(searchResults, requestedPart),
   });
 
   return {
     ...retrieval,
     retrievalMode: "datasheet_rag",
     searchResults,
+    ragPerplexityFallbackTurn,
     answer: displayText,
     model,
     numericClock: retrieval.numericClock ?? null,

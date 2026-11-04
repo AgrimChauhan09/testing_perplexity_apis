@@ -65,6 +65,12 @@ export function repairRochesterPartAnswerProse(text = "", options = {}) {
   let out = String(text || "").trim();
   if (!out) return out;
 
+  if (
+    /\b(not listed exactly|closest (?:catalogue )?match|nearest Rochester catalogue line)\b/i.test(out)
+  ) {
+    return out.replace(/\n{3,}/g, "\n\n").trim();
+  }
+
   const part = resolvePartFromOptions(options);
   const results = options.searchResults || [];
   const userQuery = String(options.userQuery || "");

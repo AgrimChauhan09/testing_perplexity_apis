@@ -5,10 +5,27 @@ import { sanitizeCitationUrl } from "./rochesterDatasheetUrl.js";
 import { lookupTestpackDatasheetUrl, resolveTestpackDatasheetForPart } from "./testpackDatasheetRegistry.js";
 import { extractPartCandidates } from "./partNumbers.js";
 
-export function resolvePartHintForDatasheet({ topicHint = "", userQuery = "", conversationState = null } = {}) {
+export function resolvePartHintForDatasheet({
+  topicHint = "",
+  userQuery = "",
+  conversationState = null,
+  searchResults = null,
+} = {}) {
   const fromState =
     conversationState?.partNumbers?.[0] || conversationState?.priorRecommendedMpns?.[0] || "";
+  const fromRetrieval = [];
+  if (Array.isArray(searchResults) && searchResults.length) {
+    const counts = new Map();
+    for (const row of searchResults) {
+      const mpn = String(row.listProductMpn || "").trim();
+      if (!mpn) continue;
+      counts.set(mpn, (counts.get(mpn) || 0) + 1);
+    }
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    if (top) fromRetrieval.push(top);
+  }
   const hints = [
+    ...fromRetrieval,
     String(topicHint || "").trim(),
     fromState,
     extractPartCandidates(String(userQuery || ""), { max: 1 })[0],

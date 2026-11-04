@@ -6,7 +6,48 @@ function stripRelatedQuestionsSection(content = "") {
   return String(content).replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();
 }
 
-/** Distinct MPNs the user named, in conversation order (full thread). */
+/** Short deterministic compare prompts that still need live search + Groq. */
+export function isMemoryClarifyOnlyAnswer(text = "") {
+  const t = String(text || "").trim();
+  if (!t || t.length > 320) return false;
+  return (
+    /Ask which two parts or records to compare/i.test(t) ||
+    /Ask one short clarification: which two parts to compare/i.test(t)
+  );
+}
+
+/** MPNs the assistant recommended (**bold** or list/table), in thread order. */
+export function collectRecommendedMpnsFromThread(messages = [], max = 8) {
+  const list = Array.isArray(messages) ? messages : [];
+  const ordered = [];
+  const seen = new Set();
+  const pushPart = (part) => {
+    const key = normalizePartKey(part);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    ordered.push(part);
+  };
+  for (const msg of list) {
+    if (msg?.role !== "assistant") continue;
+    const body = stripRelatedQuestionsSection(String(msg.content || ""));
+    for (const m of body.matchAll(/\*\*([A-Z0-9][A-Z0-9._\-/]{4,})\*\*/g)) {
+      const [part] = extractPartCandidates(m[1], { max: 1 });
+      if (part) pushPart(part);
+    }
+    for (const part of parseOrderedProductsFromAssistantBody(body)) {
+      pushPart(part);
+      if (ordered.length >= max) return ordered;
+    }
+  }
+  return ordered.slice(0, max);
+}
+
+export function isCompareClosestMatchesQuery(text = "") {
+  const q = String(text || "").trim();
+  if (!/\bcompare\b/i.test(q)) return false;
+  return /\b(closest|three|3|matches|alternatives|options)\b/i.test(q);
+}
+
 export function collectUserIntroducedParts(messages = [], max = 8) {
   const list = Array.isArray(messages) ? messages : [];
   const seen = new Set();
@@ -255,8 +296,17 @@ export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
   }
 
   if (userParts.length < 2 && isComparisonOrPluralReferenceQuery(q)) {
+    if (isCompareClosestMatchesQuery(q)) {
+      const recommended = collectRecommendedMpnsFromThread(messages, 6);
+      if (recommended.length >= 2) {
+        return { pair: recommended.slice(0, 2), needsClarification: false, clarifyPrompt: "" };
+      }
+    }
     if (order.length >= 2) {
       return { pair: order.slice(0, 2), needsClarification: false, clarifyPrompt: "" };
+    }
+    if (isCompareClosestMatchesQuery(q)) {
+      return { pair: [], needsClarification: false, clarifyPrompt: "" };
     }
     return {
       pair: [],

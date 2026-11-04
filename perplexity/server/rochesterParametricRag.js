@@ -34,12 +34,15 @@ import {
 
 const MAX_VALIDATE_PARTS = Number(process.env.RAG_PARAMETRIC_MAX_VALIDATE || 6);
 
-function isParametricNoisePart(part, structured = {}) {
+export function isParametricNoisePart(part, structured = {}) {
   const raw = String(part || "").trim();
   if (!raw || !isPartLikeToken(raw)) return true;
   const key = partKey(raw);
   if (/^(SLVS|SLUSB|SBAS|TXII|EN\.DM)/i.test(key)) return true;
-  if (/^ADS\d|^BQ\d|^TPS77|^3I2C|^500MA$/i.test(key)) return true;
+  // TPS775/TPS776 are 500 mA LDO families.  Treating every TPS77* token as
+  // noise prevented a verified TPS77533 datasheet hit from reaching the
+  // validation loop for 3.3 V / 500 mA regulator searches.
+  if (/^ADS\d|^BQ\d|^3I2C|^500MA$/i.test(key)) return true;
   const cat = structured.product_category;
   if (cat === "microcontroller") {
     if (/^(P1010|MPC85|QORIQ|LS10|TPS7|BQ20|BQ25|LF\d{3})/i.test(key)) return true;
@@ -108,6 +111,15 @@ function skipParametricCandidate(part, structured = {}) {
   }
   if (cat === "linear_ldo" || structured.require_ldo) {
     if (/^(AMC|OPA|ISO|ADS|DAC|HMC|MSP|TMS|STM32|INA|PCM|LTC|LTM|MAX\d{4}|2177|5962)/i.test(key)) {
+      return true;
+    }
+  }
+  if (cat === "op_amp") {
+    // These families appeared in broad vector matches because their datasheets
+    // contain words such as "precision" or "input current", but they are not
+    // operational amplifiers.  Do this before the bounded validation loop so
+    // they cannot crowd out an OPA/AD/LM candidate with real op-amp evidence.
+    if (/^(TPS|UC\d{3}|MC145|BQ\d|ADS\d|DAC\d|STM32|MSP|TMS|5962)/i.test(key)) {
       return true;
     }
   }
