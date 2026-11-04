@@ -109,6 +109,55 @@ export function validateRequirementsAgainstEvidence(requirements = {}, evidenceT
     }
   }
 
+  if (cat === "microcontroller") {
+    if (/^(P1010|MPC85|QorIQ|LS10|TPS7|BQ25|BQ20)/i.test(pk)) {
+      failures.push(`MPN ${part} is not a microcontroller class device for this selection`);
+      rows.push({ requirement: "product_category", expected: "microcontroller", status: "FAIL" });
+      return { part, match: false, passes, failures, unknowns, rows };
+    }
+    if (
+      /\b(communications processor|cortex-a5|powerquicc)\b/i.test(blob) &&
+      !/\b(cortex-m0|cortex-m3|cortex-m4|stm32|microcontroller)\b/i.test(blob)
+    ) {
+      failures.push(`Evidence describes a communications processor, not an MCU`);
+      rows.push({ requirement: "product_category", expected: "microcontroller", status: "FAIL" });
+      return { part, match: false, passes, failures, unknowns, rows };
+    }
+    if (/^STM32|^MSP430|^ATMEGA|^EFM32|^PIC32|^SAM\d/i.test(pk)) {
+      rows.push({ requirement: "product_category", expected: "microcontroller", status: "PASS" });
+      passes.push("microcontroller MPN class");
+    }
+    if (/\b(ultra.?low.?power|stop mode|standby|µa\/mhz|ua\/mhz|326\s*na)\b/i.test(blob)) {
+      passes.push("low-power MCU characteristics");
+    }
+    if (/\b-40\s*°?\s*c\b/i.test(blob) || /\bindustrial\b/i.test(blob)) {
+      rows.push({ requirement: "temperature_min_c", expected: -40, status: "PASS" });
+      passes.push("Tmin -40°C");
+    }
+  }
+
+  if (cat === "op_amp") {
+    const hasOpAmpEvidence =
+      /\b(?:operational amplifier|op[- ]?amp|zero[- ]?drift|auto[- ]?zero|rail[- ]?to[- ]?rail amplifier)\b/i.test(blob) ||
+      /^(OPA|AD\d|LM\d|TLC|TLV|LMP|MAX\d|LT\d)/i.test(pk);
+    const clearlyNotOpAmp =
+      /\b(?:low[- ]?dropout|linear regulator|voltage regulator|pwm controller|battery charger)\b/i.test(blob) ||
+      /^(TPS|UC\d{3}|MC145|BQ\d|ADS\d|DAC\d|STM32|MSP|TMS|5962)/i.test(pk);
+
+    if (!hasOpAmpEvidence || clearlyNotOpAmp) {
+      failures.push(`MPN ${part} is not supported by operational-amplifier evidence`);
+      rows.push({ requirement: "product_category", expected: "op_amp", status: "FAIL" });
+      return { part, match: false, passes, failures, unknowns, rows };
+    }
+
+    rows.push({ requirement: "product_category", expected: "op_amp", status: "PASS" });
+    passes.push("operational-amplifier evidence");
+    if (/\b(?:precision|zero[- ]?drift|auto[- ]?zero|low[- ]?offset)\b/i.test(blob)) {
+      rows.push({ requirement: "precision_interface", expected: true, status: "PASS" });
+      passes.push("precision / low-offset evidence");
+    }
+  }
+
   if (isAmbiguousFamilyToken(part) && needMa != null && needMa >= 400) {
     failures.push(`part token "${part}" is an ambiguous family placeholder — need an orderable MPN (e.g. 500 mA vs 250 mA class)`);
     rows.push({ requirement: "orderable_mpn", expected: "specific_sku", status: "FAIL" });
@@ -256,6 +305,34 @@ export function validateRequirementsAgainstEvidence(requirements = {}, evidenceT
     else unknowns.push(`operating temperature min ${tMin}°C not verified`);
   }
 
+  const minFlashKb = requirements.flash_kb ?? requirements.minFlashKb;
+  if (cat === "microcontroller" && minFlashKb != null) {
+    const flashNums = [
+      ...blob.matchAll(/\b(\d+)\s*k(?:bytes?|b)\s*(?:of\s+)?flash\b/gi),
+      ...blob.matchAll(/\bflash[\s\S]{0,40}?(\d+)\s*k(?:bytes?|b)\b/gi),
+    ]
+      .map((m) => Number(m[1]))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const maxFlash = flashNums.length ? Math.max(...flashNums) : null;
+    let status = "UNKNOWN";
+    if (maxFlash != null && maxFlash >= minFlashKb) status = "PASS";
+    else if (maxFlash != null && maxFlash < minFlashKb) status = "FAIL";
+    rows.push({
+      requirement: "flash_kb",
+      expected: minFlashKb,
+      candidate: maxFlash,
+      status,
+    });
+    if (status === "PASS") passes.push(`Flash ≥ ${minFlashKb} KB (rated ${maxFlash} KB in excerpt)`);
+    else if (status === "FAIL") failures.push(`Flash ~${maxFlash} KB below required ≥${minFlashKb} KB`);
+    else unknowns.push(`program flash ≥ ${minFlashKb} KB not verified in excerpt`);
+  }
+
+  if (cat === "microcontroller") {
+    const match = failures.length === 0 && unknowns.length === 0 && passes.length > 0;
+    return { part, match, passes, failures, unknowns, rows };
+  }
+
   const match = failures.length === 0 && unknowns.length === 0 && passes.length > 0;
   return { part, match, passes, failures, unknowns, rows };
 }
@@ -275,6 +352,22 @@ export function qualificationTier(validation = {}) {
     return "verified";
   }
   if (!validation.failures?.length && hasVds && hasGate && unknowns.length <= 1) {
+    return "verified";
+  }
+  const hasFlash = passes.some((p) => /^Flash/i.test(p));
+  const hasTemp = passes.some((p) => /^Tmin/i.test(p));
+  if (!validation.failures?.length && hasFlash && hasTemp) {
+    return "verified";
+  }
+  if (!validation.failures?.length && hasFlash && unknowns.length <= 1) {
+    return "verified";
+  }
+  const hasMcuClass = passes.some((p) => /microcontroller MPN/i.test(p));
+  const hasLowPower = passes.some((p) => /low-power MCU/i.test(p));
+  if (!validation.failures?.length && hasMcuClass && (hasLowPower || hasFlash) && unknowns.length <= 2) {
+    return "verified";
+  }
+  if (!validation.failures?.length && hasMcuClass && hasLowPower && unknowns.length <= 1) {
     return "verified";
   }
   if (passes.length && unknowns.length) return "partial";
