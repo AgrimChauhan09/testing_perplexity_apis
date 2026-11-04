@@ -15,6 +15,11 @@ import { extractPartCandidates } from "./partNumbers.js";
 import { isRochesterCatalogLookupQuery, isBarePartNumberTurn } from "./rochesterDeterministicAnswers.js";
 import { ROCHESTER_TECHNICAL_ASSISTANT_RULES } from "./rochesterTechnicalAssistantRules.js";
 
+const POLICY_SOURCING_QUESTION_RE =
+  /\b(not a broker|broker[- ]sourced|original manufacturer|oem|authorized(?:\s+source|\s+sourcing|\s+distribution)?|authentic(?:ity)?|traceab(?:le|ility)|grey market|gray market|counterfeit)\b/i;
+const POLICY_TECHNICAL_DOC_RE =
+  /\b(datasheet|data sheet|\bpdf\b|pinout|package|operating voltage|supply voltage|dropout|electrical characteristics|timing|temperature rating|specification)\b/i;
+
 export const ROCHESTER_REFUSAL_LINE = "I couldn't find that information.";
 
 export const ROCHESTER_DATASHEET_MISSING_LINE =
@@ -27,6 +32,7 @@ UNDER-SPECIFIED / FRAGMENT FOLLOW-UPS:
 - For parametric questions, recommend verified technical matches first; do not open with only clarifying questions when results exist.
 - Catalogue, lifecycle, and authorized-distribution questions do not require a part number.
 - If the user challenges a not-found answer, confirm absence naturally in 2-4 sentences; do not repeat the refusal line verbatim.
+- Pure greetings ("hey", "hi", "hello") are not part-number requests — respond warmly first (see CONVERSATIONAL GREETING rules in turn instructions), not with a robotic catalogue intake question.
 `;
 
 /** User explicitly requested commerce fields in the current message. */
@@ -315,16 +321,18 @@ const CLOSEST_MATCH_TYPO_OPENERS = [
 
 const ROCHESTER_CLOSEST_MATCH_TYPO_RULES = `
 CLOSEST-MATCH / POSSIBLE-TYPO (any part number — generic):
-- When EXTRACTED_PRODUCT_DATA shows the user's OPN is absent or not exact, but a catalogue row differs only by suffix, packaging, or a few characters, use this flow.
+- When EXTRACTED_PRODUCT_DATA shows the user's OPN is absent or not exact, but a catalogue row or datasheet differs only by suffix, packaging, or a few characters, use this flow — even if the user also mentioned quantity, pieces, or "need X units".
 - Never claim the user's exact string is in stock if only a longer/shorter OPN is listed.
-- Structure (plain prose, no ## Technical overview table):
-  1) State the entered OPN is not listed exactly on Rochester (or not found exactly).
-  2) Say they may have missed a character, digit, or suffix — natural wording, not robotic.
-  3) Name the closest catalogue match as **LISTED_MPN** and call it a possible match requiring confirmation.
-  4) Add 2–3 sentences about **LISTED_MPN** only: manufacturer, product type/category, key description or package, and stock/availability if present in evidence — verified fields only.
-  5) Optional product-page markdown link and ## Datasheet with one PDF link when verified.
-  6) One short question: confirm this OPN or share the full manufacturer marking.
-- Forbidden: treating the closest match as confirmed without user confirmation; inventing specs; Parameter | Value tables on this turn unless user asked for full specs.
+- Never open with only "stock and pricing are not verified in retrieved sources" when verified catalogue or PDF rows exist for **LISTED_MPN** (the closest orderable line).
+- Structure:
+  1) One short paragraph: entered OPN is not listed exactly on Rochester; they may have missed a letter, digit, or suffix (natural wording).
+  2) Name the closest catalogue match as **LISTED_MPN** — a possible match until the user confirms.
+  3) Two to four sentences of researcher prose about **LISTED_MPN** only (manufacturer, category, function, package — verified fields).
+  4) ## Technical overview — LISTED_MPN with 4–8 bullets as \`- **Label:** value\` (verified specs only).
+  5) Rochester product-page link (when verified) and ## Datasheet with one PDF link when verified — link text must use **LISTED_MPN**, not the mistyped OPN.
+  6) One short confirmation question (is **LISTED_MPN** the part you meant?).
+- Stock, unit price, and extended totals: include only when the user explicitly asked for commerce in this message AND verified catalogue fields exist for **LISTED_MPN** — at most one or two sentences after the technical body, never as the entire answer. If quantity was stated but OPN was inexact, resolve **LISTED_MPN** first; do not refuse commerce solely because the typed string was wrong.
+- Forbidden: treating LISTED_MPN as confirmed without user confirmation; inventing specs; leading with commerce denial when LISTED_MPN evidence is present; gluing stray text after an MPN (write full words only).
 - After the user confirms or asks for more detail, use **LISTED_MPN** as the authoritative MPN in all later turns — never revert to the mistyped OPN in prose or link labels.
 `;
 
@@ -338,11 +346,82 @@ function buildClosestMatchTypoTurnDirective(enteredPart = "") {
     ROCHESTER_CLOSEST_MATCH_TYPO_RULES,
     entered ? `USER ENTERED OPN: **${entered}** — compare to catalogue rows; if not exact, apply CLOSEST-MATCH flow.` : "",
     `OPENING SHAPE FOR THIS TURN (substitute LISTED_MPN and facts from evidence): ${opener}`,
-    "Then add 2–3 verified sentences about LISTED_MPN (description, category, package, stock if listed).",
-    "Do not use the entered OPN as the product name in the summary if LISTED_MPN differs.",
+    "Then add verified researcher prose and ## Technical overview — LISTED_MPN with bullets from evidence.",
+    "Add ## Datasheet when a verified PDF row exists for LISTED_MPN.",
+    "Do not use the entered OPN as the product name in headings, link text, or summary if LISTED_MPN differs.",
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+const CONVERSATIONAL_GREETING_OPENERS = [
+  "Hey — what are you working on today? Share a part number or describe the component you need.",
+  "Hi there. I can help with Rochester catalogue parts, datasheets, specs, or availability — what should we look at?",
+  "Hello! Tell me the MPN or the type of device you are selecting and we can go from there.",
+  "Hey! Whether it is specs, a datasheet, or finding a line on rocelec.com — what do you need?",
+  "Hi — drop a part number or a short description (e.g. low-power MCU, LDO, op amp) and I will take it from there.",
+];
+
+const CONVERSATIONAL_GREETING_MID_THREAD = [
+  "Hey! What would you like to do next with **{MPN}** — continue with specs, open the datasheet, compare options, or check stock and pricing?",
+  "Hi again. We were discussing **{MPN}** — want to go deeper on specifications, switch to another component, or handle quantity and pricing?",
+  "Hello! Still on **{MPN}**? I can expand the technical overview, pull the official PDF, or help with availability if you need it.",
+  "Hey — happy to keep going on **{MPN}** or pivot. Specs, datasheet, alternatives, or commerce — what is most useful right now?",
+  "Hi! Last topic was **{MPN}**. Should we continue with that part's details, or are you moving to a different device?",
+];
+
+function buildConversationalGreetingDirective(activeMpn = "", { midThread = false } = {}) {
+  const mpn = String(activeMpn || "").trim();
+  if (midThread && mpn) {
+    const line = pickRandomCommerceVariant(CONVERSATIONAL_GREETING_MID_THREAD).replace(
+      /\{MPN\}/g,
+      mpn
+    );
+    return [
+      "CONVERSATIONAL GREETING (mid-thread): User sent a short hello — not a new technical or commerce question.",
+      "Reply in 2–4 warm, natural sentences. Do not ask 'which specific part number' as if the thread were empty.",
+      `ACTIVE MPN for this conversation: **${mpn}**. Offer to continue on that part or switch topic.`,
+      `SHAPE FOR THIS TURN: ${line}`,
+      "No ## Technical overview, tables, datasheet block, or stock/price unless the user asked for them in this message.",
+      "No 'not verified in retrieved sources' on a greeting turn.",
+    ].join("\n");
+  }
+  const line = pickRandomCommerceVariant(CONVERSATIONAL_GREETING_OPENERS);
+  return [
+    "CONVERSATIONAL GREETING (new or idle thread): User sent hey/hi/hello only.",
+    "Reply warmly in 2–3 sentences — invite them to name a part or describe a component need.",
+    `SHAPE FOR THIS TURN: ${line}`,
+    "Do not respond with only: 'Could you let me know which specific part number…' — that sounds robotic.",
+    "No headings, tables, or datasheet section on this turn.",
+  ].join("\n");
+}
+
+function buildRochesterPolicyInformationalTurnDirective(question = "", activeMpn = "") {
+  const q = String(question || "").trim();
+  const mpn = String(activeMpn || "").trim();
+  const lines = [
+    "ROCHESTER SOURCING / AUTHENTICITY (Perplexity Search + official policy pages — not datasheet RAG):",
+    "Answer the user's sourcing or authenticity question from numbered search results below. Do not substitute a ## Technical overview, stock/price table, or datasheet section unless they explicitly asked for specs or a PDF in this message.",
+    "State clearly that Rochester operates as an authorized distributor / lifecycle partner — not an independent broker or grey-market reseller — when policy evidence supports that.",
+    "If the user names a specific MPN, you may confirm whether Rochester lists that line and that authorized sourcing applies at the company level; lot-specific CoC, traceability, and shipment proof require order confirmation.",
+    "Use 3–6 sentences of direct prose (optional short bullet list for policy vs order-specific proof). No Parameter | Value or Field | Value tables.",
+    "Do not answer only with 'not verified in retrieved sources' when official Rochester policy or search results address authorized sourcing.",
+    "Do not add ## Datasheet unless the user asked for a datasheet in this message.",
+    "End with one short next-step question (confirm MPN, formal quote, or lot-specific documentation).",
+  ];
+  if (mpn) {
+    lines.splice(
+      2,
+      0,
+      `ACTIVE MPN context: **${mpn}** — tie the sourcing answer to this part when relevant, but keep the focus on authorized sourcing / authenticity, not electrical specifications.`
+    );
+  }
+  if (/\b(these|those)\b/i.test(q) && mpn) {
+    lines.push(
+      `Resolve "these/those" to **${mpn}** (or the closest confirmed Rochester line from the thread) when answering.`
+    );
+  }
+  return lines.join("\n");
 }
 
 export const ROCHESTER_SYSTEM_PROMPT = `
@@ -369,7 +448,13 @@ Your primary role is technical research and component guidance—not direct e-co
 - Do not repeat a prior technical overview unless the user asks for full details, specifications, a datasheet, or a comparison.
 - Near-match or suffix variants are possible matches requiring user confirmation—not confirmed substitutions.
 - Once Rochester's catalogue line is established (exact or closest suffix match), all later turns must use that full orderable MPN in prose and link text—not the user's mistyped OPN.
-- When an exact OPN is missing but a close suffix match exists, say so plainly, suggest a possible typo, name the closest **LISTED_MPN**, and give 2–3 verified sentences about that part before asking for confirmation.
+- When an exact OPN is missing but a close suffix match exists, say so plainly, suggest a possible typo, name the closest **LISTED_MPN**, give verified prose plus ## Technical overview bullets, then ## Datasheet when available — before any stock/price talk.
+- Short greetings ("hey", "hi", "hello") get a natural conversational reply; if an active MPN exists in the thread, greet and offer to continue on that part or change topic — never ignore conversation context.
+
+### Conversational greetings
+- Treat hey / hi / hello (and brief variants) as social openers, not catalogue lookup requests.
+- Mid-conversation greetings: acknowledge the user, reference the active **MPN** when one exists, and ask what they want next (specs, datasheet, another part, stock/price only if they ask).
+- Vary wording naturally; do not repeat the same template every time.
 
 ### Closest match / possible typo (any part)
 ${ROCHESTER_CLOSEST_MATCH_TYPO_RULES}
@@ -377,7 +462,7 @@ ${ROCHESTER_CLOSEST_MATCH_TYPO_RULES}
 ## Response formats
 
 ### First identification of a part
-1. Begin with a direct 1-2 sentence technical answer.
+1. Begin with a direct 3-4 sentence technical answer.
 2. Add ## Technical overview — PartName with verified bullet specifications:
    - Manufacturer
    - Product category
@@ -471,7 +556,7 @@ ROCHESTER GROUNDED SYNTHESIS:
 - For DATASHEET_REQUEST, provide the verified PDF link when present; otherwise refer briefly to the product page or Contact Us.
 - For STOCK_PRICE_AVAILABILITY, use the STRICT COMMERCE MODE rules: report only availability, stock, applicable unit price, extended price when quantity is known, and lead time only if explicitly requested.
 - For PART TECHNICAL DEEP-DIVE turns (more details, specs, specifications, tell me more about this/that part), follow PART TECHNICAL DEEP-DIVE — RESEARCHER MODE: engineering-first ## Technical overview, not stock/HTS/price bullet lists unless commerce was requested.
-- When the user's OPN is not exact but a close catalogue suffix exists, use CLOSEST-MATCH / POSSIBLE-TYPO rules: not found exactly, possible missed character, name LISTED_MPN, 2–3 verified sentences, confirm before treating as final.
+- When the user's OPN is not exact but a close catalogue suffix exists, use CLOSEST-MATCH / POSSIBLE-TYPO rules: not found exactly, possible missed character, name LISTED_MPN, prose + ## Technical overview + ## Datasheet; commerce only when asked and verified for LISTED_MPN.
 - BARE PART NUMBER turns (user message is essentially only an MPN): researcher prose + ## Technical overview bullets; no Attribute | Value or Field | Value tables unless the user explicitly requested a table.
 - Do not paste raw snippets; synthesize readable prose.
 - Never mention snippets, retrieval, evidence pipelines, or search.
@@ -495,6 +580,8 @@ export function buildRochesterTurnInstructions({
   productListCount = null,
   conversationConstraintsText = "",
   parametricContext = null,
+  policyInformationalTurn = false,
+  ragPerplexityFallbackTurn = false,
 } = {}) {
   const q = String(question || "").trim();
   const wantsCommerce = rochesterQueryRequestsCommerce(q);
@@ -511,6 +598,24 @@ export function buildRochesterTurnInstructions({
     lines.push(conversationConstraintsText);
   }
 
+  const userTurnCount = threadMessages.filter((m) => m?.role === "user").length;
+
+  const greetingOnly =
+    /^(?:hey|hi|hello|howdy|namaste|hola|good\s+(?:morning|afternoon|evening))[\s!.?,]*$/i.test(q);
+  const lightGreeting =
+    /^(?:hey|hi|hello)\b[\s!.?,]*(?:there|again|you|bro|bhai)?[\s!.?,]*$/i.test(q) &&
+    q.length <= 48 &&
+    !extractPartCandidates(q, { max: 1 }).length;
+  if ((greetingOnly || lightGreeting) && !wantsCommerce) {
+    const activeMpn =
+      topicHint ||
+      conversationState?.partNumbers?.slice(-1)[0] ||
+      conversationState?.priorRecommendedMpns?.slice(-1)[0] ||
+      "";
+    const midThread = Boolean(activeMpn && (isFollowUp || userTurnCount > 1));
+    return buildConversationalGreetingDirective(activeMpn, { midThread });
+  }
+
   // 1. Sourcing/documentation follow-up has the highest priority.
   if (conversationState?.intentPrimary === "SOURCING_DOCUMENTATION_FOLLOWUP") {
     return [
@@ -521,7 +626,13 @@ export function buildRochesterTurnInstructions({
     ].join("\n");
   }
 
-  const userTurnCount = threadMessages.filter((m) => m?.role === "user").length;
+  const policyInformational =
+    Boolean(policyInformationalTurn) ||
+    (datasheetRagMode && POLICY_SOURCING_QUESTION_RE.test(q) && !POLICY_TECHNICAL_DOC_RE.test(q));
+  if (policyInformational) {
+    const [named] = extractPartCandidates(q, { max: 1 });
+    return buildRochesterPolicyInformationalTurnDirective(q, named || topicHint || "");
+  }
 
   if (
     conversationState?.promptBlock &&
@@ -594,13 +705,17 @@ export function buildRochesterTurnInstructions({
       /\bneed\s+[\d,]+/i.test(q));
 
   const [namedPartInQuery] = extractPartCandidates(q, { max: 1 });
-  if (
+  const partLookupOrQuantityTurn =
     namedPartInQuery &&
-    isRochesterCatalogLookupQuery(q) &&
-    !commerceFacetTurn &&
-    !isFollowUp &&
-    !isRochesterParametricEngineeringQuery(q)
-  ) {
+    (isRochesterCatalogLookupQuery(q) ||
+      commerceFacetTurn ||
+      /\b(?:need|want|require|order|qty|quantity|pieces?|pcs|units?|pats?)\b/i.test(q));
+
+  if (partLookupOrQuantityTurn && !commerceFacetTurn && !isFollowUp && !isRochesterParametricEngineeringQuery(q)) {
+    lines.push(buildClosestMatchTypoTurnDirective(namedPartInQuery));
+  }
+
+  if (partLookupOrQuantityTurn && !wantsCommerce && isFollowUp && namedPartInQuery) {
     lines.push(buildClosestMatchTypoTurnDirective(namedPartInQuery));
   }
 
@@ -659,6 +774,18 @@ export function buildRochesterTurnInstructions({
   // 8. Commerce query (first turn or follow-up without narrow flag) — STRICT COMMERCE MODE.
   if (commerceFacetTurn) {
     const commerceBlock = buildCommerceTurnContextLines(topicHint, { forNarrowFollowUp: false }).join("\n");
+    const typoBlock =
+      namedPartInQuery ? buildClosestMatchTypoTurnDirective(namedPartInQuery) : "";
+    if (typoBlock) {
+      return [
+        ...(lines.length ? [lines.join("\n")] : []),
+        typoBlock,
+        "NEAR-MISS OPN + QUANTITY: User typed an OPN that may be incomplete and also mentioned pieces/qty. Apply CLOSEST-MATCH first (intro, ## Technical overview, ## Datasheet for LISTED_MPN). Do not answer with only commerce denial or 'not verified in retrieved sources' when LISTED_MPN rows exist in EXTRACTED_PRODUCT_DATA. STRICT COMMERCE prose for stock/price applies only to verified fields on **LISTED_MPN**, briefly after the technical body — or defer commerce until the user confirms LISTED_MPN.",
+        commerceBlock,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
     return [...(lines.length ? [lines.join("\n")] : []), commerceBlock].filter(Boolean).join("\n");
   }
 
@@ -836,13 +963,17 @@ export function buildRochesterTurnInstructions({
   }
 
   // 16. Datasheet RAG modes.
-  if (datasheetRagMode && theoryOnlyTurn) {
+  if (datasheetRagMode && (theoryOnlyTurn || ragPerplexityFallbackTurn)) {
     lines.push(
-      "THEORY / GENERAL ELECTRONICS QUESTION: use numbered live search results when present.",
-      "Give a clear technical explanation in plain language.",
-      "Do not invent Rochester MPNs or numeric specifications without evidence.",
+      ragPerplexityFallbackTurn
+        ? "RAG RETRIEVAL GAP — PERPLEXITY WEB SUPPLEMENT: ingested datasheet PDFs did not yield a verified Rochester match for this request. Use numbered web/search results below for engineering context, device classes, and catalogue discovery."
+        : "THEORY / GENERAL ELECTRONICS QUESTION: use numbered live search results when present.",
+      "Give a clear technical explanation in plain language (selection criteria, typical specs, application notes).",
+      "Do not invent Rochester MPNs or numeric specifications without evidence in the numbered results.",
+      "Do not answer with only 'not verified in retrieved sources' or a bare catalogue-absence paragraph when web results add useful guidance.",
+      "If no verified Rochester OPN appears in evidence, say that honestly and ask for supply voltage, package, offset, bandwidth, or other filters to narrow the search.",
       "Do not use Parameter | Value tables unless the user asked for specific part data.",
-      "End with one optional question about Rochester catalogue examples."
+      "End with one optional question about requirements or Rochester catalogue examples."
     );
   } else if (datasheetRagMode && mixedTheoryRagTurn) {
     lines.push(
@@ -855,7 +986,7 @@ export function buildRochesterTurnInstructions({
   } else if (
     datasheetRagMode &&
     !wantsCommerce &&
-    /\b(obsolete|obsolescence|discontinued|eol|end[- ]of[- ]life|legacy|lifecycle|long[- ]term supply|licensed manufacturing|replicat(?:e|ion)|traceability|certificate of conformance|\bcoc\b|bom|bill of materials|product list|portal workflow)\b/i.test(q)
+    /\b(obsolete|obsolescence|discontinued|eol|end[- ]of[- ]life|legacy|lifecycle|long[- ]term supply|licensed manufacturing|replicat(?:e|ion)|traceability|certificate of conformance|\bcoc\b|bom|bill of materials|product list|portal workflow|broker[- ]sourced|original manufacturer|not a broker|authorized sourcing|authorized distribution)\b/i.test(q)
   ) {
     lines.push(
       "ROCHESTER SERVICE / LIFECYCLE MODE: answer from numbered live search results.",

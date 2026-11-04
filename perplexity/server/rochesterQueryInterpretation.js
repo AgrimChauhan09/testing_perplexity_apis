@@ -1,9 +1,10 @@
 /**
  * Rochester query interpretation — routes each turn to the right evidence backend:
  *
- * 1. **Perplexity Search API → Groq** — non-product questions (lifecycle, sourcing,
- *    policies, portal/help) and general electronics theory without a named MPN.
- * 2. **Datasheet RAG (Chroma)** — part numbers, specs, parametric discovery from PDFs.
+ * 1. **Perplexity Search API → Groq** — service/policy/support turns (lifecycle, broker
+ *    sourcing, portal help) without attempting product PDF retrieval first.
+ * 2. **Datasheet RAG (Chroma)** — part numbers, specs, parametric discovery, general
+ *    theory, and part-documentation follow-ups (Perplexity only when RAG is weak).
  * 3. **Commerce crawler** — live stock, price, MOQ, allocation-style purchasing.
  *
  * Tavily (non–datasheet-rag mode) still handles product discovery on rocelec.com;
@@ -20,6 +21,11 @@ import {
 import { isRochesterCatalogLookupQuery } from "./rochesterDeterministicAnswers.js";
 import { isRochesterParametricEngineeringQuery } from "./rochesterPrompt.js";
 import { buildMergedParametricUserQuery } from "./rochesterQueryConstraints.js";
+import { sliceMessagesForActiveTopicWindow } from "./conversationContext.js";
+import {
+  collectRecommendedMpnsFromThread,
+  isCompareClosestMatchesQuery,
+} from "./conversationEntities.js";
 import { isRochesterPolicyOnlyTurn } from "./rochesterPolicyEvidence.js";
 import { isSourcingDocumentationFollowUp } from "./rochesterClaimContext.js";
 
@@ -145,9 +151,18 @@ export function interpretRochesterQueryRoute(userQuery = "", messages = [], opts
   }
 
   const informational = classifyRochesterInformationalKind(q, topicHint, messages);
-  if (informational) {
+  if (informational?.kind === "service_policy") {
     return {
       route: ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED,
+      kind: informational.kind,
+      reason: informational.reason,
+    };
+  }
+  if (informational) {
+    // Theory, part documentation, and sourcing proof: try ingested RAG first;
+    // Perplexity runs only when RAG evidence is weak (proSearchTier fallback).
+    return {
+      route: ROCHESTER_QUERY_ROUTE.DATASHEET_RAG,
       kind: informational.kind,
       reason: informational.reason,
     };
@@ -160,14 +175,120 @@ export function interpretRochesterQueryRoute(userQuery = "", messages = [], opts
 export function buildRochesterInformationalSearchQuery(userQuery = "", queryRoute = null, topicHint = "") {
   const q = String(userQuery || "").trim();
   if (!q) return q;
-  if (queryRoute?.kind === "service_policy" || queryRoute?.kind === "product_documentation") {
-    const part = String(topicHint || "").trim();
+  const partInQuery = extractPartCandidates(q, { max: 1 })[0] || "";
+  const part = String(partInQuery || topicHint || "").trim();
+  if (queryRoute?.kind === "service_policy" || queryRoute?.kind === "sourcing_documentation") {
+    if (part) {
+      return `${part} Rochester Electronics authorized sourcing not a broker original manufacturer ${q}`
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+    return `${q} Rochester Electronics authorized sourcing not a broker rocelec.com`.replace(/\s+/g, " ").trim();
+  }
+  if (queryRoute?.kind === "product_documentation") {
     if (part && !q.toLowerCase().includes(part.toLowerCase())) {
-      return part + " " + q + " Rochester Electronics rocelec.com";
+      return `${part} ${q} Rochester Electronics rocelec.com`;
     }
     return `${q} Rochester Electronics rocelec.com`.replace(/\s+/g, " ").trim();
   }
   return q;
+}
+
+function assistantTurnSummariesForSearch(messages = [], maxTurns = 2, perTurnChars = 320) {
+  const scoped = sliceMessagesForActiveTopicWindow(messages);
+  const summaries = [];
+  for (const msg of scoped.filter((m) => m?.role === "assistant").slice(-maxTurns)) {
+    const t = String(msg.content || "")
+      .replace(/\n##\s*Related questions[\s\S]*$/i, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, perTurnChars);
+    if (t) summaries.push(`Assistant said: ${t}`);
+  }
+  return summaries.join(" ");
+}
+
+/** Perplexity query when Chroma/datasheet RAG did not return usable product evidence. */
+export function buildRochesterRagPerplexityFallbackQuery(
+  userQuery = "",
+  messages = [],
+  topicHint = ""
+) {
+  const q = String(userQuery || "").trim();
+  const merged = buildMergedParametricUserQuery(messages, q);
+  const userContext = merged && merged.length > q.length + 8 ? merged : q;
+  const assistantCtx = assistantTurnSummariesForSearch(messages);
+  const recommended = collectRecommendedMpnsFromThread(messages, 6);
+  const part =
+    String(topicHint || "").trim() ||
+    recommended[0] ||
+    extractPartCandidates(q, { max: 1 })[0] ||
+    "";
+
+  let out = userContext;
+  if (assistantCtx && !out.includes(assistantCtx.slice(0, 40))) {
+    out = `${out} ${assistantCtx}`.trim();
+  }
+  if (isCompareClosestMatchesQuery(q)) {
+    out = `${merged || q} ${q}`.replace(/\s+/g, " ").trim();
+    if (recommended.length) {
+      out += ` Prior recommended parts: ${recommended.join(", ")}.`;
+    }
+    out +=
+      " Compare closest matching operational amplifier / precision sensor interface parts at Rochester Electronics rocelec.com specifications.";
+  } else if (part && !out.toLowerCase().includes(part.toLowerCase())) {
+    out = `${part} ${out}`;
+  }
+  out = `${out} Rochester Electronics rocelec.com component selection engineering`
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 1200);
+  return out;
+}
+
+/** True when datasheet RAG should be supplemented with Perplexity Search before Groq. */
+export function isWeakRochesterDatasheetRagEvidence({
+  searchResults = [],
+  ragRoute = "",
+  scopeValidation = null,
+  parametricExactMatches = null,
+  userQuery = "",
+  queryRoute = null,
+  ragTheoryOnlyTurn = false,
+} = {}) {
+  if (queryRoute?.route === ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED) return false;
+  if (queryRoute?.route === ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE) return false;
+
+  const rows = Array.isArray(searchResults) ? searchResults : [];
+  if (rows.some((r) => r.ragPerplexityFallback || r.sourceType === "site_search")) {
+    return false;
+  }
+
+  if (parametricExactMatches === 0) return true;
+
+  if (ragTheoryOnlyTurn && !rows.length) return true;
+  if (String(ragRoute || "").toLowerCase() === "theory") {
+    const ds = rows.filter((r) => r.sourceType === "datasheet" || r.officialTechnicalPdf);
+    if (!ds.length) return true;
+  }
+
+  if (!rows.length) return true;
+
+  const datasheetRows = rows.filter((r) => r.sourceType === "datasheet" || r.officialTechnicalPdf);
+  const catalogRows = rows.filter((r) => r.officialCatalogRecord || r.sourceType === "catalog");
+  if (!datasheetRows.length && !catalogRows.length) return true;
+
+  if (scopeValidation && scopeValidation.pass === false) return true;
+
+  if (
+    isRochesterParametricEngineeringQuery(userQuery) &&
+    parametricExactMatches == null &&
+    !datasheetRows.length
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -248,7 +369,7 @@ export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = 
     return true;
   }
 
-  return true;
+  return false;
 }
 
 /**

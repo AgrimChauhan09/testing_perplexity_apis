@@ -569,7 +569,7 @@ function formatRelatedQuestionsBlock(questions = []) {
 
 function injectVerifiedDatasheetLinks(body = "", searchResults = [], topicHint = "", userQuery = "") {
   let out = String(body || "");
-  const resolved = resolvePartHintForDatasheet({ topicHint, userQuery });
+  const resolved = resolvePartHintForDatasheet({ topicHint, userQuery, searchResults });
   const part = resolved?.part || String(topicHint || "").trim();
   if (!part) return out;
 
@@ -624,11 +624,13 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     );
   }
 
-  if (options.priorAnswerRecall || options.typoSuffixTurn) {
+  if (options.priorAnswerRecall || options.typoSuffixTurn || options.nearMissTurn) {
     const plain = polishGroundedAnswerBody(
       stripOfficialSourcesSection(splitEmbeddedRelatedQuestions(String(rawText)).answerText),
       {
-        skipCatalogKvTable: Boolean(options.typoSuffixTurn || options.barePartNarrativeTurn),
+        skipCatalogKvTable: Boolean(
+          options.typoSuffixTurn || options.barePartNarrativeTurn || options.nearMissTurn
+        ),
       }
     );
     return rewriteMarkdownDatasheetLinksForBrowser(plain.trim(), "rochester-electronics");
@@ -637,13 +639,15 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   const split = splitEmbeddedRelatedQuestions(String(rawText));
   let body = stripOfficialSourcesSection(split.answerText);
   body = polishGroundedAnswerBody(body, {
-    skipCatalogKvTable: Boolean(options.typoSuffixTurn || options.barePartNarrativeTurn),
+    skipCatalogKvTable: Boolean(
+      options.typoSuffixTurn || options.barePartNarrativeTurn || options.nearMissTurn || options.policyInformationalTurn
+    ),
     skipPriceTierTables: Boolean(options.commerceProseTurn),
   });
   if (options.barePartNarrativeTurn) {
     body = body.replace(/\n##\s*Part details[\s\S]*?(?=\n##\s+[A-Za-z]|\s*$)/i, "\n\n").trim();
   }
-  if (options.pruneHollowDatasheet && !options.omitOfficialSources) {
+  if (options.pruneHollowDatasheet && !options.omitOfficialSources && !options.policyInformationalTurn) {
     body = injectVerifiedDatasheetLinks(body, searchResults, topicHint, query);
   }
   body = body.replace(/\[([^\]]+)\]\(\s*\)/g, "$1");

@@ -28,10 +28,12 @@ import {
 } from "./rochesterCommerceIntent.js";
 import {
   buildRochesterInformationalSearchQuery,
+  buildRochesterRagPerplexityFallbackQuery,
   dedupeSearchResultsByUrl,
   interpretRochesterQueryRoute,
   interpretRochesterRetrievalStrategy,
   isRochesterDatasheetRagMode,
+  isWeakRochesterDatasheetRagEvidence,
   perplexityDomainFilterForQueryRoute,
   ROCHESTER_QUERY_ROUTE,
 } from "./rochesterQueryInterpretation.js";
@@ -96,11 +98,15 @@ import {
   isRochesterPartBriefQuery,
   isBarePartNumberTurn,
   rochesterUserRequestedOfficialSources,
+  resolveEvidencePartMatch,
+  buildRochesterNearMissEvidenceAnswer,
+  shouldReplaceWithNearMissEvidenceAnswer,
+  isNearMissPartEvidenceTurn,
 } from "./rochesterDeterministicAnswers.js";
 import { tryBuildDeterministicParametricAnswer } from "./parametricPresentation.js";
 import { tryAnswerEngineeringConstraintFollowUp } from "./rochesterEngineeringConstraintAnswer.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
-import { collectUserIntroducedParts } from "./conversationEntities.js";
+import { collectUserIntroducedParts, isCompareClosestMatchesQuery, isMemoryClarifyOnlyAnswer } from "./conversationEntities.js";
 import {
   extractPartCandidates,
   extractRequestedCatalogPart,
@@ -305,6 +311,60 @@ async function fetchRochesterInformationalEvidence({
   }
   if (!hits.length && staticPolicy.length) return staticPolicy;
   return dedupeSearchResultsByUrl([...staticPolicy, ...hits]);
+}
+
+/** Placeholder when Rochester runs commerce-only without a real Search API key. */
+export function isUsablePerplexitySearchApiKey(apiKey = "") {
+  const k = String(apiKey || "").trim();
+  return Boolean(k && k !== "rochester-commerce");
+}
+
+/** When datasheet RAG is empty or parametric validation finds no match — Perplexity web context for Groq. */
+export async function fetchRochesterRagPerplexityFallback({
+  userQuery,
+  messages = [],
+  topicHint = "",
+  perplexityApiKey,
+  searchUrl,
+  clientConfig,
+  maxSearchResults,
+  queryRoute = null,
+}) {
+  if (!isUsablePerplexitySearchApiKey(perplexityApiKey)) return [];
+  const effectiveRoute =
+    queryRoute && typeof queryRoute === "object"
+      ? queryRoute
+      : { kind: "general_theory", reason: "rag_retrieval_gap" };
+  const useInformationalQuery =
+    effectiveRoute.kind === "product_documentation" ||
+    effectiveRoute.kind === "sourcing_documentation" ||
+    effectiveRoute.kind === "service_policy";
+  const searchQ = useInformationalQuery
+    ? buildRochesterInformationalSearchQuery(userQuery, effectiveRoute, topicHint)
+    : buildRochesterRagPerplexityFallbackQuery(userQuery, messages, topicHint);
+  const domainFilter = perplexityDomainFilterForQueryRoute(effectiveRoute, clientConfig);
+  try {
+    const hits = await fetchPerplexitySearchResults({
+      query: searchQ,
+      apiKey: perplexityApiKey,
+      searchUrl,
+      domains: domainFilter?.length ? domainFilter : clientConfig?.domains,
+      maxResults: maxSearchResults,
+      useDomainFilter: Boolean(domainFilter?.length),
+    });
+    return hits
+      .map((h, idx) => ({
+        title: h.title || `Web result ${idx + 1}`,
+        url: String(h.url || h.link || "").trim(),
+        snippet: String(h.snippet || h.text || "").trim(),
+        sourceType: "site_search",
+        ragPerplexityFallback: true,
+      }))
+      .filter((row) => row.url && /^https?:\/\//i.test(row.url));
+  } catch (err) {
+    console.warn("[Rochester RAG fallback] Perplexity search failed:", err.message);
+    return [];
+  }
 }
 
 function clientName(clientConfig) {
@@ -556,6 +616,8 @@ export function buildProSynthesisPayload(
       productListCount,
       conversationConstraintsText: String(options.conversationConstraintsText || "").trim(),
       parametricContext: options.parametricContext || null,
+      policyInformationalTurn: Boolean(options.ragPolicyTurn),
+      ragPerplexityFallbackTurn: Boolean(options.ragPerplexityFallbackTurn),
     });
   } else if (isNarrowFollowUp) {
     bodyInstructions =
@@ -1063,7 +1125,14 @@ export async function streamProTierAnswer({
       );
     }
     const noSearchRequested = /\bwithout\s+(performing\s+)?(another\s+)?search\b/i.test(userQuery);
-    if (memoryFirstAnswer && (!requiresFreshSearch || noSearchRequested)) {
+    const memoryClarifyOnly =
+      memoryFirstAnswer && isMemoryClarifyOnlyAnswer(memoryFirstAnswer);
+    if (
+      memoryFirstAnswer &&
+      (!requiresFreshSearch || noSearchRequested) &&
+      !memoryClarifyOnly &&
+      !isCompareClosestMatchesQuery(userQuery)
+    ) {
       skipSiteSearch = true;
       isFollowUp = true;
       const wideMemoryAnswer = /^## Comparison/m.test(memoryFirstAnswer);
@@ -1324,7 +1393,11 @@ export async function streamProTierAnswer({
   let ragTheoryOnlyTurn = false;
   let ragMixedTurn = false;
   let ragPolicyTurn = false;
+  let ragPerplexityFallbackTurn = false;
   let rochesterProductListCount = null;
+  let lastRagRoute = "";
+  let lastScopeValidation = null;
+  let parametricExactMatches = null;
   try {
     if (rochesterDatasheetRagMode) {
       const { searchDatasheetRag, searchDatasheetRagForProductList, ragHitsToSearchResults } =
@@ -1387,6 +1460,7 @@ export async function streamProTierAnswer({
             parametricOut.requirements
           ),
         };
+        parametricExactMatches = parametricOut.validationSummary?.exactMatches ?? null;
         console.info(
           "[Rochester retrieval] " +
             JSON.stringify({
@@ -1435,6 +1509,8 @@ export async function streamProTierAnswer({
           requestedPart: namedPart || topicHint || undefined,
         });
         ragNumericClock = ragOut.numericClock ?? null;
+        lastRagRoute = ragOut.route || "";
+        lastScopeValidation = ragOut.scopeValidation || null;
         if (isRochesterPipelineDebug()) {
           logRochesterPipeline("DATASHEET_RAG", {
             userQuery,
@@ -1514,6 +1590,87 @@ export async function streamProTierAnswer({
       }
       if (!catalogResults.length) {
         catalogResults = rochesterCatalogRowsFromResults(searchResults);
+      }
+
+      if (
+        !informationalTurn &&
+        rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE &&
+        rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED
+      ) {
+        const weakRag = isWeakRochesterDatasheetRagEvidence({
+          searchResults,
+          ragRoute: lastRagRoute,
+          scopeValidation: lastScopeValidation,
+          parametricExactMatches,
+          userQuery,
+          queryRoute: rochesterQueryRoute,
+          ragTheoryOnlyTurn,
+        });
+        const forceComparePerplexity =
+          isCompareClosestMatchesQuery(userQuery) &&
+          !(searchResults || []).some(
+            (r) => r.ragPerplexityFallback || r.sourceType === "site_search"
+          );
+        if (weakRag || forceComparePerplexity) {
+          const perplexitySearchQuery = buildRochesterRagPerplexityFallbackQuery(
+            userQuery,
+            messages,
+            topicHint
+          );
+          if (isRochesterPipelineDebug()) {
+            logRochesterPipeline("RAG_PERPLEXITY_FALLBACK_ATTEMPT", {
+              userQuery,
+              topicHint: topicHint || null,
+              parametricExactMatches,
+              hasSearchApiKey: isUsablePerplexitySearchApiKey(perplexityApiKey),
+              ragResultRows: searchResults?.length ?? 0,
+              weakRag,
+              forceComparePerplexity,
+              perplexitySearchQuery,
+            });
+          }
+          const fallbackHits = await fetchRochesterRagPerplexityFallback({
+            userQuery,
+            messages,
+            topicHint,
+            perplexityApiKey,
+            searchUrl,
+            clientConfig,
+            maxSearchResults,
+            queryRoute: rochesterQueryRoute,
+          });
+          if (fallbackHits.length) {
+            searchResults = dedupeSearchResultsByUrl([...fallbackHits, ...(searchResults || [])]);
+            ragPerplexityFallbackTurn = true;
+            ragTheoryOnlyTurn = true;
+            if (isRochesterPipelineDebug()) {
+              logRochesterPipeline("RAG_PERPLEXITY_FALLBACK", {
+                userQuery,
+                topicHint: topicHint || null,
+                fallbackHits: fallbackHits.length,
+                rows: summarizeEvidenceRows(fallbackHits, 8),
+              });
+            } else {
+              console.info(
+                "[Rochester retrieval] " +
+                  JSON.stringify({
+                    strategy: "rag_perplexity_fallback",
+                    fallbackHits: fallbackHits.length,
+                    weakRag,
+                  })
+              );
+            }
+          } else if (isRochesterPipelineDebug()) {
+            logRochesterPipeline("RAG_PERPLEXITY_FALLBACK_EMPTY", {
+              userQuery,
+              topicHint: topicHint || null,
+              hasSearchApiKey: isUsablePerplexitySearchApiKey(perplexityApiKey),
+              reason: isUsablePerplexitySearchApiKey(perplexityApiKey)
+                ? "search_returned_no_hits"
+                : "missing_perplexity_api_key",
+            });
+          }
+        }
       }
     } else {
     const informationalTurn =
@@ -1671,11 +1828,55 @@ export async function streamProTierAnswer({
     }
     }
   } catch (err) {
-    stopHeartbeat();
-    res.write(`data: ${JSON.stringify({ error: err.message })}\n\n`);
-    res.write("data: [DONE]\n\n");
-    res.end();
-    return;
+    // A Chroma/network failure is weak retrieval evidence, not a user-facing
+    // answer error. Let Perplexity supply evidence before the common Groq
+    // synthesis step instead of ending the SSE stream here.
+    const canRecoverWithPerplexity =
+      isRochesterClient &&
+      rochesterDatasheetRagMode &&
+      rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE &&
+      rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED;
+
+    if (canRecoverWithPerplexity) {
+      console.warn("[Rochester RAG] retrieval failed; attempting Perplexity fallback:", err.message);
+      searchResults = [];
+      catalogResults = [];
+      lastRagRoute = "error";
+      lastScopeValidation = { pass: false, reason: "rag_retrieval_error" };
+      parametricExactMatches =
+        rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG ? 0 : parametricExactMatches;
+      ragTheoryOnlyTurn = true;
+      // Keep this true even if Perplexity is also unavailable: the synthesis
+      // prompt then explicitly avoids inventing an MPN or numeric specs.
+      ragPerplexityFallbackTurn = true;
+
+      const fallbackHits = await fetchRochesterRagPerplexityFallback({
+        userQuery,
+        messages,
+        topicHint,
+        perplexityApiKey,
+        searchUrl,
+        clientConfig,
+        maxSearchResults,
+        queryRoute: rochesterQueryRoute,
+      });
+      searchResults = fallbackHits;
+
+      if (isRochesterPipelineDebug()) {
+        logRochesterPipeline("RAG_ERROR_PERPLEXITY_FALLBACK", {
+          userQuery,
+          topicHint: topicHint || null,
+          ragError: err.message || String(err),
+          fallbackHits: fallbackHits.length,
+        });
+      }
+    } else {
+      stopHeartbeat();
+      res.write(`data: ${JSON.stringify({ error: err.message })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
   }
 
   if (isRochesterClient && Array.isArray(searchResults) && searchResults.length) {
@@ -1773,6 +1974,7 @@ export async function streamProTierAnswer({
     Boolean(catalogUserPart || extractRequestedCatalogPart(userQuery)) &&
     (isRochesterCatalogLookupQuery(userQuery) || specLookupTurn);
   let rochesterDeterministicAnswer = "";
+  let rochesterNearMissDeterministic = false;
   let rochesterListDeterministic = false;
   if (isRochester && isRochesterCompliancePolicyQuery(userQuery)) {
     rochesterDeterministicAnswer = buildRochesterCompliancePolicyAnswer(userQuery);
@@ -1833,6 +2035,25 @@ export async function streamProTierAnswer({
       searchResults,
       catalogUserPart || extractRequestedCatalogPart(userQuery)
     );
+  } else if (
+    isRochester &&
+    commerceSupplement &&
+    !rochesterDeterministicAnswer &&
+    rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED
+  ) {
+    const reqPart =
+      extractRequestedCatalogPart(userQuery) ||
+      extractPartCandidates(userQuery, { max: 1 })[0] ||
+      topicHint;
+    const em = resolveEvidencePartMatch(searchResults, reqPart);
+    if (em.listedPart && !em.exact) {
+      rochesterDeterministicAnswer = buildRochesterNearMissEvidenceAnswer(
+        searchResults,
+        reqPart,
+        userQuery
+      );
+      rochesterNearMissDeterministic = Boolean(rochesterDeterministicAnswer);
+    }
   } else if (memoryFirstAnswer && skipSiteSearch) {
     rochesterDeterministicAnswer = memoryFirstAnswer;
   }
@@ -2035,11 +2256,13 @@ export async function streamProTierAnswer({
     datasheetRagMode: rochesterDatasheetRagMode,
     ragTheoryOnlyTurn: ragTheoryOnlyTurn,
     ragMixedTurn: ragMixedTurn,
+    ragPerplexityFallbackTurn,
     productListCount: rochesterProductListCount,
     conversationConstraintsText: rochesterActiveConstraints
       ? formatConstraintsForSynthesis(rochesterActiveConstraints)
       : "",
     parametricContext,
+    ragPolicyTurn,
   });
   if (useGroqSynthesis) {
     synthPayload = fitGroqSynthesisPayload(synthPayload, budget);
@@ -2273,7 +2496,8 @@ export async function streamProTierAnswer({
       parametricResearch,
       parametricRequirements: parametricContext?.requirements || null,
       repairPartPresentation:
-        !isRochesterPriorAnswerRecallTurn(userQuery) && !typoSuffixTurn,
+        !isRochesterPriorAnswerRecallTurn(userQuery) && !typoSuffixTurn && !ragPolicyTurn,
+      policyInformationalTurn: ragPolicyTurn,
     });
     accumulatedText = validated.text;
     if (isRochesterPipelineDebug()) {
@@ -2314,6 +2538,13 @@ export async function streamProTierAnswer({
   if (useGroqSynthesis && !rochesterListDeterministic && !isRochesterCompliancePolicyQuery(userQuery)) {
     const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
     const barePartNarrativeTurn = isBarePartNumberTurn(userQuery);
+    const reqPartNearMiss =
+      extractRequestedCatalogPart(userQuery) ||
+      extractPartCandidates(userQuery, { max: 1 })[0] ||
+      topicHint;
+    const nearMissTurn =
+      rochesterNearMissDeterministic ||
+      isNearMissPartEvidenceTurn(searchResults, reqPartNearMiss);
     const wantOfficialSources = rochesterUserRequestedOfficialSources(userQuery, topicHint);
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
@@ -2324,7 +2555,9 @@ export async function streamProTierAnswer({
       datasheetOnly: datasheetTurn,
       priorAnswerRecall: isRochesterPriorAnswerRecallTurn(userQuery),
       typoSuffixTurn,
+      nearMissTurn,
       barePartNarrativeTurn,
+      policyInformationalTurn: ragPolicyTurn,
       pruneHollowDatasheet: isRochester,
       companyName: clientName(clientConfig),
       parametricResearch: isRochesterParametricEngineeringQuery(userQuery),

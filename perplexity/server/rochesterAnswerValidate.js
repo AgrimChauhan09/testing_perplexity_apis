@@ -19,6 +19,10 @@ import { repairParametricAnswerProse, presentableParametricHits } from "./parame
 import { repairRochesterPartAnswerProse } from "./rochesterPartPresentation.js";
 import {
   answerDeniesCatalogListing,
+  buildRochesterNearMissEvidenceAnswer,
+  resolveEvidencePartMatch,
+  shouldReplaceWithNearMissEvidenceAnswer,
+  isNearMissPartEvidenceTurn,
 } from "./rochesterDeterministicAnswers.js";
 import {
   isProcurementQuantityFollowUp,
@@ -26,6 +30,7 @@ import {
   tryAnswerProcurementFromCatalogResults,
 } from "./rochesterProductMemory.js";
 import { sourcingDocumentationContract } from "./rochesterClaimContext.js";
+import { isRochesterPolicyOnlyTurn } from "./rochesterPolicyEvidence.js";
 
 export const ROCHESTER_SYNTHESIS_FAILURE_FALLBACK =
   "I found some potentially relevant results but could not generate a verified recommendation. Please share the exact MPN or key requirements, or contact Rochester Electronics for assistance via https://www.rocelec.com/contact-us.";
@@ -335,6 +340,15 @@ export function validateRochesterAnswer(text = "", options = {}) {
   out = parametric.text;
   issues.push(...parametric.issues);
 
+  const policyInformationalTurn =
+    Boolean(options.policyInformationalTurn) ||
+    isRochesterPolicyOnlyTurn(
+      String(options.userQuery || ""),
+      options.topicHint,
+      [],
+      options.conversationState
+    );
+
   if (options.parametricResearch) {
     out = repairParametricAnswerProse(out, {
       searchResults: options.searchResults,
@@ -344,24 +358,65 @@ export function validateRochesterAnswer(text = "", options = {}) {
           extractOutputVoltageHint(String(options.userQuery || ""))
         : null,
     });
-  } else if (options.repairPartPresentation !== false) {
-    out = repairRochesterPartAnswerProse(out, {
-      searchResults: options.searchResults,
-      userQuery: options.userQuery,
-      topicHint: options.topicHint,
-      conversationState: options.conversationState,
-    });
+  } else if (options.repairPartPresentation !== false && !policyInformationalTurn) {
+    const requestedForNearMiss =
+      extractPartCandidates(String(options.userQuery || ""), { max: 1 })[0] ||
+      String(options.topicHint || "").trim();
+    const nearMissTurn = isNearMissPartEvidenceTurn(
+      options.searchResults || [],
+      requestedForNearMiss
+    );
+    if (nearMissTurn) {
+      const nearMiss = buildRochesterNearMissEvidenceAnswer(
+        options.searchResults,
+        requestedForNearMiss,
+        options.userQuery
+      );
+      if (nearMiss) {
+        out = nearMiss;
+        issues.push("near_miss_evidence_override");
+      }
+    } else {
+      out = repairRochesterPartAnswerProse(out, {
+        searchResults: options.searchResults,
+        userQuery: options.userQuery,
+        topicHint: options.topicHint,
+        conversationState: options.conversationState,
+      });
+    }
   }
 
+  const requestedPart =
+    extractPartCandidates(String(options.userQuery || ""), { max: 1 })[0] ||
+    String(options.topicHint || "").trim();
+  const evidenceMatch = resolveEvidencePartMatch(options.searchResults || [], requestedPart);
+
+  if (!policyInformationalTurn) {
   if (
+    (isProcurementQuantityFollowUp(String(options.userQuery || "")) ||
+      isStockOrPriceFollowUp(String(options.userQuery || ""))) &&
+    evidenceMatch.listedPart &&
+    !evidenceMatch.exact
+  ) {
+    const nearMiss = buildRochesterNearMissEvidenceAnswer(
+      options.searchResults,
+      requestedPart,
+      options.userQuery
+    );
+    if (nearMiss) {
+      out = nearMiss;
+      issues.push("near_miss_evidence_override");
+    }
+  } else if (
     (isProcurementQuantityFollowUp(String(options.userQuery || "")) ||
       isStockOrPriceFollowUp(String(options.userQuery || ""))) &&
     (answerDeniesCatalogListing(out, options.userQuery, options.searchResults) ||
       /not verified in retrieved sources/i.test(out))
   ) {
     const partHint =
-      String(options.topicHint || "").trim() ||
+      String(evidenceMatch.listedPart || options.topicHint || "").trim() ||
       options.conversationState?.partNumbers?.[0] ||
+      requestedPart ||
       "";
     const fixed = tryAnswerProcurementFromCatalogResults(
       options.userQuery,
@@ -371,7 +426,43 @@ export function validateRochesterAnswer(text = "", options = {}) {
     if (fixed) {
       out = fixed;
       issues.push("quantity_follow_up_catalog_override");
+    } else if (
+      shouldReplaceWithNearMissEvidenceAnswer(
+        out,
+        options.searchResults,
+        requestedPart,
+        options.userQuery
+      )
+    ) {
+      const nearMiss = buildRochesterNearMissEvidenceAnswer(
+        options.searchResults,
+        requestedPart,
+        options.userQuery
+      );
+      if (nearMiss) {
+        out = nearMiss;
+        issues.push("near_miss_evidence_override");
+      }
     }
+  } else if (
+    requestedPart &&
+    shouldReplaceWithNearMissEvidenceAnswer(
+      out,
+      options.searchResults,
+      requestedPart,
+      options.userQuery
+    )
+  ) {
+    const nearMiss = buildRochesterNearMissEvidenceAnswer(
+      options.searchResults,
+      requestedPart,
+      options.userQuery
+    );
+    if (nearMiss) {
+      out = nearMiss;
+      issues.push("near_miss_evidence_override");
+    }
+  }
   }
 
   out = pruneHollowDatasheetSections(out);
@@ -399,6 +490,7 @@ export function validateRochesterAnswer(text = "", options = {}) {
     "fixed_output_set_claim",
     "parametric_verified_overrides_empty_catalog_claim",
     "quantity_follow_up_catalog_override",
+    "near_miss_evidence_override",
     "documentation_follow_up_shape_override",
   ]);
   const ok =

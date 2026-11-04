@@ -1,12 +1,15 @@
 import {
   collectRecentAssistantProductOrder,
+  collectRecommendedMpnsFromThread,
   collectUserIntroducedParts,
+  isCompareClosestMatchesQuery,
   isComparisonOrPluralReferenceQuery,
   isOrdinalProductReferenceQuery,
   parseOrderedProductsFromAssistantBody,
   resolveComparisonPairFromThread,
   resolveOrdinalProductIndex,
 } from "./conversationEntities.js";
+import { buildMergedParametricUserQuery } from "./rochesterQueryConstraints.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 
 export function isManufacturerBrandConfirmFollowUp(text = "") {
@@ -922,6 +925,21 @@ function resolveCompanySearchQuery(messages, userQuery) {
         userQuery,
         searchQuery: `${a} ${b} compare specifications package stock`,
         topicHint: a,
+        isFollowUp: true,
+        isNarrowFollowUp: false,
+      };
+    }
+    if (isCompareClosestMatchesQuery(userQuery)) {
+      const recommended = collectRecommendedMpnsFromThread(messages, 4);
+      const anchor =
+        recommended[0] ||
+        resolveActivePartForFollowUp(messages, userQuery) ||
+        resolveCompanyTopicFromMessages(messages);
+      const mergedReq = buildMergedParametricUserQuery(messages, userQuery);
+      return {
+        userQuery,
+        searchQuery: mergedReq || `${anchor} ${userQuery}`.replace(/\s+/g, " ").trim(),
+        topicHint: anchor || "",
         isFollowUp: true,
         isNarrowFollowUp: false,
       };

@@ -19,6 +19,12 @@ import {
 import { fetchRochesterCatalogEvidence } from "./rochesterCatalog.js";
 import { rochesterNoMatchGuidance } from "./rochesterAnswerValidate.js";
 import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
+import {
+  isProcurementQuantityFollowUp,
+  isStockOrPriceFollowUp,
+  tryAnswerProcurementFromCatalogResults,
+} from "./rochesterProductMemory.js";
+import { rochesterQueryRequestsCommerce } from "./rochesterPrompt.js";
 import { resolveCatalogListContinuation } from "./rochesterCatalogContinuation.js";
 import {
   resolveLikelyCorrectedPartFromThread,
@@ -303,6 +309,8 @@ export function answerDeniesCatalogListing(text = "", userQuery = "", results = 
   if (!part) return false;
   const match = resolveCatalogMatchForRequest(results, part);
   if (match.listedPart) return true;
+  const evidence = resolveEvidencePartMatch(results, part);
+  if (evidence.listedPart) return true;
   const prefix = partPrefixKey(part);
   return (Array.isArray(results) ? results : []).some((row) => {
     const blob = normalizePartKey(`${row.title || ""} ${row.snippet || ""} ${row.listProductMpn || ""}`);
@@ -652,6 +660,239 @@ export function resolveCatalogMatchForRequest(results = [], requestedPart = "") 
     pageUrl: /^https?:\/\//i.test(pageUrl) ? pageUrl : "",
     pdfUrl: pdf?.url || "",
   };
+}
+
+function mpnFromEvidenceRow(row = {}) {
+  return (
+    String(row.listProductMpn || "").trim() ||
+    String(row.metadata?.productName || row.metadata?.productGeneric || "").trim() ||
+    extractPartCandidates(String(row.title || ""), { max: 1 })[0] ||
+    ""
+  );
+}
+
+function isNearMissPartKey(enteredKey = "", listedKey = "") {
+  if (!enteredKey || !listedKey || enteredKey === listedKey) return false;
+  if (listedKey.startsWith(enteredKey) || enteredKey.startsWith(listedKey)) return true;
+  if (enteredKey.length >= 6 && listedKey.includes(enteredKey)) return true;
+  if (listedKey.length >= 6 && enteredKey.includes(listedKey)) return true;
+  const ep = partPrefixKey(enteredKey);
+  const lp = partPrefixKey(listedKey);
+  return ep.length >= 6 && ep === lp && Math.abs(enteredKey.length - listedKey.length) <= 4;
+}
+
+/** Catalogue first, then consensus MPN from RAG/datasheet rows (suffix / typo near-miss). */
+export function resolveEvidencePartMatch(results = [], requestedPart = "") {
+  const req = String(requestedPart || "").trim();
+  const reqKey = normalizePartKey(req);
+  if (!reqKey) {
+    return { exact: false, enteredPart: "", listedPart: "", pageUrl: "", pdfUrl: "" };
+  }
+
+  const catalog = resolveCatalogMatchForRequest(results, req);
+  if (catalog.listedPart) {
+    return { ...catalog, enteredPart: req };
+  }
+
+  const counts = new Map();
+  for (const row of Array.isArray(results) ? results : []) {
+    const mpn = mpnFromEvidenceRow(row);
+    const key = normalizePartKey(mpn);
+    if (!key || key.length < 4) continue;
+    const prev = counts.get(key);
+    counts.set(key, { mpn, n: (prev?.n || 0) + 1 });
+  }
+  const ranked = [...counts.values()].sort((a, b) => b.n - a.n);
+  if (!ranked.length) {
+    return { exact: false, enteredPart: req, listedPart: "", pageUrl: "", pdfUrl: "" };
+  }
+
+  const top = ranked[0].mpn;
+  const topKey = normalizePartKey(top);
+  if (topKey === reqKey) {
+    const pdf = pickBestDatasheetUrl(results, top);
+    return {
+      exact: true,
+      enteredPart: req,
+      listedPart: top,
+      pageUrl: "",
+      pdfUrl: pdf?.url || "",
+    };
+  }
+
+  const dominant =
+    ranked.length === 1 ||
+    ranked[0].n >= 2 && ranked[0].n > (ranked[1]?.n || 0);
+  if (!dominant || !isNearMissPartKey(reqKey, topKey)) {
+    return { exact: false, enteredPart: req, listedPart: "", pageUrl: "", pdfUrl: "" };
+  }
+
+  const pdf = pickBestDatasheetUrl(results, top);
+  return {
+    exact: false,
+    enteredPart: req,
+    listedPart: top,
+    pageUrl: "",
+    pdfUrl: pdf?.url || "",
+  };
+}
+
+function ragRowsForListedPart(results = [], listedPart = "") {
+  const key = normalizePartKey(listedPart);
+  return (Array.isArray(results) ? results : []).filter(
+    (row) => normalizePartKey(mpnFromEvidenceRow(row)) === key
+  );
+}
+
+function ragFunctionSentence(results = [], listedPart = "") {
+  const rows = ragRowsForListedPart(results, listedPart);
+  for (const row of rows) {
+    const sn = String(row.snippet || row.text || "").trim();
+    if (!sn || sn.length < 30 || /^List of (tables|figures)/i.test(sn)) continue;
+    const line = sn
+      .split("\n")
+      .map((l) => l.replace(/^\[[^\]]+\]\s*/, "").trim())
+      .find((l) => l.length > 40 && /watchdog|reset|supervisor|power[- ]fail|backup|monitor|early warning/i.test(l));
+    if (line) return line.replace(/\s+/g, " ").slice(0, 320);
+  }
+  return "";
+}
+
+function buildNearMissTechnicalOverviewBullets(results = [], listedPart = "") {
+  const { read } = buildCatalogPartDetailsTable(results, listedPart);
+  const bullets = [];
+  const push = (label, value) => {
+    const v = String(value || "").trim();
+    if (!v || /not shown|n\/a/i.test(v)) return;
+    bullets.push(`- **${label}:** ${v.replace(/\s+/g, " ").slice(0, 200)}`);
+  };
+  push("Manufacturer", read("Manufacturer"));
+  push("Category", read("Category") || read("Technology Subcategory"));
+  push("Description", read("Description"));
+  push("Package", read("Package"));
+  push("RoHS", read("RoHS"));
+  const fn = ragFunctionSentence(results, listedPart);
+  if (fn && bullets.length < 8) push("Function", fn);
+  return bullets.slice(0, 8);
+}
+
+function buildNearMissCommerceBrief(results = [], listedPart = "", userQuery = "") {
+  const q = String(userQuery || "").trim();
+  if (
+    !q ||
+    (!rochesterQueryRequestsCommerce(q) &&
+      !isProcurementQuantityFollowUp(q) &&
+      !isStockOrPriceFollowUp(q) &&
+      !/\b(?:need|want|require|order|qty|quantity|pieces?|pcs|units?)\b/i.test(q))
+  ) {
+    return "";
+  }
+  const strict = tryAnswerProcurementFromCatalogResults(q, listedPart, results);
+  if (strict) {
+    return strict
+      .split(/\n\n+/)
+      .filter((p) => !/^##\s/i.test(p.trim()) && !/^\|/.test(p.trim()))
+      .slice(0, 2)
+      .join("\n\n")
+      .trim();
+  }
+  const { read } = buildCatalogPartDetailsTable(results, listedPart);
+  const stock = read("Availability");
+  const inv = read("Total inventory on hand");
+  const price = read("Unit price");
+  const bits = [];
+  if (/in stock/i.test(stock || "")) {
+    bits.push(
+      `Rochester lists **${listedPart}** as in stock${inv ? ` (**${inv}** units on hand in the catalogue)` : ""}.`
+    );
+  } else if (stock) {
+    bits.push(`Catalogue availability for **${listedPart}:** ${stock}.`);
+  }
+  if (price && !/not shown/i.test(price)) {
+    bits.push(`Published catalogue unit price: **${formatUsdAmount(Number(String(price).replace(/[^0-9.]/g, ""))) || price}** (confirm tier for your quantity with Rochester).`);
+  }
+  return bits.join(" ");
+}
+
+/** Deterministic closest-match when entered OPN ≠ evidence MPN (RAG or catalogue). */
+export function buildRochesterNearMissEvidenceAnswer(
+  results = [],
+  requestedPart = "",
+  userQuery = ""
+) {
+  const match = resolveEvidencePartMatch(results, requestedPart);
+  if (!match.listedPart || match.exact) return "";
+
+  const entered = match.enteredPart || String(requestedPart || "").trim();
+  const listed = match.listedPart;
+  const { read } = buildCatalogPartDetailsTable(results, listed);
+  const lines = [pickClosestMatchOpener(entered, listed), ""];
+
+  const prose = [];
+  const desc = read("Description");
+  const mfg = read("Manufacturer");
+  const cat = read("Category") || read("Technology Subcategory");
+  if (desc) {
+    prose.push(desc.replace(/\s+/g, " ").trim());
+  } else if (mfg && cat) {
+    prose.push(`**${listed}** is listed as a **${mfg}** ${cat}.`);
+  }
+  const ragFn = ragFunctionSentence(results, listed);
+  if (ragFn && !prose.some((p) => p.includes(ragFn.slice(0, 40)))) {
+    prose.push(ragFn);
+  }
+  if (prose.length) lines.push(prose.slice(0, 2).join(" "));
+
+  const bullets = buildNearMissTechnicalOverviewBullets(results, listed);
+  if (bullets.length) {
+    lines.push("", `## Technical overview — ${listed}`, ...bullets);
+  }
+
+  const commerce = buildNearMissCommerceBrief(results, listed, userQuery || requestedPart);
+  if (commerce) lines.push("", commerce);
+
+  const catalogMatch = resolveCatalogMatchForRequest(results, listed);
+  const pageUrl = catalogMatch.pageUrl || pickCatalogPageUrl(results, listed);
+  if (pageUrl) {
+    lines.push("", `[${listed} – Rochester Electronics](${pageUrl})`);
+  }
+
+  const pdfUrl = match.pdfUrl || pickBestDatasheetUrl(results, listed)?.url || "";
+  const ds = formatDatasheetMarkdownSection(listed, pdfUrl);
+  if (ds) lines.push("", ds);
+
+  lines.push(
+    "",
+    `Does **${listed}** look like the part you meant? If not, share the full manufacturer OPN or a datasheet scan and I can check again.`
+  );
+  return lines.join("\n").trim();
+}
+
+export function isNearMissPartEvidenceTurn(results = [], requestedPart = "") {
+  const match = resolveEvidencePartMatch(results, requestedPart);
+  return Boolean(match.listedPart && !match.exact);
+}
+
+export function shouldReplaceWithNearMissEvidenceAnswer(
+  text = "",
+  results = [],
+  requestedPart = "",
+  userQuery = ""
+) {
+  const match = resolveEvidencePartMatch(results, requestedPart);
+  if (!match.listedPart || match.exact) return false;
+  const out = String(text || "").trim();
+  if (!out) return true;
+  if (/^not verified in retrieved sources/i.test(out)) return true;
+  if (!out.includes(match.listedPart)) return true;
+  const q = String(userQuery || requestedPart || "");
+  if (
+    /stock|pricing|price|inventory|units|pieces|cost|need\s+[\d,]+/i.test(q) &&
+    !/\bclosest\b|\bnot listed exactly\b|\bpossible match\b|\bconfirm\b/i.test(out)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /** Catalogue + widen search when the current result set has no usable PDF yet. */
