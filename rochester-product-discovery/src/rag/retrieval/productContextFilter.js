@@ -18,6 +18,18 @@ export function chunkConflictsWithRequestedPart(hit = {}, requested = "") {
   const section = hit.section || hit.metadata?.section || "";
   const md = hit.metadata || {};
 
+  // An unscoped table-of-contents/electrical-characteristics chunk is not
+  // evidence for an exact user-supplied MPN.  Previously scopeParts being
+  // absent was treated as an implicit match, so a made-up part could receive
+  // unrelated generic chunks and suppress the Perplexity fallback.
+  const hasDirectPartEvidence =
+    metadataMatchesPart(md, requested) ||
+    textMentionsPart(text, requested) ||
+    textMentionsPart(md.productName || hit.product || "", requested) ||
+    textMentionsPart(md.sectionDeviceHeader || "", requested) ||
+    textMentionsPart(md.scopeParts || md.scope_parts || "", requested);
+  if (!hasDirectPartEvidence && !md.productName && !hit.product) return true;
+
   if (chunkHeaderConflictsWithPart(text, section, requested)) return true;
 
   if (!chunkScopeIncludesPart(md, text, requested)) {

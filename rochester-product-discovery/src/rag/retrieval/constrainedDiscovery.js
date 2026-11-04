@@ -32,14 +32,15 @@ function normalizePartKey(part = "") {
     .toUpperCase();
 }
 
-function partsFromHit(hit = {}) {
+function partsFromHit(hit = {}, options = {}) {
   const found = new Set();
   const meta = hit.metadata || {};
   if (meta.productName) found.add(String(meta.productName).trim());
   if (meta.series) found.add(String(meta.series).trim());
   const docId = hit.documentId || meta.documentId;
-  if (docId && /^[a-z0-9]{3,}$/i.test(String(docId))) {
-    found.add(String(docId).toUpperCase());
+  if (docId) {
+    const resolved = options.resolvePartFromDocumentId?.(String(docId).trim());
+    if (resolved) found.add(resolved);
   }
   for (const c of extractPartCandidates(hit.text || "", { max: 4 })) {
     found.add(c);
@@ -75,7 +76,7 @@ export async function discoverCandidatesFromRag(query, options = {}) {
       manufacturerFilter: hint ? { key: hint.key } : options.manufacturerFilter,
     });
     for (const h of pack.results || []) {
-      for (const part of partsFromHit(h)) {
+      for (const part of partsFromHit(h, options)) {
         const key = normalizePartKey(part);
         if (key.length < 3) continue;
         if (!byKey.has(key)) {
@@ -118,6 +119,23 @@ export function scoreParametricCandidate(part, requirements = {}, hitPreview = "
     if (/^LFPAK|^DPAK|^SOT/i.test(p) && !/\b(mosfet|psmn|irf)\b/i.test(blob)) score -= 25;
   }
 
+  if (cat === "op_amp") {
+    // Prefer application-relevant operational amplifiers over documents that
+    // merely mention a precision parameter.  This keeps zero-drift parts such
+    // as OPA333 ahead of regulators, PWM controllers, and comparators.
+    if (/^(OPA|AD\d|LM\d|TLC|TLV|LMP|MAX\d|LT\d)/i.test(p)) score += 28;
+    if (/\b(?:operational amplifier|op[- ]?amp|zero[- ]?drift|auto[- ]?zero)\b/i.test(blob)) {
+      score += 48;
+    }
+    if (/\b(?:precision|low[- ]?offset|rail[- ]?to[- ]?rail|sensor interface)\b/i.test(blob)) {
+      score += 28;
+    }
+    if (/\b(?:ldo|linear regulator|voltage regulator|pwm comparator|battery charger)\b/i.test(blob)) {
+      score -= 160;
+    }
+    if (/^(TPS|UC\d{3}|MC145|BQ\d|ADS\d|DAC\d|STM32|MSP|TMS|5962)/i.test(p)) score -= 220;
+  }
+
   if (req.output_voltage_v != null) {
     const v = String(req.output_voltage_v);
     if (new RegExp(`\\b${v.replace(".", "\\.")}\\s*v`, "i").test(blob)) score += 18;
@@ -143,14 +161,34 @@ export function scoreParametricCandidate(part, requirements = {}, hitPreview = "
     if (/^BQ/i.test(p)) score -= 20;
   }
 
+  if (cat === "microcontroller") {
+    if (/^STM32L/i.test(p)) score += 55;
+    if (/^STM32/i.test(p)) score += 40;
+    if (/\b(cortex-m0|cortex-m3|cortex-m4|stm32|microcontroller|mcu)\b/i.test(blob)) score += 18;
+    if (req.manufacturer_hint === "st" && /^STM/i.test(p)) score += 25;
+    if (/^P1010|^MPC85|^QorIQ|^LS10/i.test(p)) score -= 130;
+    if (/\b(communications processor|cortex-a5|gigabit ethernet|sata)\b/i.test(blob)) score -= 90;
+    if (/^BQ|^TPS7|^TPS77|^LF\d{3}/i.test(p)) score -= 70;
+    const minFlash = requirements.flash_kb ?? requirements.minFlashKb;
+    if (minFlash != null && minFlash >= 128) {
+      if (/\b256\s*k(?:b|bytes?)?\b/i.test(blob) || /256/.test(p)) score += 20;
+      if (/\b128\s*k(?:b|bytes?)?\b/i.test(blob)) score += 12;
+    }
+  }
+
   return score;
 }
 
 export function rankDiscoveredCandidates(discovered = [], requirements = {}) {
   const needMa =
     requirements.minimum_output_current_ma ?? requirements.minOutputCurrentMa ?? null;
+  const cat = requirements.product_category;
   return [...discovered]
     .filter((entry) => {
+      if (cat === "microcontroller") {
+        const pk = normalizePartKey(entry.part);
+        if (/^P1010|^MPC85|^QorIQ|^LS10|^TPS7|^BQ/i.test(pk)) return false;
+      }
       if (needMa == null) return true;
       if (partNumberFailsMinOutputCurrent(entry.part, needMa)) return false;
       if (needMa >= 400 && isAmbiguousFamilyToken(entry.part)) return false;

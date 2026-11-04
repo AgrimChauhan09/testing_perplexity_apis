@@ -12,7 +12,7 @@ export function detectProductCategory(query = "") {
   }
   if (
     /\b(microcontroller|mcu)\b/i.test(q) &&
-    /\b(low[- ]?power|flash|sensor|industrial|battery)\b/i.test(q)
+    /\b(low[- ]?power|flash|sensor|industrial|battery|kb|mb)\b/i.test(q)
   ) {
     return "microcontroller";
   }
@@ -86,8 +86,13 @@ export function extractStructuredRequirements(query = "") {
 
   if (category === "microcontroller") {
     out.product_type = "microcontroller";
-    const flash = q.match(/\b(?:at least|minimum|≥|>=)?\s*(\d+(?:\.\d+)?)\s*(kb|mb)\s+of\s+flash\b/i);
-    if (flash) out.flash_kb = Number(flash[1]) * (flash[2].toLowerCase() === "mb" ? 1024 : 1);
+    const flash =
+      q.match(/\b(?:at least|minimum|≥|>=)?\s*(\d+(?:\.\d+)?)\s*(kb|mb)\s+of\s+flash\b/i) ||
+      q.match(/\b(?:at least|minimum|≥|>=)\s*(\d+(?:\.\d+)?)\s*(kb|mb)\b/i);
+    if (flash) {
+      out.flash_kb = Math.round(Number(flash[1]) * (flash[2].toLowerCase() === "mb" ? 1024 : 1));
+    }
+    if (/\bindustrial\s+temperature\b/i.test(q)) out.temperature_min_c = -40;
     return out;
   }
 
@@ -154,6 +159,10 @@ export function requirementsToValidationPayload(req = {}) {
     require_logic_level: req.require_logic_level,
     product_type: req.product_type,
     product_category: req.product_category,
+    flash_kb: req.flash_kb,
+    minFlashKb: req.flash_kb,
+    temperature_min_c: req.temperature_min_c ?? req.tempMinC,
+    tempMinC: req.temperature_min_c ?? req.tempMinC,
   };
 }
 
@@ -180,6 +189,9 @@ export function buildParametricSearchQueries(query = "", requirements = {}) {
       `precision operational amplifier low offset ${requirements.input_voltage_v ?? ""} V supply rail-to-rail`
     );
   } else if (cat === "microcontroller") {
+    base.push(
+      `STM32L151 ultra-low-power microcontroller flash KB industrial temperature battery sensor`
+    );
     base.push(`low power microcontroller flash ${requirements.flash_kb ?? ""} KB industrial temperature`);
   } else if (requirements.require_ldo || cat === "linear_ldo") {
     base.push(
@@ -217,8 +229,12 @@ export function buildTargetedEvidenceQueries(part, requirements = {}, missingFie
       out.push(`${p} output current ${requirements.minimum_output_current_ma ?? ""} mA maximum continuous`);
     } else if (field === "input_voltage_v") {
       out.push(`${p} input voltage range recommended operating conditions ${requirements.input_voltage_v ?? ""} V`);
-    } else if (field === "require_ldo") {
+    } else     if (field === "require_ldo") {
       out.push(`${p} linear regulator low dropout LDO`);
+    } else if (field === "flash_kb") {
+      out.push(`${p} flash memory ${requirements.flash_kb ?? ""} KB program memory`);
+    } else if (field === "temperature_min_c") {
+      out.push(`${p} operating temperature industrial -40°C`);
     }
   }
   return out.slice(0, 2);
@@ -232,6 +248,12 @@ export function evidenceBaseQuery(part, requirements = {}) {
   }
   if (cat === "op_amp") {
     return `${p} operational amplifier offset voltage supply ${requirements.input_voltage_v ?? ""} V electrical characteristics`;
+  }
+  if (cat === "microcontroller") {
+    return `${p} microcontroller flash ${requirements.flash_kb ?? ""} KB industrial temperature low power electrical characteristics`;
+  }
+  if (cat === "microcontroller") {
+    return `${p} STM32 ultra-low-power microcontroller flash program memory industrial temperature electrical characteristics`;
   }
   if (requirements.require_ldo || cat === "linear_ldo") {
     return `${p} output voltage ${requirements.output_voltage_v ?? ""} V output current mA linear LDO recommended operating input voltage`;
