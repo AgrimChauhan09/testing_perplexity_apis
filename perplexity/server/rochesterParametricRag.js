@@ -34,6 +34,11 @@ import {
 
 const MAX_VALIDATE_PARTS = Number(process.env.RAG_PARAMETRIC_MAX_VALIDATE || 6);
 
+function parametricValidationConcurrency() {
+  const n = Number(process.env.RAG_PARAMETRIC_VALIDATE_CONCURRENCY || 2);
+  return Number.isFinite(n) ? Math.min(4, Math.max(1, Math.floor(n))) : 2;
+}
+
 export function isParametricNoisePart(part, structured = {}) {
   const raw = String(part || "").trim();
   if (!raw || !isPartLikeToken(raw)) return true;
@@ -133,15 +138,21 @@ const CATALOG_TIMEOUT_MS = Number(process.env.RAG_PARAMETRIC_CATALOG_MS || 8000)
 async function createPerplexityRagEmbedder() {
   const { getEmbedding } = await import("./index.js");
   const model = process.env.RAG_EMBEDDING_MODEL || "Xenova/all-MiniLM-L6-v2";
+  const queryVectors = new Map();
+  const embedQuery = (text) => {
+    const key = String(text || "").trim() || "empty query";
+    if (!queryVectors.has(key)) queryVectors.set(key, getEmbedding(key));
+    return queryVectors.get(key);
+  };
   return {
     provider: "perplexity-server",
     model,
     dimension: 384,
-    embedQuery: (text) => getEmbedding(text),
+    embedQuery,
     embedDocuments: async (texts) => {
       const vectors = [];
       for (const t of texts) {
-        vectors.push(await getEmbedding(t));
+        vectors.push(await embedQuery(t));
       }
       return vectors;
     },
@@ -284,7 +295,6 @@ async function validatePartWithDiscovery(part, userQuery, requirements, embedder
   for (const variant of expandPartVariants(part, requirements)) {
     const gathered = await gatherValidatedEvidenceForPart(variant, userQuery, {
       embedder,
-      skipHfReranker: true,
       requirements: structuredReq,
       manufacturerHint: hint,
       parametricDiscovery: true,
@@ -354,7 +364,6 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
   const [ragDiscoveredRaw, catalog] = await Promise.all([
     discoverCandidatesFromRag(ragQuery, {
       embedder,
-      skipHfReranker: true,
       requirements: structured,
       manufacturerHint: hint,
       discoveryTopK: 10,
@@ -410,39 +419,53 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
   const partial = [];
   const rejected = [];
 
-  for (const cand of candidateParts.slice(0, MAX_VALIDATE_PARTS)) {
-    const tValidate = Date.now();
-    const validated = await validatePartWithDiscovery(
-      cand.part,
-      ragQuery,
-      requirements,
-      embedder,
-      hint
+  const validationQueue = candidateParts.slice(0, MAX_VALIDATE_PARTS);
+  const validationConcurrency = parametricValidationConcurrency();
+  // Individual candidates are independent. Validate a small bounded batch in
+  // parallel (default two) so a six-candidate search does not serialize six
+  // remote retrieval chains, while avoiding an unbounded Chroma/CPU burst.
+  for (let start = 0; start < validationQueue.length; start += validationConcurrency) {
+    const batch = validationQueue.slice(start, start + validationConcurrency);
+    const completed = await Promise.all(
+      batch.map(async (cand) => {
+        const tValidate = Date.now();
+        const validated = await validatePartWithDiscovery(
+          cand.part,
+          ragQuery,
+          requirements,
+          embedder,
+          hint
+        );
+        console.log(
+          `[parametric_rag] validate ${cand.part} ${Date.now() - tValidate}ms tier=${validated.check?.tier}`
+        );
+        return { cand, validated };
+      })
     );
-    console.log(
-      `[parametric_rag] validate ${cand.part} ${Date.now() - tValidate}ms tier=${validated.check?.tier}`
-    );
-    const row = cand.catalogRow;
-    const snippet = buildSpecRichSnippet(validated.snippet || row?.snippet || "", maxSnip);
-    const check = validated.check;
 
-    const entry = {
-      title: sanitizeDisplayMpn(validated.part || cand.part) || validated.part || cand.part,
-      url: resolveParametricEntryUrl(validated.part || cand.part, cand.ragHits, row),
-      snippet: `${snippet}\n\n${formatValidationForSnippet(check)}`,
-      sourceType: "datasheet",
-      officialTechnicalPdf: true,
-      parametricValidation: check,
-      discoverySource: cand.source,
-      parametricScore: cand.score,
-    };
+    for (const { cand, validated } of completed) {
+      const row = cand.catalogRow;
+      const snippet = buildSpecRichSnippet(validated.snippet || row?.snippet || "", maxSnip);
+      const check = validated.check;
+      const entry = {
+        title: sanitizeDisplayMpn(validated.part || cand.part) || validated.part || cand.part,
+        url: resolveParametricEntryUrl(validated.part || cand.part, cand.ragHits, row),
+        snippet: `${snippet}\n\n${formatValidationForSnippet(check)}`,
+        sourceType: "datasheet",
+        officialTechnicalPdf: true,
+        parametricValidation: check,
+        discoverySource: cand.source,
+        parametricScore: cand.score,
+      };
 
-    if (check.tier === "verified") {
-      verified.push(entry);
-      break;
-    } else if (check.tier === "partial") partial.push(entry);
-    else if (check.tier === "rejected") rejected.push(entry);
-    else partial.push(entry);
+      if (check.tier === "verified") verified.push(entry);
+      else if (check.tier === "partial") partial.push(entry);
+      else if (check.tier === "rejected") rejected.push(entry);
+      else partial.push(entry);
+    }
+    // Preserve the original early-exit behavior after the current parallel
+    // batch completes; a verified candidate is enough for this answer.
+    if (verified.length) break;
   }
 
   verified.sort(

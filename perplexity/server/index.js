@@ -150,10 +150,12 @@ async function getEmbeddingPipeline() {
   if (pipelineInitializingPromise) return pipelineInitializingPromise;
 
   pipelineInitializingPromise = (async () => {
-    console.log("[Embedding] Initializing HuggingFace feature-extraction pipeline (Xenova/all-MiniLM-L6-v2)...");
-    const { pipeline, env } = await import("@huggingface/transformers");
-    env.cacheDir = path.join(process.cwd(), ".hf_cache");
-    extractorPipeline = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2");
+    const model = process.env.RAG_EMBEDDING_MODEL || "Xenova/all-MiniLM-L6-v2";
+    console.log(`[Embedding] Initializing Transformers.js feature-extraction (${model})…`);
+    const { getTransformersPipeline } = await import(
+      "../../rochester-product-discovery/src/rag/transformersShared.js"
+    );
+    extractorPipeline = await getTransformersPipeline("feature-extraction", model, {}, process.env);
     console.log("[Embedding] Model pipeline initialized successfully.");
     return extractorPipeline;
   })();
@@ -1760,9 +1762,24 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log(`[Backend] Sir HTML (Rochester) → http://localhost:${PORT}/company-sites/rocelec.html`);
 
   if (process.env.SKIP_EMBEDDING_WARMUP !== "true") {
-    getEmbeddingPipeline().catch((err) => {
-      console.error("[Backend] Background embedding pipeline pre-warm failed:", err.message);
-    });
+    getEmbeddingPipeline()
+      .then(async () => {
+        const bgeSetting = String(
+          process.env.RAG_RERANKER_USE_BGE ?? process.env.RAG_RERANKER_USE_HF ?? ""
+        ).trim().toLowerCase();
+        const useBge = !["0", "false", "no"].includes(bgeSetting);
+        if (!useBge) return;
+        const { getTransformersPipeline } = await import(
+          "../../rochester-product-discovery/src/rag/transformersShared.js"
+        );
+        const rerankModel = process.env.RAG_RERANKER_MODEL || "Xenova/bge-reranker-base";
+        console.log(`[rag:reranker] pre-warming BGE (${rerankModel})…`);
+        await getTransformersPipeline("text-classification", rerankModel, { quantized: true }, process.env);
+        console.log("[rag:reranker] BGE pre-warm complete.");
+      })
+      .catch((err) => {
+        console.error("[Backend] Transformers.js pre-warm failed:", err.message);
+      });
   }
 
   initChroma()

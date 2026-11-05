@@ -21,7 +21,12 @@ export function loadRetrievalConfig(env = process.env) {
     chunksPath: env.RAG_CHUNKS_PATH || path.join(DEFAULT_OUTPUT_DIR, "chunks.jsonl"),
     bm25Enabled: !flag("RAG_BM25_DISABLED", false),
     rerankerEnabled: flag("RAG_RERANKER_ENABLED", true),
+    /** When true, loads Xenova/bge-reranker-base via Transformers.js (same runtime as embeddings). */
+    rerankerUseBge: !["0", "false", "no"].includes(
+      String(env.RAG_RERANKER_USE_BGE ?? env.RAG_RERANKER_USE_HF ?? "").trim().toLowerCase()
+    ),
     rerankerModel: env.RAG_RERANKER_MODEL || "Xenova/bge-reranker-base",
+    rerankerBatchSize: num("RAG_RERANKER_BATCH_SIZE", 8),
     debug: flag("RAG_RETRIEVAL_DEBUG", false),
     debugDir: env.RAG_RETRIEVAL_DEBUG_DIR || path.join(DEFAULT_OUTPUT_DIR, "retrieval_debug"),
   };

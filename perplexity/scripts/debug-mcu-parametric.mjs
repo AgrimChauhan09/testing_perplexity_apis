@@ -51,7 +51,6 @@ const embedder = {
 console.log("\n=== discoverCandidatesFromRag (raw) ===");
 const raw = await discoverCandidatesFromRag(userQuery, {
   embedder,
-  skipHfReranker: true,
   requirements: structured,
   discoveryTopK: 10,
   parametricDiscovery: true,
