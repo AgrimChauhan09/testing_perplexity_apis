@@ -58,19 +58,28 @@ const RAG_PROFILES_URL = new URL(
   import.meta.url
 ).href;
 
-/** Reuse the server’s @xenova/transformers pipeline — avoids @huggingface/transformers ORT crash in API. */
+/** Reuse the server Transformers.js pipeline (Xenova/all-MiniLM-L6-v2) — same runtime as BGE reranker. */
 async function createPerplexityRagEmbedder() {
   const { getEmbedding } = await import("./index.js");
   const model = process.env.RAG_EMBEDDING_MODEL || "Xenova/all-MiniLM-L6-v2";
+  // One top-level RAG turn can invoke discovery, targeted evidence retrieval,
+  // and comparison retrieval. Reuse identical query vectors within that turn
+  // instead of repeatedly running MiniLM for the same expanded query.
+  const queryVectors = new Map();
+  const embedQuery = (text) => {
+    const key = String(text || "").trim() || "empty query";
+    if (!queryVectors.has(key)) queryVectors.set(key, getEmbedding(key));
+    return queryVectors.get(key);
+  };
   return {
     provider: "perplexity-server",
     model,
     dimension: 384,
-    embedQuery: (text) => getEmbedding(text),
+    embedQuery,
     embedDocuments: async (texts) => {
       const vectors = [];
       for (const t of texts) {
-        vectors.push(await getEmbedding(t));
+        vectors.push(await embedQuery(t));
       }
       return vectors;
     },
@@ -243,7 +252,6 @@ export async function searchDatasheetRagForProductList(userQuery, count = 5, cli
     const pack = await hybridRetrieveFormatted(specQ, {
       topK: 8,
       embedder,
-      skipHfReranker: true,
       requestedPart: part,
     });
     const scoped = filterResultsForProductScope(pack.results, part);
@@ -286,7 +294,6 @@ export async function searchDatasheetRagForProductList(userQuery, count = 5, cli
       const pack = await hybridRetrieveFormatted(specQ, {
         topK: 8,
         embedder,
-        skipHfReranker: true,
         requestedPart: part,
       });
       const scoped = filterResultsForProductScope(pack.results, part);
@@ -340,7 +347,6 @@ export async function searchDatasheetRag(query, topK = 5, options = {}) {
     manufacturerFilter: conversationState?.manufacturerFilter || null,
     manufacturerHint: hint,
     comparisonParts: comparison.needsClarification ? null : comparison.pair,
-    skipHfReranker: true,
     forceRag: Boolean(options.forceRag),
     requestedPart: options.requestedPart || constraints.namedPart || undefined,
     debug: Boolean(options.debug || process.env.RAG_RETRIEVAL_DEBUG === "1"),

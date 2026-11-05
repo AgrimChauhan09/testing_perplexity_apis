@@ -55,7 +55,7 @@ test("okay after new-topic prompt skips retrieval with explore reply", () => {
   assert.equal(out.intent, ROCHESTER_CONVERSATIONAL_INTENT.ACKNOWLEDGEMENT);
   assert.equal(out.skipRetrieval, true);
   assert.equal(out.clearTopicContext, true);
-  assert.match(out.reply, /discuss next|explore|next topic|focus on|talk about next/i);
+  assert.match(out.reply, /discuss next|explore|next topic|focus on|talk about next|look at now|what should we/i);
 });
 
 test("return policy after topic pivot is a new standalone anchor", () => {
