@@ -100,13 +100,19 @@ import {
   rochesterUserRequestedOfficialSources,
   resolveEvidencePartMatch,
   buildRochesterNearMissEvidenceAnswer,
+  isRochesterTechnicalAndCommerceQuery,
   shouldReplaceWithNearMissEvidenceAnswer,
   isNearMissPartEvidenceTurn,
 } from "./rochesterDeterministicAnswers.js";
 import { tryBuildDeterministicParametricAnswer } from "./parametricPresentation.js";
 import { tryAnswerEngineeringConstraintFollowUp } from "./rochesterEngineeringConstraintAnswer.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
-import { collectUserIntroducedParts, isCompareClosestMatchesQuery, isMemoryClarifyOnlyAnswer } from "./conversationEntities.js";
+import {
+  collectUserIntroducedParts,
+  isCompareClosestMatchesQuery,
+  isMemoryClarifyOnlyAnswer,
+  resolveComparisonPairFromThread,
+} from "./conversationEntities.js";
 import {
   extractPartCandidates,
   extractRequestedCatalogPart,
@@ -183,6 +189,7 @@ import {
   applyRochesterEvidenceSafeguards,
   validateRetrievalPayload,
 } from "./rochesterEvidenceValidation.js";
+import { classifyRochesterUserTurn } from "./rochesterConversationalIntent.js";
 
 export { extractLastUserQuery };
 
@@ -934,6 +941,17 @@ export async function streamProTierAnswer({
     resolveGroundedSearchQuery(messages, {
       advancedEnergy: clientConfig.clientId === "advanced-energy",
     });
+  let rochesterConversationalAnswer = null;
+  if (clientConfig.clientId === "rochester-electronics") {
+    const convEarly = classifyRochesterUserTurn(userQuery, messages);
+    if (convEarly.skipRetrieval) {
+      rochesterConversationalAnswer = convEarly.reply;
+      topicHint = "";
+      isFollowUp = false;
+      isNarrowFollowUp = false;
+      searchQuery = userQuery;
+    }
+  }
   let pipelineCommerceQuery = "";
   if (isRochesterPipelineDebug() && clientConfig.clientId === "rochester-electronics") {
     logRochesterPipeline("UI_INPUT", {
@@ -959,6 +977,7 @@ export async function streamProTierAnswer({
       rochesterQueryRequestsCommerce(userQuery));
   const threadUserParts = rochesterCommerceFollowUp ? collectUserIntroducedParts(messages) : [];
   if (
+    !rochesterConversationalAnswer &&
     shouldContextualizeSearchQuery(userQuery, {
       isFollowUp,
       isNarrowFollowUp,
@@ -1026,7 +1045,12 @@ export async function streamProTierAnswer({
   let skipSiteSearch = false;
   let requiresFreshSearch = false;
   if (isRochesterClient) {
+    if (rochesterConversationalAnswer) {
+      skipSiteSearch = true;
+      memoryFirstAnswer = null;
+    }
     productMemory = buildRochesterProductMemory(sliceMessagesForActiveTopicWindow(messages));
+    if (!rochesterConversationalAnswer) {
     const newTopicTurn = isStandaloneTopicAnchor(userQuery, messages);
 
     if (newTopicTurn) {
@@ -1169,6 +1193,13 @@ export async function streamProTierAnswer({
             searchQuery: skipSiteSearch ? null : searchQuery,
           })
       );
+    }
+    }
+    if (rochesterConversationalAnswer && isRochesterPipelineDebug()) {
+      logRochesterPipeline("CONVERSATIONAL_TURN", {
+        userQuery,
+        preview: rochesterConversationalAnswer.slice(0, 200),
+      });
     }
   }
 
@@ -1398,6 +1429,10 @@ export async function streamProTierAnswer({
   let lastRagRoute = "";
   let lastScopeValidation = null;
   let parametricExactMatches = null;
+  const requestedComparison = isRochesterClient
+    ? resolveComparisonPairFromThread(messages, userQuery)
+    : { pair: [], needsClarification: false };
+  if (!rochesterConversationalAnswer) {
   try {
     if (rochesterDatasheetRagMode) {
       const { searchDatasheetRag, searchDatasheetRagForProductList, ragHitsToSearchResults } =
@@ -1499,14 +1534,21 @@ export async function streamProTierAnswer({
           topicHint ||
           "";
         const ragQuery =
-          namedPart && isEngineeringSpecNumericTurn(userQuery)
+          requestedComparison.pair.length >= 2
+            ? `${requestedComparison.pair[0]} ${requestedComparison.pair[1]} compare technical specifications package electrical characteristics datasheet ${userQuery}`
+            : namedPart && isEngineeringSpecNumericTurn(userQuery)
             ? `${namedPart} operating junction temperature range recommended operating conditions absolute maximum ratings datasheet`
             : namedPart
               ? `${namedPart} recommended operating conditions supply voltage package absolute maximum ratings datasheet`
               : searchQuery || userQuery;
         const ragOut = await searchDatasheetRag(ragQuery, topK, {
           ...ragCallOpts,
-          requestedPart: namedPart || topicHint || undefined,
+          // Comparisons must retrieve both MPNs independently. Pinning the
+          // query to its first MPN drops evidence for the other product.
+          requestedPart:
+            requestedComparison.pair.length >= 2
+              ? undefined
+              : namedPart || topicHint || undefined,
         });
         ragNumericClock = ragOut.numericClock ?? null;
         lastRagRoute = ragOut.route || "";
@@ -1578,10 +1620,16 @@ export async function streamProTierAnswer({
           );
         }
         if (!ragTheoryOnlyTurn && namedPart && usesRochesterCatalog(clientConfig)) {
-          const catalog = await fetchRochesterCatalogEvidence({
-            query: namedPart,
-            clientConfig,
-          }).catch(() => []);
+          const catalogParts = requestedComparison.pair.length >= 2
+            ? requestedComparison.pair
+            : [namedPart];
+          const catalog = (
+            await Promise.all(
+              catalogParts.map((part) =>
+                fetchRochesterCatalogEvidence({ query: part, clientConfig }).catch(() => [])
+              )
+            )
+          ).flat();
           if (catalog.length) {
             searchResults = dedupeCatalogSearchResults([...catalog, ...searchResults]);
             catalogResults = dedupeCatalogSearchResults(catalog, 24);
@@ -1878,6 +1926,10 @@ export async function streamProTierAnswer({
       return;
     }
   }
+  } else {
+    searchResults = [];
+    catalogResults = [];
+  }
 
   if (isRochesterClient && Array.isArray(searchResults) && searchResults.length) {
     const integrity = validateRetrievalPayload(searchResults);
@@ -1889,6 +1941,24 @@ export async function streamProTierAnswer({
   }
 
   if (clientConfig.clientId !== "advanced-energy" && topicHint && !catalogDiscoveryTurn) {
+    const comparisonParts = requestedComparison.pair || [];
+    if (comparisonParts.length >= 2) {
+      // topicHint is the first comparison MPN. Do not use the regular
+      // active-topic filter here: it discarded the second part's RAG rows.
+      const scoped = comparisonParts.flatMap((part) => {
+        const match = filterResultsToPart(searchResults, part);
+        return match.matched ? match.results : [];
+      });
+      if (scoped.length) {
+        const seen = new Set();
+        searchResults = scoped.filter((row) => {
+          const key = String(row.chunkId || row.id || row.url || row.title || row.snippet || "");
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+      }
+    } else {
     let onTopic = filterResultsToPart(searchResults, topicHint);
     if (
       !onTopic.matched &&
@@ -1924,6 +1994,7 @@ export async function streamProTierAnswer({
       }
     } else {
       searchResults = onTopic.results;
+    }
     }
   }
 
@@ -1976,7 +2047,9 @@ export async function streamProTierAnswer({
   let rochesterDeterministicAnswer = "";
   let rochesterNearMissDeterministic = false;
   let rochesterListDeterministic = false;
-  if (isRochester && isRochesterCompliancePolicyQuery(userQuery)) {
+  if (rochesterConversationalAnswer) {
+    rochesterDeterministicAnswer = rochesterConversationalAnswer;
+  } else if (isRochester && isRochesterCompliancePolicyQuery(userQuery)) {
     rochesterDeterministicAnswer = buildRochesterCompliancePolicyAnswer(userQuery);
   } else if (isRochester && isRochesterFulfillmentGuaranteeQuery(userQuery)) {
     rochesterDeterministicAnswer = buildRochesterFulfillmentAnswer();
@@ -2024,13 +2097,19 @@ export async function streamProTierAnswer({
     isRochester &&
     commerceSupplement &&
     topicHint &&
+    !isRochesterTechnicalAndCommerceQuery(userQuery) &&
     isStockOrPriceFollowUp(userQuery) &&
     !isProcurementQuantityFollowUp(userQuery) &&
     /\b(stock|availability|in stock|inventory)\b/i.test(userQuery) &&
     !/\bcost\b/i.test(userQuery)
   ) {
     rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(searchResults, topicHint);
-  } else if (catalogLookupTurn && !specLookupTurn && commerceSupplement) {
+  } else if (
+    catalogLookupTurn &&
+    !specLookupTurn &&
+    commerceSupplement &&
+    !isRochesterTechnicalAndCommerceQuery(userQuery)
+  ) {
     rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(
       searchResults,
       catalogUserPart || extractRequestedCatalogPart(userQuery)
@@ -2069,7 +2148,7 @@ export async function streamProTierAnswer({
     mergeCatalogIntoMemory(
       productMemory,
       rochesterCatalogEvidenceForProcurement(catalogResults, searchResults),
-      topicHint
+      requestedComparison.pair.length >= 2 ? "" : topicHint
     );
   }
 
@@ -2081,6 +2160,7 @@ export async function streamProTierAnswer({
   if (
     isRochesterClient &&
     !rochesterDeterministicAnswer &&
+    !isRochesterTechnicalAndCommerceQuery(userQuery) &&
     (isProcurementQuantityFollowUp(userQuery) || isStockOrPriceFollowUp(userQuery))
   ) {
     const partForQuantity = topicHint || catalogUserPart;

@@ -52,13 +52,27 @@ export function searchModeDisplayLabel(mode) {
   return "Standard";
 }
 
+/** Composer picker label while Standard is hidden from the menu. */
+export function searchModePickerDisplayLabel(mode) {
+  const normalized = normalizeSearchMode(mode);
+  if (normalized === "standard") return "Pro";
+  return searchModeDisplayLabel(mode);
+}
+
+export function isSearchModePickerOptionSelected(optionId, activeMode) {
+  const normalized = normalizeSearchMode(activeMode);
+  if (normalized === "standard" && optionId === "pro") return true;
+  return optionId === normalized;
+}
+
 export const SEARCH_TIER_OPTIONS = [
-  {
-    id: "standard",
-    label: "Standard",
-    subtitle: "Serper live search + Groq 120B synthesis",
-    minPlan: "free",
-  },
+  // Standard hidden from the mode picker UI for now. Uncomment to show it again.
+  // {
+  //   id: "standard",
+  //   label: "Standard",
+  //   subtitle: "Serper live search + Groq 120B synthesis",
+  //   minPlan: "free",
+  // },
   {
     id: "pro",
     label: "Pro",

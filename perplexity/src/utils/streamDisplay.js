@@ -136,13 +136,13 @@ export function splitStreamingBlocks(text) {
 }
 
 // ── Smooth reveal tuning (adjust for feel) ───────────────────────────────────
-const REVEAL_TICK_MS = 52;
-const REVEAL_CHARS = 2;
-const REVEAL_CATCHUP_AT = 120;
-const REVEAL_CATCHUP_CHARS = 10;
-const REVEAL_FAR_BEHIND_AT = 350;
-const REVEAL_FAR_BEHIND_CHARS = 22;
-const FINISH_CHARS_PER_TICK = 14;
+const REVEAL_TICK_MS = 38;
+const REVEAL_CHARS = 1;
+const REVEAL_CATCHUP_AT = 180;
+const REVEAL_CATCHUP_CHARS = 6;
+const REVEAL_FAR_BEHIND_AT = 420;
+const REVEAL_FAR_BEHIND_CHARS = 12;
+const FINISH_CHARS_PER_TICK = 2;
 
 function nextVisibleIndex(target, visibleLen) {
   if (visibleLen >= target.length) return visibleLen;
@@ -174,8 +174,12 @@ export function createSmoothReveal({ onUpdate }) {
 
   function emit(stillStreaming) {
     const raw = visibleRaw();
-    const cleaned = stillStreaming ? prepareStreamingDisplay(raw) : target;
-    onUpdate(cleaned, stillStreaming, raw);
+    const fullyShown = visibleLen >= target.length;
+    const cleaned =
+      stillStreaming || !fullyShown
+        ? prepareStreamingDisplay(raw)
+        : prepareStreamingDisplay(target);
+    onUpdate(cleaned, stillStreaming || !fullyShown, raw);
   }
 
   function tick() {

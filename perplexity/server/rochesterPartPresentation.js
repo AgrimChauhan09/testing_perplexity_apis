@@ -12,6 +12,7 @@ import {
   resolvePartHintForDatasheet,
 } from "./rochesterDatasheetLinkInject.js";
 import { isManufacturerBrandConfirmFollowUp, isTypoClarificationFollowUp } from "./conversationContext.js";
+import { isComparisonOrPluralReferenceQuery } from "./conversationEntities.js";
 
 const VERDICT_RE = /^\*\*Verdict:\*\*[^\n]*\n+/im;
 const ASK_AVAIL_CLOSING_RE =
@@ -102,7 +103,7 @@ export function repairRochesterPartAnswerProse(text = "", options = {}) {
     out = applyVerifiedDatasheetMarkdown(out, mpn, pdfUrl);
   }
 
-  if (!isTypoClarificationFollowUp(userQuery)) {
+  if (!isTypoClarificationFollowUp(userQuery) && !isComparisonOrPluralReferenceQuery(userQuery)) {
     out = ensureTechnicalOverviewHeading(out, mpn || part);
   }
 

@@ -3,6 +3,16 @@ import { askPerplexityApi } from "../services/perplexityApi";
 import { parseProductResults } from "../utils/parseProductResults";
 import { canAccessSearchMode, normalizeSearchMode } from "../constants/searchModes";
 import { normalizeUserPlan, planIncludesMax, planIncludesPro } from "../constants/userPlan";
+import { createSmoothReveal } from "../utils/streamDisplay";
+
+/** Brief pause before text appears so instant replies still feel “generated”. */
+const MIN_THINKING_MS = 720;
+
+function waitUntilThinkingDone(startedAt) {
+  const wait = Math.max(0, MIN_THINKING_MS - (Date.now() - startedAt));
+  if (!wait) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, wait));
+}
 
 const STORAGE_KEY = "ae_deep_search_sessions_v1";
 const PROJECTS_STORAGE_KEY = "ae_projects_v1";
@@ -879,24 +889,48 @@ export function usePerplexitySearch() {
         toolMode: options.toolMode ?? toolMode,
       });
 
+      let reveal = null;
+      const latestPartialRef = { current: "" };
+
       try {
         console.log(
           `[usePerplexitySearch] Querying Perplexity API (${activeSearchMode}, streaming)...`
         );
+
+        reveal = createSmoothReveal({
+          onUpdate: (cleaned, stillStreaming) => {
+            setStreamingTurn((prev) =>
+              prev && prev.id === turnId
+                ? { ...prev, text: cleaned, streaming: stillStreaming }
+                : prev
+            );
+          },
+        });
+
+        const pushPartialToReveal = (partialText) => {
+          latestPartialRef.current = partialText || "";
+          if (Date.now() - startedAt >= MIN_THINKING_MS) {
+            reveal.push(latestPartialRef.current);
+          }
+        };
+
         const res = await askPerplexityApi(
           existingSession.messages || [],
           trimmed,
-          (partialText) => {
-            setStreamingTurn((prev) =>
-              prev && prev.id === turnId ? { ...prev, text: partialText } : prev
-            );
-          },
+          pushPartialToReveal,
           {
             searchMode: activeSearchMode,
             toolMode: options.toolMode ?? toolMode,
             userToken: token || "",
           }
         );
+
+        await waitUntilThinkingDone(startedAt);
+        const finalRaw = (res.text || latestPartialRef.current || "").trim();
+        if (finalRaw) {
+          reveal.push(finalRaw);
+        }
+        await reveal.finish();
 
         const durationMs = Date.now() - startedAt;
         const newTurn = {
@@ -906,7 +940,7 @@ export function usePerplexitySearch() {
           sources: res.sources || [],
           relatedQuestions: res.relatedQuestions || [],
           timestamp: startedAt,
-          responseTimeMs: res.responseTimeMs || durationMs,
+          responseTimeMs: durationMs,
           fromCache: Boolean(res.fromCache),
           similarityScore: res.similarityScore || (res.fromCache ? 0.95 : 0),
           searchMode: res.searchMode || activeSearchMode,
@@ -960,6 +994,7 @@ export function usePerplexitySearch() {
         }
       } catch (err) {
         console.error("[usePerplexitySearch] Search failed:", err);
+        reveal?.cancel();
         setError(err);
         setStreamingTurn(null);
       } finally {

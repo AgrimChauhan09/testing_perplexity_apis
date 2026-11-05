@@ -207,9 +207,33 @@ function parseMarkdownTableCells(line = "") {
 function isParameterStyleTableHeader(line = "") {
   const cells = parseMarkdownTableCells(line).map((c) => c.toLowerCase());
   if (!cells.length) return false;
+  if (isMultiPartComparisonTableHeader(line)) return false;
   const head = cells[0];
   if (/^attribute\b/.test(head) || /^part\b/.test(head)) return false;
-  return /^parameter\b/.test(head) || /^specification\b/.test(head);
+  if (/^parameter\b/.test(head)) return cells.length <= 3;
+  if (/^specification\b/.test(head)) {
+    return cells.length === 2 && /^value\b/.test(cells[1] || "");
+  }
+  return false;
+}
+
+/** Side-by-side MPN comparison tables (Specification | Part A | Part B | Source). */
+export function isMultiPartComparisonTableHeader(line = "") {
+  const cells = parseMarkdownTableCells(line);
+  if (cells.length < 3) return false;
+  const lower = cells.map((c) => c.toLowerCase().trim());
+  if (lower.some((c) => c === "source" || c === "reference" || c === "citation")) {
+    return true;
+  }
+  const dataCols = cells.slice(1);
+  const partLike = dataCols.filter((c) => {
+    const plain = String(c).replace(/\*\*/g, "").trim();
+    return (
+      /\*\*[A-Z0-9][A-Z0-9\-_/]{5,}\*\*/.test(c) ||
+      /^[A-Z][A-Z0-9\-_/]{7,}$/.test(plain)
+    );
+  });
+  return partLike.length >= 2;
 }
 
 /** Turn Parameter | Value spec tables into Perplexity-style bullet lines. */

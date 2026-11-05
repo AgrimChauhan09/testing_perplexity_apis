@@ -11,6 +11,7 @@ import {
 } from "./conversationEntities.js";
 import { buildMergedParametricUserQuery } from "./rochesterQueryConstraints.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
+import { isExplicitTopicSwitchRequest } from "./rochesterConversationalIntent.js";
 
 export function isManufacturerBrandConfirmFollowUp(text = "") {
   const q = String(text || "").trim();
@@ -168,6 +169,7 @@ export function isRepeatCatalogPartLookup(text = "", messages = []) {
 export function isStandaloneTopicAnchor(text = "", messages = []) {
   const q = String(text || "").trim();
   if (!q) return false;
+  if (isExplicitTopicSwitchRequest(q)) return true;
   const list = Array.isArray(messages) ? messages : [];
   if (isCatalogListPaginationRequest(q)) return false;
   // New discovery beats short spec/stock phrasing (e.g. "Find a 3.3 V LDO…" mid-thread).
@@ -904,6 +906,15 @@ function lastStandaloneUserQuestion(messages = []) {
  */
 function resolveCompanySearchQuery(messages, userQuery) {
   const list = Array.isArray(messages) ? messages : [];
+  if (isExplicitTopicSwitchRequest(userQuery)) {
+    return {
+      userQuery,
+      searchQuery: userQuery,
+      topicHint: "",
+      isFollowUp: false,
+      isNarrowFollowUp: false,
+    };
+  }
   if (isStandaloneTopicAnchor(userQuery, list)) {
     const [part] = extractPartCandidates(userQuery, { max: 1 });
     return {
