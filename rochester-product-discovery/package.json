@@ -44,7 +44,9 @@
     "rag:test-retrieval": "node src/rag/runRetrievalTests.js",
     "rag:eval": "node src/rag/runEvalSuite.js",
     "rag:query": "node src/rag/cliQuery.js",
-    "test:rag-production": "node --test src/rag/ragProduction.test.js"
+    "test:rag-production": "node --test src/rag/ragProduction.test.js",
+    "test:rag-bge": "node --test src/rag/retrieval/bgeReranker.test.js",
+    "rag:test-bge-live": "node src/rag/scripts/testBgeReranker.mjs"
   },
   "dependencies": {
     "@chroma-core/default-embed": "^0.1.9",
@@ -55,5 +57,9 @@
     "pdf-parse": "^1.1.1",
     "pdfjs-dist": "^4.10.38",
     "tesseract.js": "^6.0.1"
+  },
+  "overrides": {
+    "onnxruntime-node": "1.30.0",
+    "onnxruntime-common": "1.30.0"
   }
 }

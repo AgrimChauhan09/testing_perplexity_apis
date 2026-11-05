@@ -66,15 +66,22 @@ export async function discoverCandidatesFromRag(query, options = {}) {
   const searches = buildParametricSearchQueries(query, requirements);
   const byKey = new Map();
 
-  for (const sq of searches) {
-    const pack = await multiManufacturerRetrieveFormatted(sq, {
-      ...options,
-      profiles,
-      topK: discoveryTopK,
-      forceRag: true,
-      extractedRequirements: requirementsToValidationPayload(requirements),
-      manufacturerFilter: hint ? { key: hint.key } : options.manufacturerFilter,
-    });
+  // These alternate formulations are independent. Running them serially made
+  // a two-query discovery pass pay the full remote-vector/BM25/rerank latency
+  // twice before validation could even begin.
+  const packs = await Promise.all(
+    searches.map((sq) =>
+      multiManufacturerRetrieveFormatted(sq, {
+        ...options,
+        profiles,
+        topK: discoveryTopK,
+        forceRag: true,
+        extractedRequirements: requirementsToValidationPayload(requirements),
+        manufacturerFilter: hint ? { key: hint.key } : options.manufacturerFilter,
+      })
+    )
+  );
+  for (const pack of packs) {
     for (const h of pack.results || []) {
       for (const part of partsFromHit(h, options)) {
         const key = normalizePartKey(part);

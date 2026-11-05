@@ -1,42 +1,124 @@
-import path from "node:path";
-import { RAG_ROOT } from "../config.js";
 import { queryTokens } from "./tokenize.js";
+import { getTransformersPipeline } from "../transformersShared.js";
 
 let rerankerPromise = null;
 let rerankerFailed = false;
+let rerankerFailureReason = null;
+let loggedLightweightHint = false;
+/** @internal test hook */
+let rerankerPipelineOverride = null;
 
-function hfCacheDir() {
-  return process.env.RAG_HF_CACHE_DIR || path.resolve(RAG_ROOT, "..", "perplexity", ".hf_cache");
+function envFlagTrue(key) {
+  const v = String(process.env[key] ?? "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "yes";
 }
 
-function shouldSkipHfReranker(options = {}) {
-  if (options.skipHfReranker) return true;
-  if (options.embedder?.provider === "perplexity-server") return true;
-  const v = String(process.env.RAG_RERANKER_USE_HF ?? "").trim().toLowerCase();
-  if (v === "0" || v === "false" || v === "no") return true;
-  return false;
+function envFlagFalse(key) {
+  const v = String(process.env[key] ?? "").trim().toLowerCase();
+  return v === "0" || v === "false" || v === "no";
 }
 
-async function getRerankerPipeline(modelId, options = {}) {
-  if (shouldSkipHfReranker(options)) return null;
+/** BGE cross-encoder on/off. `RAG_RERANKER_USE_BGE` preferred; `RAG_RERANKER_USE_HF` kept for backward compatibility. */
+export function isBgeRerankerRequested(options = {}) {
+  if (options.skipHfReranker === true) return false;
+  if (envFlagTrue("RAG_RERANKER_USE_BGE") || envFlagTrue("RAG_RERANKER_USE_HF")) return true;
+  if (envFlagFalse("RAG_RERANKER_USE_BGE") || envFlagFalse("RAG_RERANKER_USE_HF")) return false;
+  // Cross-encoder quality is the production default. Operators can explicitly
+  // opt out on low-memory workers with RAG_RERANKER_USE_BGE=false.
+  return true;
+}
+
+function rerankBatchSize() {
+  const n = parseInt(String(process.env.RAG_RERANKER_BATCH_SIZE ?? ""), 10);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 32) : 16;
+}
+
+function logLightweightOnce(reason) {
+  if (loggedLightweightHint) return;
+  loggedLightweightHint = true;
+  console.log(`[rag:reranker] ${reason}`);
+}
+
+function passageText(candidate) {
+  return String(candidate.text || "").slice(0, 2000);
+}
+
+function extractPipelineScore(modelOutput) {
+  if (modelOutput == null) return 0;
+  if (typeof modelOutput.score === "number") return modelOutput.score;
+  if (Array.isArray(modelOutput)) {
+    if (modelOutput.length === 1 && typeof modelOutput[0]?.score === "number") {
+      return modelOutput[0].score;
+    }
+    let best = 0;
+    for (const row of modelOutput) {
+      if (typeof row?.score === "number" && row.score > best) best = row.score;
+    }
+    return best;
+  }
+  return 0;
+}
+
+/**
+ * Transformers.js text-classification post-processes this BGE model through
+ * sigmoid, which saturates many unrelated passages to exactly `1`. Rank on
+ * the raw single-label logits instead; their relative ordering is the actual
+ * cross-encoder signal. The callable fallback keeps test doubles and unusual
+ * pipeline implementations usable.
+ */
+async function scoreRawBgeLogits(pipe, queries, passages) {
+  if (pipe?.tokenizer && pipe?.model) {
+    const inputs = await pipe.tokenizer(queries, {
+      text_pair: passages,
+      padding: true,
+      truncation: true,
+      max_length: 512,
+    });
+    const output = await pipe.model(inputs);
+    const logits = output?.logits;
+    const values = Array.from(logits?.data || []);
+    const rows = Number(logits?.dims?.[0] || queries.length);
+    const labels = Number(logits?.dims?.[1] || 1);
+    if (rows !== queries.length || labels < 1 || values.length < rows * labels) {
+      throw new Error("BGE returned an invalid logits tensor");
+    }
+    return queries.map((_, index) => Number(values[index * labels] || 0));
+  }
+
+  const raw = await pipe(queries, { text_pair: passages, top_k: 1 });
+  const outputs = Array.isArray(raw) ? raw : [raw];
+  return queries.map((_, index) =>
+    extractPipelineScore(outputs.length === queries.length ? outputs[index] : outputs[index] ?? outputs[0])
+  );
+}
+
+async function getRerankerPipeline(modelId) {
+  if (rerankerPipelineOverride) return rerankerPipelineOverride;
   if (rerankerFailed) return null;
   if (rerankerPromise) return rerankerPromise;
-  const id = modelId || "Xenova/bge-reranker-base";
+  const id = modelId || process.env.RAG_RERANKER_MODEL || "Xenova/bge-reranker-base";
   rerankerPromise = (async () => {
     try {
-      const { pipeline, env } = await import("@huggingface/transformers");
-      env.cacheDir = hfCacheDir();
-      return await pipeline("text-classification", id, { quantized: true });
+      console.log(`[rag:reranker] loading BGE cross-encoder (${id}) via Transformers.js…`);
+      const pipe = await getTransformersPipeline("text-classification", id, { quantized: true });
+      console.log("[rag:reranker] BGE model ready (singleton, reused across requests).");
+      return pipe;
     } catch (err) {
-      console.warn("[rag:reranker] disabled:", err.message);
       rerankerFailed = true;
+      rerankerFailureReason = err?.message || String(err);
+      console.warn("[rag:reranker] BGE load failed — using lightweight fallback:", rerankerFailureReason);
       return null;
     }
-  })();
+  })().catch((err) => {
+    rerankerFailed = true;
+    rerankerFailureReason = err?.message || String(err);
+    console.warn("[rag:reranker] BGE load failed — using lightweight fallback:", rerankerFailureReason);
+    return null;
+  });
   return rerankerPromise;
 }
 
-/** Cheap API-path tie-breaker. Re-embedding every candidate adds 20+ serial model calls. */
+/** Cheap tie-breaker when BGE is off or unavailable. */
 function lightweightRerank(query, candidates, topK) {
   const terms = queryTokens(query);
   const scored = candidates.map((candidate) => {
@@ -44,34 +126,80 @@ function lightweightRerank(query, candidates, topK) {
     const matches = terms.reduce((count, term) => count + (body.includes(term) ? 1 : 0), 0);
     const lexical = terms.length ? matches / terms.length : 0;
     const base = candidate.finalScore ?? candidate.rrfScore ?? candidate.similarity ?? 0;
-    return { ...candidate, rerankScore: base + lexical * 0.08, rerankerFallback: "lexical_tiebreak" };
+    return {
+      ...candidate,
+      rerankScore: base + lexical * 0.08,
+      rerankerMode: "lightweight",
+      rerankerFallback: "lexical_tiebreak",
+    };
   });
-  return scored.sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0))
-    .slice(0, topK).map((candidate, index) => ({ ...candidate, rerankRank: index + 1 }));
+  return scored
+    .sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0))
+    .slice(0, topK)
+    .map((candidate, index) => ({ ...candidate, rerankRank: index + 1 }));
+}
+
+async function scoreWithBge(pipe, query, candidates) {
+  const q = String(query || "").trim();
+  const batchSize = rerankBatchSize();
+  const scored = [];
+
+  for (let i = 0; i < candidates.length; i += batchSize) {
+    const slice = candidates.slice(i, i + batchSize);
+    const queries = slice.map(() => q);
+    const pairs = slice.map((c) => passageText(c));
+    try {
+      const scores = await scoreRawBgeLogits(pipe, queries, pairs);
+      for (let j = 0; j < slice.length; j++) {
+        const score = scores[j];
+        scored.push({
+          ...slice[j],
+          rerankScore: score,
+          rerankerMode: "bge_cross_encoder",
+        });
+      }
+    } catch (err) {
+      console.warn("[rag:reranker] BGE batch inference failed — lexical fallback for batch:", err?.message || err);
+      for (const c of slice) {
+        scored.push({
+          ...c,
+          rerankScore: c.finalScore ?? c.rrfScore ?? c.similarity ?? 0,
+          rerankerMode: "lightweight",
+          rerankerFallback: "bge_batch_error",
+        });
+      }
+    }
+  }
+  return scored;
 }
 
 /**
- * Score query–passage pairs with BGE cross-encoder (candidate set only).
- * Falls back to embedding cosine similarity when the reranker model is unavailable.
+ * Score query–passage pairs with Xenova BGE cross-encoder (Transformers.js).
+ * Falls back to lexical tie-break (or optional re-embed) when BGE is disabled or fails.
  */
 export async function rerankCandidates(
   query,
   candidates = [],
   { model, topK = 8, enabled = true, embedder = null, skipHfReranker = false } = {}
 ) {
-  const rerankOpts = { embedder, skipHfReranker };
   if (!enabled || !candidates.length) {
     return candidates.slice(0, topK).map((c, i) => ({
       ...c,
       rerankScore: c.finalScore ?? c.rrfScore ?? c.similarity ?? 0,
       rerankRank: i + 1,
+      rerankerMode: "passthrough",
     }));
   }
 
-  const pipe = shouldSkipHfReranker(rerankOpts)
-    ? null
-    : await getRerankerPipeline(model, rerankOpts);
+  const bgeRequested = isBgeRerankerRequested({ skipHfReranker });
+  const pipe = bgeRequested ? await getRerankerPipeline(model) : null;
+
   if (!pipe) {
+    if (bgeRequested && rerankerFailed) {
+      logLightweightOnce(`BGE load failed (${rerankerFailureReason}) — lightweight fallback.`);
+    } else if (!bgeRequested) {
+      logLightweightOnce("BGE explicitly disabled — remove RAG_RERANKER_USE_BGE=false to restore cross-encoder scoring; using lightweight fallback.");
+    }
     if (process.env.RAG_RERANKER_REEMBED === "1" && embedder?.embedQuery) {
       const qv = await embedder.embedQuery(String(query || "").trim());
       const scored = [];
@@ -86,7 +214,12 @@ export async function rerankCandidates(
           nb += dv[i] * dv[i];
         }
         const sim = na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
-        scored.push({ ...c, rerankScore: sim, rerankerFallback: "embedding_cosine" });
+        scored.push({
+          ...c,
+          rerankScore: sim,
+          rerankerMode: "embedding_cosine",
+          rerankerFallback: "embedding_cosine",
+        });
       }
       scored.sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0));
       return scored.slice(0, topK).map((c, i) => ({ ...c, rerankRank: i + 1 }));
@@ -94,24 +227,34 @@ export async function rerankCandidates(
     return lightweightRerank(query, candidates, topK);
   }
 
-  const q = String(query || "").trim();
-  const scored = [];
-  for (const c of candidates) {
-    const passage = String(c.text || "").slice(0, 2000);
-    let score = 0;
-    try {
-      const out = await pipe([[q, passage]], { topk: 1 });
-      score = out?.[0]?.score ?? out?.score ?? 0;
-    } catch {
-      score = c.finalScore ?? c.rrfScore ?? 0;
-    }
-    scored.push({ ...c, rerankScore: score });
-  }
+  console.log(`[rag:reranker] scoring ${candidates.length} candidate(s) with BGE (batch=${rerankBatchSize()}).`);
+  let scored = await scoreWithBge(pipe, query, candidates);
   scored.sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0));
-  return scored.slice(0, topK).map((c, i) => ({ ...c, rerankRank: i + 1 }));
+  scored = scored.slice(0, topK).map((c, i) => ({ ...c, rerankRank: i + 1 }));
+  const mode = scored.every((c) => c.rerankerMode === "bge_cross_encoder") ? "bge_cross_encoder" : "mixed";
+  console.log(`[rag:reranker] done mode=${mode} topScore=${scored[0]?.rerankScore ?? "n/a"}`);
+  return scored;
 }
 
 export function resetRerankerCache() {
   rerankerPromise = null;
   rerankerFailed = false;
+  rerankerFailureReason = null;
+  loggedLightweightHint = false;
+  rerankerPipelineOverride = null;
+}
+
+/** @internal Inject a mock pipeline in unit tests. */
+export function setRerankerPipelineForTests(pipe) {
+  rerankerPipelineOverride = pipe;
+  rerankerFailed = false;
+  rerankerFailureReason = null;
+}
+
+export function getRerankerStatus() {
+  return {
+    failed: rerankerFailed,
+    failureReason: rerankerFailureReason,
+    loaded: Boolean(rerankerPromise) && !rerankerFailed,
+  };
 }
