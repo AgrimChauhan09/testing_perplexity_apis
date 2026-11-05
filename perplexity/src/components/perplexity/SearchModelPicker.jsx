@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import AeIcon from "../AeIcon";
 import {
   canAccessSearchMode,
+  isSearchModePickerOptionSelected,
   normalizeSearchMode,
+  searchModePickerDisplayLabel,
   SEARCH_TIER_OPTIONS,
 } from "../../constants/searchModes";
 import { normalizeUserPlan } from "../../constants/userPlan";
@@ -28,8 +30,7 @@ export default function SearchModelPicker({
   const rootRef = useRef(null);
   const plan = normalizeUserPlan(userPlan);
   const normalizedMode = normalizeSearchMode(searchMode);
-  const activeOption =
-    SEARCH_TIER_OPTIONS.find((opt) => opt.id === normalizedMode) || SEARCH_TIER_OPTIONS[0];
+  const pickerLabel = searchModePickerDisplayLabel(normalizedMode);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -79,7 +80,7 @@ export default function SearchModelPicker({
           aria-expanded={open}
         >
           <span className="ae-model-picker-label">Model</span>
-          <span className="ae-model-picker-value">{activeOption.label}</span>
+          <span className="ae-model-picker-value">{pickerLabel}</span>
           <AeIcon name="chevron-down" size={10} />
         </button>
 
@@ -88,7 +89,7 @@ export default function SearchModelPicker({
             <div className="ae-model-picker-menu-head">Choose search mode</div>
             {SEARCH_TIER_OPTIONS.map((option) => {
               const locked = !canAccessSearchMode(option.id, plan);
-              const selected = option.id === normalizedMode;
+              const selected = isSearchModePickerOptionSelected(option.id, normalizedMode);
               return (
                 <button
                   key={option.id}

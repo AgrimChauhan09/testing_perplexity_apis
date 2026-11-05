@@ -102,6 +102,18 @@ PART TECHNICAL DEEP-DIVE — RESEARCHER MODE:
 - End with one useful next-step question (compare, narrow spec, or quote/stock only if natural).
 `;
 
+const ROCHESTER_COMPOUND_TECHNICAL_COMMERCE_RULES = `
+COMPOUND PART RESEARCH + COMMERCE MODE:
+- The user asked for an explanation and a quantity/price check in one request. Fulfil BOTH; commerce must never reduce this to a one-line catalogue description.
+- Open with **3–4 complete sentences** explaining the exact MPN's device class, core architecture/function, important capabilities, and likely design role. Use datasheet evidence only; do not merely repeat the catalogue description.
+- Add ## Technical overview — MPN with **8–14 evidence-only bullets**. Prioritize device architecture/function, key electrical/timing capabilities, memory/peripherals where applicable, package, operating conditions, and design-relevant limitations. Omit anything not verified.
+- Add ## Availability and pricing after the technical section. State listed stock, requested quantity, the applicable published price tier, unit price, and extended total.
+- Add ## Design notes when the retrieved datasheet supports an engineering consideration; otherwise omit it.
+- End with Rochester product-page and verified datasheet links when available, then one useful next-step question.
+- If the user later asks for "more information", "tell me more", or a specific technical subject, expand the technical discussion with additional verified datasheet evidence instead of repeating this answer.
+- If the user asks to compare this MPN with another MPN, retrieve and preserve evidence for BOTH parts; compare only verified differences and write "Not specified in retrieved evidence" when a property is absent.
+`;
+
 const ROCHESTER_BARE_PART_NARRATIVE_RULES = `
 BARE PART NUMBER / MPN CLARIFICATION TURN:
 - The user supplied an orderable MPN (often answering "which part number?" or pasting only the part).
@@ -135,6 +147,12 @@ export function isPartTechnicalDeepDiveRequest(question = "") {
     /\b(about\s+(this|that)\s+part)\b/i.test(q) ||
     /\b(describe\s+(this|that|the)\s+part|learn\s+more\s+about)\b/i.test(q)
   );
+}
+
+function isTechnicalAndCommerceRequest(question = "") {
+  const q = String(question || "").trim();
+  return rochesterQueryRequestsCommerce(q) &&
+    /\b(?:tell\s+me\s+about|what\s+is|explain|describe|how\s+does|what\s+does|technical\s+(?:overview|details?|information)|(?:part\s+)?specs?|specifications?|function|applications?)\b/i.test(q);
 }
 
 /**
@@ -235,28 +253,17 @@ const COMMERCE_QTY_CHANGE_FOLLOWUP_VARIANTS = [
 /** "Can you supply the whole quantity?" and similar — multi-paragraph supply confirmation. */
 const COMMERCE_WHOLE_QUANTITY_SUPPLY_VARIANTS = [
   `Yes. Rochester Electronics lists **X,XXX units** of **MPN** in stock, so it can supply your full requirement of **X,XXX units** from available inventory.
-
-At the **X,XXX–X,XXX-unit** price tier, the cost is **$X.XX each**, or approximately **$XX,XXX** for **X,XXX units** before shipping, taxes, and any order fees. [MPN on Rochester](PRODUCT_PAGE_URL)
-
-The parts are supplied in tape-and-reel packaging at **X,XXX units per reel**, so **X,XXX units** would be **N full reel(s)**. I'd still verify live stock and obtain a formal quote from Rochester before committing, since inventory and pricing can change. [MPN on Rochester](PRODUCT_PAGE_URL)`,
-
+  At the **X,XXX–X,XXX-unit** price tier, the cost is **$X.XX each**, or approximately **$XX,XXX** for **X,XXX units** before shipping, taxes, and any order fees. [MPN on Rochester](PRODUCT_PAGE_URL)
+  The parts are supplied in tape-and-reel packaging at **X,XXX units per reel**, so **X,XXX units** would be **N full reel(s)**. I'd still verify live stock and obtain a formal quote from Rochester before committing, since inventory and pricing can change. [MPN on Rochester](PRODUCT_PAGE_URL)`,
   `Yes — Rochester's catalogue shows **X,XXX units** of **MPN** in stock, which covers your **X,XXX-unit** requirement from listed inventory.
-
-Using the published **X,XXX–X,XXX** quantity tier, the unit price is **$X.XX**, for an estimated **$XX,XXX** line total before shipping, taxes, and fees. [MPN – Rochester](PRODUCT_PAGE_URL)
-
-Packaging is listed as tape-and-reel at **X,XXX units per reel** (**N reel(s)** for **X,XXX units**). Confirm current stock and request a formal quotation through Rochester before placing an order. [MPN – Rochester](PRODUCT_PAGE_URL)`,
-
+  Using the published **X,XXX–X,XXX** quantity tier, the unit price is **$X.XX**, for an estimated **$XX,XXX** line total before shipping, taxes, and fees. [MPN – Rochester](PRODUCT_PAGE_URL)
+  Packaging is listed as tape-and-reel at **X,XXX units per reel** (**N reel(s)** for **X,XXX units**). Confirm current stock and request a formal quotation through Rochester before placing an order. [MPN – Rochester](PRODUCT_PAGE_URL)`,
   `Rochester lists enough **MPN** inventory (**X,XXX units** on hand) to supply the full **X,XXX units** you asked about.
-
-The applicable tier for **X,XXX pieces** is **$X.XX each** (tier **X,XXX–X,XXX**), roughly **$XX,XXX** extended before shipping and taxes. [rocelec](PRODUCT_PAGE_URL)
-
-If reel quantity is **X,XXX units per reel**, **X,XXX units** aligns with **N full reel(s)**. Treat catalogue stock and price as indicative until Rochester confirms live availability and quotes the order.`,
-
+  The applicable tier for **X,XXX pieces** is **$X.XX each** (tier **X,XXX–X,XXX**), roughly **$XX,XXX** extended before shipping and taxes. [rocelec](PRODUCT_PAGE_URL)
+  If reel quantity is **X,XXX units per reel**, **X,XXX units** aligns with **N full reel(s)**. Treat catalogue stock and price as indicative until Rochester confirms live availability and quotes the order.`,
   `Yes. Based on the Rochester catalogue, **MPN** has **X,XXX units** in stock — sufficient for your **X,XXX-unit** requirement.
-
-Unit pricing in the **X,XXX–X,XXX** band is **$X.XX**, so **X,XXX units** is about **$XX,XXX** before shipping, taxes, and order charges. [MPN product page](PRODUCT_PAGE_URL)
-
-When packaging shows **X,XXX units per reel**, order quantity **X,XXX** corresponds to **N full reel(s)**. I recommend confirming inventory and pricing with Rochester Contact Us or a formal quote before you commit.`,
+  Unit pricing in the **X,XXX–X,XXX** band is **$X.XX**, so **X,XXX units** is about **$XX,XXX** before shipping, taxes, and order charges. [MPN product page](PRODUCT_PAGE_URL)
+ When packaging shows **X,XXX units per reel**, order quantity **X,XXX** corresponds to **N full reel(s)**. I recommend confirming inventory and pricing with Rochester Contact Us or a formal quote before you commit.`,
 ];
 
 function pickRandomCommerceVariant(variants = []) {
@@ -703,6 +710,7 @@ export function buildRochesterTurnInstructions({
       isStockOrPriceFollowUp(q) ||
       /\b(units?|quantity|qty|supply|fulfill|whole|full|pieces?|pcs)\b/i.test(q) ||
       /\bneed\s+[\d,]+/i.test(q));
+  const technicalAndCommerceTurn = isTechnicalAndCommerceRequest(q);
 
   const [namedPartInQuery] = extractPartCandidates(q, { max: 1 });
   const partLookupOrQuantityTurn =
@@ -720,7 +728,7 @@ export function buildRochesterTurnInstructions({
   }
 
   // 4. Quantity / stock / price follow-up — STRICT COMMERCE MODE (incl. datasheet RAG).
-  if (isNarrowFollowUp && commerceFacetTurn) {
+  if (isNarrowFollowUp && commerceFacetTurn && !technicalAndCommerceTurn) {
     return buildCommerceTurnContextLines(topicHint, { forNarrowFollowUp: true }).join("\n");
   }
 
@@ -772,7 +780,7 @@ export function buildRochesterTurnInstructions({
   }
 
   // 8. Commerce query (first turn or follow-up without narrow flag) — STRICT COMMERCE MODE.
-  if (commerceFacetTurn) {
+  if (commerceFacetTurn && !technicalAndCommerceTurn) {
     const commerceBlock = buildCommerceTurnContextLines(topicHint, { forNarrowFollowUp: false }).join("\n");
     const typoBlock =
       namedPartInQuery ? buildClosestMatchTypoTurnDirective(namedPartInQuery) : "";
@@ -787,6 +795,12 @@ export function buildRochesterTurnInstructions({
         .join("\n");
     }
     return [...(lines.length ? [lines.join("\n")] : []), commerceBlock].filter(Boolean).join("\n");
+  }
+
+  if (technicalAndCommerceTurn) {
+    lines.push(
+      ROCHESTER_COMPOUND_TECHNICAL_COMMERCE_RULES
+    );
   }
 
   // 9. Parametric engineering research.

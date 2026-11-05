@@ -303,7 +303,11 @@ export default function ConversationPanel({
                       <div className="ae-turn-avatar ae-avatar-ai ae-turn-avatar-inline">
                         <AeIcon name="sparkles" size={16} />
                       </div>
-                      <div className="ae-turn-ai-body">
+                      <div
+                        className={`ae-turn-ai-body${
+                          turn.streaming ? " ae-answer-streaming" : ""
+                        }${!turn.streaming && isLatestTurn ? " ae-answer-enter" : ""}`}
+                      >
                         {turn.streaming && !turn.answer?.trim() ? (
                           <div className="ae-turn-ai-header ae-stream-status">
                             <span className="ae-stream-dots" aria-hidden="true">

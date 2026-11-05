@@ -4371,6 +4371,26 @@ main { overflow: visible; }
   animation: aeStreamCursorBlink 0.9s step-start infinite;
 }
 
+/* Answer appears gradually — avoids “instant cache” feel on fast replies */
+.ae-turn-ai-body.ae-answer-streaming .ae-stream-md {
+  transition: opacity 0.2s ease;
+}
+
+.ae-turn-ai-body.ae-answer-enter {
+  animation: aeAnswerBlockIn 0.42s ease-out both;
+}
+
+@keyframes aeAnswerBlockIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes aeStreamCursorBlink {
   50% { opacity: 0; }
 }

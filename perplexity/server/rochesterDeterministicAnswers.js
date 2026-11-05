@@ -524,6 +524,17 @@ export function isRochesterSpecLookupQuery(userQuery = "") {
   return /\b(spec|specs|specification|details?|technical data)\b/i.test(q);
 }
 
+/**
+ * A single message can ask for both an engineering explanation and a quote.
+ * Keep this deliberately narrower than a normal commerce request: "stock and
+ * price" alone must remain the concise procurement response.
+ */
+export function isRochesterTechnicalAndCommerceQuery(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  if (!q || !rochesterQueryRequestsCommerce(q)) return false;
+  return /\b(?:tell\s+me\s+about|what\s+is|explain|describe|how\s+does|what\s+does|technical\s+(?:overview|details?|information)|(?:part\s+)?specs?|specifications?|function|applications?)\b/i.test(q);
+}
+
 /** User message is essentially an MPN (incl. after "which part?" clarification) — not a table/commerce turn. */
 export function isBarePartNumberTurn(userQuery = "") {
   const q = String(userQuery || "").trim();

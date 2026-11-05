@@ -17,6 +17,11 @@ import {
   tryAnswerEngineeringConstraintFollowUp,
   extractOperatingTemperatureRangeC,
 } from "./rochesterEngineeringConstraintAnswer.js";
+import {
+  isRochesterTechnicalAndCommerceQuery,
+} from "./rochesterDeterministicAnswers.js";
+import { buildRochesterTurnInstructions } from "./rochesterPrompt.js";
+import { resolveComparisonPairFromThread } from "./conversationEntities.js";
 
 function productMemory(part, { stock, price }) {
   return {
@@ -63,6 +68,27 @@ test("quantity-only follow-up produces deterministic strict-commerce prose", () 
   assert.match(answer, /\$2,500\.00/);
   assert.doesNotMatch(answer, /\|\s*Quantity\s*\|/i);
   assert.doesNotMatch(answer, /##\s*(Technical overview|Datasheet|Part details)/i);
+});
+
+test("compound part explanation and quantity price uses the full research response contract", () => {
+  const part = "STM32L151VCT6TR";
+  const query = `Tell me about ${part} and its stock price for 400 units.`;
+  assert.equal(isRochesterTechnicalAndCommerceQuery(query), true);
+  const prompt = buildRochesterTurnInstructions({
+    question: query,
+    topicHint: part,
+    datasheetRagMode: true,
+  });
+  assert.match(prompt, /3–4 complete sentences/i);
+  assert.match(prompt, /8–14 evidence-only bullets/i);
+  assert.match(prompt, /Availability and pricing/i);
+  assert.match(prompt, /extended total/i);
+});
+
+test("comparison resolves both explicitly named MPNs in their stated order", () => {
+  const q = "compare both of them NB6L295MMNTXG and STM32L151VCT6TR";
+  const pair = resolveComparisonPairFromThread([{ role: "user", content: q }], q);
+  assert.deepEqual(pair.pair, ["NB6L295MMNTXG", "STM32L151VCT6TR"]);
 });
 
 test("cost follow-up reuses the quantity from the preceding user turn", () => {
