@@ -21,7 +21,8 @@ export function planDisplayLabel(plan) {
   const p = normalizeUserPlan(plan);
   if (p === "max") return "Max";
   if (p === "pro") return "Pro";
-  return "Standard";
+  // return "Standard";
+  return "Pro";
 }
 
 export function userDisplayName(firstName, lastName, email = "") {
