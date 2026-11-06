@@ -3,7 +3,16 @@
  */
 import { sanitizeCitationUrl } from "./rochesterDatasheetUrl.js";
 import { lookupTestpackDatasheetUrl, resolveTestpackDatasheetForPart } from "./testpackDatasheetRegistry.js";
-import { extractPartCandidates } from "./partNumbers.js";
+import { extractPartCandidates, extractRequestedCatalogPart, isPartLikeToken } from "./partNumbers.js";
+import {
+  isComparisonOrPluralReferenceQuery,
+  resolveComparisonPairFromThread,
+} from "./conversationEntities.js";
+import {
+  classifyRochesterUserTurn,
+  isExplicitTopicSwitchRequest,
+} from "./rochesterConversationalIntent.js";
+import { isEngineeringSpecNumericTurn } from "./rochesterProductMemory.js";
 
 export function resolvePartHintForDatasheet({
   topicHint = "",
@@ -93,4 +102,88 @@ export function applyVerifiedDatasheetMarkdown(out = "", part = "", pdfUrl = "")
   }
 
   return `${text}\n\n## Datasheet\n\n${linkMd}`.trim();
+}
+
+export function stripDatasheetSections(text = "") {
+  return String(text || "")
+    .replace(/\n#{1,3}\s*Datasheet\b[\s\S]*?(?=\n#{1,3}\s+\S|\s*$)/gi, "")
+    .replace(/\n\[[^\]]*(?:datasheet|PDF)[^\]]*\]\(https?:\/\/[^)]+\)\s*/gi, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Datasheet blocks belong on part / comparison / explicit-PDF turns only —
+ * not greetings, acknowledgements, or "discuss another topic".
+ */
+export function shouldAttachRochesterDatasheet(userQuery = "", options = {}) {
+  const q = String(userQuery || "").trim();
+  if (!q) return false;
+  if (isExplicitTopicSwitchRequest(q)) return false;
+  const conv = classifyRochesterUserTurn(q, options.messages || []);
+  if (conv.skipRetrieval) return false;
+
+  if (/\b(datasheet|data\s*sheet|\bpdf\b)\b/i.test(q)) return true;
+  if (extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 }).length) return true;
+
+  const comparison = resolveComparisonPairFromThread(options.messages || [], q);
+  if (isComparisonOrPluralReferenceQuery(q) && comparison.pair.length >= 2) return true;
+
+  if (
+    /\b(find|recommend|suggest|looking for|need)\b/i.test(q) &&
+    /\b(ldo|regulator|mosfet|mcu|microcontroller|op-?amp|amplifier)\b/i.test(q)
+  ) {
+    return true;
+  }
+
+  const hint = String(options.topicHint || "").trim();
+  if (hint && isPartLikeToken(hint) && isEngineeringSpecNumericTurn(q)) return true;
+  if (
+    hint &&
+    isPartLikeToken(hint) &&
+    /\b(tell me more|more (?:information|details)|overview|spec(?:s|ification)?s?|pinout|package)\b/i.test(q)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function datasheetPartsForTurn(userQuery = "", options = {}) {
+  const q = String(userQuery || "").trim();
+  const comparison = resolveComparisonPairFromThread(options.messages || [], q);
+  if (isComparisonOrPluralReferenceQuery(q) && comparison.pair.length >= 2) {
+    return comparison.pair.slice(0, 4);
+  }
+  const named = extractPartCandidates(q, { max: 2 });
+  if (named.length) return named;
+  const resolved = resolvePartHintForDatasheet({
+    topicHint: options.topicHint,
+    userQuery: q,
+    conversationState: options.conversationState,
+    searchResults: options.searchResults,
+  });
+  return resolved?.part ? [resolved.part] : [];
+}
+
+export function applyVerifiedDatasheetsMarkdown(out = "", entries = []) {
+  const links = [];
+  const seen = new Set();
+  for (const entry of entries) {
+    const mpn = String(entry?.part || "").trim();
+    const url = sanitizeCitationUrl(String(entry?.url || "").trim());
+    if (!mpn || !url || !/^https?:\/\//i.test(url)) continue;
+    const key = url.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    links.push(`[${mpn} datasheet (PDF)](${url})`);
+  }
+  if (!links.length) return String(out || "").trim();
+  const block = `## Datasheet\n\n${links.join("\n\n")}`;
+  let text = String(out || "").trim();
+  if (/^#{1,3}\s*Datasheet\b/im.test(text)) {
+    return text
+      .replace(/^#{1,3}\s*Datasheet[^\n]*\n[\s\S]*?(?=\n#{1,3}\s+\S|\n*$)/im, block)
+      .trim();
+  }
+  return `${text}\n\n${block}`.trim();
 }

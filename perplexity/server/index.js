@@ -38,6 +38,7 @@ import {
 } from "./companySessionStore.js";
 import { configuredMarketProviders, getMarketAvailability } from "./marketPricingProviders.js";
 import { registerDatasheetViewRoute } from "./datasheetViewRoute.js";
+import { logProcessMemory, startPeriodicMemoryLogs } from "./memoryDiagnostics.js";
 
 dotenv.config();
 
@@ -152,10 +153,12 @@ async function getEmbeddingPipeline() {
   pipelineInitializingPromise = (async () => {
     const model = process.env.RAG_EMBEDDING_MODEL || "Xenova/all-MiniLM-L6-v2";
     console.log(`[Embedding] Initializing Transformers.js feature-extraction (${model})…`);
+    logProcessMemory("before MiniLM load", { model });
     const { getTransformersPipeline } = await import(
       "../../rochester-product-discovery/src/rag/transformersShared.js"
     );
     extractorPipeline = await getTransformersPipeline("feature-extraction", model, {}, process.env);
+    logProcessMemory("after MiniLM load", { model });
     console.log("[Embedding] Model pipeline initialized successfully.");
     return extractorPipeline;
   })();
@@ -208,6 +211,7 @@ async function initChroma() {
     if (tenant) options.tenant = tenant;
     if (database) options.database = database;
 
+    logProcessMemory("before Chroma AE init");
     chromaClient = new ChromaClient(options);
 
     usersCollection = await chromaClient.getOrCreateCollection({
@@ -234,6 +238,7 @@ async function initChroma() {
     vectorStore.init(sessionsCollection);
 
     console.log("[Backend] Connected to ChromaDB Cloud successfully.");
+    logProcessMemory("after Chroma AE init");
   } catch (err) {
     console.error("[Backend] Error initializing ChromaDB client (using memory fallback):", err.message);
     initUserStore(null);
@@ -308,6 +313,7 @@ async function initCompanyChroma(clientId) {
       `${opts.queryLogsCollection} (${store.logs.length} logs), ${opts.sessionsCollection}` +
       `${store.users ? `, ${usersName}` : ""}.`
     );
+    logProcessMemory(`after Chroma ${clientId} init`, { logs: store.logs.length });
   } catch (err) {
     store.collection = null;
     store.sessions = null;
@@ -367,6 +373,7 @@ async function hydrateFromChroma() {
       console.warn("[Backend] Hydrate QA turns warning:", e.message);
     }
   }
+  logProcessMemory("after hydrateFromChroma");
 }
 
 function signUserToken(user) {
@@ -1754,12 +1761,15 @@ app.get("/{*splat}", (req, res) => {
   }
   return res.status(500).send("Built static index.html not found. Make sure to run 'npm run build' first.");
 });
+logProcessMemory("process start");
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`[Backend] Express server running on port ${PORT}`);
   console.log(`[Backend] AE React app       → http://localhost:${PORT}/`);
   console.log(`[Backend] Sir HTML (Miller)  → http://localhost:${PORT}/company-sites/miller.html`);
   console.log(`[Backend] Sir HTML (SEI)     → http://localhost:${PORT}/company-sites/sei.html`);
   console.log(`[Backend] Sir HTML (Rochester) → http://localhost:${PORT}/company-sites/rocelec.html`);
+  logProcessMemory("listen");
+  startPeriodicMemoryLogs(60000);
 
   if (process.env.SKIP_EMBEDDING_WARMUP !== "true") {
     getEmbeddingPipeline()
@@ -1768,17 +1778,23 @@ app.listen(PORT, "0.0.0.0", () => {
           process.env.RAG_RERANKER_USE_BGE ?? process.env.RAG_RERANKER_USE_HF ?? ""
         ).trim().toLowerCase();
         const useBge = !["0", "false", "no"].includes(bgeSetting);
-        if (!useBge) return;
+        if (!useBge) {
+          logProcessMemory("warmup complete (MiniLM only, BGE skipped)");
+          return;
+        }
         const { getTransformersPipeline } = await import(
           "../../rochester-product-discovery/src/rag/transformersShared.js"
         );
         const rerankModel = process.env.RAG_RERANKER_MODEL || "Xenova/bge-reranker-base";
         console.log(`[rag:reranker] pre-warming BGE (${rerankModel})…`);
+        logProcessMemory("before BGE load", { model: rerankModel });
         await getTransformersPipeline("text-classification", rerankModel, { quantized: true }, process.env);
+        logProcessMemory("after BGE load", { model: rerankModel });
         console.log("[rag:reranker] BGE pre-warm complete.");
       })
       .catch((err) => {
         console.error("[Backend] Transformers.js pre-warm failed:", err.message);
+        logProcessMemory("warmup failed");
       });
   }
 

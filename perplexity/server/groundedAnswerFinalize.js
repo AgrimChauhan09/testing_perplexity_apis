@@ -15,8 +15,10 @@ import {
 } from "./rochesterDatasheetUrl.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import {
-  applyVerifiedDatasheetMarkdown,
-  resolvePartHintForDatasheet,
+  applyVerifiedDatasheetsMarkdown,
+  datasheetPartsForTurn,
+  shouldAttachRochesterDatasheet,
+  stripDatasheetSections,
 } from "./rochesterDatasheetLinkInject.js";
 import { buildParametricDatasheetSourcesMarkdown } from "./parametricPresentation.js";
 import { rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
@@ -567,24 +569,15 @@ function formatRelatedQuestionsBlock(questions = []) {
   return `\n\n## Related questions\n${list.map((q) => `- ${q}`).join("\n")}`;
 }
 
-function injectVerifiedDatasheetLinks(body = "", searchResults = [], topicHint = "", userQuery = "") {
-  let out = String(body || "");
-  const resolved = resolvePartHintForDatasheet({ topicHint, userQuery, searchResults });
-  const part = resolved?.part || String(topicHint || "").trim();
-  if (!part) return out;
-
+function pdfUrlForPart(searchResults = [], part = "") {
   const ranked = selectResultsForOfficialSources(searchResults, {
     topicHint: part,
     query: `${part} datasheet`,
   });
-  let pdfUrl = "";
   for (const item of ranked) {
     if (!(item.officialCatalogRecord || item.sourceType === "catalog")) continue;
     const fromSnippet = catalogDatasheetUrlFromSnippet(item, part);
-    if (fromSnippet) {
-      pdfUrl = fromSnippet;
-      break;
-    }
+    if (fromSnippet) return fromSnippet;
   }
   for (const item of ranked) {
     const url = datasheetUrlFromResult(item);
@@ -594,14 +587,37 @@ function injectVerifiedDatasheetLinks(body = "", searchResults = [], topicHint =
       (datasheetUrlMatchesPart(url, part) ||
         (mpn && normalizePartKey(mpn) === normalizePartKey(part)))
     ) {
-      pdfUrl = url;
-      break;
+      return url;
     }
   }
-  if (!pdfUrl) pdfUrl = lookupTestpackDatasheetUrl(part);
-  if (!pdfUrl) return out;
+  return lookupTestpackDatasheetUrl(part) || "";
+}
 
-  return applyVerifiedDatasheetMarkdown(out, part, pdfUrl);
+function injectVerifiedDatasheetLinks(body = "", searchResults = [], options = {}) {
+  let out = String(body || "");
+  const userQuery = options.query || options.userQuery || "";
+  if (
+    !shouldAttachRochesterDatasheet(userQuery, {
+      messages: options.messages || [],
+      topicHint: options.topicHint || "",
+      conversationState: options.conversationState || null,
+      searchResults,
+    })
+  ) {
+    return stripDatasheetSections(out);
+  }
+
+  const parts = datasheetPartsForTurn(userQuery, {
+    topicHint: options.topicHint,
+    conversationState: options.conversationState,
+    searchResults,
+    messages: options.messages || [],
+  });
+  const entries = parts
+    .map((part) => ({ part, url: pdfUrlForPart(searchResults, part) }))
+    .filter((row) => row.url);
+  if (!entries.length) return out;
+  return applyVerifiedDatasheetsMarkdown(out, entries);
 }
 
 /**
@@ -647,8 +663,15 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   if (options.barePartNarrativeTurn) {
     body = body.replace(/\n##\s*Part details[\s\S]*?(?=\n##\s+[A-Za-z]|\s*$)/i, "\n\n").trim();
   }
-  if (options.pruneHollowDatasheet && !options.omitOfficialSources && !options.policyInformationalTurn) {
-    body = injectVerifiedDatasheetLinks(body, searchResults, topicHint, query);
+  if (options.skipDatasheetInject || options.conversationalTurn) {
+    body = stripDatasheetSections(body);
+  } else if (options.pruneHollowDatasheet && !options.omitOfficialSources && !options.policyInformationalTurn) {
+    body = injectVerifiedDatasheetLinks(body, searchResults, {
+      query,
+      topicHint,
+      messages: options.messages || [],
+      conversationState: options.conversationState || null,
+    });
   }
   body = body.replace(/\[([^\]]+)\]\(\s*\)/g, "$1");
 

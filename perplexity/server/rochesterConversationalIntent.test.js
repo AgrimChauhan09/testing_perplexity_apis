@@ -18,6 +18,20 @@ test("topic switch is conversational and skips retrieval", () => {
   assert.match(out.reply, /discuss|topic|focus|explore|next/i);
 });
 
+test("natural topic-switch wording also clears the prior part", () => {
+  for (const q of [
+    "lets discuss another topic",
+    "i want to discuss different topic",
+    "no i want to discuss another",
+    "I want to discuss a different topic",
+  ]) {
+    const out = classifyRochesterUserTurn(q, []);
+    assert.equal(out.intent, ROCHESTER_CONVERSATIONAL_INTENT.TOPIC_SWITCH, q);
+    assert.equal(out.skipRetrieval, true, q);
+    assert.equal(out.clearTopicContext, true, q);
+  }
+});
+
 test("the exact 'lets talk on different topic' wording clears the prior part", () => {
   const out = classifyRochesterUserTurn("lets talk on different topic", []);
   assert.equal(out.intent, ROCHESTER_CONVERSATIONAL_INTENT.TOPIC_SWITCH);

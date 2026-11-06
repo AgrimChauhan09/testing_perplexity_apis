@@ -928,6 +928,7 @@ export function buildRochesterTurnInstructions({
       comparison.clarifyPrompt ||
         `COMPARISON: **${comparison.pair[0]}** vs **${comparison.pair[1]}** only.`,
       "Use a compact comparison table for meaningful verified differences.",
+      `## Datasheet must include one verified PDF markdown link for **${comparison.pair[0]}** and one for **${comparison.pair[1]}** when URLs exist in EXTRACTED_PRODUCT_DATA. Never show only one of the two parts.`,
       "Do not introduce other MPNs.",
       "Do not claim the parts are the same SKU unless records explicitly say so."
     );

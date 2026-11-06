@@ -336,6 +336,8 @@ export async function searchDatasheetRag(query, topK = 5, options = {}) {
   const profiles = filterProfilesByManufacturerHint(listDatasheetRagProfiles(), hint);
   const comparison = resolveComparisonPairFromThread(messages, q);
 
+  const { logProcessMemory } = await import("./memoryDiagnostics.js");
+  logProcessMemory("RAG query start", { q: q.slice(0, 80), profiles: profiles.map((p) => p.id).join(",") });
   const pack = await orchestratedRetrieve(q, {
     topK: Math.min(Math.max(1, topK), 20),
     embedder,
@@ -350,6 +352,10 @@ export async function searchDatasheetRag(query, topK = 5, options = {}) {
     forceRag: Boolean(options.forceRag),
     requestedPart: options.requestedPart || constraints.namedPart || undefined,
     debug: Boolean(options.debug || process.env.RAG_RETRIEVAL_DEBUG === "1"),
+  });
+  logProcessMemory("RAG query end", {
+    hits: pack.results?.length || 0,
+    rerankMode: pack.rerank?.mode || pack.results?.[0]?.rerankerMode || "",
   });
 
   const hits = pack.results.map((h) => ({

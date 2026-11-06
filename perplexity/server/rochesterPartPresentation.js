@@ -8,9 +8,12 @@ import {
 } from "./rochesterDeterministicAnswers.js";
 import { rochesterQueryRequestsCommerce } from "./rochesterPrompt.js";
 import {
-  applyVerifiedDatasheetMarkdown,
-  resolvePartHintForDatasheet,
+  applyVerifiedDatasheetsMarkdown,
+  datasheetPartsForTurn,
+  shouldAttachRochesterDatasheet,
+  stripDatasheetSections,
 } from "./rochesterDatasheetLinkInject.js";
+import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import { isManufacturerBrandConfirmFollowUp, isTypoClarificationFollowUp } from "./conversationContext.js";
 import { isComparisonOrPluralReferenceQuery } from "./conversationEntities.js";
 
@@ -88,19 +91,29 @@ export function repairRochesterPartAnswerProse(text = "", options = {}) {
     return out.replace(/\n{3,}/g, "\n\n").trim();
   }
 
-  const dsHint = resolvePartHintForDatasheet({
-    topicHint: part,
-    userQuery,
-    conversationState: options.conversationState,
-  });
-  const mpn = dsHint?.part || part;
-  const pdfPick = mpn ? pickBestDatasheetUrl(results, mpn) : null;
-  const pdfUrl = pdfPick?.url || "";
-
-  if (mpn && pdfUrl && !isTypoClarificationFollowUp(userQuery)) {
-    out = applyVerifiedDatasheetMarkdown(out, mpn, pdfUrl);
-  } else if (mpn && pdfUrl && isTypoClarificationFollowUp(userQuery) && !/##\s*Datasheet/i.test(out)) {
-    out = applyVerifiedDatasheetMarkdown(out, mpn, pdfUrl);
+  if (
+    !shouldAttachRochesterDatasheet(userQuery, {
+      messages: options.messages || [],
+      topicHint: options.topicHint || part,
+      conversationState: options.conversationState,
+      searchResults: results,
+    })
+  ) {
+    out = stripDatasheetSections(out);
+  } else {
+    const parts = datasheetPartsForTurn(userQuery, {
+      topicHint: options.topicHint || part,
+      conversationState: options.conversationState,
+      searchResults: results,
+      messages: options.messages || [],
+    });
+    const entries = parts.map((mpn) => ({
+      part: mpn,
+      url: pickBestDatasheetUrl(results, mpn)?.url || lookupTestpackDatasheetUrl(mpn) || "",
+    }));
+    if (entries.some((row) => row.url)) {
+      out = applyVerifiedDatasheetsMarkdown(out, entries);
+    }
   }
 
   if (!isTypoClarificationFollowUp(userQuery) && !isComparisonOrPluralReferenceQuery(userQuery)) {

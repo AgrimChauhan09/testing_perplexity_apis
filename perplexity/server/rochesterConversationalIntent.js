@@ -29,6 +29,16 @@ const TOPIC_SWITCH_RE3 =
 const TOPIC_SWITCH_RE4 =
   /\b(?:let'?s|lets)\s+talk\s+(?:on|about)\s+(?:a\s+)?different\s+topic\b/i;
 
+/** "i want to discuss different topic" / "no i want to discuss another" */
+const TOPIC_SWITCH_RE5 =
+  /\b(?:i\s+)?(?:want\s+to|wanna)\s+(?:discuss|talk\s+about)\s+(?:a\s+|the\s+|something\s+)?(?:different|another|else)(?:\s+topic)?\b/i;
+
+const TOPIC_SWITCH_RE6 =
+  /\b(?:discuss|talk\s+about)\s+(?:a\s+|the\s+)?(?:different|another)\s+topic\b/i;
+
+const TOPIC_SWITCH_RE7 =
+  /\bno[,.]?\s+(?:i\s+)?(?:want\s+to\s+)?(?:discuss|talk)\s+another\b/i;
+
 const GREETING_ONLY_RE =
   /^(?:hey|hi|hello|howdy|namaste|hola|good\s+(?:morning|afternoon|evening))[\s!.?,]*$/i;
 
@@ -59,7 +69,15 @@ export function isExplicitTopicSwitchRequest(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 220) return false;
   if (extractPartCandidates(q, { max: 1 }).length) return false;
-  return TOPIC_SWITCH_RE.test(q) || TOPIC_SWITCH_RE2.test(q) || TOPIC_SWITCH_RE3.test(q) || TOPIC_SWITCH_RE4.test(q);
+  return (
+    TOPIC_SWITCH_RE.test(q) ||
+    TOPIC_SWITCH_RE2.test(q) ||
+    TOPIC_SWITCH_RE3.test(q) ||
+    TOPIC_SWITCH_RE4.test(q) ||
+    TOPIC_SWITCH_RE5.test(q) ||
+    TOPIC_SWITCH_RE6.test(q) ||
+    TOPIC_SWITCH_RE7.test(q)
+  );
 }
 
 function assistantAskedFollowUpQuestion(messages = []) {
