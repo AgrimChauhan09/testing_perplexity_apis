@@ -17,6 +17,11 @@ export function loadRetrievalConfig(env = process.env) {
     bm25TopK: num("BM25_TOP_K", 20),
     rrfTopK: num("RRF_TOP_K", 30),
     rerankTopK: num("RERANK_TOP_K", num("RAG_TOP_K", 8)),
+    /**
+     * Max chunks scored by BGE after RRF/boost (and after multi-collection merge).
+     * Independent of RRF_TOP_K so fusion can stay at 30 while inference stays small.
+     */
+    rerankCandidateLimit: Math.min(32, num("RAG_RERANK_CANDIDATE_LIMIT", 16)),
     rrfK: num("RRF_K", 60),
     chunksPath: env.RAG_CHUNKS_PATH || path.join(DEFAULT_OUTPUT_DIR, "chunks.jsonl"),
     bm25Enabled: !flag("RAG_BM25_DISABLED", false),

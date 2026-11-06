@@ -130,13 +130,29 @@ export async function runRetrievalPipeline(query, options = {}) {
   }));
   boosted.sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0));
 
-  const reranked = await rerankCandidates(query, boosted, {
-    model: cfg.rerankerModel,
-    topK: options.topK ?? cfg.rerankTopK,
-    enabled: cfg.rerankerEnabled,
-    embedder,
-    skipHfReranker: Boolean(options.skipHfReranker),
-  });
+  const deferRerank = Boolean(options.deferRerank);
+  const rerankLimit = Math.min(cfg.rerankCandidateLimit || 16, cfg.rrfTopK || 30);
+  const finalTopK = options.topK ?? cfg.rerankTopK;
+  // Multi-collection retrieve keeps the full RRF/boosted pool (up to RRF_TOP_K)
+  // and defers BGE until after merge. Single-collection still caps before BGE.
+  const rerankPool = deferRerank
+    ? boosted.slice(0, options.topK ?? cfg.rrfTopK)
+    : boosted.slice(0, rerankLimit);
+
+  const reranked = deferRerank
+    ? rerankPool.map((candidate, index) => ({
+        ...candidate,
+        rerankScore: candidate.finalScore ?? candidate.rrfScore ?? candidate.similarity ?? 0,
+        rerankRank: index + 1,
+        rerankerMode: "deferred",
+      }))
+    : await rerankCandidates(query, rerankPool, {
+        model: cfg.rerankerModel,
+        topK: finalTopK,
+        enabled: cfg.rerankerEnabled,
+        embedder,
+        skipHfReranker: Boolean(options.skipHfReranker),
+      });
 
   let results = reranked.map((h) => ({
     ...h,
@@ -159,7 +175,7 @@ export async function runRetrievalPipeline(query, options = {}) {
     }));
     results = filterResultsForProductScope(mapped, requestedPart).slice(
       0,
-      options.topK ?? cfg.rerankTopK
+      deferRerank ? options.topK ?? cfg.rrfTopK : finalTopK
     );
   }
 
@@ -170,11 +186,11 @@ export async function runRetrievalPipeline(query, options = {}) {
           textMentionsPart(h.text, requestedPart) &&
           !chunkConflictsWithRequestedPart(h, requestedPart)
       )
-      .slice(0, options.topK ?? cfg.rerankTopK);
+      .slice(0, deferRerank ? options.topK ?? cfg.rrfTopK : finalTopK);
     if (rescue.length) results = rescue;
   }
 
-  if (corpusAvailable && cfg.chunksPath) {
+  if (!deferRerank && corpusAvailable && cfg.chunksPath) {
     results = await enrichHitsWithDocumentSpecs(results, cfg.chunksPath, {
       maxExtraPerDoc: Number(process.env.RAG_SPEC_EXTRA_CHUNKS || 5),
       requestedPart: requestedPart || "",
