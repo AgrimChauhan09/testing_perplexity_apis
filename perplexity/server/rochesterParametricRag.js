@@ -346,6 +346,8 @@ async function fetchCatalogWithTimeout(userQuery, clientConfig) {
  */
 export async function searchParametricDatasheetRag(userQuery, clientConfig, options = {}) {
   const t0 = Date.now();
+  const { logProcessMemory } = await import("./memoryDiagnostics.js");
+  logProcessMemory("parametric RAG start");
   const mergedQuery = options.messages?.length
     ? buildMergedParametricUserQuery(options.messages, userQuery)
     : userQuery;
@@ -544,6 +546,11 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
   console.log(
     `[parametric_rag] total ${Date.now() - t0}ms verified=${verified.length} partial=${partial.length}`
   );
+  logProcessMemory("parametric RAG end", {
+    ms: Date.now() - t0,
+    verified: verified.length,
+    partial: partial.length,
+  });
 
   return { searchResults, requirements, validationSummary };
 }

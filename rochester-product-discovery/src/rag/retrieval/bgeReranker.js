@@ -251,11 +251,27 @@ export async function rerankCandidates(
   }
 
   console.log(`[rag:reranker] scoring ${candidates.length} candidate(s) with BGE (batch=${rerankBatchSize()}).`);
+  try {
+    const { logProcessMemory } = await import(
+      "../../../../perplexity/server/memoryDiagnostics.js"
+    );
+    logProcessMemory("BGE infer start", { pairs: candidates.length, batch: rerankBatchSize() });
+  } catch {
+    /* diagnostics optional if server path unavailable */
+  }
   let scored = await withBgeInferenceLock(() => scoreWithBge(pipe, query, candidates));
   scored.sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0));
   scored = scored.slice(0, topK).map((c, i) => ({ ...c, rerankRank: i + 1 }));
   const mode = scored.every((c) => c.rerankerMode === "bge_cross_encoder") ? "bge_cross_encoder" : "mixed";
   console.log(`[rag:reranker] done mode=${mode} topScore=${scored[0]?.rerankScore ?? "n/a"}`);
+  try {
+    const { logProcessMemory } = await import(
+      "../../../../perplexity/server/memoryDiagnostics.js"
+    );
+    logProcessMemory("BGE infer end", { pairs: candidates.length, mode });
+  } catch {
+    /* diagnostics optional if server path unavailable */
+  }
   return scored;
 }
 

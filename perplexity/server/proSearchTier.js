@@ -2551,7 +2551,12 @@ export async function streamProTierAnswer({
     );
   }
 
-  if (clientConfig.clientId === "rochester-electronics" && useGroqSynthesis && !rochesterListDeterministic) {
+  if (
+    clientConfig.clientId === "rochester-electronics" &&
+    useGroqSynthesis &&
+    !rochesterListDeterministic &&
+    !rochesterConversationalAnswer
+  ) {
     const parametricResearch =
       isRochesterParametricEngineeringQuery(userQuery);
     const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
@@ -2638,7 +2643,10 @@ export async function streamProTierAnswer({
       nearMissTurn,
       barePartNarrativeTurn,
       policyInformationalTurn: ragPolicyTurn,
-      pruneHollowDatasheet: isRochester,
+      pruneHollowDatasheet: isRochester && !rochesterConversationalAnswer,
+      skipDatasheetInject: Boolean(rochesterConversationalAnswer),
+      conversationalTurn: Boolean(rochesterConversationalAnswer),
+      messages,
       companyName: clientName(clientConfig),
       parametricResearch: isRochesterParametricEngineeringQuery(userQuery),
       omitOfficialSources: isRochester && !wantOfficialSources,
