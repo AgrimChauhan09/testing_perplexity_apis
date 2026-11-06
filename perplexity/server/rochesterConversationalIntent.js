@@ -4,6 +4,14 @@
  */
 
 import { extractPartCandidates } from "./partNumbers.js";
+import {
+  buildUnderspecifiedComparisonReply,
+  collectUserIntroducedParts,
+  isComparisonOrPluralReferenceQuery,
+  isComparisonSummaryRequest,
+  parseRequestedUnitCount,
+  resolveComparisonPairFromThread,
+} from "./conversationEntities.js";
 
 function stripRelatedQuestionsSection(content = "") {
   return String(content).replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();
@@ -14,6 +22,9 @@ export const ROCHESTER_CONVERSATIONAL_INTENT = {
   ACKNOWLEDGEMENT: "acknowledgement",
   SMALL_TALK: "small_talk",
   TOPIC_SWITCH: "topic_switch",
+  COMPARISON_CLARIFY: "comparison_clarify",
+  QUANTITY_CLARIFY: "quantity_clarify",
+  CONFIRM_PART_MATCH: "confirm_part_match",
   NONE: "none",
 };
 
@@ -39,6 +50,9 @@ const TOPIC_SWITCH_RE6 =
 const TOPIC_SWITCH_RE7 =
   /\bno[,.]?\s+(?:i\s+)?(?:want\s+to\s+)?(?:discuss|talk)\s+another\b/i;
 
+const TOPIC_SWITCH_RE8 =
+  /\b(?:(?:i\s+)?(?:want\s+to|wanna)|let'?s|lets)?\s*(?:discuss|talk\s+about|switch\s+to|move\s+(?:on\s+)?to)\s+(?:the\s+|a\s+)?next\s+topic\b/i;
+
 const GREETING_ONLY_RE =
   /^(?:hey|hi|hello|howdy|namaste|hola|good\s+(?:morning|afternoon|evening))[\s!.?,]*$/i;
 
@@ -60,7 +74,7 @@ const SMALL_TALK_RE =
   /^(?:how\s+are\s+you(?:\s+doing)?|what\s+can\s+you\s+(?:help|do)|how\s+can\s+you\s+help)[\s!.?,]*$/i;
 
 const AWAITING_NEW_TOPIC_ASSISTANT_RE =
-  /\b(what would you like to discuss|what topic would you like|what would you like to explore|discuss next|talk about next|like to discuss\?|explore next|switch topic|change topic|different device|another component|moving to a different)\b/i;
+  /\b(what would you like to discuss|what topic would you like|what would you like to explore|discuss next|talk about next|like to discuss\?|explore next|switch topic|change topic|different device|another component|moving to a different|focus on|look at now|what should we look|what do you want to talk)\b/i;
 
 const RETRIEVAL_LEAD_RE =
   /\b(find|show|list|recommend|suggest|stock|price|pricing|cost|availability|datasheet|regulator|mpn|part\s+number|return\s+policy|warranty|obsolete|broker|spec|voltage|compare|explain|tell\s+me\s+about|what\s+is|how\s+does)\b/i;
@@ -76,7 +90,8 @@ export function isExplicitTopicSwitchRequest(text = "") {
     TOPIC_SWITCH_RE4.test(q) ||
     TOPIC_SWITCH_RE5.test(q) ||
     TOPIC_SWITCH_RE6.test(q) ||
-    TOPIC_SWITCH_RE7.test(q)
+    TOPIC_SWITCH_RE7.test(q) ||
+    TOPIC_SWITCH_RE8.test(q)
   );
 }
 
@@ -140,6 +155,78 @@ export function assistantPromptedForNewTopic(messages = []) {
   const body = lastAssistantBodyBeforeCurrentUser(messages);
   if (!body) return false;
   return AWAITING_NEW_TOPIC_ASSISTANT_RE.test(body);
+}
+
+export function assistantAskedPartMatchConfirmation(messages = []) {
+  const body = lastAssistantBodyBeforeCurrentUser(messages);
+  if (!body) return false;
+  return (
+    /\blook like the part you meant\b/i.test(body) ||
+    /\bbest suffix match we list\b/i.test(body) ||
+    /\bclosest (?:catalogue )?match\b/i.test(body)
+  );
+}
+
+export function extractAssistantSuggestedMatchMpn(messages = []) {
+  const body = lastAssistantBodyBeforeCurrentUser(messages);
+  if (!body) return "";
+  const m =
+    body.match(/Does \*\*([^*]+)\*\* look like the part you meant/i) ||
+    body.match(/best suffix match we list is \*\*([^*]+)\*\*/i) ||
+    body.match(/closest (?:catalogue )?match[^.!?\n]*\*\*([^*]+)\*\*/i) ||
+    body.match(/closest listed part is \*\*([^*]+)\*\*/i);
+  if (!m?.[1]) return "";
+  return extractPartCandidates(m[1], { max: 1 })[0] || String(m[1]).trim();
+}
+
+function lastTopicResetIndex(messages = []) {
+  const list = Array.isArray(messages) ? messages : [];
+  let reset = -1;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]?.role !== "user") continue;
+    if (isExplicitTopicSwitchRequest(String(list[i].content || ""))) reset = i;
+  }
+  return reset;
+}
+
+function userNamedPartAfterTopicReset(messages = []) {
+  const list = Array.isArray(messages) ? messages : [];
+  const reset = lastTopicResetIndex(list);
+  if (reset < 0) return collectUserIntroducedParts(list).length > 0;
+  const lastUser = [...list].map((m, i) => (m?.role === "user" ? i : -1)).filter((i) => i >= 0).pop();
+  for (let i = reset + 1; i < list.length; i++) {
+    if (list[i]?.role !== "user") continue;
+    if (i === lastUser) continue;
+    if (extractPartCandidates(String(list[i].content || ""), { max: 1 }).length) return true;
+  }
+  return false;
+}
+
+function isOrphanCommerceQuantityTurn(userQuery = "", messages = []) {
+  const q = String(userQuery || "").trim();
+  if (!q || extractPartCandidates(q, { max: 1 }).length) return false;
+  const qty = parseRequestedUnitCount(q);
+  const stockAsk =
+    /\b(stock|availability|price|pricing|units?|pieces?|pcs|quantity|qty)\b/i.test(q);
+  if (!qty && !stockAsk) return false;
+  if (lastTopicResetIndex(messages) >= 0 || assistantPromptedForNewTopic(messages)) {
+    return !userNamedPartAfterTopicReset(messages);
+  }
+  const list = Array.isArray(messages) ? messages : [];
+  const lastUser = [...list]
+    .map((m, i) => (m?.role === "user" ? i : -1))
+    .filter((i) => i >= 0)
+    .pop();
+  const prior = list.filter((_, i) => i !== lastUser);
+  return collectUserIntroducedParts(prior).length === 0;
+}
+
+export function buildOrphanQuantityClarifyReply(userQuery = "") {
+  const qty = parseRequestedUnitCount(userQuery);
+  if (qty) {
+    return `I can check stock and pricing for **${qty.toLocaleString("en-US")} units** — which orderable part number should I use?`;
+  }
+  return "Which orderable part number should I check stock and pricing for?";
 }
 
 function pickVariant(lines = [], { avoidSimilarTo = "" } = {}) {
@@ -292,6 +379,33 @@ export function classifyRochesterUserTurn(userQuery = "", messages = []) {
     };
   }
 
+  if (isOrphanCommerceQuantityTurn(q, messages)) {
+    return {
+      intent: ROCHESTER_CONVERSATIONAL_INTENT.QUANTITY_CLARIFY,
+      skipRetrieval: true,
+      clearTopicContext: true,
+      reply: buildOrphanQuantityClarifyReply(q),
+    };
+  }
+
+  if (
+    (isComparisonOrPluralReferenceQuery(q) || /\bcompare\b/i.test(q)) &&
+    !isComparisonSummaryRequest(q)
+  ) {
+    const namedNow = extractPartCandidates(q, { max: 2 });
+    const comparison = resolveComparisonPairFromThread(messages, q);
+    if (namedNow.length < 2 && comparison.pair.length < 2) {
+      const known =
+        namedNow[0] || collectUserIntroducedParts(messages).slice(-1)[0] || "";
+      return {
+        intent: ROCHESTER_CONVERSATIONAL_INTENT.COMPARISON_CLARIFY,
+        skipRetrieval: true,
+        clearTopicContext: false,
+        reply: buildUnderspecifiedComparisonReply(known),
+      };
+    }
+  }
+
   if (isConversationalGreeting(q)) {
     return {
       intent: ROCHESTER_CONVERSATIONAL_INTENT.GREETING,
@@ -311,6 +425,17 @@ export function classifyRochesterUserTurn(userQuery = "", messages = []) {
       reply: buildRochesterConversationalReply(ROCHESTER_CONVERSATIONAL_INTENT.SMALL_TALK, {
         messages,
       }),
+    };
+  }
+
+  if (isPureConversationalAcknowledgement(q) && assistantAskedPartMatchConfirmation(messages)) {
+    const confirmed = extractAssistantSuggestedMatchMpn(messages);
+    return {
+      intent: ROCHESTER_CONVERSATIONAL_INTENT.CONFIRM_PART_MATCH,
+      skipRetrieval: false,
+      clearTopicContext: false,
+      confirmedMpn: confirmed,
+      reply: "",
     };
   }
 

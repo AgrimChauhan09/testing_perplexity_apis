@@ -2,6 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanAiResponseText, promoteFactLinesToLists } from "./cleanAiResponseText.js";
 
+test("strips bold markers from markdown link labels", () => {
+  const cleaned = cleanAiResponseText(
+    "[**EN87C196NT** product page](https://www.rocelec.com/part/EN87C196NT)"
+  );
+  assert.match(cleaned, /\[EN87C196NT product page\]\(https:\/\/www\.rocelec\.com/);
+  assert.doesNotMatch(cleaned, /\[\*\*/);
+});
+
 test("preserves markdown links outside tables (Official sources)", () => {
   const sample = [
     "## Official sources",

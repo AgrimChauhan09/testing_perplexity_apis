@@ -2,14 +2,19 @@
  * Per-product conversation memory — attributes stay bound to one MPN; merge, never wipe.
  */
 import {
+  buildUnderspecifiedComparisonReply,
   collectRecentAssistantProductOrder,
   collectUserIntroducedParts,
   isComparisonOrPluralReferenceQuery,
+  isComparisonSummaryRequest,
   isOrdinalProductReferenceQuery,
   parseProductListingTableHeader,
+  parseRequestedUnitCount as parseRequestedUnitCountShared,
+  pendingCommerceQuantityAwaitingMpn,
   resolveComparisonPairFromThread,
   resolveOrdinalProductIndex,
 } from "./conversationEntities.js";
+import { isAttributeFacetQuestion } from "./conversationContext.js";
 import { collectCanonicalAssistantProductOrder } from "./conversationContext.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 import {
@@ -459,7 +464,8 @@ export function formatFieldAnswer(rec, fieldKey) {
 
 export function isFacetAttributeFollowUp(text = "") {
   const q = String(text || "").trim();
-  if (!q || q.length > 200) return false;
+  if (!q || q.length > 240) return false;
+  if (isAttributeFacetQuestion(q)) return true;
   if (isOrdinalProductReferenceQuery(q)) return true;
   if (/\b(who|what)\s+is\b/i.test(q) && /\b(manufacturer|category|package|rohs|description|voltage)\b/i.test(q)) {
     return true;
@@ -560,6 +566,8 @@ function parseStockCountFromField(stockRaw = "") {
 function parseRequestedUnitCount(text = "") {
   const raw = String(text || "");
   if (isEngineeringSpecNumericTurn(raw)) return null;
+  const shared = parseRequestedUnitCountShared(raw);
+  if (shared) return shared;
   const q = raw.replace(/,/g, "");
 
   let m = q.match(/\b(\d{1,9})\s*(?:units?|pcs|pieces?|qty)\b/i);
@@ -635,7 +643,8 @@ function parseReelQuantityFromPackaging(packagingRaw = "") {
 export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", memory = null, messages = []) {
   const qtyFollowUp = isProcurementQuantityFollowUp(userQuery);
   const priceFollowUp = isStockOrPriceFollowUp(userQuery);
-  if (!memory || !activePart || (!qtyFollowUp && !priceFollowUp)) return null;
+  const pendingQty = pendingCommerceQuantityAwaitingMpn(messages, userQuery);
+  if (!memory || !activePart || (!qtyFollowUp && !priceFollowUp && !pendingQty)) return null;
   const rec = getProductRecord(memory, activePart);
   if (!rec) return null;
 
@@ -651,7 +660,9 @@ export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", 
   const priceRaw = getPrimaryField(rec, "price");
   const tiers = priceTiersFromRecord(rec);
   const requested =
-    parseRequestedUnitCount(userQuery) || lastRequestedQuantityInThread(messages);
+    parseRequestedUnitCount(userQuery) ||
+    pendingQty ||
+    lastRequestedQuantityInThread(messages);
   const wholeQtyPhrase =
     /\b(whole|full|entire|all)\s+(of\s+the\s+)?quantity\b/i.test(userQuery) ||
     /\bsupply\s+the\s+whole\b/i.test(userQuery) ||
@@ -1052,9 +1063,12 @@ function cellForComparison(rec, fieldKey) {
 
 export function tryBuildComparisonAnswerFromMemory(userQuery = "", messages = [], memory = null) {
   if (!memory) return null;
+  if (isComparisonSummaryRequest(userQuery)) return null;
   const resolved = resolveComparisonPairFromThread(messages, userQuery);
-  if (resolved.needsClarification && resolved.clarifyPrompt) {
-    return { clarify: resolved.clarifyPrompt };
+  if (resolved.summaryOnly) return null;
+  if (resolved.needsClarification) {
+    const known = resolved.clarifyPrompt?.match(/\*\*([^*]+)\*\*/)?.[1] || "";
+    return { clarify: buildUnderspecifiedComparisonReply(known) };
   }
   if (resolved.pair.length !== 2) return null;
   if (!isComparisonOrPluralReferenceQuery(userQuery) && !/\bcompare\b/i.test(userQuery)) {
@@ -1064,7 +1078,10 @@ export function tryBuildComparisonAnswerFromMemory(userQuery = "", messages = []
   const [a, b] = resolved.pair;
   const recA = getProductRecord(memory, a);
   const recB = getProductRecord(memory, b);
-  if (!recA && !recB) return null;
+  if (!recA || !recB) return null;
+  const recHasFacts = (rec) =>
+    COMPARISON_ROW_KEYS.some((key) => cellForComparison(rec, key) !== "Not available");
+  if (!recHasFacts(recA) || !recHasFacts(recB)) return null;
 
   const rows = [];
   for (const key of COMPARISON_ROW_KEYS) {
@@ -1092,7 +1109,12 @@ export function tryAnswerProcurementFromCatalogResults(
   catalogResults = [],
   messages = []
 ) {
-  if (!activePart || (!isProcurementQuantityFollowUp(userQuery) && !isStockOrPriceFollowUp(userQuery))) {
+  if (
+    !activePart ||
+    (!isProcurementQuantityFollowUp(userQuery) &&
+      !isStockOrPriceFollowUp(userQuery) &&
+      !pendingCommerceQuantityAwaitingMpn(messages, userQuery))
+  ) {
     return null;
   }
   const memory = {

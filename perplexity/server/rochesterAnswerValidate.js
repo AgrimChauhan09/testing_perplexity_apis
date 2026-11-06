@@ -367,14 +367,21 @@ export function validateRochesterAnswer(text = "", options = {}) {
       requestedForNearMiss
     );
     if (nearMissTurn) {
-      const nearMiss = buildRochesterNearMissEvidenceAnswer(
-        options.searchResults,
-        requestedForNearMiss,
-        options.userQuery
-      );
-      if (nearMiss) {
-        out = nearMiss;
-        issues.push("near_miss_evidence_override");
+      const substantialResearch =
+        /##\s*Technical overview/i.test(out) &&
+        String(out).length >= 400 &&
+        (out.includes(requestedForNearMiss) ||
+          /##\s*Technical overview\s+[—-]/i.test(out));
+      if (!substantialResearch) {
+        const nearMiss = buildRochesterNearMissEvidenceAnswer(
+          options.searchResults,
+          requestedForNearMiss,
+          options.userQuery
+        );
+        if (nearMiss) {
+          out = nearMiss;
+          issues.push("near_miss_evidence_override");
+        }
       }
     } else {
       out = repairRochesterPartAnswerProse(out, {

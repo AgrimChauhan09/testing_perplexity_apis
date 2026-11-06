@@ -5,6 +5,8 @@ import {
   resolveEvidencePartMatch,
   buildRochesterNearMissEvidenceAnswer,
   shouldReplaceWithNearMissEvidenceAnswer,
+  isRochesterHouseSkuAlias,
+  isNearMissPartEvidenceTurn,
 } from "./rochesterDeterministicAnswers.js";
 
 const ragRows = [
@@ -79,4 +81,42 @@ test("shouldReplace when LLM returns only not verified", () => {
     ),
     true
   );
+});
+
+const pefCatalog = [
+  {
+    title: "PEF24628EV1X-ROC | MaxLinear",
+    url: "https://www.rocelec.com/part/PEF24628EV1X-ROC",
+    snippet: "Rochester SKU: PEF24628EV1X-ROC\nManufacturer: MaxLinear\nDescription: Four-channel SHDSL transceiver\nPackage: 324-PLBGA",
+    sourceType: "catalog",
+    officialCatalogRecord: true,
+    listProductMpn: "PEF24628EV1X-ROC",
+  },
+];
+
+test("PEF24628EV1X vs PEF24628EV1X-ROC is the same Rochester line, not a typo", () => {
+  assert.equal(isRochesterHouseSkuAlias("PEF24628EV1X", "PEF24628EV1X-ROC"), true);
+  const match = resolveEvidencePartMatch(pefCatalog, "PEF24628EV1X");
+  assert.equal(match.exact, true);
+  assert.equal(isNearMissPartEvidenceTurn(pefCatalog, "PEF24628EV1X"), false);
+});
+
+test("a full Groq overview of PEF24628EV1X is not replaced by the confirm-suffix template", () => {
+  const groq = `PEF24628EV1X is a MaxLinear-designed, Rochester-stocked system-on-chip that implements a four-channel SHDSL transceiver.\n\n## Technical overview — PEF24628EV1X\n- **Manufacturer:** MaxLinear\n- **Package:** 324-pin PLBGA\n- **RoHS:** Yes\n`;
+  assert.equal(
+    shouldReplaceWithNearMissEvidenceAnswer(
+      groq,
+      pefCatalog,
+      "PEF24628EV1X",
+      "tell me about PEF24628EV1X"
+    ),
+    false
+  );
+});
+
+test("true suffix near-miss STM806SM6 vs STM806SM6F still flags", () => {
+  const match = resolveEvidencePartMatch(ragRows, "STM806SM6");
+  assert.equal(match.exact, false);
+  assert.equal(match.listedPart, "STM806SM6F");
+  assert.equal(isNearMissPartEvidenceTurn(ragRows, "STM806SM6"), true);
 });

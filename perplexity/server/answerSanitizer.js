@@ -1,5 +1,6 @@
 /** Clean Groq grounded answers (Search API + synthesis) — not Sonar footnotes. */
 import { naturalizeAssistantVoice } from "./assistantVoice.js";
+import { extractLastComparisonSummary } from "./conversationEntities.js";
 
 /** Groq OSS models sometimes emit planning text before the user-facing answer. */
 export function stripModelReasoningLeak(text = "") {
@@ -46,7 +47,12 @@ export function sanitizeGroundedAnswerText(text = "", options = {}) {
     out = promoteParameterSpecTablesToBullets(out);
   }
   out = cleanFormattingArtifacts(out);
+  out = dropHollowMarkdownTableColumns(out);
   out = pruneHollowSpecTableRows(out);
+  out = sanitizeMarkdownLinkLabels(out);
+  if (options.comparisonSummary) {
+    out = finalizeComparisonSummaryText(out, options.messages);
+  }
   if (!options.parametricResearch) {
     out = flattenRochesterResearchHeadings(out);
   }
@@ -202,6 +208,114 @@ function parseMarkdownTableCells(line = "") {
   const t = String(line || "").trim();
   const cleaned = t.replace(/^\|/, "").replace(/\|$/, "");
   return cleaned.split("|").map((c) => c.trim().replace(/\\\|/g, "|"));
+}
+
+function formatMarkdownTableRow(cells = []) {
+  return `| ${cells.map((c) => String(c ?? "").trim()).join(" | ")} |`;
+}
+
+const HOLLOW_TABLE_CELL =
+  /^(?:\/|-|—|–|\.|n\/?a|n\.a\.|not available|\[?\d+\]?|)$/i;
+const CITATION_COL_HEADER =
+  /^(source|sources|citation|citations|ref\.?|refs\.?|reference|references)$/i;
+
+/** Drop Source/citation columns and any column whose data cells are all placeholders. */
+export function dropHollowMarkdownTableColumns(text = "") {
+  const lines = String(text || "").split("\n");
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (isTableLine(line) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const block = [line, lines[i + 1]];
+      i += 2;
+      while (i < lines.length && isTableLine(lines[i]) && !isTableSep(lines[i])) {
+        block.push(lines[i]);
+        i += 1;
+      }
+      out.push(...rewriteTableDropHollowColumns(block));
+      continue;
+    }
+    out.push(line);
+    i += 1;
+  }
+  return out.join("\n");
+}
+
+function rewriteTableDropHollowColumns(block = []) {
+  if (block.length < 2) return block;
+  const header = parseMarkdownTableCells(block[0]);
+  const dataRows = block.slice(2).map(parseMarkdownTableCells);
+  const keep = [];
+  for (let c = 0; c < header.length; c += 1) {
+    const name = String(header[c] || "").replace(/\*\*/g, "").trim();
+    if (CITATION_COL_HEADER.test(name)) continue;
+    const values = dataRows.map((row) => String(row[c] ?? "").trim());
+    if (values.length && values.every((v) => HOLLOW_TABLE_CELL.test(v))) continue;
+    keep.push(c);
+  }
+  if (keep.length === header.length) return block;
+  if (keep.length === 0) return [];
+  return block.map((line, idx) => {
+    if (idx === 1 || isTableSep(line)) {
+      return formatMarkdownTableRow(keep.map(() => "---"));
+    }
+    const cells = parseMarkdownTableCells(line);
+    return formatMarkdownTableRow(keep.map((c) => cells[c] ?? ""));
+  });
+}
+
+/** Remove markdown tables (used for comparison-summary turns). */
+export function stripMarkdownTables(text = "") {
+  const lines = String(text || "").split("\n");
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (isTableLine(lines[i]) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      i += 2;
+      while (i < lines.length && isTableLine(lines[i]) && !isTableSep(lines[i])) {
+        i += 1;
+      }
+      while (out.length && !String(out[out.length - 1]).trim()) out.pop();
+      continue;
+    }
+    out.push(lines[i]);
+    i += 1;
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** Keep [label](url) clickable without leaking ** or \_ in the visible label. */
+export function sanitizeMarkdownLinkLabels(text = "") {
+  return String(text || "").replace(
+    /\[([^\]]+)\]\((https?:\/\/[^)\s]+|\/[^)\s]+)\)/g,
+    (_, label, url) => {
+      const clean = String(label)
+        .replace(/\\([*_`\[\]])/g, "$1")
+        .replace(/\*{1,2}/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      return `[${clean || "link"}](${url})`;
+    }
+  );
+}
+
+function comparisonSummaryCoreProse(text = "") {
+  return String(text || "")
+    .replace(/#{1,3}\s*Datasheet[\s\S]*/i, "")
+    .replace(/For order-specific confirmation[\s\S]*/i, "")
+    .replace(/\[[^\]]+\]\([^)]+\)/g, "")
+    .replace(/#{1,3}\s*Summary\s*/gi, "")
+    .replace(/#{1,3}\s*Comparison\s*/gi, "")
+    .trim();
+}
+
+export function finalizeComparisonSummaryText(text = "", messages = []) {
+  let out = stripMarkdownTables(text);
+  out = out.replace(/^#{1,3}\s*Comparison\s*$/gim, "").replace(/\n{3,}/g, "\n\n").trim();
+  if (comparisonSummaryCoreProse(out).length >= 80) return out;
+  const reused = extractLastComparisonSummary(messages);
+  return reused || out;
 }
 
 function isParameterStyleTableHeader(line = "") {

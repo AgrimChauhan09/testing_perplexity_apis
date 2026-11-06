@@ -22,6 +22,7 @@ import { isRochesterCatalogLookupQuery } from "./rochesterDeterministicAnswers.j
 import { isRochesterParametricEngineeringQuery } from "./rochesterPrompt.js";
 import { buildMergedParametricUserQuery } from "./rochesterQueryConstraints.js";
 import { sliceMessagesForActiveTopicWindow } from "./conversationContext.js";
+import { pendingCommerceQuantityAwaitingMpn } from "./conversationEntities.js";
 import {
   collectRecommendedMpnsFromThread,
   isCompareClosestMatchesQuery,
@@ -400,6 +401,17 @@ export function interpretRochesterRetrievalStrategy(userQuery = "", messages = [
     return {
       strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
       reason: "quantity_pricing_live_catalog",
+      commerceSupplement: true,
+      queryRoute,
+    };
+  }
+  if (
+    pendingCommerceQuantityAwaitingMpn(messages, userQuery) &&
+    (topicHint || extractPartCandidates(userQuery, { max: 1 })[0])
+  ) {
+    return {
+      strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
+      reason: "pending_quantity_named_mpn",
       commerceSupplement: true,
       queryRoute,
     };
