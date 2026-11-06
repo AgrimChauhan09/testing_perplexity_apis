@@ -7,6 +7,29 @@ let rerankerFailureReason = null;
 let loggedLightweightHint = false;
 /** @internal test hook */
 let rerankerPipelineOverride = null;
+/** Serialize native ORT forwards so parallel manufacturer/discovery retrieves cannot overlap on CPU. */
+let bgeInferenceLock = Promise.resolve();
+let bgeInFlight = 0;
+let bgePeakInFlight = 0;
+let bgeInferenceRuns = 0;
+
+async function withBgeInferenceLock(fn) {
+  const previous = bgeInferenceLock;
+  let release = () => {};
+  bgeInferenceLock = new Promise((resolve) => {
+    release = resolve;
+  });
+  await previous.catch(() => {});
+  bgeInFlight += 1;
+  bgePeakInFlight = Math.max(bgePeakInFlight, bgeInFlight);
+  bgeInferenceRuns += 1;
+  try {
+    return await fn();
+  } finally {
+    bgeInFlight -= 1;
+    release();
+  }
+}
 
 function envFlagTrue(key) {
   const v = String(process.env[key] ?? "").trim().toLowerCase();
@@ -228,7 +251,7 @@ export async function rerankCandidates(
   }
 
   console.log(`[rag:reranker] scoring ${candidates.length} candidate(s) with BGE (batch=${rerankBatchSize()}).`);
-  let scored = await scoreWithBge(pipe, query, candidates);
+  let scored = await withBgeInferenceLock(() => scoreWithBge(pipe, query, candidates));
   scored.sort((a, b) => (b.rerankScore ?? 0) - (a.rerankScore ?? 0));
   scored = scored.slice(0, topK).map((c, i) => ({ ...c, rerankRank: i + 1 }));
   const mode = scored.every((c) => c.rerankerMode === "bge_cross_encoder") ? "bge_cross_encoder" : "mixed";
@@ -242,6 +265,9 @@ export function resetRerankerCache() {
   rerankerFailureReason = null;
   loggedLightweightHint = false;
   rerankerPipelineOverride = null;
+  bgeInFlight = 0;
+  bgePeakInFlight = 0;
+  bgeInferenceRuns = 0;
 }
 
 /** @internal Inject a mock pipeline in unit tests. */
@@ -256,5 +282,8 @@ export function getRerankerStatus() {
     failed: rerankerFailed,
     failureReason: rerankerFailureReason,
     loaded: Boolean(rerankerPromise) && !rerankerFailed,
+    inferenceRuns: bgeInferenceRuns,
+    inFlight: bgeInFlight,
+    peakInFlight: bgePeakInFlight,
   };
 }

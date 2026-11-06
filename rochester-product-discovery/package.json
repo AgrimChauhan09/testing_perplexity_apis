@@ -46,6 +46,8 @@
     "rag:query": "node src/rag/cliQuery.js",
     "test:rag-production": "node --test src/rag/ragProduction.test.js",
     "test:rag-bge": "node --test src/rag/retrieval/bgeReranker.test.js",
+    "test:rag-multi": "node --test src/rag/multiManufacturerRetrieve.test.js",
+    "rag:bench-bge-merge": "node src/rag/scripts/benchMergedBge.mjs",
     "rag:test-bge-live": "node src/rag/scripts/testBgeReranker.mjs"
   },
   "dependencies": {

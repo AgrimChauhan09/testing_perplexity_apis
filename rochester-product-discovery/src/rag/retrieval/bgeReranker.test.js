@@ -6,6 +6,7 @@ import {
   resetRerankerCache,
   isBgeRerankerRequested,
   setRerankerPipelineForTests,
+  getRerankerStatus,
 } from "./bgeReranker.js";
 
 const ORIG_ENV = { ...process.env };
@@ -66,4 +67,30 @@ test("BGE ranks raw logits rather than saturated text-classification probabiliti
   assert.equal(ranked[0].rerankerMode, "bge_cross_encoder");
   assert.equal(ranked[0].rerankScore, 2.5);
   assert.equal(ranked[1].rerankScore, -6.5);
+});
+
+test("BGE inference lock serializes overlapping rerank calls", async () => {
+  process.env.RAG_RERANKER_USE_BGE = "true";
+  let current = 0;
+  let peak = 0;
+  setRerankerPipelineForTests({
+    tokenizer: async (queries) => {
+      current += 1;
+      peak = Math.max(peak, current);
+      await new Promise((r) => setTimeout(r, 40));
+      current -= 1;
+      return { queries };
+    },
+    model: async ({ queries }) => ({
+      logits: { data: Float32Array.from(queries.map(() => 1)), dims: [queries.length, 1] },
+    }),
+  });
+  const cands = [{ chunkId: "a", text: "alpha", finalScore: 0.1 }];
+  await Promise.all([
+    rerankCandidates("q", cands, { enabled: true, topK: 1 }),
+    rerankCandidates("q", cands, { enabled: true, topK: 1 }),
+  ]);
+  assert.equal(peak, 1);
+  assert.equal(getRerankerStatus().peakInFlight, 1);
+  assert.equal(getRerankerStatus().inferenceRuns, 2);
 });
