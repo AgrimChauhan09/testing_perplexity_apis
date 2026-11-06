@@ -6,6 +6,7 @@ import {
   isComparisonOrPluralReferenceQuery,
   isOrdinalProductReferenceQuery,
   parseOrderedProductsFromAssistantBody,
+  pendingCommerceQuantityAwaitingMpn,
   resolveComparisonPairFromThread,
   resolveOrdinalProductIndex,
 } from "./conversationEntities.js";
@@ -23,11 +24,31 @@ export function isManufacturerBrandConfirmFollowUp(text = "") {
   );
 }
 
+const FACET_ATTRIBUTE_RE =
+  /\b(lead[- ]?free|pb[- ]?free|rohs|reach|halogen[- ]?free|msl|moisture(?:\s+sensitivity)?|eccn|hts|aec[- ]?q|automotive|package|manufacturer|category|pinout|pin count|clock|frequency|voltage|temperature|compliant|compliance|lifecycle|obsolete|eol|description)\b/i;
+
+export function isAttributeFacetQuestion(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 240) return false;
+  if (
+    /\b(tell me about|explain|describe|full spec|all spec|technical overview|more details|deep dive|specifications?)\b/i.test(
+      q
+    )
+  ) {
+    return false;
+  }
+  if (/\b(compare|versus|vs\.?|difference between)\b/i.test(q)) return false;
+  const yesNo = /^(?:is|are|does|do|can|has|have|was|were)\b/i.test(q);
+  const whatFacet = /\bwhat(?:'s| is| about)\b/i.test(q) && FACET_ATTRIBUTE_RE.test(q);
+  return FACET_ATTRIBUTE_RE.test(q) && (yesNo || whatFacet || /\b(this|that|it|its|the part)\b/i.test(q) || extractPartCandidates(q, { max: 1 }).length > 0);
+}
+
 function isFacetAttributeFollowUp(text = "") {
   const q = String(text || "").trim();
-  if (!q || q.length > 160) return false;
+  if (!q || q.length > 240) return false;
   if (isOrdinalProductReferenceQuery(q)) return true;
   if (isManufacturerBrandConfirmFollowUp(q)) return true;
+  if (isAttributeFacetQuestion(q)) return true;
   if (/\b(who|what)\s+is\b/i.test(q) && /\b(manufacturer|category|package|rohs|description)\b/i.test(q)) {
     return true;
   }
@@ -177,7 +198,15 @@ export function isStandaloneTopicAnchor(text = "", messages = []) {
   if (isCompanyFollowUp(q)) return false;
   if (isRefiningPriorProductSearch(q)) return false;
   if (extractPartCandidates(q, { max: 1 }).length) {
+    const [named] = extractPartCandidates(q, { max: 1 });
     if (isRepeatCatalogPartLookup(q, list)) return false;
+    if (pendingCommerceQuantityAwaitingMpn(list, q)) return false;
+    if (named && partDiscussedEarlierInThread(list, named) && isAttributeFacetQuestion(q)) {
+      return false;
+    }
+    if (isAttributeFacetQuestion(q) && !/\b(tell me about|what is this part|explain this part)\b/i.test(q)) {
+      return false;
+    }
     return true;
   }
   if (isNewTopicUserQuery(q)) return true;
@@ -724,8 +753,9 @@ export function resolveLikelyCorrectedPartFromThread(messages = [], userQuery = 
 /** Short or pronoun-led question that only makes sense with the previous turn. */
 export function isCompanyFollowUp(text = "") {
   const q = String(text || "").trim();
-  if (!q || q.length > 160) return false;
-  if (extractPartCandidates(q, { max: 1 }).length) return false;
+  if (!q || q.length > 220) return false;
+  const namedNow = extractPartCandidates(q, { max: 1 });
+  if (namedNow.length && !isAttributeFacetQuestion(q) && !isFacetAttributeFollowUp(q)) return false;
   const words = q.split(/\s+/).length;
   if (isTypoClarificationFollowUp(q)) return true;
   if (isPriorAnswerRecallFollowUp(q)) return true;
@@ -767,6 +797,7 @@ export function isNarrowCompanyFollowUp(text = "") {
   ) {
     return false;
   }
+  if (isAttributeFacetQuestion(q)) return true;
   if (COMPANY_PROCUREMENT_FOLLOW_UP.test(q) || COMPANY_AVAILABILITY_FILTER_FOLLOW_UP.test(q)) {
     return !/\b(compare|versus|vs\.?)\b/i.test(q);
   }
@@ -960,12 +991,13 @@ function resolveCompanySearchQuery(messages, userQuery) {
   if (partsInQuestion.length) {
     const part = partsInQuestion[0];
     const discussed = partDiscussedEarlierInThread(messages, part);
+    const facet = isAttributeFacetQuestion(userQuery) || isFacetAttributeFollowUp(userQuery);
     return {
       userQuery,
       searchQuery: buildPartSearchQuery(userQuery, part),
       topicHint: part,
-      isFollowUp: discussed,
-      isNarrowFollowUp: discussed && isNarrowCompanyFollowUp(userQuery),
+      isFollowUp: discussed || facet,
+      isNarrowFollowUp: facet || (discussed && isNarrowCompanyFollowUp(userQuery)),
     };
   }
 

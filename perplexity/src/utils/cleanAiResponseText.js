@@ -25,6 +25,21 @@ const FOLLOW_UP_QUESTION_REGEX =
 const TIP_BLOCK_REGEX =
   /^\s*(?:>\s*)?(?:💡\s*)?\*?Tip:\*?\s*[^\n]+(?:\n\s*[^\n]+)*/gim;
 
+/** Strip ** / escaping from markdown link labels so the UI does not show stars. */
+export function sanitizeMarkdownLinkLabels(text = "") {
+  return String(text || "").replace(
+    /\[([^\]]+)\]\((https?:\/\/[^)\s]+|\/[^)\s]+)\)/g,
+    (_, label, url) => {
+      const clean = String(label)
+        .replace(/\\([*_`\[\]])/g, "$1")
+        .replace(/\*{1,2}/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      return `[${clean || "link"}](${url})`;
+    }
+  );
+}
+
 /** [Product name](https://...) → Product name inside table rows only. */
 export function unwrapMarkdownLinksInTables(text) {
   return String(text || "")
@@ -176,6 +191,7 @@ export function cleanAiResponseText(rawText) {
 
   // 0. Unwrap markdown links only inside tables (keep links in Official sources, body text)
   text = unwrapMarkdownLinksInTables(text);
+  text = sanitizeMarkdownLinkLabels(text);
 
   // 1. Remove Citation Footers at the bottom e.g. [1]: cite:1 ...
   text = text.replace(CITATION_FOOTER_REGEX, "");

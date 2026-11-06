@@ -12,6 +12,8 @@ export function isMemoryClarifyOnlyAnswer(text = "") {
   if (!t || t.length > 320) return false;
   return (
     /Ask which two parts or records to compare/i.test(t) ||
+    /Ask which two orderable part numbers to compare/i.test(t) ||
+    /Ask which second orderable MPN to compare/i.test(t) ||
     /Ask one short clarification: which two parts to compare/i.test(t)
   );
 }
@@ -122,6 +124,13 @@ export function parseOrderedProductsFromAssistantBody(text = "") {
       .filter(Boolean);
     if (cells.length < 2 || cells.every((c) => /^:?-{3,}:?$/.test(c))) continue;
     if (/^#?\s*part\b|^opn\b|^mpn\b/i.test(cells[0])) continue;
+    if (/^(attribute|spec|parameter|field|property)\b/i.test(cells[0])) {
+      for (const cell of cells.slice(1)) {
+        const [headerPart] = extractPartCandidates(cell, { max: 1 });
+        if (headerPart) pushPart(headerPart);
+      }
+      continue;
+    }
     if (/^\d+$/.test(cells[0])) {
       const [part] = extractPartCandidates(cells[1] || cells.join(" "), { max: 1 });
       if (part) pushPart(part);
@@ -233,6 +242,116 @@ export function isComparisonOrPluralReferenceQuery(text = "") {
   );
 }
 
+export function isComparisonSummaryRequest(text = "") {
+  const q = String(text || "").trim();
+  if (!q) return false;
+  if (
+    /\b(summar(?:y|ise|ize)|conclusion|takeaway|wrap(?:ping)?\s*up|bottom\s*line|overall)\b/i.test(q)
+  ) {
+    return (
+      /\b(comparison|compare|versus|vs\.?|difference|table|these|them|both)\b/i.test(q) ||
+      /^(?:summar(?:ise|ize)|conclusion|takeaway|wrap it up)[\s!.?]*$/i.test(q)
+    );
+  }
+  return /\b(what(?:'s| is)\s+the\s+conclusion|which\s+(?:should|would)\s+i\s+(?:pick|choose|use))\b/i.test(
+    q
+  );
+}
+
+/** Last assistant ## Summary body from a comparison turn, if it is real prose. */
+export function extractLastComparisonSummary(messages = []) {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i]?.role !== "assistant") continue;
+    const body = String(list[i].content || "");
+    const match = body.match(/#{1,3}\s*Summary\s*\n+([\s\S]*?)(?=\n#{1,3}\s|\s*$)/i);
+    const prose = String(match?.[1] || "")
+      .replace(/\[[^\]]+\]\([^)]+\)/g, "")
+      .replace(/For order-specific confirmation[\s\S]*/i, "")
+      .trim();
+    if (prose.length >= 60 && !/^\|/.test(prose) && !/^\s*\|/.test(prose)) {
+      return `## Summary\n\n${String(match[1]).trim()}`;
+    }
+  }
+  return "";
+}
+
+export function parseLastComparisonPairFromThread(messages = []) {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i]?.role !== "assistant") continue;
+    const body = stripRelatedQuestionsSection(String(list[i].content || ""));
+    const header = body.match(
+      /\|\s*Attribute\s*\|\s*([A-Za-z0-9][A-Za-z0-9._\-/]{3,})\s*\|\s*([A-Za-z0-9][A-Za-z0-9._\-/]{3,})\s*\|/i
+    );
+    if (header) {
+      const a = extractPartCandidates(header[1], { max: 1 })[0];
+      const b = extractPartCandidates(header[2], { max: 1 })[0];
+      if (a && b && a.toUpperCase() !== b.toUpperCase()) return [a, b];
+    }
+    const vs = body.match(
+      /\*\*([A-Za-z0-9][A-Za-z0-9._\-/]{3,})\*\*\s+(?:vs\.?|versus)\s+\*\*([A-Za-z0-9][A-Za-z0-9._\-/]{3,})\*\*/i
+    );
+    if (vs) {
+      const a = extractPartCandidates(vs[1], { max: 1 })[0];
+      const b = extractPartCandidates(vs[2], { max: 1 })[0];
+      if (a && b) return [a, b];
+    }
+  }
+  return [];
+}
+
+export function parseRequestedUnitCount(text = "") {
+  const raw = String(text || "");
+  if (
+    /[°º]|celsius|fahrenheit|\b(?:mhz|khz|ghz|mv|mA|uA|µa)\b/i.test(raw) &&
+    !/\b(?:units?|pcs|pieces?|qty|quantity)\b/i.test(raw)
+  ) {
+    return null;
+  }
+  const q = raw.replace(/,/g, "");
+  let m = q.match(/\b(\d{1,9})\s*(?:units?|pcs|pieces?|qty)\b/i);
+  if (m) return parseInt(m[1], 10);
+  m = q.match(
+    /\b(?:need|order|buy|want|purchase|require)\s+(?!to\b)(?:about|around|approximately\s+)?(\d{1,9})\b/i
+  );
+  if (m) return parseInt(m[1], 10);
+  m = q.match(/\b(\d{1,9})\s*[- ]?\s*(?:unit|units)\s*build\b/i);
+  if (m) return parseInt(m[1], 10);
+  return null;
+}
+
+export function pendingCommerceQuantityAwaitingMpn(messages = [], userQuery = "") {
+  if (!extractPartCandidates(userQuery, { max: 1 }).length) return null;
+  const list = Array.isArray(messages) ? messages : [];
+  let lastAssistant = "";
+  let priorUser = "";
+  let seenCurrentUser = false;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const m = list[i];
+    if (!m) continue;
+    if (m.role === "user" && !seenCurrentUser) {
+      seenCurrentUser = true;
+      continue;
+    }
+    if (m.role === "assistant" && seenCurrentUser && !lastAssistant) {
+      lastAssistant = String(m.content || "");
+      continue;
+    }
+    if (m.role === "user" && seenCurrentUser && lastAssistant && !priorUser) {
+      priorUser = String(m.content || "");
+      break;
+    }
+  }
+  if (
+    !/which.{0,120}(part(?:\s+number)?|mpn|sku|orderable)/i.test(lastAssistant) &&
+    !/orderable part number should i use/i.test(lastAssistant)
+  ) {
+    return null;
+  }
+  return parseRequestedUnitCount(priorUser);
+}
+
 export function isSamePartEquivalenceQuestion(text = "") {
   return /\b(same part|same sku|same as|equivalent|alternate sku|rosfgd|duplicate)\b/i.test(
     String(text || "")
@@ -274,19 +393,32 @@ export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
     return { pair: namedInQuestion.slice(0, 2), needsClarification: false, clarifyPrompt: "" };
   }
 
-  if (userParts.length > 2 && /\b(both|them|they|the two)\b/i.test(q)) {
-    const recent = userParts.slice(-4);
+  if (isComparisonSummaryRequest(q)) {
+    const prior = parseLastComparisonPairFromThread(messages);
+    if (prior.length === 2) {
+      return {
+        pair: prior,
+        needsClarification: false,
+        summaryOnly: true,
+        clarifyPrompt: `Summarize the comparison of **${prior[0]}** vs **${prior[1]}** only.`,
+      };
+    }
+  }
+
+  if (
+    userParts.length >= 2 &&
+    /\b(both|them|they|these two|those two|the two)\b/i.test(q) &&
+    (isComparisonOrPluralReferenceQuery(q) || /\bcompare\b/i.test(q))
+  ) {
+    const pair = userParts.slice(-2);
     return {
-      pair: [],
-      needsClarification: true,
-      clarifyPrompt:
-        `Ask one short clarification: which two parts to compare? Mention recent options: ${recent
-          .map((p) => `**${p}**`)
-          .join(", ")}.`,
+      pair,
+      needsClarification: false,
+      clarifyPrompt: `Compare only **${pair[0]}** and **${pair[1]}** — the two parts the user has been discussing. Do not introduce other SKUs.`,
     };
   }
 
-  if (userParts.length >= 2 && isComparisonOrPluralReferenceQuery(q)) {
+  if (userParts.length === 2 && (isComparisonOrPluralReferenceQuery(q) || /\bcompare\b/i.test(q))) {
     const pair = userParts.slice(-2);
     return {
       pair,
@@ -295,26 +427,40 @@ export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
     };
   }
 
-  if (userParts.length < 2 && isComparisonOrPluralReferenceQuery(q)) {
+  if (isComparisonSummaryRequest(q) && namedInQuestion.length < 2) {
+    return {
+      pair: [],
+      needsClarification: true,
+      clarifyPrompt:
+        "Ask which two orderable MPNs the summary should cover — a prior comparison table was not found.",
+    };
+  }
+
+  if (isComparisonOrPluralReferenceQuery(q) || /\bcompare\b/i.test(q)) {
     if (isCompareClosestMatchesQuery(q)) {
       const recommended = collectRecommendedMpnsFromThread(messages, 6);
       if (recommended.length >= 2) {
         return { pair: recommended.slice(0, 2), needsClarification: false, clarifyPrompt: "" };
       }
     }
-    if (order.length >= 2) {
-      return { pair: order.slice(0, 2), needsClarification: false, clarifyPrompt: "" };
-    }
-    if (isCompareClosestMatchesQuery(q)) {
-      return { pair: [], needsClarification: false, clarifyPrompt: "" };
-    }
+    const known =
+      namedInQuestion[0] || userParts[userParts.length - 1] || "";
     return {
       pair: [],
       needsClarification: true,
-      clarifyPrompt:
-        "Ask which two parts or records to compare — do not guess SKUs that were not established in this conversation.",
+      clarifyPrompt: known
+        ? `Ask which second orderable MPN to compare with **${known}**. Do not invent a second SKU and do not treat a package code as a part number.`
+        : "Ask which two orderable part numbers to compare. Do not guess SKUs or package codes that were not named by the user.",
     };
   }
 
   return { pair: [], needsClarification: false, clarifyPrompt: "" };
+}
+
+export function buildUnderspecifiedComparisonReply(knownPart = "") {
+  const known = String(knownPart || "").trim();
+  if (known) {
+    return `I can run a comparison, but I need two orderable part numbers. You were looking at **${known}**. What is the second MPN you want to compare it with?`;
+  }
+  return "I can compare two Rochester parts side by side — which two orderable MPNs should I use?";
 }

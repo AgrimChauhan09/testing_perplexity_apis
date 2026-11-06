@@ -33,7 +33,17 @@ const PREFIXED_CATALOG_PART =
 
 const UNICODE_DASH_RE = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g;
 
+/** JEDEC / catalogue package codes (PQFP132, TQFP64) — not orderable MPNs. */
+export function isJedecPackageToken(token = "") {
+  const raw = String(token || "").trim();
+  if (!raw || raw.length < 4 || raw.length > 18) return false;
+  return /^(?:[A-Z]{0,3})?(?:PQFP|TQFP|LQFP|VQFP|MQFP|HQFP|QFP|QFN|VQFN|WQFN|DFN|WSON|SOIC|TSSOP|SSOP|MSOP|QSOP|SOP|BGA|FBGA|PBGA|LFBGA|TFBGA|UBGA|DIP|PDIP|CDIP|PLCC|CLCC)[-_]?\d{1,4}(?:[-/][A-Z0-9]{1,6})?$/i.test(
+    raw
+  );
+}
+
 /** Normalize typography so catalogue tokens match (3B47‑B‑11 → 3B47-B-11). */
+
 export function sanitizePartTypography(text = "") {
   return String(text || "").replace(UNICODE_DASH_RE, "-").replace(/\s+/g, " ").trim();
 }
@@ -54,6 +64,7 @@ export function isPartLikeToken(token = "") {
   if (NON_PART_TOKENS.has(lower)) return false;
   if (STANDARD_TOKEN.test(lower)) return false;
   if (AMBIGUOUS_STANDARD_TOKEN.test(lower)) return false;
+  if (isJedecPackageToken(raw)) return false;
   if (/^(?:com\/)?part\//i.test(raw)) return false;
 
   // CDN/DAM asset ids in PDF URLs (e.g. widenet …/mvjd1j55ya/) — not manufacturer OPNs.

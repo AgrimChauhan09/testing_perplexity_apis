@@ -6,6 +6,7 @@ import { lookupTestpackDatasheetUrl, resolveTestpackDatasheetForPart } from "./t
 import { extractPartCandidates, extractRequestedCatalogPart, isPartLikeToken } from "./partNumbers.js";
 import {
   isComparisonOrPluralReferenceQuery,
+  isComparisonSummaryRequest,
   resolveComparisonPairFromThread,
 } from "./conversationEntities.js";
 import {
@@ -127,7 +128,12 @@ export function shouldAttachRochesterDatasheet(userQuery = "", options = {}) {
   if (extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 }).length) return true;
 
   const comparison = resolveComparisonPairFromThread(options.messages || [], q);
-  if (isComparisonOrPluralReferenceQuery(q) && comparison.pair.length >= 2) return true;
+  if (
+    (isComparisonOrPluralReferenceQuery(q) || isComparisonSummaryRequest(q)) &&
+    comparison.pair.length >= 2
+  ) {
+    return true;
+  }
 
   if (
     /\b(find|recommend|suggest|looking for|need)\b/i.test(q) &&
@@ -151,7 +157,10 @@ export function shouldAttachRochesterDatasheet(userQuery = "", options = {}) {
 export function datasheetPartsForTurn(userQuery = "", options = {}) {
   const q = String(userQuery || "").trim();
   const comparison = resolveComparisonPairFromThread(options.messages || [], q);
-  if (isComparisonOrPluralReferenceQuery(q) && comparison.pair.length >= 2) {
+  if (
+    (isComparisonOrPluralReferenceQuery(q) || isComparisonSummaryRequest(q)) &&
+    comparison.pair.length >= 2
+  ) {
     return comparison.pair.slice(0, 4);
   }
   const named = extractPartCandidates(q, { max: 2 });

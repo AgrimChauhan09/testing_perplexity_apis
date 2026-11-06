@@ -117,7 +117,7 @@ export function repairRochesterPartAnswerProse(text = "", options = {}) {
   }
 
   if (!isTypoClarificationFollowUp(userQuery) && !isComparisonOrPluralReferenceQuery(userQuery)) {
-    out = ensureTechnicalOverviewHeading(out, mpn || part);
+    out = ensureTechnicalOverviewHeading(out, part);
   }
 
   if (isRochesterCatalogLookupQuery(userQuery) || rochesterQueryRequestsCommerce(userQuery)) {

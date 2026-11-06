@@ -5,13 +5,14 @@ import {
   isProcurementQuantityFollowUp,
   tryAnswerProcurementFromMemory,
   tryMemoryDeterministicAnswer,
+  tryBuildComparisonAnswerFromMemory,
   buildRochesterProductMemory,
 } from "./rochesterProductMemory.js";
 import { normalizePartKey } from "./partNumbers.js";
 import { sanitizeDisplayMpn } from "./partNumbers.js";
 import { interpretRochesterRetrievalStrategy, interpretRochesterQueryRoute, ROCHESTER_QUERY_ROUTE } from "./rochesterQueryInterpretation.js";
 import { buildRochesterConversationState } from "./rochesterConversationState.js";
-import { resolveAuthoritativeListedMpnFromThread } from "./conversationContext.js";
+import { resolveAuthoritativeListedMpnFromThread, isStandaloneTopicAnchor } from "./conversationContext.js";
 import { parseOperatingTempMinCFromQuery } from "./rochesterQueryConstraints.js";
 import {
   tryAnswerEngineeringConstraintFollowUp,
@@ -21,7 +22,11 @@ import {
   isRochesterTechnicalAndCommerceQuery,
 } from "./rochesterDeterministicAnswers.js";
 import { buildRochesterTurnInstructions } from "./rochesterPrompt.js";
-import { resolveComparisonPairFromThread } from "./conversationEntities.js";
+import {
+  pendingCommerceQuantityAwaitingMpn,
+  resolveComparisonPairFromThread,
+} from "./conversationEntities.js";
+import { repairRochesterPartAnswerProse } from "./rochesterPartPresentation.js";
 
 function productMemory(part, { stock, price }) {
   return {
@@ -89,6 +94,106 @@ test("comparison resolves both explicitly named MPNs in their stated order", () 
   const q = "compare both of them NB6L295MMNTXG and STM32L151VCT6TR";
   const pair = resolveComparisonPairFromThread([{ role: "user", content: q }], q);
   assert.deepEqual(pair.pair, ["NB6L295MMNTXG", "STM32L151VCT6TR"]);
+});
+
+test("MPN after 300-unit clarify routes to commerce not a full overview", () => {
+  const q = "TMS320C31PQA40";
+  const messages = [
+    { role: "user", content: "Tell me about TMS320C31PQA40" },
+    {
+      role: "assistant",
+      content: "The TMS320C31PQA40 is a DSP.\n\nYes — Rochester's catalogue shows **947** units in stock at **$90.91**.",
+    },
+    { role: "user", content: "okay so i want to discuss next topic" },
+    { role: "assistant", content: "Absolutely! What topic would you like to discuss?" },
+    { role: "user", content: "i want 300 units" },
+    {
+      role: "assistant",
+      content: "I can check stock and pricing for **300 units** — which orderable part number should I use?",
+    },
+    { role: "user", content: q },
+  ];
+  assert.equal(pendingCommerceQuantityAwaitingMpn(messages, q), 300);
+  assert.equal(isStandaloneTopicAnchor(q, messages), false);
+  const prompt = buildRochesterTurnInstructions({
+    question: q,
+    topicHint: "TMS320C31PQA40",
+    isFollowUp: true,
+    messages,
+  });
+  assert.match(prompt, /STRICT COMMERCE/i);
+  assert.doesNotMatch(prompt, /BARE PART NUMBER TURN/i);
+
+  const plan = interpretRochesterRetrievalStrategy(q, messages, { topicHint: "TMS320C31PQA40" });
+  assert.equal(plan.commerceSupplement, true);
+
+  const part = "TMS320C31PQA40";
+  const answer = tryAnswerProcurementFromMemory(q, part, productMemory(part, { stock: "947", price: "$90.91" }), messages);
+  assert.match(answer, /300/);
+  assert.match(answer, /\$90\.91|81\.82|947/i);
+  assert.doesNotMatch(answer, /Technical overview/i);
+});
+
+test("comparison memory does not emit a one-sided Not available table", () => {
+  const q = "compare it with STM32L151VCT6TR";
+  const memory = productMemory("TMS320C31PQA40", { stock: "947", price: "$90.91" });
+  const out = tryBuildComparisonAnswerFromMemory(
+    q,
+    [
+      { role: "user", content: "Tell me about TMS320C31PQA40" },
+      { role: "assistant", content: "Overview TMS320C31PQA40" },
+      { role: "user", content: q },
+    ],
+    memory
+  );
+  assert.equal(out, null);
+});
+
+test("repairRochesterPartAnswerProse does not crash without mpn", () => {
+  assert.doesNotThrow(() =>
+    repairRochesterPartAnswerProse("The **TMS320C31PQA40** is a DSP.\n\n- **Package:** PQFP132", {
+      userQuery: "TMS320C31PQA40",
+      topicHint: "TMS320C31PQA40",
+    })
+  );
+});
+
+test("lead-free follow-up prompt is a short facet, not a full overview", async () => {
+  const { buildRochesterTurnInstructions } = await import("./rochesterPrompt.js");
+  const q = "is TMS320C31PQA40 is lead free?";
+  const prompt = buildRochesterTurnInstructions({
+    question: q,
+    topicHint: "TMS320C31PQA40",
+    isFollowUp: true,
+    isNarrowFollowUp: true,
+    messages: [
+      { role: "user", content: "Tell me about TMS320C31PQA40" },
+      { role: "assistant", content: "Full overview..." },
+      { role: "user", content: q },
+    ],
+  });
+  assert.match(prompt, /FACET FOLLOW-UP/i);
+  assert.doesNotMatch(prompt, /10-16 evidence-only/i);
+});
+
+test("generic comparison does not pair an MPN with a package code from a table", () => {
+  const q = "i want to do the comparison";
+  const pair = resolveComparisonPairFromThread(
+    [
+      { role: "user", content: "Tell me about TMS320C31PQA40" },
+      {
+        role: "assistant",
+        content:
+          "| Attribute | TMS320C31PQA40 | PQFP132 |\n| --- | --- | --- |\n| Package | 132-pin PQFP | PQFP132 |",
+      },
+      { role: "user", content: q },
+    ],
+    q
+  );
+  assert.equal(pair.pair.length, 0);
+  assert.equal(pair.needsClarification, true);
+  assert.match(pair.clarifyPrompt, /TMS320C31PQA40/);
+  assert.doesNotMatch(pair.clarifyPrompt, /PQFP132/);
 });
 
 test("cost follow-up reuses the quantity from the preceding user turn", () => {

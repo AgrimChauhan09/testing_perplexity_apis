@@ -1,6 +1,12 @@
-import { isTypoClarificationFollowUp, isPriorAnswerRecallFollowUp } from "./conversationContext.js";
+import {
+  isTypoClarificationFollowUp,
+  isPriorAnswerRecallFollowUp,
+  isAttributeFacetQuestion,
+} from "./conversationContext.js";
 import {
   isSamePartEquivalenceQuestion,
+  isComparisonSummaryRequest,
+  pendingCommerceQuantityAwaitingMpn,
   resolveComparisonPairFromThread,
 } from "./conversationEntities.js";
 import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
@@ -338,7 +344,7 @@ CLOSEST-MATCH / POSSIBLE-TYPO (any part number — generic):
   2) Name the closest catalogue match as **LISTED_MPN** — a possible match until the user confirms.
   3) Two to four sentences of researcher prose about **LISTED_MPN** only (manufacturer, category, function, package — verified fields).
   4) ## Technical overview — LISTED_MPN with 4–8 bullets as \`- **Label:** value\` (verified specs only).
-  5) Rochester product-page link (when verified) and ## Datasheet with one PDF link when verified — link text must use **LISTED_MPN**, not the mistyped OPN.
+  5) Rochester product-page link (when verified) and ## Datasheet with one PDF link when verified — link labels must use the plain LISTED_MPN (no ** inside [ ]), not the mistyped OPN.
   6) One short confirmation question (is **LISTED_MPN** the part you meant?).
 - Stock, unit price, and extended totals: include only when the user explicitly asked for commerce in this message AND verified catalogue fields exist for **LISTED_MPN** — at most one or two sentences after the technical body, never as the entire answer. If quantity was stated but OPN was inexact, resolve **LISTED_MPN** first; do not refuse commerce solely because the typed string was wrong.
 - Forbidden: treating LISTED_MPN as confirmed without user confirmation; inventing specs; leading with commerce denial when LISTED_MPN evidence is present; gluing stray text after an MPN (write full words only).
@@ -471,11 +477,11 @@ ${ROCHESTER_CLOSEST_MATCH_TYPO_RULES}
 ## Response formats
 
 ### First identification of a part
-1. Begin with a direct 3-4 sentence technical answer.
-2. Add ## Technical overview — PartName with verified bullet specifications:
+1. Begin with a direct 5-8 sentence technical research answer (device class, architecture, package, ratings, typical design role).
+2. Add ## Technical overview — PartName with 10-16 verified bullet specifications:
    - Manufacturer
    - Product category
-   - Key electrical and package specifications
+   - Key electrical, timing, memory, and package specifications
    - Typical applications
    - Important design considerations
 3. Include Rochester product-page and datasheet markdown links when available.
@@ -483,10 +489,12 @@ ${ROCHESTER_CLOSEST_MATCH_TYPO_RULES}
 - When the user's message is only an MPN (or they paste a part number after you asked which part), use BARE PART NUMBER / MPN CLARIFICATION rules: narrative + ## Technical overview bullets — never a ## Part details or Field | Value table unless they explicitly asked for a table.
 
 ### Follow-up turns
-- Default to 2-4 direct sentences.
+- A yes/no or single-attribute question (lead-free, RoHS, package, manufacturer, voltage, temperature, ECCN, MSL, etc.) is a **facet follow-up**: answer that facet in 2-5 sentences. Do not reprint ## Technical overview or the earlier full product profile even if the user restates the MPN.
+- Default other follow-ups to 2-4 direct sentences.
 - No headings, bullet lists, or tables unless the user asks for specifications, full details, a datasheet, comparison, stock, price, or ordering.
 - When the user asks for more details, specs, specifications, or "tell me more" / "give me more about this part" (see PART TECHNICAL DEEP-DIVE turn instructions), use full **researcher mode**: introductory prose, ## Technical overview with rich engineering bullets, optional ## Design note, then links—not a short reply and not a catalogue inventory dump.
 - A quantity, price, stock, or procurement follow-up must answer the requested numbers directly and must follow the STRICT COMMERCE MODE format.
+- After an explicit topic switch, do not reuse the previous MPN for stock/quantity. If no MPN is named, ask which part.
 - Do not resend the earlier product profile unchanged; on a deep-dive turn, expand with verified technical facts from evidence.
 
 ### Commerce requests
@@ -505,8 +513,12 @@ ${ROCHESTER_CLOSEST_MATCH_TYPO_RULES}
 - Do not claim a datasheet is unavailable when a verified PDF row is present.
 
 ### Comparisons
-- Use ## Comparison only when the user compares two or more parts.
-- Compare only meaningful, verified differences.
+- Use ## Comparison only when two orderable MPNs are established. If only one is known, ask for the second MPN — never invent a counterpart (including package codes).
+- "Both of them" / "those two" means the two parts the user has actually discussed, in thread order.
+- Compare only meaningful, verified differences in a research-depth table (as many evidence-backed rows as exist).
+- Always end a comparison with ## Summary: 3-4 sentences stating the practical conclusion (when to pick which).
+- Then ## Datasheet with one verified PDF link per MPN, plus product-page links when available.
+- A "summarize this comparison / conclusion" follow-up must not rebuild the full first-identification report; write the 3-4 sentence conclusion plus both datasheets.
 - Do not introduce unrelated MPNs.
 - Do not claim two SKUs are identical unless the records explicitly state it.
 
@@ -651,6 +663,39 @@ export function buildRochesterTurnInstructions({
     lines.push(conversationState.promptBlock);
   }
 
+  if (
+    !wantsCommerce &&
+    isAttributeFacetQuestion(q) &&
+    !isPartTechnicalDeepDiveRequest(q) &&
+    !/\b(datasheet|data sheet|pdf)\b/i.test(q)
+  ) {
+    const [named] = extractPartCandidates(q, { max: 1 });
+    const mpn = topicHint || named || "";
+    return [
+      mpn
+        ? `FACET FOLLOW-UP about **${mpn}**. The user asked one specific attribute — not a full part introduction.`
+        : "FACET FOLLOW-UP: answer only the attribute in this question.",
+      "Lead with a direct yes/no or the requested value in sentence 1.",
+      "Add at most 2-4 supporting sentences from verified catalogue/datasheet evidence.",
+      "FORBIDDEN on this turn: reprinting the earlier ## Technical overview, a 8-14 bullet spec list, applications dump, or the previous full product profile.",
+      "No ## Technical overview heading, no Attribute | Value table, no Related questions.",
+      "You may add one datasheet markdown link only if it directly supports the facet (e.g. RoHS/lead-free note); otherwise omit ## Datasheet.",
+      "End with at most one short next-step question about that same facet or a related spec — never 'tell me about this DSP' recap.",
+    ].join("\n");
+  }
+
+  const pendingQty = pendingCommerceQuantityAwaitingMpn(threadMessages, q);
+  if (pendingQty && (isBarePartNumberTurn(q) || extractPartCandidates(q, { max: 1 }).length === 1)) {
+    const [part] = extractPartCandidates(q, { max: 1 });
+    const mpn = topicHint || part || "";
+    return [
+      `STRICT COMMERCE — USER JUST NAMED **${mpn || "the MPN"}** after you asked which part to price.`,
+      `Requested quantity is **${pendingQty.toLocaleString("en-US")} units**. Answer ONLY listed stock, whether it covers that quantity, applicable unit price / tier, and extended total.`,
+      "Do NOT write a technical overview, spec bullets, applications, or a full part introduction.",
+      ROCHESTER_QUANTITY_COMMERCE_RULES.trim(),
+    ].join("\n\n");
+  }
+
   // 1b. Bare MPN only (user pastes part after "which part number?" etc.) — researcher prose, not tables.
   if (!wantsCommerce && isBarePartNumberTurn(q)) {
     const [part] = extractPartCandidates(q, { max: 1 });
@@ -760,7 +805,7 @@ export function buildRochesterTurnInstructions({
       lines.push(
         `AUTHORITATIVE ROCHESTER MPN: **${topicHint}** (catalogue line for this thread).`,
         "Never open with or describe a shorter/wrong OPN the user typed earlier if it differs from this MPN.",
-        `Use **${topicHint}** in the first sentence, any ## Technical overview heading, product-page markdown link text, and datasheet markdown link text.`,
+        `Use **${topicHint}** in the first sentence and any ## Technical overview heading. Markdown link labels must be plain text: [${topicHint} product page](url) and [${topicHint} datasheet (PDF)](url) — never put ** inside [ ].`,
         `Do not label a datasheet or product link with a shorter OPN when the verified record is for **${topicHint}**.`,
       );
     }
@@ -923,12 +968,31 @@ export function buildRochesterTurnInstructions({
     ].join("\n");
   }
 
+  if (!wantsCommerce && comparison.pair.length === 2 && (isComparisonSummaryRequest(q) || comparison.summaryOnly)) {
+    return [
+      `COMPARISON SUMMARY: **${comparison.pair[0]}** vs **${comparison.pair[1]}** only.`,
+      "HARD RULE: this turn is prose only. NEVER output a markdown table, NEVER reprint ## Comparison, NEVER copy the prior spec table.",
+      "Write ## Summary as 3-4 scannable sentences — not one grey paragraph and not a table.",
+      `Lead takeaways with bold MPNs in the sentences (outside links). Example: **${comparison.pair[0]}** is the {function} in **{package}**; **${comparison.pair[1]}** is the {function} in **{package}**. Bold package, RoHS/lead-free, ECCN, and the when-to-pick line.`,
+      "Markdown link labels must be plain text with no asterisks: [EN87C196NT product page](url) and [EN87C196NT datasheet (PDF)](url). Never [**MPN** product page].",
+      `After the summary, include one product-page markdown link and one datasheet markdown link for **${comparison.pair[0]}** and the same pair for **${comparison.pair[1]}** when URLs exist.`,
+      "Do not introduce other MPNs.",
+    ].join("\n");
+  }
+
   if (!wantsCommerce && comparison.pair.length === 2) {
     lines.push(
       comparison.clarifyPrompt ||
         `COMPARISON: **${comparison.pair[0]}** vs **${comparison.pair[1]}** only.`,
-      "Use a compact comparison table for meaningful verified differences.",
-      `## Datasheet must include one verified PDF markdown link for **${comparison.pair[0]}** and one for **${comparison.pair[1]}** when URLs exist in EXTRACTED_PRODUCT_DATA. Never show only one of the two parts.`,
+      "INTRO (required, scannable — never one bland unformatted paragraph): write a 3-item markdown list:",
+      `- **${comparison.pair[0]}** — **{manufacturer}** {one-line function} in **{package}**.`,
+      `- **${comparison.pair[1]}** — **{manufacturer}** {one-line function} in **{package}**.`,
+      "- **Fit:** they serve different jobs — {when to pick A vs B in one sentence}.",
+      "Bold every MPN, manufacturer, package, and product type.",
+      "Then ## Comparison with as many meaningful verified-difference rows as evidence supports (category, package, manufacturer, key electricals, temperature, compliance, stock/price only if asked).",
+      "TABLE COLUMNS: Attribute | part A | part B only. NEVER add Source, Citation, Reference, or footnote columns. NEVER put `/`, `-`, `[1]`, or empty placeholders in cells. If a fact is unverified write `Not published`.",
+      `Always close with ## Summary — 3-4 sentences with bold MPNs and bold takeaways (package, RoHS, ECCN), then when to choose **${comparison.pair[0]}** vs **${comparison.pair[1]}**.`,
+      `## Datasheet must include one verified PDF markdown link for **${comparison.pair[0]}** and one for **${comparison.pair[1]}** when URLs exist in EXTRACTED_PRODUCT_DATA. Never show only one of the two parts. Product-page and datasheet link labels must be plain text (no ** inside [ ]).`,
       "Do not introduce other MPNs.",
       "Do not claim the parts are the same SKU unless records explicitly say so."
     );
@@ -1016,7 +1080,7 @@ export function buildRochesterTurnInstructions({
       "Ask for original manufacturer MPN, package, annual demand, end-use/qualification needs, and required support horizon.",
       "Do not add ## Datasheet."
     );
-  } else if (datasheetRagMode && !wantsCommerce) {
+  } else if (datasheetRagMode && !wantsCommerce && comparison.pair.length !== 2) {
     if (listCount) {
       lines.push(
         `PRODUCT LIST: user requested ${listCount} distinct Rochester parts.`,
@@ -1031,16 +1095,17 @@ export function buildRochesterTurnInstructions({
     lines.push(
       "DATASHEET RAG RESEARCH MODE: PDF excerpts are evidence; synthesize a full Perplexity-style research report.",
       "CURRENT MESSAGE OWNS PRODUCT TYPE: match the device class in THIS user message; do not continue a prior LDO/MCU/op-amp answer when the user asked for a different class.",
-      "For a single part: short introduction, ## Technical overview with evidence-only datasheet-style electrical bullets, optional ## Design notes, then ## Datasheet (required when a verified PDF URL exists for that MPN).",
+      "For a first identification of a part: 5-8 sentence introduction, ## Technical overview with 10-16 evidence-only datasheet-style electrical bullets, optional ## Design notes, then ## Datasheet (required when a verified PDF URL exists for that MPN).",
+      "If this turn is a follow-up facet (lead-free, RoHS, package, one spec), ignore the full-report structure and answer only that facet in 2-5 sentences.",
       "Prefer datasheet electrical characteristics (supply, ratings, timing, offset, package) over catalogue marketing blurbs.",
       "Numeric values must match the PDF excerpts exactly. Omit unknown parameters rather than adding placeholders.",
       "Never claim a part is unavailable or absent from Rochester when catalogue or PDF evidence lists that MPN.",
       "Forbidden: Parameter | Value tables, Requirement-match tables, ## Related questions, retrieval/snippet meta."
     );
-  } else if (!wantsCommerce) {
+  } else if (!wantsCommerce && comparison.pair.length !== 2) {
     lines.push(
       "DEFAULT RESEARCH TURN: use only the numbered results below as EXTRACTED_PRODUCT_DATA.",
-      "Structure: 3-4 sentence direct answer, ## Technical overview with verified bullets, product-page link, ## Datasheet with verified PDF markdown link when available, then one closing question.",
+      "First identification structure: 5-8 sentence direct research answer, ## Technical overview with 10-16 verified bullets, product-page link, ## Datasheet with verified PDF markdown link when available, then one closing question.",
       "Do not show price, MOQ, stock, packaging, or purchase tables on this turn.",
       "Missing specifications: 'Not specified in available data.'"
     );

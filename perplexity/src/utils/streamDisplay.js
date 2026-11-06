@@ -204,7 +204,17 @@ export function createSmoothReveal({ onUpdate }) {
 
   return {
     push(next) {
-      if (!next || next.length < target.length) return;
+      if (!next) return;
+      if (next === target) return;
+      // Final display_text can be a shorter rewrite (e.g. summary instead of a
+      // streamed draft table). Accept replacements instead of keeping the draft.
+      if (next.length < target.length) {
+        target = next;
+        visibleLen = Math.min(visibleLen, next.length);
+        emit(true);
+        ensureRunning();
+        return;
+      }
       target = next;
       ensureRunning();
     },

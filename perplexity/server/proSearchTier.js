@@ -110,7 +110,9 @@ import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 import {
   collectUserIntroducedParts,
   isCompareClosestMatchesQuery,
+  isComparisonSummaryRequest,
   isMemoryClarifyOnlyAnswer,
+  pendingCommerceQuantityAwaitingMpn,
   resolveComparisonPairFromThread,
 } from "./conversationEntities.js";
 import {
@@ -950,6 +952,11 @@ export async function streamProTierAnswer({
       isFollowUp = false;
       isNarrowFollowUp = false;
       searchQuery = userQuery;
+    } else if (convEarly.confirmedMpn) {
+      topicHint = convEarly.confirmedMpn;
+      searchQuery = `${convEarly.confirmedMpn} recommended operating conditions supply voltage package absolute maximum ratings datasheet`;
+      isFollowUp = false;
+      isNarrowFollowUp = false;
     }
   }
   let pipelineCommerceQuery = "";
@@ -969,12 +976,14 @@ export async function streamProTierAnswer({
   if (clientConfig.clientId === "rochester-electronics") {
     catalogListContinuation = resolveCatalogListContinuation(messages, userQuery);
   }
+  const pendingQtyForNamedMpn = pendingCommerceQuantityAwaitingMpn(messages, userQuery);
   const rochesterCommerceFollowUp =
     clientConfig.clientId === "rochester-electronics" &&
     isFollowUp &&
     (isProcurementQuantityFollowUp(userQuery) ||
       isStockOrPriceFollowUp(userQuery) ||
-      rochesterQueryRequestsCommerce(userQuery));
+      rochesterQueryRequestsCommerce(userQuery) ||
+      Boolean(pendingQtyForNamedMpn));
   const threadUserParts = rochesterCommerceFollowUp ? collectUserIntroducedParts(messages) : [];
   if (
     !rochesterConversationalAnswer &&
@@ -1049,7 +1058,11 @@ export async function streamProTierAnswer({
       skipSiteSearch = true;
       memoryFirstAnswer = null;
     }
-    productMemory = buildRochesterProductMemory(sliceMessagesForActiveTopicWindow(messages));
+    productMemory = buildRochesterProductMemory(
+      pendingQtyForNamedMpn
+        ? messages
+        : sliceMessagesForActiveTopicWindow(messages)
+    );
     if (!rochesterConversationalAnswer) {
     const newTopicTurn = isStandaloneTopicAnchor(userQuery, messages);
 
@@ -1120,16 +1133,21 @@ export async function streamProTierAnswer({
           ? requestedPart
           : buildPartSearchQuery(userQuery, topicHint);
       isFollowUp = Boolean(requestedPart) ? false : true;
+      if (pendingQtyForNamedMpn) {
+        isFollowUp = true;
+        isNarrowFollowUp = false;
+      }
       if (requestedPart && isRochesterSpecLookupQuery(userQuery)) {
         skipSiteSearch = false;
         memoryFirstAnswer = null;
         requiresFreshSearch = true;
       }
       if (
-        !requestedPart &&
-        (isStockOrPriceFollowUp(userQuery) ||
-          isProcurementQuantityFollowUp(userQuery) ||
-          rochesterQueryRequestsCommerce(userQuery))
+        pendingQtyForNamedMpn ||
+        (!requestedPart &&
+          (isStockOrPriceFollowUp(userQuery) ||
+            isProcurementQuantityFollowUp(userQuery) ||
+            rochesterQueryRequestsCommerce(userQuery)))
       ) {
         // STRICT COMMERCE MODE needs multi-paragraph prose — not narrow 520-char condense.
         isNarrowFollowUp = false;
@@ -1161,7 +1179,9 @@ export async function streamProTierAnswer({
       isFollowUp = true;
       const wideMemoryAnswer = /^## Comparison/m.test(memoryFirstAnswer);
       const commerceMemoryAnswer =
-        isProcurementQuantityFollowUp(userQuery) || isStockOrPriceFollowUp(userQuery);
+        isProcurementQuantityFollowUp(userQuery) ||
+        isStockOrPriceFollowUp(userQuery) ||
+        Boolean(pendingQtyForNamedMpn);
       isNarrowFollowUp = !wideMemoryAnswer && !commerceMemoryAnswer;
     }
     if (isRochesterPipelineDebug()) {
@@ -2161,7 +2181,9 @@ export async function streamProTierAnswer({
     isRochesterClient &&
     !rochesterDeterministicAnswer &&
     !isRochesterTechnicalAndCommerceQuery(userQuery) &&
-    (isProcurementQuantityFollowUp(userQuery) || isStockOrPriceFollowUp(userQuery))
+    (isProcurementQuantityFollowUp(userQuery) ||
+      isStockOrPriceFollowUp(userQuery) ||
+      pendingCommerceQuantityAwaitingMpn(messages, userQuery))
   ) {
     const partForQuantity = topicHint || catalogUserPart;
     const quantityAnswer =
@@ -2286,6 +2308,11 @@ export async function streamProTierAnswer({
   let lastParsedPayload = null;
   let relatedQuestionsFromStream = [];
   let isStream = false;
+  const holdClientStreamUntilFinalize =
+    isRochester &&
+    Boolean(
+      isComparisonSummaryRequest(userQuery) || requestedComparison.summaryOnly
+    );
 
   if (rochesterDeterministicAnswer) {
     stopHeartbeat();
@@ -2493,10 +2520,12 @@ export async function streamProTierAnswer({
             payload.choices?.[0]?.text;
           if (delta) {
             accumulatedText += delta;
-            // Render progressively. Both clients replace the body with the
-            // finalized display_text in the closing frame, so the server can
-            // still rewrite sources and related questions afterwards.
-            res.write(`data: ${JSON.stringify(toSonarDeltaFrame(delta))}\n\n`);
+            // Comparison summaries are rewritten after Groq (sanitize, datasheet
+            // inject). Streaming the draft then swapping display_text flashes a
+            // glitch in the UI — hold tokens until the closing frame.
+            if (!holdClientStreamUntilFinalize) {
+              res.write(`data: ${JSON.stringify(toSonarDeltaFrame(delta))}\n\n`);
+            }
           }
         } catch {
           /* ignore */
@@ -2536,7 +2565,14 @@ export async function streamProTierAnswer({
     const parametricResearch =
       clientConfig.clientId === "rochester-electronics" &&
       isRochesterParametricEngineeringQuery(userQuery);
-    accumulatedText = sanitizeGroundedAnswerText(accumulatedText, { parametricResearch });
+    const comparisonSummary =
+      clientConfig.clientId === "rochester-electronics" &&
+      Boolean(isComparisonSummaryRequest(userQuery) || requestedComparison.summaryOnly);
+    accumulatedText = sanitizeGroundedAnswerText(accumulatedText, {
+      parametricResearch,
+      comparisonSummary,
+      messages,
+    });
   }
 
   // Groq can finish a successful request with reasoning/tool frames but no
@@ -2701,7 +2737,7 @@ export async function streamProTierAnswer({
   }
   if (useGroqSynthesis && accumulatedText.trim()) {
     metaPayload.display_text = accumulatedText;
-    if (!isStream) {
+    if (!isStream || holdClientStreamUntilFinalize) {
       res.write(`data: ${JSON.stringify(toSonarDeltaFrame(accumulatedText))}\n\n`);
     }
   }

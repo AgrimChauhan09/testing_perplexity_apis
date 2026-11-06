@@ -5,6 +5,8 @@ import {
   promoteParameterSpecTablesToBullets,
   sanitizeGroundedAnswerText,
   isMultiPartComparisonTableHeader,
+  dropHollowMarkdownTableColumns,
+  sanitizeMarkdownLinkLabels,
 } from "./answerSanitizer.js";
 
 test("comparison table header is not treated as Parameter|Value", () => {
@@ -26,6 +28,50 @@ test("sanitize preserves side-by-side comparison markdown table", () => {
   assert.match(out, /NB6L295MMNTXG/);
   assert.match(out, /STM32L151VCT6TR/);
   assert.doesNotMatch(out, /## Technical overview — NB6L295/i);
+  assert.doesNotMatch(out, /\|\s*Source\s*\|/i);
+});
+
+test("drops hollow Source columns from comparison tables", () => {
+  const raw = `| Attribute | EN87C196NT | PEF24628EV1X | Source |
+| --- | --- | --- | --- |
+| Manufacturer | Intel | MaxLinear | / |
+| Package | PLCC-68 | 324-BGA | / |
+`;
+  const out = dropHollowMarkdownTableColumns(raw);
+  assert.match(out, /EN87C196NT/);
+  assert.match(out, /PEF24628EV1X/);
+  assert.doesNotMatch(out, /\bSource\b/i);
+  assert.doesNotMatch(out, /\|\s*\/\s*\|/);
+});
+
+test("comparison summary strips tables and reuses prior Summary prose", () => {
+  const raw = `## Comparison
+| Attribute | EN87C196NT | PEF24628EV1X |
+| --- | --- | --- |
+| Package | PLCC-68 | 324-BGA |
+For order-specific confirmation, contact Rochester Electronics via https://www.rocelec.com/contact-us.`;
+  const out = sanitizeGroundedAnswerText(raw, {
+    comparisonSummary: true,
+    messages: [
+      {
+        role: "assistant",
+        content:
+          "## Summary\n\n**EN87C196NT** is a 16-bit MCU in PLCC-68. **PEF24628EV1X** is an SHDSL SoC in 324-BGA, so pick the MCU for control and the SoC for networking.",
+      },
+    ],
+  });
+  assert.doesNotMatch(out, /\| Attribute \|/);
+  assert.match(out, /\*\*EN87C196NT\*\*/);
+  assert.match(out, /SHDSL/i);
+});
+
+test("link labels drop leaked bold markers", () => {
+  const out = sanitizeMarkdownLinkLabels(
+    "[**EN87C196NT** product page](https://www.rocelec.com/part/EN87C196NT) | [**EN87C196NT** datasheet](/api/datasheet/view?url=https://example.com/a.pdf)"
+  );
+  assert.match(out, /\[EN87C196NT product page\]\(https:\/\/www\.rocelec\.com/);
+  assert.match(out, /\[EN87C196NT datasheet\]\(\/api\/datasheet/);
+  assert.doesNotMatch(out, /\[\*\*/);
 });
 
 test("parameter value tables still become bullets", () => {

@@ -545,6 +545,12 @@ export function isBarePartNumberTurn(userQuery = "") {
   }
   if (isRochesterCatalogLookupQuery(q) || isRochesterSpecLookupQuery(q)) return false;
   if (/\b(do you have|in stock|price|pricing|quantity|units?|available)\b/i.test(q)) return false;
+  if (
+    /\b(lead[- ]?free|pb[- ]?free|rohs|reach|halogen|msl|eccn|compliant|package|manufacturer)\b/i.test(q) &&
+    /^(?:is|are|does|do|can|has|have|what)\b/i.test(q)
+  ) {
+    return false;
+  }
   const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const remainder = q
     .replace(new RegExp(escaped, "gi"), "")
@@ -642,7 +648,7 @@ export function resolveCatalogMatchForRequest(results = [], requestedPart = "") 
   for (const item of catalogRows) {
     const listed = listedPartFromCatalogItem(item, req);
     const listedKey = normalizePartKey(listed);
-    if (listedKey === reqKey) {
+    if (listedKey === reqKey || isRochesterHouseSkuAlias(reqKey, listedKey)) {
       exact = true;
       const score = catalogRowInStockScore(item);
       if (!best || score > bestScore) {
@@ -684,12 +690,24 @@ function mpnFromEvidenceRow(row = {}) {
 
 function isNearMissPartKey(enteredKey = "", listedKey = "") {
   if (!enteredKey || !listedKey || enteredKey === listedKey) return false;
+  if (isRochesterHouseSkuAlias(enteredKey, listedKey)) return false;
   if (listedKey.startsWith(enteredKey) || enteredKey.startsWith(listedKey)) return true;
   if (enteredKey.length >= 6 && listedKey.includes(enteredKey)) return true;
   if (listedKey.length >= 6 && enteredKey.includes(listedKey)) return true;
   const ep = partPrefixKey(enteredKey);
   const lp = partPrefixKey(listedKey);
   return ep.length >= 6 && ep === lp && Math.abs(enteredKey.length - listedKey.length) <= 4;
+}
+
+/** PEF24628EV1X vs PEF24628EV1X-ROC — same Rochester line, not a typo. */
+export function isRochesterHouseSkuAlias(entered = "", listed = "") {
+  const a = normalizePartKey(entered);
+  const b = normalizePartKey(listed);
+  if (!a || !b || a === b) return a === b && Boolean(a);
+  const house = /^(ROC|REI|ROCHESTER)$/i;
+  if (b.startsWith(a) && house.test(b.slice(a.length))) return true;
+  if (a.startsWith(b) && house.test(a.slice(b.length))) return true;
+  return false;
 }
 
 /** Catalogue first, then consensus MPN from RAG/datasheet rows (suffix / typo near-miss). */
@@ -720,7 +738,7 @@ export function resolveEvidencePartMatch(results = [], requestedPart = "") {
 
   const top = ranked[0].mpn;
   const topKey = normalizePartKey(top);
-  if (topKey === reqKey) {
+  if (topKey === reqKey || isRochesterHouseSkuAlias(reqKey, topKey)) {
     const pdf = pickBestDatasheetUrl(results, top);
     return {
       exact: true,
@@ -892,10 +910,19 @@ export function shouldReplaceWithNearMissEvidenceAnswer(
 ) {
   const match = resolveEvidencePartMatch(results, requestedPart);
   if (!match.listedPart || match.exact) return false;
+  if (isRochesterHouseSkuAlias(requestedPart, match.listedPart)) return false;
   const out = String(text || "").trim();
   if (!out) return true;
   if (/^not verified in retrieved sources/i.test(out)) return true;
-  if (!out.includes(match.listedPart)) return true;
+  const entered = String(match.enteredPart || requestedPart || "").trim();
+  if (
+    /##\s*Technical overview/i.test(out) &&
+    out.length >= 400 &&
+    (out.includes(entered) || out.includes(match.listedPart))
+  ) {
+    return false;
+  }
+  if (!out.includes(match.listedPart) && !(entered && out.includes(entered))) return true;
   const q = String(userQuery || requestedPart || "");
   if (
     /stock|pricing|price|inventory|units|pieces|cost|need\s+[\d,]+/i.test(q) &&
