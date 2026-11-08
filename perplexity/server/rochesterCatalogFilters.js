@@ -18,10 +18,11 @@ const THROUGH_HOLE_RE = /\b(dip|pdip|to-?\d{2,3}|through[- ]?hole|tht)\b/i;
 
 export function parseStockStatus(fields = {}) {
   const stocking = readCatalogField(fields, "StockingOptions__c");
-  if (/in stock/i.test(stocking)) return "In Stock";
-  if (/out of stock/i.test(stocking)) return "Out of Stock";
   const inv = Number(readCatalogField(fields, "TotalInventory__c") || "0");
-  if (Number.isFinite(inv) && inv > 0) return "In Stock";
+  const hasInv = Number.isFinite(inv) && inv > 0;
+  if (/in stock/i.test(stocking)) return "In Stock";
+  if (hasInv) return "In Stock";
+  if (/out of stock/i.test(stocking)) return "Out of Stock";
   return stocking ? stocking : "Unknown";
 }
 
@@ -32,11 +33,17 @@ export function formatCatalogStockStatus(fields = {}, options = {}) {
     if (sellable > 0) return `In Stock (${sellable.toLocaleString("en-US")})`;
     return "Out of Stock";
   }
-  const status = parseStockStatus(fields);
   const inv = Number(readCatalogField(fields, "TotalInventory__c") || "0");
-  if (/in stock/i.test(status) && Number.isFinite(inv) && inv > 0) {
+  const stocking = readCatalogField(fields, "StockingOptions__c");
+  const hasInv = Number.isFinite(inv) && inv > 0;
+  if (hasInv) {
+    if (/out of stock/i.test(stocking)) {
+      return `In Stock (${inv.toLocaleString("en-US")}) — StockingOptions shows Out of Stock; confirm orderability with Rochester`;
+    }
     return `In Stock (${inv.toLocaleString("en-US")})`;
   }
+  const status = parseStockStatus(fields);
+  if (/in stock/i.test(status)) return status;
   return status;
 }
 

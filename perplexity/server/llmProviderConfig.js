@@ -9,6 +9,18 @@ const OPENAI_KEY_ENV_KEYS = [
   "VITE_LLM_API_KEY",
 ];
 
+/** Rochester widget + datasheet RAG — OpenAI GPT-5.4 mini (not OpenRouter / Groq 120B). */
+const ROCHESTER_SYNTHESIS_KEY_ENV_KEYS = [
+  "OPENAI_API_KEY",
+  "LLM_API_KEY",
+  "SUPERDEV_API_KEY",
+  "OPENROUTER_API_KEY",
+  "VITE_LLM_API_KEY",
+];
+
+const ROCHESTER_SYNTHESIS_MODEL = "gpt-5.4-mini";
+const ROCHESTER_SYNTHESIS_CHAT_URL = "https://api.openai.com/v1";
+
 const PERPLEXITY_KEY_ENV_KEYS = ["VITE_PERPLEXITY_API_KEY", "PERPLEXITY_API_KEY"];
 
 function firstEnv(readEnvVar, keys, initialEnv = {}) {
@@ -37,14 +49,26 @@ export function resolveLlmApiKey(readEnvVar, initialEnv = {}, provider = "openai
   return firstEnv(readEnvVar, keys, initialEnv);
 }
 
-export function resolveStandardModel(readEnvVar, initialEnv = {}) {
-  return (
+export function resolveStandardModel(readEnvVar, initialEnv = {}, { clientId = "" } = {}) {
+  const fromEnv =
     readEnvVar("LLM_STANDARD_MODEL") ||
     initialEnv.LLM_STANDARD_MODEL ||
     readEnvVar("LLM_MODEL") ||
     initialEnv.LLM_MODEL ||
-    "openai/gpt-oss-120b"
-  );
+    "";
+  if (fromEnv) return fromEnv;
+  if (clientId === "rochester-electronics") return ROCHESTER_SYNTHESIS_MODEL;
+  return "openai/gpt-oss-120b";
+}
+
+/** Chat URL + API key + model for Rochester Electronics (Standard / Pro / datasheet RAG). */
+export function resolveRochesterSynthesisConfig(readEnvVar, initialEnv = {}) {
+  const url =
+    resolveStandardChatUrl(readEnvVar, initialEnv) ||
+    normalizeOpenAiChatCompletionsUrl(ROCHESTER_SYNTHESIS_CHAT_URL);
+  const apiKey = firstEnv(readEnvVar, ROCHESTER_SYNTHESIS_KEY_ENV_KEYS, initialEnv);
+  const model = resolveStandardModel(readEnvVar, initialEnv, { clientId: "rochester-electronics" });
+  return { url, apiKey, model };
 }
 
 /** Optional Groq (or other) synthesis when OpenRouter returns 402 / no credits. */
@@ -243,6 +267,30 @@ export function buildSynthesisRequestHeaders(apiKey, chatUrl = "", extra = {}) {
     headers["X-Title"] = process.env.OPENROUTER_APP_TITLE || "Perplexity Widget";
   }
   return headers;
+}
+
+/** GPT-5+ on api.openai.com reject `max_tokens` (use `max_completion_tokens`). */
+export function openAiChatUsesMaxCompletionTokens({ chatUrl = "", model = "" } = {}) {
+  if (!/api\.openai\.com/i.test(String(chatUrl || ""))) return false;
+  const m = String(model || "").toLowerCase();
+  return /^gpt-5/.test(m) || /^o\d/.test(m);
+}
+
+export function normalizeOpenAiChatCompletionsPayload(payload = {}, { chatUrl = "", model } = {}) {
+  const resolvedModel = model || payload.model || "";
+  if (!openAiChatUsesMaxCompletionTokens({ chatUrl, model: resolvedModel })) {
+    return payload;
+  }
+  if (payload.max_tokens == null && payload.max_completion_tokens != null) {
+    return payload;
+  }
+  const out = { ...payload };
+  if (out.max_tokens != null) {
+    const limit = out.max_tokens;
+    delete out.max_tokens;
+    out.max_completion_tokens = out.max_completion_tokens ?? limit;
+  }
+  return out;
 }
 
 export function validateChatCompletionsUrl(url) {

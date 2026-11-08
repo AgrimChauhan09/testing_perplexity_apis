@@ -19,8 +19,9 @@ import {
   buildSynthesisRequestHeaders,
   formatSynthesisHttpError,
   isOpenRouterBillingError,
-  normalizeOpenAiChatCompletionsUrl,
+  resolveRochesterSynthesisConfig,
   resolveSynthesisFallback,
+  normalizeOpenAiChatCompletionsPayload,
 } from "./llmProviderConfig.js";
 import { sliceMessagesForActiveTopicWindow } from "./conversationContext.js";
 import { sanitizeGroundedAnswerText } from "./answerSanitizer.js";
@@ -390,24 +391,8 @@ export async function searchDatasheetRag(query, topK = 5, options = {}) {
 }
 
 function synthesisLlmConfig(env = process.env) {
-  const url = normalizeOpenAiChatCompletionsUrl(
-    env.LLM_STANDARD_CHAT_URL ||
-      env.LLM_CHAT_URL ||
-      env.RAG_LLM_CHAT_URL ||
-      "https://openrouter.ai/api/v1"
-  );
-  const apiKey =
-    env.SUPERDEV_API_KEY ||
-    env.OPENROUTER_API_KEY ||
-    env.LLM_API_KEY ||
-    env.RAG_LLM_API_KEY ||
-    "";
-  const model =
-    env.LLM_STANDARD_MODEL ||
-    env.LLM_MODEL ||
-    env.RAG_LLM_MODEL ||
-    "openai/gpt-oss-120b";
-  return { url, apiKey, model };
+  const readEnv = (key) => env[key] || "";
+  return resolveRochesterSynthesisConfig(readEnv, env);
 }
 
 /**
@@ -481,7 +466,7 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
       searchResults,
       answer: null,
       synthesisError:
-        "Set SUPERDEV_API_KEY (OpenRouter) and LLM_STANDARD_CHAT_URL in perplexity/.env.",
+        "Set OPENAI_API_KEY (or LLM_API_KEY), LLM_STANDARD_CHAT_URL, and LLM_STANDARD_MODEL=gpt-5.4-mini in perplexity/.env.",
     };
   }
 
@@ -532,7 +517,12 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
     fetch(targetUrl, {
       method: "POST",
       headers: buildSynthesisRequestHeaders(targetKey, targetUrl),
-      body: JSON.stringify(payload),
+      body: JSON.stringify(
+        normalizeOpenAiChatCompletionsPayload(payload, {
+          chatUrl: targetUrl,
+          model: payload?.model,
+        })
+      ),
       signal: AbortSignal.timeout(120_000),
     });
 

@@ -2,12 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  isCommerceConfirmationFollowUp,
   isProcurementQuantityFollowUp,
+  isStockPriceTableRequest,
   tryAnswerProcurementFromMemory,
+  tryAnswerProcurementFromCatalogResults,
   tryMemoryDeterministicAnswer,
   tryBuildComparisonAnswerFromMemory,
   buildRochesterProductMemory,
 } from "./rochesterProductMemory.js";
+import { buildRochesterPartAvailabilityAnswer } from "./rochesterDeterministicAnswers.js";
 import { normalizePartKey } from "./partNumbers.js";
 import { sanitizeDisplayMpn } from "./partNumbers.js";
 import { interpretRochesterRetrievalStrategy, interpretRochesterQueryRoute, ROCHESTER_QUERY_ROUTE } from "./rochesterQueryInterpretation.js";
@@ -22,6 +26,8 @@ import {
   isRochesterTechnicalAndCommerceQuery,
 } from "./rochesterDeterministicAnswers.js";
 import { buildRochesterTurnInstructions } from "./rochesterPrompt.js";
+import { buildPartIdentityConfirmationAnswer } from "./rochesterDeterministicAnswers.js";
+import { isPartIdentityConfirmationFollowUp } from "./conversationContext.js";
 import {
   pendingCommerceQuantityAwaitingMpn,
   resolveComparisonPairFromThread,
@@ -384,6 +390,110 @@ test("STM32L151 beats P1010 for low-power MCU parametric scoring", async () => {
 test("document id en.DM00284211 resolves to STM32L151VCT6TR", async () => {
   const { lookupTestpackPartByDocumentId } = await import("./testpackDatasheetRegistry.js");
   assert.equal(lookupTestpackPartByDocumentId("en.DM00284211"), "STM32L151VCT6TR");
+});
+
+const STM32_COMMERCE_SNIPPET = `Manufacturer OPN: STM32L151VCT6TR
+Rochester SKU: STM32L151VCT6TR
+Availability: In Stock (9,000) — StockingOptions shows Out of Stock; confirm orderability with Rochester
+Total inventory on hand: 9000
+Unit price: $6.26
+Price tiers: 25–99 @ $6.26 · 100–499 @ $5.95 · 500+ @ $5.50`;
+
+function stm32CatalogResults() {
+  return [
+    {
+      title: "STM32L151VCT6TR | STMicroelectronics",
+      url: "https://www.rocelec.com/part/01t4w00000PQOLyAAP-STM32L151VCT6TR",
+      sourceType: "catalog",
+      snippet: STM32_COMMERCE_SNIPPET,
+    },
+  ];
+}
+
+test("for 200 quantity follow-up uses the 100-499 tier", () => {
+  assert.equal(isProcurementQuantityFollowUp("for 200??"), true);
+  const answer = tryAnswerProcurementFromCatalogResults(
+    "for 200??",
+    "STM32L151VCT6TR",
+    stm32CatalogResults(),
+    [
+      { role: "user", content: "STM32L151VCT6TR price for 400" },
+      { role: "assistant", content: "prior" },
+      { role: "user", content: "for 200??" },
+    ]
+  );
+  assert.match(answer, /200/);
+  assert.match(answer, /\$5\.95/);
+  assert.match(answer, /\$1,190/);
+  assert.doesNotMatch(answer, /\*\*Unit price \(catalogue\):\*\* \$6\.26/);
+});
+
+test("confirmation revalidates tiers instead of flat catalogue unit price", () => {
+  assert.equal(isCommerceConfirmationFollowUp("are you sure you give correct stock price ?"), true);
+  const answer = tryAnswerProcurementFromCatalogResults(
+    "are you sure you give correct stock price ?",
+    "STM32L151VCT6TR",
+    stm32CatalogResults(),
+    [
+      { role: "user", content: "STM32L151VCT6TR" },
+      { role: "user", content: "for 200??" },
+      { role: "assistant", content: "extended $1,190" },
+      { role: "user", content: "are you sure you give correct stock price ?" },
+    ]
+  );
+  assert.match(answer, /Revalidated from the Rochester commerce catalogue/i);
+  assert.match(answer, /9,?000/);
+  assert.doesNotMatch(answer, /\*\*Unit price \(catalogue\):\*\* \$6\.26/);
+});
+
+test("stock price table intent returns tier markdown table", () => {
+  assert.equal(isStockPriceTableRequest("okay give me the stock price table"), true);
+  const answer = tryAnswerProcurementFromCatalogResults(
+    "okay give me the stock price table",
+    "STM32L151VCT6TR",
+    stm32CatalogResults(),
+    []
+  );
+  assert.match(answer, /\| Quantity \| Unit price \|/);
+  assert.match(answer, /100–499/);
+  assert.match(answer, /\$5\.95/);
+});
+
+test("part identity confirm returns yes prose not Part details table", () => {
+  const q = "are you sure it is EN80C186XL-12??";
+  const messages = [
+    { role: "user", content: "Tell me about EN80C186XL-12" },
+    { role: "assistant", content: "Rochester lists **EN80C186XL-12**." },
+    { role: "user", content: q },
+  ];
+  assert.equal(isPartIdentityConfirmationFollowUp(q, messages), true);
+  const prompt = buildRochesterTurnInstructions({
+    question: q,
+    topicHint: "EN80C186XL-12",
+    isFollowUp: true,
+    messages,
+  });
+  assert.match(prompt, /PART IDENTITY CONFIRM/i);
+  assert.match(prompt, /Do NOT output ## Part details/i);
+  const answer = buildPartIdentityConfirmationAnswer(q, "EN80C186XL-12", stm32CatalogResults().map((r) => ({
+    ...r,
+    snippet: `Manufacturer OPN: EN80C186XL-12\nManufacturer: Rochester Electronics; original manufacturer Intel\nDescription: 80C186XL`,
+  })), messages);
+  assert.match(answer, /^Yes —/i);
+  assert.doesNotMatch(answer, /##\s*Part details/i);
+  assert.match(answer, /EN80C186XL-12/);
+});
+
+test("legacy availability builder delegates to tier commerce path", () => {
+  const answer = buildRochesterPartAvailabilityAnswer(
+    stm32CatalogResults(),
+    "STM32L151VCT6TR",
+    "for 200 units",
+    []
+  );
+  assert.match(answer, /\$5\.95/);
+  assert.match(answer, /200/);
+  assert.doesNotMatch(answer, /\*\*Availability:\*\* Out of Stock/);
 });
 
 test("parametric MCU query seeds STM32L151VCT6TR for validation", async () => {

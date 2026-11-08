@@ -20,7 +20,7 @@
       }
     },
     {
-      "name": "Ask (retrieve + Groq answer)",
+      "name": "Ask (retrieve + GPT-5.4 mini answer)",
       "request": {
         "method": "POST",
         "header": [

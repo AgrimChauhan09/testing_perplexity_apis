@@ -14,14 +14,19 @@ import {
   resolveComparisonPairFromThread,
   resolveOrdinalProductIndex,
 } from "./conversationEntities.js";
-import { isAttributeFacetQuestion } from "./conversationContext.js";
-import { collectCanonicalAssistantProductOrder } from "./conversationContext.js";
+import {
+  isAttributeFacetQuestion,
+  collectCanonicalAssistantProductOrder,
+  isDenialReassuranceFollowUp,
+  isPartIdentityConfirmationFollowUp,
+} from "./conversationContext.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 import {
   parsePublishedPriceTiers,
   tierRangeLabel,
   formatCountEn,
   formatUsdAmount,
+  formatPriceTiersMarkdownTable,
 } from "./rochesterPricingPresentation.js";
 import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
 import {
@@ -523,11 +528,48 @@ export function isEngineeringSpecNumericTurn(text = "") {
 export function isStockOrPriceFollowUp(text = "") {
   const q = String(text || "").trim().toLowerCase();
   if (!q || q.length > 160) return false;
+  if (isCommerceConfirmationFollowUp(text)) return true;
+  if (isStockPriceTableRequest(text)) return true;
   return (
     /\b(stock|availability|price|pricing|inventory|in stock|how many|units available|cost)\b/.test(q) ||
     /\bhow much\b/.test(q) ||
     /\bwhat would (?:be )?(?:the )?(?:that|it|this )?cost\b/.test(q) ||
     /\bwhat(?:'s| is) the (cost|price)\b/.test(q)
+  );
+}
+
+/** User doubts or asks to re-check live catalogue stock/price for the active MPN. */
+export function isCommerceConfirmationFollowUp(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 200) return false;
+  const commerceContext = /\b(stock|price|pricing|cost|inventory|in stock|out of stock)\b/i.test(q);
+  if (commerceContext && /\b(are you sure|you sure|give\s+correct|correct (stock|price))\b/i.test(q)) {
+    return true;
+  }
+  if (isDenialReassuranceFollowUp(q) && !commerceContext) return false;
+  return (
+    (/\b(are you sure|you sure)\b/i.test(q) && commerceContext) ||
+    /\b(is that (the )?right|is this (the )?correct|correct (stock|price)|give\s+correct)\b/i.test(q) ||
+    (/\b(right now|currently|at the moment)\b/i.test(q) &&
+      /\b(stock|available|in stock|out of stock|inventory)\b/i.test(q)) ||
+    /\b(is it|are they)\s+(in stock|out of stock|available)\b/i.test(q)
+  );
+}
+
+export function isStockPriceTableRequest(text = "") {
+  const q = String(text || "").trim().toLowerCase();
+  return (
+    /\b(table|tier(?:s)?|breakdown|price\s*list)\b/.test(q) &&
+    /\b(price|pricing|stock|availability|inventory|unit)\b/.test(q)
+  );
+}
+
+export function isQuantityComparisonRequest(text = "") {
+  const q = String(text || "").trim();
+  return (
+    /\bcompare\b/i.test(q) &&
+    (q.match(/\b\d[\d,]*\b/g) || []).length >= 2 &&
+    /\b(price|pricing|cost|units?|qty|quantity)\b/i.test(q)
   );
 }
 
@@ -552,6 +594,7 @@ export function isProcurementQuantityFollowUp(text = "") {
   }
   if (/\b(whole|full|entire|all)\s+(of\s+the\s+)?quantity\b/i.test(q)) return true;
   if (/\bcan\s+you\s+supply\b/i.test(q)) return true;
+  if (/\bfor\s+\d[\d,]*\b/i.test(q)) return true;
   if (/\b(supply|fulfill|ship|allocate)\b/i.test(q) && /\b(whole|full|all|quantity|that many|those)\b/i.test(q)) {
     return true;
   }
@@ -581,7 +624,89 @@ function parseRequestedUnitCount(text = "") {
   m = q.match(/\b(\d{1,9})\s*[- ]?\s*(?:unit|units)\s*build\b/i);
   if (m) return parseInt(m[1], 10);
 
+  m = q.match(/\bfor\s+(\d{1,9})\b/i);
+  if (m) return parseInt(m[1], 10);
+
   return null;
+}
+
+function resolveSellableUnitCountFromRecord(rec) {
+  if (!rec) return null;
+  let best = null;
+  for (const v of getFieldValues(rec, "stock")) {
+    const n = parseStockCountFromField(v);
+    if (n != null) best = best == null ? n : Math.max(best, n);
+  }
+  return best;
+}
+
+function formatStockAvailabilityProse(rec, activePart = "") {
+  const stockValues = getFieldValues(rec, "stock");
+  const sellable = resolveSellableUnitCountFromRecord(rec);
+  const statusLine = stockValues.find((v) => /stockingoptions|out of stock|in stock/i.test(v)) || stockValues[0] || "";
+  const mpn = activePart ? ` for **${activePart}**` : "";
+  if (sellable != null && sellable > 0) {
+    if (/out of stock/i.test(statusLine) && !/in stock\s*\(/i.test(statusLine)) {
+      return `Rochester's commerce record${mpn} shows **${formatCount(sellable)}** units on hand. StockingOptions is Out of Stock — confirm whether the full quantity is orderable online with Rochester before committing.`;
+    }
+    return `Rochester's catalogue${mpn} shows **${formatCount(sellable)}** units available (${statusLine || "in stock"}).`;
+  }
+  if (statusLine) return `Catalogue availability${mpn}: ${statusLine.replace(/^Availability:\s*/i, "")}.`;
+  return null;
+}
+
+function buildStockPriceTableAnswer(rec, activePart = "", userQuery = "", messages = []) {
+  const tiers = priceTiersFromRecord(rec);
+  if (!tiers.length) return null;
+  const availability = formatStockAvailabilityProse(rec, activePart);
+  const table = formatPriceTiersMarkdownTable(tiers, "## Volume pricing (Rochester catalogue)");
+  const requested =
+    parseRequestedUnitCount(userQuery) || pendingCommerceQuantityAwaitingMpn(messages, userQuery) || lastRequestedQuantityInThread(messages);
+  const lines = [];
+  if (availability) lines.push(availability);
+  lines.push(table);
+  if (requested) {
+    const tier = tierForQuantity(tiers, requested);
+    if (tier) {
+      lines.push(
+        "",
+        `For **${formatCount(requested)}** units, the applicable tier is **${tierRangeLabel(tier)}** at **${formatUsd(tier.unitPrice)}** (estimated extended **${formatUsd(tier.unitPrice * requested)}**).`
+      );
+    }
+  }
+  lines.push("", `*Source: Rochester commerce guest API catalogue row for **${activePart}**.*`);
+  return lines.join("\n").trim();
+}
+
+function buildQuantityComparisonAnswer(rec, activePart = "", userQuery = "") {
+  if (!isQuantityComparisonRequest(userQuery)) return null;
+  const tiers = priceTiersFromRecord(rec);
+  if (!tiers.length) return null;
+  const nums = (userQuery.match(/\b(\d[\d,]*)\b/g) || [])
+    .map((n) => parseInt(String(n).replace(/,/g, ""), 10))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (nums.length < 2) return null;
+  const unique = [...new Set(nums)].slice(0, 3);
+  const rows = unique.map((qty) => {
+    const tier = tierForQuantity(tiers, qty);
+    const unit = tier?.unitPrice ?? parseUnitPriceUsd(getPrimaryField(rec, "price"));
+    const ext = unit != null ? unit * qty : null;
+    return `| ${formatCount(qty)} | ${tier ? tierRangeLabel(tier) : "—"} | ${unit != null ? formatUsd(unit) : "—"} | ${ext != null ? formatUsd(ext) : "—"} |`;
+  });
+  const availability = formatStockAvailabilityProse(rec, activePart);
+  return [
+    availability || `Quantity comparison for **${activePart}** from published price tiers:`,
+    "",
+    "## Price comparison",
+    "",
+    "| Quantity | Tier | Unit price | Extended |",
+    "| --- | --- | --- | --- |",
+    ...rows,
+    "",
+    `*Source: Rochester commerce catalogue for **${activePart}**.*`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function lastRequestedQuantityInThread(messages = []) {
@@ -644,17 +769,35 @@ export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", 
   const qtyFollowUp = isProcurementQuantityFollowUp(userQuery);
   const priceFollowUp = isStockOrPriceFollowUp(userQuery);
   const pendingQty = pendingCommerceQuantityAwaitingMpn(messages, userQuery);
-  if (!memory || !activePart || (!qtyFollowUp && !priceFollowUp && !pendingQty)) return null;
+  const confirmFollowUp = isCommerceConfirmationFollowUp(userQuery);
+  const tableFollowUp = isStockPriceTableRequest(userQuery);
+  const compareQty = isQuantityComparisonRequest(userQuery);
+  if (
+    !memory ||
+    !activePart ||
+    (!qtyFollowUp && !priceFollowUp && !pendingQty && !confirmFollowUp && !tableFollowUp && !compareQty)
+  ) {
+    return null;
+  }
   const rec = getProductRecord(memory, activePart);
   if (!rec) return null;
 
+  if (tableFollowUp) {
+    return buildStockPriceTableAnswer(rec, activePart, userQuery, messages);
+  }
+  if (compareQty) {
+    return buildQuantityComparisonAnswer(rec, activePart, userQuery);
+  }
+
   const stockValues = getFieldValues(rec, "stock");
-  let stock = null;
-  for (const v of stockValues) {
-    const n = parseStockCountFromField(v);
-    if (n != null) {
-      stock = n;
-      break;
+  let stock = resolveSellableUnitCountFromRecord(rec);
+  if (stock == null) {
+    for (const v of stockValues) {
+      const n = parseStockCountFromField(v);
+      if (n != null) {
+        stock = n;
+        break;
+      }
     }
   }
   const priceRaw = getPrimaryField(rec, "price");
@@ -728,10 +871,20 @@ export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", 
     }
   }
 
+  if (confirmFollowUp && stock == null && !unitPrice) {
+    const availability = formatStockAvailabilityProse(rec, activePart);
+    if (availability) paragraphs.push(availability);
+  }
+
   if (paragraphs.length) {
     paragraphs.push(
       "I'd verify live stock and obtain a formal quote from Rochester before committing, since inventory and pricing can change."
     );
+    if (confirmFollowUp) {
+      paragraphs.push(
+        "*Revalidated from the Rochester commerce catalogue record for this thread (not prior chat prose).*"
+      );
+    }
   }
 
   if (!paragraphs.length) return null;
@@ -1113,6 +1266,9 @@ export function tryAnswerProcurementFromCatalogResults(
     !activePart ||
     (!isProcurementQuantityFollowUp(userQuery) &&
       !isStockOrPriceFollowUp(userQuery) &&
+      !isCommerceConfirmationFollowUp(userQuery) &&
+      !isStockPriceTableRequest(userQuery) &&
+      !isQuantityComparisonRequest(userQuery) &&
       !pendingCommerceQuantityAwaitingMpn(messages, userQuery))
   ) {
     return null;

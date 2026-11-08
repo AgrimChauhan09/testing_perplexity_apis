@@ -640,16 +640,28 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     );
   }
 
-  if (options.priorAnswerRecall || options.typoSuffixTurn || options.nearMissTurn) {
+  if (
+    options.priorAnswerRecall ||
+    options.typoSuffixTurn ||
+    options.nearMissTurn ||
+    options.partIdentityConfirmTurn
+  ) {
     const plain = polishGroundedAnswerBody(
       stripOfficialSourcesSection(splitEmbeddedRelatedQuestions(String(rawText)).answerText),
       {
         skipCatalogKvTable: Boolean(
-          options.typoSuffixTurn || options.barePartNarrativeTurn || options.nearMissTurn
+          options.typoSuffixTurn ||
+            options.barePartNarrativeTurn ||
+            options.nearMissTurn ||
+            options.partIdentityConfirmTurn
         ),
       }
     );
-    return rewriteMarkdownDatasheetLinksForBrowser(plain.trim(), "rochester-electronics");
+    let body = plain.trim();
+    if (options.partIdentityConfirmTurn) {
+      body = body.replace(/\n##\s*Part details[\s\S]*$/i, "").trim();
+    }
+    return rewriteMarkdownDatasheetLinksForBrowser(body, "rochester-electronics");
   }
 
   const split = splitEmbeddedRelatedQuestions(String(rawText));

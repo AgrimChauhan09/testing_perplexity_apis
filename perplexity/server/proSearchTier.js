@@ -76,6 +76,7 @@ import {
 import {
   buildRochesterDatasheetAnswer,
   buildRochesterPartAvailabilityAnswer,
+  buildPartIdentityConfirmationAnswer,
   buildRochesterFulfillmentAnswer,
   buildRochesterSpecAndDatasheetAnswer,
   buildRochesterCompliancePolicyAnswer,
@@ -135,6 +136,9 @@ import {
   tryAnswerCommerceFromPriorAssistant,
   tryMemoryDeterministicAnswer,
   isStockOrPriceFollowUp,
+  isCommerceConfirmationFollowUp,
+  isStockPriceTableRequest,
+  isQuantityComparisonRequest,
   isEngineeringSpecNumericTurn,
 } from "./rochesterProductMemory.js";
 import {
@@ -159,6 +163,7 @@ import {
   isOpenRouterBillingError,
   normalizeOpenAiChatCompletionsUrl,
   resolveSynthesisFallback,
+  normalizeOpenAiChatCompletionsPayload,
 } from "./llmProviderConfig.js";
 import {
   buildPartSearchQuery,
@@ -178,6 +183,7 @@ import {
   resolvePartFromLastAssistant,
   isManufacturerBrandConfirmFollowUp,
   isTypoClarificationFollowUp,
+  isPartIdentityConfirmationFollowUp,
 } from "./conversationContext.js";
 import { isOrdinalProductReferenceQuery, resolveOrdinalProductIndex } from "./conversationEntities.js";
 import {
@@ -213,10 +219,8 @@ async function contextualizeFollowUpSearchQuery({
       content: String(m.content || "").slice(0, m.role === "assistant" ? 900 : 500),
     }));
   try {
-    const response = await fetch(synthesisUrl, {
-      method: "POST",
-      headers: buildSynthesisRequestHeaders(synthesisApiKey, synthesisUrl),
-      body: JSON.stringify({
+    const contextualizePayload = normalizeOpenAiChatCompletionsPayload(
+      {
         model: synthesisModel,
         temperature: 0,
         max_tokens: 100,
@@ -231,7 +235,13 @@ async function contextualizeFollowUpSearchQuery({
             content: JSON.stringify({ conversation: context, latestQuestion: userQuery }),
           },
         ],
-      }),
+      },
+      { chatUrl: synthesisUrl, model: synthesisModel }
+    );
+    const response = await fetch(synthesisUrl, {
+      method: "POST",
+      headers: buildSynthesisRequestHeaders(synthesisApiKey, synthesisUrl),
+      body: JSON.stringify(contextualizePayload),
       signal: AbortSignal.timeout(5_000),
     });
     if (!response.ok) return searchQuery;
@@ -1157,7 +1167,25 @@ export async function streamProTierAnswer({
     if (newTopicTurn) {
       memoryFirstAnswer = null;
     }
-    requiresFreshSearch = requiresFreshCatalogSearch(userQuery);
+    if (
+      isPartIdentityConfirmationFollowUp(userQuery, messages)
+    ) {
+      isFollowUp = true;
+      isNarrowFollowUp = true;
+      memoryFirstAnswer = null;
+    }
+    if (
+      isCommerceConfirmationFollowUp(userQuery) ||
+      isStockPriceTableRequest(userQuery) ||
+      isQuantityComparisonRequest(userQuery)
+    ) {
+      requiresFreshSearch = true;
+      skipSiteSearch = false;
+      memoryFirstAnswer = null;
+      isNarrowFollowUp = false;
+      isFollowUp = true;
+    }
+    requiresFreshSearch = requiresFreshSearch || requiresFreshCatalogSearch(userQuery);
     if (!newTopicTurn) {
       memoryFirstAnswer = tryMemoryDeterministicAnswer(
         userQuery,
@@ -2099,6 +2127,22 @@ export async function streamProTierAnswer({
       userQuery,
       topicHint
     );
+  } else if (
+    isRochester &&
+    isPartIdentityConfirmationFollowUp(userQuery, messages)
+  ) {
+    const confirmPart =
+      extractPartCandidates(userQuery, { max: 1 })[0] ||
+      topicHint ||
+      resolveAuthoritativeListedMpnFromThread(messages, userQuery);
+    if (confirmPart) {
+      rochesterDeterministicAnswer = buildPartIdentityConfirmationAnswer(
+        userQuery,
+        confirmPart,
+        searchResults,
+        messages
+      );
+    }
   } else if (isRochester && isTypoClarificationFollowUp(userQuery)) {
     const listed =
       topicHint || resolveAuthoritativeListedMpnFromThread(messages, userQuery);
@@ -2114,17 +2158,6 @@ export async function streamProTierAnswer({
     searchResults = await ensureDatasheetEvidence(searchResults, topicHint, clientConfig);
     rochesterDeterministicAnswer = buildRochesterDatasheetAnswer(searchResults, topicHint);
   } else if (
-    isRochester &&
-    commerceSupplement &&
-    topicHint &&
-    !isRochesterTechnicalAndCommerceQuery(userQuery) &&
-    isStockOrPriceFollowUp(userQuery) &&
-    !isProcurementQuantityFollowUp(userQuery) &&
-    /\b(stock|availability|in stock|inventory)\b/i.test(userQuery) &&
-    !/\bcost\b/i.test(userQuery)
-  ) {
-    rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(searchResults, topicHint);
-  } else if (
     catalogLookupTurn &&
     !specLookupTurn &&
     commerceSupplement &&
@@ -2132,7 +2165,9 @@ export async function streamProTierAnswer({
   ) {
     rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(
       searchResults,
-      catalogUserPart || extractRequestedCatalogPart(userQuery)
+      catalogUserPart || extractRequestedCatalogPart(userQuery),
+      userQuery,
+      messages
     );
   } else if (
     isRochester &&
@@ -2183,6 +2218,9 @@ export async function streamProTierAnswer({
     !isRochesterTechnicalAndCommerceQuery(userQuery) &&
     (isProcurementQuantityFollowUp(userQuery) ||
       isStockOrPriceFollowUp(userQuery) ||
+      isCommerceConfirmationFollowUp(userQuery) ||
+      isStockPriceTableRequest(userQuery) ||
+      isQuantityComparisonRequest(userQuery) ||
       pendingCommerceQuantityAwaitingMpn(messages, userQuery))
   ) {
     const partForQuantity = topicHint || catalogUserPart;
@@ -2395,7 +2433,9 @@ export async function streamProTierAnswer({
     fetch(url, {
       method: "POST",
       headers: buildSynthesisRequestHeaders(apiKey, url),
-      body: JSON.stringify(payload),
+      body: JSON.stringify(
+        normalizeOpenAiChatCompletionsPayload(payload, { chatUrl: url, model: payload?.model })
+      ),
       signal: AbortSignal.timeout(120_000),
     });
 
@@ -2658,6 +2698,7 @@ export async function streamProTierAnswer({
 
   if (useGroqSynthesis && !rochesterListDeterministic && !isRochesterCompliancePolicyQuery(userQuery)) {
     const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
+    const partIdentityConfirmTurn = isPartIdentityConfirmationFollowUp(userQuery, messages);
     const barePartNarrativeTurn = isBarePartNumberTurn(userQuery);
     const reqPartNearMiss =
       extractRequestedCatalogPart(userQuery) ||
@@ -2686,6 +2727,7 @@ export async function streamProTierAnswer({
       companyName: clientName(clientConfig),
       parametricResearch: isRochesterParametricEngineeringQuery(userQuery),
       omitOfficialSources: isRochester && !wantOfficialSources,
+      partIdentityConfirmTurn,
     });
   }
 

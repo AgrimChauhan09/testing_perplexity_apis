@@ -28,12 +28,14 @@ import { rochesterQueryRequestsCommerce } from "./rochesterPrompt.js";
 import { resolveCatalogListContinuation } from "./rochesterCatalogContinuation.js";
 import {
   resolveLikelyCorrectedPartFromThread,
+  resolveAuthoritativeListedMpnFromThread,
   resolvePartFromLastAssistant,
   pickMessageScopeForSearch,
   isTypoClarificationFollowUp,
 } from "./conversationContext.js";
 import {
   formatCommerceNumberRuns,
+  formatPriceTiersInline,
   formatPriceTiersMarkdownTable,
   formatUsdAmount,
   parsePublishedPriceTiers,
@@ -964,8 +966,52 @@ export function buildRochesterDatasheetAnswer(results = [], part = "") {
   );
 }
 
+/** Confirm the MPN the thread is already using — no catalogue table. */
+export function buildPartIdentityConfirmationAnswer(
+  userQuery = "",
+  part = "",
+  results = [],
+  messages = []
+) {
+  const mpn = String(part || "").trim() || extractPartCandidates(userQuery, { max: 1 })[0] || "";
+  if (!mpn) return "";
+  const evidence = resolveEvidencePartMatch(results, mpn);
+  const listed = evidence.listedPart || mpn;
+  const { read } = buildCatalogPartDetailsTable(results, listed);
+  const opn = read("Manufacturer OPN") || listed;
+  const mfr = read("Manufacturer");
+  const fromThread =
+    resolveAuthoritativeListedMpnFromThread(messages, userQuery) ||
+    resolvePartFromLastAssistant(messages, userQuery) ||
+    "";
+
+  if (evidence.exact || normalizePartKey(opn) === normalizePartKey(mpn)) {
+    return [
+      `Yes — **${opn}** is the correct Rochester catalogue line for this conversation.`,
+      mfr ? `Rochester lists it under **${mfr}** with manufacturer OPN **${opn}**.` : "",
+      fromThread && normalizePartKey(fromThread) === normalizePartKey(opn)
+        ? "That matches the part number we have been using in this thread."
+        : "This matches the part number in your question — I am not substituting a different suffix.",
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+  }
+
+  if (listed && !evidence.exact) {
+    return `Rochester does not show **${mpn}** as an exact OPN; the verified line in catalogue evidence is **${listed}**. If **${listed}** is what you meant, yes — that is the line I would order.`;
+  }
+
+  return `Yes — we've been discussing **${mpn}** in this thread. I do not have a fresh catalogue match to double-check on this turn, so confirm the full suffix on the [Rochester product page](https://www.rocelec.com/part/) before ordering.`;
+}
+
 /** "Do you have X?" — exact match vs closest suffix match, no contradictory Yes/No. */
-export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart = "") {
+export function buildRochesterPartAvailabilityAnswer(
+  results = [],
+  requestedPart = "",
+  userQuery = "",
+  messages = []
+) {
   const req = String(requestedPart || "").trim();
   const match = resolveCatalogMatchForRequest(results, req);
 
@@ -974,25 +1020,41 @@ export function buildRochesterPartAvailabilityAnswer(results = [], requestedPart
   }
 
   if (match.exact) {
+    const q = String(userQuery || "").trim();
+    const commerceQ = q || `stock and price for ${match.listedPart}`;
+    const strict = tryAnswerProcurementFromCatalogResults(commerceQ, match.listedPart, results, messages);
+    if (strict) return strict;
+
     const { read } = buildCatalogPartDetailsTable(results, req);
     const stock = read("Availability");
     const inv = read("Total inventory on hand");
+    const invNum = Number(String(inv || "").replace(/,/g, ""));
     const price = read("Unit price");
     const lead = [];
     lead.push(`Yes — Rochester lists **${match.listedPart}**.`);
-    if (/in stock/i.test(stock || "")) {
-      lead.push(
-        `**In stock:** Yes${inv ? ` (catalogue shows **${inv}** units on hand)` : " (catalogue status: In Stock)"}.`
-      );
+    if (Number.isFinite(invNum) && invNum > 0) {
+      lead.push(`**Units on hand (commerce API):** ${invNum.toLocaleString("en-US")}.`);
+      if (/out of stock/i.test(stock || "") && !/in stock/i.test(stock || "")) {
+        lead.push(
+          `StockingOptions shows Out of Stock while inventory is non-zero — confirm orderability with Rochester before placing an order.`
+        );
+      } else {
+        lead.push(`**Availability:** ${stock || "In Stock"}.`);
+      }
+    } else if (/in stock/i.test(stock || "")) {
+      lead.push(`**In stock:** Yes${inv ? ` (catalogue shows **${inv}** units on hand)` : ""}.`);
     } else if (stock) {
       lead.push(`**Availability:** ${stock}.`);
     }
-    if (price && !/not shown/i.test(price)) {
+    const tiersRaw = read("Price tiers") || read("Published price tiers");
+    const tiers = parsePublishedPriceTiers(tiersRaw);
+    if (tiers.length) {
+      lead.push(`**Published tiers:** ${formatPriceTiersInline(tiers)}.`);
+    } else if (price && !/not shown/i.test(price)) {
       lead.push(
         `**Unit price (catalogue):** ${formatUsdAmount(Number(String(price).replace(/[^0-9.]/g, ""))) || price}.`
       );
     }
-    // Availability-only commerce: prose only — no volume-pricing tables (STRICT COMMERCE MODE).
     return lead.join(" ").trim();
   }
 
