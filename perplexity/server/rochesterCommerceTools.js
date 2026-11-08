@@ -182,9 +182,9 @@ async function runTool(name, args = {}, ctx = {}) {
       ? { model_part_number: modelPart, used_part_number: part }
       : null;
 
-  const alwaysFresh = name === "verify_product_quote";
+  const alwaysFresh = name === "verify_product_quote" || Boolean(ctx.bypassToolCache);
   const cacheKey = toolCacheKey(name, toolArgs);
-  if (!alwaysFresh && !ctx.bypassToolCache) {
+  if (!alwaysFresh) {
     const cached = structuredToolCache.get(cacheKey);
     if (cached !== undefined) return cached;
   }
