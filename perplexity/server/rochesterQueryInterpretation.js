@@ -29,6 +29,11 @@ import {
 } from "./conversationEntities.js";
 import { isRochesterPolicyOnlyTurn } from "./rochesterPolicyEvidence.js";
 import { isSourcingDocumentationFollowUp } from "./rochesterClaimContext.js";
+import {
+  classifyRochesterEvidenceNeed,
+  evidenceInsufficientForNeed,
+  ROCHESTER_EVIDENCE_NEED,
+} from "./rochesterRetrievalSourceSelection.js";
 
 export const ROCHESTER_RETRIEVAL = {
   TAVILY_WEB: "tavily_web",
@@ -151,12 +156,29 @@ export function interpretRochesterQueryRoute(userQuery = "", messages = [], opts
     return { route: ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG, kind: "parametric", reason: "parametric_engineering" };
   }
 
+  const evidenceNeed = classifyRochesterEvidenceNeed(q, topicHint, messages);
+  const externalNeeds = new Set([
+    ROCHESTER_EVIDENCE_NEED.EXTERNAL_SOURCING,
+    ROCHESTER_EVIDENCE_NEED.EXTERNAL_LIFECYCLE,
+    ROCHESTER_EVIDENCE_NEED.EXTERNAL_ALTERNATIVES,
+    ROCHESTER_EVIDENCE_NEED.EXTERNAL_GENERAL,
+  ]);
+  if (evidenceNeed && externalNeeds.has(evidenceNeed.need)) {
+    return {
+      route: ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED,
+      kind: evidenceNeed.kind,
+      reason: evidenceNeed.reason,
+      evidenceNeed,
+    };
+  }
+
   const informational = classifyRochesterInformationalKind(q, topicHint, messages);
   if (informational?.kind === "service_policy") {
     return {
       route: ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED,
       kind: informational.kind,
       reason: informational.reason,
+      evidenceNeed,
     };
   }
   if (informational) {
@@ -166,10 +188,25 @@ export function interpretRochesterQueryRoute(userQuery = "", messages = [], opts
       route: ROCHESTER_QUERY_ROUTE.DATASHEET_RAG,
       kind: informational.kind,
       reason: informational.reason,
+      evidenceNeed,
     };
   }
 
-  return { route: ROCHESTER_QUERY_ROUTE.DATASHEET_RAG, kind: "product", reason: "default_product_rag" };
+  if (evidenceNeed?.need === ROCHESTER_EVIDENCE_NEED.EXTERNAL_MANUFACTURER) {
+    return {
+      route: ROCHESTER_QUERY_ROUTE.DATASHEET_RAG,
+      kind: evidenceNeed.kind,
+      reason: evidenceNeed.reason,
+      evidenceNeed,
+    };
+  }
+
+  return {
+    route: ROCHESTER_QUERY_ROUTE.DATASHEET_RAG,
+    kind: "product",
+    reason: "default_product_rag",
+    evidenceNeed,
+  };
 }
 
 /** Search query sent to Perplexity Search API for informational turns. */
@@ -256,9 +293,28 @@ export function isWeakRochesterDatasheetRagEvidence({
   userQuery = "",
   queryRoute = null,
   ragTheoryOnlyTurn = false,
+  topicHint = "",
+  messages = [],
+  evidenceNeed = null,
 } = {}) {
   if (queryRoute?.route === ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED) return false;
   if (queryRoute?.route === ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE) return false;
+
+  const need =
+    evidenceNeed ||
+    queryRoute?.evidenceNeed ||
+    classifyRochesterEvidenceNeed(userQuery, topicHint, messages);
+  if (
+    need &&
+    evidenceInsufficientForNeed({
+      evidenceNeed: need,
+      searchResults,
+      userQuery,
+      topicHint,
+    })
+  ) {
+    return true;
+  }
 
   const rows = Array.isArray(searchResults) ? searchResults : [];
   if (rows.some((r) => r.ragPerplexityFallback || r.sourceType === "site_search")) {

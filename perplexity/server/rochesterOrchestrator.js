@@ -26,11 +26,17 @@ import { tryDeterministicCommerceAnswer } from "./rochesterCommerceQuote.js";
 
 const MAX_TOOL_ROUNDS = Number(process.env.ROCHESTER_ORCHESTRATOR_MAX_TOOL_ROUNDS) || 5;
 
-const ORCHESTRATOR_SYSTEM = `You orchestrate Rochester Electronics catalogue commerce turns.
+/** Default: GPT conversation intelligence + tool loop (diagram). Set ROCHESTER_COMMERCE_DETERMINISTIC=1 for regex-only fast path. */
+export function rochesterCommerceLlmFirstEnabled(readEnvVar = () => process.env) {
+  return String(readEnvVar("ROCHESTER_COMMERCE_DETERMINISTIC") ?? "0").trim() !== "1";
+}
 
-Responsibilities:
-- Read the full conversation (not only the latest message) to resolve part numbers, quantities, and follow-ups such as "what about 500?", "are you sure?", or "show a table".
-- Choose the minimum Rochester commerce tools needed; you may call multiple tools when required.
+const ORCHESTRATOR_SYSTEM = `You are the Rochester commerce conversation-intelligence layer (GPT-5 nano).
+
+Phase 1 — understand and act:
+- Read the full conversation (not only the latest message) to resolve part numbers, quantities, and follow-ups such as "what about 500?", "are you sure?", price verification, or "show a table".
+- Infer intent: unit/total price, quantity change, verify price, inventory, price breaks, new part (ask for MPN only).
+- Choose Rochester commerce tools via function calling; call verify_product_quote when the user doubts a price.
 - Never invent prices, stock counts, or tier breaks. Tool JSON is the source of truth.
 - When tier data is missing, say Rochester's API did not return complete breaks — do not estimate tiers.
 - Distinguish catalogue inventory from confirmed sellable availability when tools return both signals.
@@ -38,7 +44,16 @@ Responsibilities:
 - When quoting a quantity, always state unit price AND line total (quantity × unit price from tools) when tool JSON includes extendedPriceUsd.
 - Keep answers concise and conversational; use **bold** for part numbers and key quantities when helpful.
 - When AUTHORITATIVE ACTIVE MPN is provided, every tool must use that part_number unless the latest user message explicitly names a different orderable MPN.
-- Never answer about a different MPN than the active one when the user only changed quantity or asked for a table.`;
+- Never answer about a different MPN than the active one when the user only changed quantity or asked for a table.
+
+Phase 2 is handled in a separate answer-generation pass after tool JSON returns — do not invent prices before tools run.`;
+
+const ANSWER_FROM_TOOLS_SYSTEM = `You format the final Rochester commerce answer from tool JSON only.
+
+- Use structured API numbers for unit price, tier, quantity, extended total, and stock.
+- For price verification: state whether the live price matches the earlier quote; show previous vs verified unit price when tool data allows.
+- Never calculate prices yourself — multiply quantity × unit price only if extendedPriceUsd is present in tool JSON.
+- Be concise and natural; use **bold** for MPN and key numbers.`;
 
 export function rochesterOrchestratorEnabled() {
   return String(process.env.ROCHESTER_ORCHESTRATOR ?? "1").trim() !== "0";
@@ -103,6 +118,22 @@ function buildOrchestratorUserPrompt({ userQuery, messages, topicHint, memoryTex
   if (topicHint) {
     blocks.push(`AUTHORITATIVE ACTIVE MPN (use for all tools): ${topicHint}`);
   }
+  const intentPack = resolveRochesterTurnCommerceIntent({
+    userQuery: String(userQuery || "").trim(),
+    messages,
+    topicHint: topicHint || "",
+  });
+  if (intentPack?.intent) {
+    blocks.push(
+      "",
+      "Resolved turn context (application):",
+      JSON.stringify({
+        intent: intentPack.intent,
+        partNumber: intentPack.partNumber || topicHint || null,
+        quantity: intentPack.quantity,
+      })
+    );
+  }
   if (memoryText) {
     blocks.push("", "Structured product memory from earlier turns:", memoryText);
   }
@@ -131,7 +162,7 @@ async function postChat(url, apiKey, body) {
 }
 
 /**
- * GPT-5.4 mini tool loop + final natural-language answer for Rochester commerce turns.
+ * GPT-5 nano: conversation intelligence (tools) + answer generation from API results.
  */
 export async function runRochesterOrchestrator({
   userQuery = "",
@@ -173,17 +204,20 @@ export async function runRochesterOrchestrator({
     messages,
     topicHint: activePart || topicHint,
   });
-  const deterministic = await tryDeterministicCommerceAnswer({
-    intentPack,
-    userQuery,
-    messages,
-    topicHint: activePart || topicHint,
-    clientConfig,
-    fetchImpl,
-    timeoutMs,
-  });
-  if (deterministic) {
-    return { ok: true, text: deterministic, toolTrace: [], intent: intentPack.intent };
+  const llmFirst = rochesterCommerceLlmFirstEnabled((k) => readEnvVar(k) || initialEnv[k]);
+  if (!llmFirst) {
+    const deterministic = await tryDeterministicCommerceAnswer({
+      intentPack,
+      userQuery,
+      messages,
+      topicHint: activePart || topicHint,
+      clientConfig,
+      fetchImpl,
+      timeoutMs,
+    });
+    if (deterministic) {
+      return { ok: true, text: deterministic, toolTrace: [], intent: intentPack.intent };
+    }
   }
 
   const chatMessages = [
@@ -257,13 +291,14 @@ export async function runRochesterOrchestrator({
       model,
       messages: [
         ...chatMessages,
+        { role: "system", content: ANSWER_FROM_TOOLS_SYSTEM },
         {
           role: "user",
           content:
-            "Using only tool results above, write the final user-facing answer. Include a markdown pricing table if the user asked for one or compared quantities.",
+            "Using only tool results above, write the final user-facing answer. Include unit + line total when quantity is known. Include a markdown pricing table if the user asked for one or compared quantities.",
         },
       ],
-      temperature: 0.2,
+      temperature: 0.25,
       max_completion_tokens: 1600,
     },
     { chatUrl: url, model }

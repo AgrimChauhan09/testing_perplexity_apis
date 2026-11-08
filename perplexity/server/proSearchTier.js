@@ -38,6 +38,10 @@ import {
   ROCHESTER_QUERY_ROUTE,
 } from "./rochesterQueryInterpretation.js";
 import {
+  classifyRochesterEvidenceNeed,
+  resolvePreferredRetrievalSource,
+} from "./rochesterRetrievalSourceSelection.js";
+import {
   policyEvidenceForRochesterQuery,
 } from "./rochesterPolicyEvidence.js";
 import {
@@ -49,7 +53,7 @@ import {
 import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
 import { queryWantsParametricCatalogFallback } from "./rochesterCatalogFilters.js";
-import { createTtlCache } from "./ttlCache.js";
+import { createTtlCache, isApiCacheDisabled } from "./ttlCache.js";
 import { sanitizeGroundedAnswerText } from "./answerSanitizer.js";
 import { parametricRagCitationUrls } from "./parametricPresentation.js";
 import { buildRochesterConversationState } from "./rochesterConversationState.js";
@@ -953,7 +957,8 @@ export async function streamProTierAnswer({
   synthesisUrl = normalizeOpenAiChatCompletionsUrl(synthesisUrl);
   const bypassSearchCache =
     Boolean(requestPayload?.skip_cache) ||
-    clientConfig.clientId === "rochester-electronics";
+    clientConfig.clientId === "rochester-electronics" ||
+    isApiCacheDisabled();
   let catalogListContinuation = null;
   const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   let { userQuery, searchQuery, topicHint, isFollowUp, isNarrowFollowUp } =
@@ -1311,6 +1316,11 @@ export async function streamProTierAnswer({
     : null;
   const rochesterQueryRoute =
     isRochesterClient ? rochesterRetrieval?.queryRoute || interpretRochesterQueryRoute(userQuery, messages, { topicHint, skipSiteSearch }) : null;
+  const rochesterEvidenceNeed =
+    isRochesterClient
+      ? rochesterQueryRoute?.evidenceNeed ||
+        classifyRochesterEvidenceNeed(userQuery, topicHint, messages)
+      : null;
   const commerceSupplement =
     isRochesterClient && Boolean(rochesterRetrieval?.commerceSupplement) && !skipSiteSearch;
   const catalogDiscoveryTurn = commerceSupplement;
@@ -1325,6 +1335,10 @@ export async function streamProTierAnswer({
         reason: rochesterRetrieval?.reason,
         commerceSupplement,
         queryRoute: rochesterQueryRoute,
+        evidenceNeed: rochesterEvidenceNeed,
+        preferredSource: rochesterEvidenceNeed
+          ? resolvePreferredRetrievalSource(rochesterEvidenceNeed)
+          : null,
         datasheetRagMode: rochesterDatasheetRagMode,
         perplexitySearchUrl: searchUrl,
         maxSearchResults,
@@ -1769,6 +1783,9 @@ export async function streamProTierAnswer({
           userQuery,
           queryRoute: rochesterQueryRoute,
           ragTheoryOnlyTurn,
+          topicHint,
+          messages,
+          evidenceNeed: rochesterEvidenceNeed,
         });
         const forceComparePerplexity =
           isCompareClosestMatchesQuery(userQuery) &&
@@ -1793,6 +1810,15 @@ export async function streamProTierAnswer({
               perplexitySearchQuery,
             });
           }
+          const fallbackQueryRoute =
+            rochesterEvidenceNeed?.need?.startsWith("external_") ||
+            rochesterEvidenceNeed?.kind === "service_policy"
+              ? {
+                  ...(rochesterQueryRoute || {}),
+                  kind: rochesterEvidenceNeed?.kind || "service_policy",
+                  reason: rochesterEvidenceNeed?.reason || rochesterQueryRoute?.reason,
+                }
+              : rochesterQueryRoute;
           const fallbackHits = await fetchRochesterRagPerplexityFallback({
             userQuery,
             messages,
@@ -1801,7 +1827,7 @@ export async function streamProTierAnswer({
             searchUrl,
             clientConfig,
             maxSearchResults,
-            queryRoute: rochesterQueryRoute,
+            queryRoute: fallbackQueryRoute,
           });
           if (fallbackHits.length) {
             searchResults = dedupeSearchResultsByUrl([...fallbackHits, ...(searchResults || [])]);

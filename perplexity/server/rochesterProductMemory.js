@@ -554,23 +554,51 @@ export function isStockInventoryConfirmationQuestion(text = "") {
   );
 }
 
+/** Availability / stock question — not price scepticism ("Is it available?"). */
+export function isInventoryAvailabilityQuestion(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 220) return false;
+  if (isStockInventoryConfirmationQuestion(q)) return false;
+  if (
+    /\b(are you sure|you sure|correct|verify|right)\b/i.test(q) &&
+    /\b(price|pricing|cost)\b/i.test(q)
+  ) {
+    return false;
+  }
+  if (/\b(?:is it|are they|is this)\s+(?:still\s+)?(?:available|in stock|orderable)\b/i.test(q)) {
+    return true;
+  }
+  if (/\b(?:do you|have you)\s+have\s+(?:enough\s+)?(?:stock|inventory)\b/i.test(q)) return true;
+  if (
+    /\b(?:enough|sufficient)\s+stock\b/i.test(q) ||
+    /\bstock\s+for\s+\d/i.test(q)
+  ) {
+    return true;
+  }
+  if (/\bavailability\b/i.test(q) && !/\b(price|pricing|cost|tier)\b/i.test(q)) return true;
+  return false;
+}
+
 /** User doubts or asks to re-check live catalogue stock/price for the active MPN. */
 export function isCommerceConfirmationFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 200) return false;
+  if (isInventoryAvailabilityQuestion(q)) return false;
   if (isStockInventoryConfirmationQuestion(q)) return true;
-  const commerceContext =
-    /\b(stock|price|pricing|cost|inventory|in stock|out of stock|units?)\b/i.test(q);
-  if (commerceContext && /\b(are you sure|you sure|give\s+correct|correct (stock|price))\b/i.test(q)) {
+  const priceContext = /\b(price|pricing|cost)\b/i.test(q);
+  const stockContext = /\b(stock|inventory|in stock|out of stock)\b/i.test(q);
+  if (priceContext && /\b(are you sure|you sure|give\s+correct|correct)\b/i.test(q)) {
     return true;
   }
-  if (isDenialReassuranceFollowUp(q) && !commerceContext) return false;
+  if (priceContext && /\b(?:is (?:that|this|it) (?:the )?)?correct\b/i.test(q)) return true;
+  if (/\b(?:is (?:that|this) )?(?:the )?correct (?:price|pricing)\b/i.test(q)) return true;
+  if (/\bcorrect price\b/i.test(q)) return true;
+  if (isDenialReassuranceFollowUp(q) && !priceContext && !stockContext) return false;
   return (
-    (/\b(are you sure|you sure)\b/i.test(q) && commerceContext) ||
-    /\b(is that (the )?right|is this (the )?correct|correct (stock|price)|give\s+correct)\b/i.test(q) ||
-    (/\b(right now|currently|at the moment)\b/i.test(q) &&
-      /\b(stock|available|in stock|out of stock|inventory)\b/i.test(q)) ||
-    /\b(is it|are they)\s+(in stock|out of stock|available)\b/i.test(q)
+    (/\b(are you sure|you sure)\b/i.test(q) && priceContext) ||
+    (/\b(are you sure|you sure)\b/i.test(q) && stockContext) ||
+    (/\b(is that (the )?right|give\s+correct)\b/i.test(q) && priceContext) ||
+    (/\b(right now|currently|at the moment)\b/i.test(q) && stockContext)
   );
 }
 

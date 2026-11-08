@@ -9,7 +9,7 @@ const OPENAI_KEY_ENV_KEYS = [
   "VITE_LLM_API_KEY",
 ];
 
-/** Rochester widget + datasheet RAG — OpenAI GPT-5.4 mini (not OpenRouter / Groq 120B). */
+/** Rochester widget + datasheet RAG — OpenAI (default gpt-5-nano; override via LLM_STANDARD_MODEL). */
 const ROCHESTER_SYNTHESIS_KEY_ENV_KEYS = [
   "OPENAI_API_KEY",
   "LLM_API_KEY",
@@ -279,19 +279,25 @@ export function openAiChatUsesMaxCompletionTokens({ chatUrl = "", model = "" } =
   return /^gpt-5/.test(m) || /^o\d/.test(m);
 }
 
+/** gpt-5-nano and similar only accept default temperature (omit param — do not send 0.2). */
+export function openAiModelOmitsTemperature({ chatUrl = "", model = "" } = {}) {
+  if (!/api\.openai\.com/i.test(String(chatUrl || ""))) return false;
+  const m = String(model || "").toLowerCase();
+  return /^gpt-5/.test(m) || /^o\d/.test(m);
+}
+
 export function normalizeOpenAiChatCompletionsPayload(payload = {}, { chatUrl = "", model } = {}) {
   const resolvedModel = model || payload.model || "";
-  if (!openAiChatUsesMaxCompletionTokens({ chatUrl, model: resolvedModel })) {
-    return payload;
-  }
-  if (payload.max_tokens == null && payload.max_completion_tokens != null) {
-    return payload;
-  }
   const out = { ...payload };
-  if (out.max_tokens != null) {
-    const limit = out.max_tokens;
-    delete out.max_tokens;
-    out.max_completion_tokens = out.max_completion_tokens ?? limit;
+  if (openAiChatUsesMaxCompletionTokens({ chatUrl, model: resolvedModel })) {
+    if (out.max_tokens != null) {
+      const limit = out.max_tokens;
+      delete out.max_tokens;
+      out.max_completion_tokens = out.max_completion_tokens ?? limit;
+    }
+  }
+  if (openAiModelOmitsTemperature({ chatUrl, model: resolvedModel })) {
+    delete out.temperature;
   }
   return out;
 }
