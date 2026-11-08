@@ -1,0 +1,303 @@
+import { createTtlCache } from "./ttlCache.js";
+import { loadRochesterCommerceRecord } from "./rochesterCommerceRecord.js";
+import {
+  formatNormalizedTiersMarkdownTable,
+  formatUsdAmount,
+  tierRangeLabel,
+} from "./rochesterPricingPresentation.js";
+import { tierForQuantity } from "./rochesterProductMemory.js";
+import { normalizePartKey } from "./partNumbers.js";
+
+const structuredToolCache = createTtlCache({
+  ttlMs: Number(process.env.ROCHESTER_TOOL_CACHE_MS) || 90_000,
+  maxEntries: 240,
+});
+
+export const ROCHESTER_COMMERCE_TOOL_SPECS = [
+  {
+    type: "function",
+    function: {
+      name: "get_product_price",
+      description:
+        "Fetch the unit price (and tier if volume pricing applies) for a Rochester catalogue part at a specific order quantity.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          part_number: { type: "string", description: "Catalogue OPN / MPN." },
+          quantity: { type: "integer", description: "Requested unit quantity (>= 1)." },
+        },
+        required: ["part_number", "quantity"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_all_price_breaks",
+      description:
+        "Retrieve all published volume pricing tiers for a part, optionally filtered by min/max quantity.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          part_number: { type: "string" },
+          min_quantity: { type: "integer", description: "Optional lower bound filter." },
+          max_quantity: { type: "integer", description: "Optional upper bound filter." },
+        },
+        required: ["part_number"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_live_inventory",
+      description: "Retrieve current catalogue inventory / availability for a part from Rochester commerce APIs.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          part_number: { type: "string" },
+        },
+        required: ["part_number"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "verify_product_quote",
+      description:
+        "Re-fetch live catalogue pricing for a part/qty and compare with a previously quoted unit price when provided.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          part_number: { type: "string" },
+          quantity: { type: "integer" },
+          previous_price: { type: "number", description: "Previously quoted USD unit price, if any." },
+        },
+        required: ["part_number", "quantity"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "compare_quantity_prices",
+      description: "Compare unit pricing for multiple quantities of the same part.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          part_number: { type: "string" },
+          quantities: {
+            type: "array",
+            items: { type: "integer" },
+            minItems: 2,
+            maxItems: 12,
+          },
+        },
+        required: ["part_number", "quantities"],
+      },
+    },
+  },
+];
+
+function toolCacheKey(name, args = {}) {
+  const part = normalizePartKey(args.part_number || "");
+  const qty = args.quantity != null ? String(args.quantity) : "";
+  const minQ = args.min_quantity != null ? String(args.min_quantity) : "";
+  const maxQ = args.max_quantity != null ? String(args.max_quantity) : "";
+  const qs = Array.isArray(args.quantities) ? args.quantities.join(",") : "";
+  const prev = args.previous_price != null ? String(args.previous_price) : "";
+  return `roc|tool|v1|${name}|${part}|q:${qty}|${minQ}|${maxQ}|${qs}|${prev}`;
+}
+
+function filterTiersByRange(tiers, minQuantity, maxQuantity) {
+  let list = Array.isArray(tiers) ? [...tiers] : [];
+  if (minQuantity != null && Number.isFinite(minQuantity)) {
+    list = list.filter((t) => t.maxQuantity == null || t.maxQuantity >= minQuantity);
+  }
+  if (maxQuantity != null && Number.isFinite(maxQuantity)) {
+    list = list.filter((t) => t.minQuantity <= maxQuantity);
+  }
+  return list;
+}
+
+function priceRowForQuantity(record, quantity) {
+  const tiers = record?.priceTiers || [];
+  const tier = tierForQuantity(tiers, quantity);
+  const unit = tier?.unitPrice ?? record?.unitPriceUsd ?? null;
+  return {
+    quantity,
+    tierLabel: tier ? tierRangeLabel(tier) : "",
+    unitPriceUsd: unit,
+    extendedPriceUsd: unit != null && quantity != null ? unit * quantity : null,
+    currency: record?.currency || "USD",
+  };
+}
+
+async function getRecord(ctx, partNumber, { bypassCache = false } = {}) {
+  return loadRochesterCommerceRecord({
+    partNumber,
+    clientConfig: ctx.clientConfig,
+    fetchImpl: ctx.fetchImpl || fetch,
+    bypassCache,
+    timeoutMs: ctx.timeoutMs,
+  });
+}
+
+async function runTool(name, args = {}, ctx = {}) {
+  const part = String(args.part_number || "").trim();
+  if (!part) {
+    return { ok: false, error: "part_number is required." };
+  }
+
+  const alwaysFresh = name === "verify_product_quote";
+  const cacheKey = toolCacheKey(name, args);
+  if (!alwaysFresh && !ctx.bypassToolCache) {
+    const cached = structuredToolCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+  }
+
+  let result;
+  if (name === "get_product_price") {
+    const quantity = Math.max(1, Math.floor(Number(args.quantity) || 1));
+    const record = await getRecord(ctx, part, { bypassCache: false });
+    if (!record) result = { ok: false, error: `No catalogue record for ${part}.` };
+    else {
+      const price = priceRowForQuantity(record, quantity);
+      result = {
+        ok: true,
+        part_number: record.partNumber || part,
+        ...price,
+        availability: record.availability,
+        sellableUnits: record.sellableUnits,
+        source: record.source,
+        fetchedAt: record.fetchedAt,
+      };
+    }
+  } else if (name === "get_all_price_breaks") {
+    const record = await getRecord(ctx, part, { bypassCache: false });
+    if (!record) result = { ok: false, error: `No catalogue record for ${part}.` };
+    else {
+      const tiers = filterTiersByRange(
+        record.priceTiers,
+        args.min_quantity,
+        args.max_quantity
+      );
+      result = {
+        ok: true,
+        part_number: record.partNumber || part,
+        currency: record.currency || "USD",
+        tiers,
+        tierCount: tiers.length,
+        hasCompleteTierData: tiers.length > 0,
+        source: record.source,
+        fetchedAt: record.fetchedAt,
+      };
+    }
+  } else if (name === "get_live_inventory") {
+    const record = await getRecord(ctx, part, { bypassCache: false });
+    if (!record) result = { ok: false, error: `No catalogue record for ${part}.` };
+    else {
+      result = {
+        ok: true,
+        part_number: record.partNumber || part,
+        availability: record.availability,
+        sellableUnits: record.sellableUnits,
+        totalInventoryRaw: record.totalInventoryRaw,
+        stockingOptions: record.stockingOptions,
+        source: record.source,
+        fetchedAt: record.fetchedAt,
+      };
+    }
+  } else if (name === "verify_product_quote") {
+    const quantity = Math.max(1, Math.floor(Number(args.quantity) || 1));
+    const record = await getRecord(ctx, part, { bypassCache: true });
+    if (!record) result = { ok: false, error: `No catalogue record for ${part}.` };
+    else {
+      const live = priceRowForQuantity(record, quantity);
+      const previous = args.previous_price != null ? Number(args.previous_price) : null;
+      const matches =
+        previous == null || live.unitPriceUsd == null
+          ? null
+          : Math.abs(live.unitPriceUsd - previous) < 0.011;
+      result = {
+        ok: true,
+        part_number: record.partNumber || part,
+        quantity,
+        liveUnitPriceUsd: live.unitPriceUsd,
+        previousUnitPriceUsd: Number.isFinite(previous) ? previous : null,
+        priceMatchesPrevious: matches,
+        tierLabel: live.tierLabel,
+        availability: record.availability,
+        source: record.source,
+        fetchedAt: record.fetchedAt,
+      };
+    }
+  } else if (name === "compare_quantity_prices") {
+    const quantities = (Array.isArray(args.quantities) ? args.quantities : [])
+      .map((q) => Math.floor(Number(q)))
+      .filter((q) => Number.isFinite(q) && q >= 1)
+      .slice(0, 12);
+    if (quantities.length < 2) {
+      result = { ok: false, error: "Provide at least two quantities." };
+    } else {
+      const record = await getRecord(ctx, part, { bypassCache: false });
+      if (!record) result = { ok: false, error: `No catalogue record for ${part}.` };
+      else {
+        const rows = quantities.map((q) => priceRowForQuantity(record, q));
+        result = {
+          ok: true,
+          part_number: record.partNumber || part,
+          comparisons: rows,
+          source: record.source,
+          fetchedAt: record.fetchedAt,
+        };
+      }
+    }
+  } else {
+    result = { ok: false, error: `Unknown tool: ${name}` };
+  }
+
+  if (!alwaysFresh && result?.ok) structuredToolCache.set(cacheKey, result);
+  return result;
+}
+
+export async function executeRochesterCommerceTool(toolName, rawArgs, ctx = {}) {
+  let args = rawArgs;
+  if (typeof rawArgs === "string") {
+    try {
+      args = JSON.parse(rawArgs);
+    } catch {
+      return JSON.stringify({ ok: false, error: "Invalid tool arguments JSON." });
+    }
+  }
+  const out = await runTool(String(toolName || ""), args || {}, ctx);
+  return JSON.stringify(out);
+}
+
+/** Deterministic markdown table when the model asks for tabular pricing in the final pass. */
+export function formatCommerceToolTableFromPayload(payload = {}) {
+  const tiers = payload.tiers;
+  if (Array.isArray(tiers) && tiers.length) {
+    return formatNormalizedTiersMarkdownTable(tiers);
+  }
+  const comparisons = payload.comparisons;
+  if (Array.isArray(comparisons) && comparisons.length) {
+    const lines = ["", "## Volume pricing", "", "| Quantity | Unit price | Extended |", "| --- | --- | --- |"];
+    for (const row of comparisons) {
+      const q = row.quantity;
+      const unit = row.unitPriceUsd != null ? formatUsdAmount(row.unitPriceUsd) : "—";
+      const ext =
+        row.extendedPriceUsd != null ? formatUsdAmount(row.extendedPriceUsd) : "—";
+      const label = row.tierLabel ? `${q.toLocaleString("en-US")} (${row.tierLabel})` : String(q);
+      lines.push(`| ${label} | ${unit} | ${ext} |`);
+    }
+    return lines.join("\n");
+  }
+  return "";
+}

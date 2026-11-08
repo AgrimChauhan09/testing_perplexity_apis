@@ -13,6 +13,18 @@ import {
 import { buildMergedParametricUserQuery } from "./rochesterQueryConstraints.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 import { isExplicitTopicSwitchRequest } from "./rochesterConversationalIntent.js";
+import { isCommercePricingTableFollowUp } from "./rochesterProductMemory.js";
+
+function recentPartFromThread(messages = []) {
+  const list = Array.isArray(messages) ? messages : [];
+  const introduced = collectUserIntroducedParts(list);
+  if (introduced.length) return introduced[introduced.length - 1];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const [part] = extractPartCandidates(String(list[i]?.content || ""), { max: 1 });
+    if (part && part.length >= 6) return part;
+  }
+  return "";
+}
 
 export function isManufacturerBrandConfirmFollowUp(text = "") {
   const q = String(text || "").trim();
@@ -190,8 +202,11 @@ export function isRepeatCatalogPartLookup(text = "", messages = []) {
 export function isStandaloneTopicAnchor(text = "", messages = []) {
   const q = String(text || "").trim();
   if (!q) return false;
-  if (isExplicitTopicSwitchRequest(q)) return true;
   const list = Array.isArray(messages) ? messages : [];
+  if (isCommercePricingTableFollowUp(q) && recentPartFromThread(list)) {
+    return false;
+  }
+  if (isExplicitTopicSwitchRequest(q)) return true;
   if (isCatalogListPaginationRequest(q)) return false;
   // New discovery beats short spec/stock phrasing (e.g. "Find a 3.3 V LDO…" mid-thread).
   if (isNewTopicUserQuery(q)) return true;

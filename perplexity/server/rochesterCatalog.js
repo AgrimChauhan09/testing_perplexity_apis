@@ -712,11 +712,12 @@ export async function fetchRochesterCatalogEvidence({
   fetchImpl = fetch,
   timeoutMs = CATALOG_TIMEOUT_MS,
   maxResults = MAX_PARAMETRIC_DETAIL_FETCH,
+  bypassCache = false,
 } = {}) {
   if (!usesRochesterCatalog(clientConfig)) return [];
   const part = catalogPartFromQuery(query);
   if (part) {
-    return lookupRochesterCatalog({ query, clientConfig, fetchImpl, timeoutMs });
+    return lookupRochesterCatalog({ query, clientConfig, fetchImpl, timeoutMs, bypassCache });
   }
   return searchRochesterCatalog({
     query,
@@ -731,61 +732,92 @@ export async function fetchRochesterCatalogEvidence({
  * Official part page + datasheet PDF for an OPN, shaped like Search API hits
  * so Standard / Pro / Max can all synthesise from the same evidence.
  */
-export async function lookupRochesterCatalog({
+async function loadEnrichedCatalogProductsForPart({
+  part = "",
+  clientConfig = {},
+  fetchImpl = fetch,
+  timeoutMs = CATALOG_TIMEOUT_MS,
+} = {}) {
+  const token = resolveCatalogPartToken(part, 6);
+  if (!token) return [];
+  const cfg = catalogConfig(clientConfig);
+  if (!cfg.webstoreId) return [];
+
+  const { products: searchPage } = await crawlCommerceSearchPage(cfg, token, fetchImpl, timeoutMs, 0, null);
+  let hits = searchPage
+    .filter((product) => mentionsPart(product, token))
+    .sort((a, b) => scoreCatalogHit(b, token) - scoreCatalogHit(a, token))
+    .slice(0, MAX_PRODUCTS_FETCHED);
+
+  // Guest search often returns id-only rows until the bulk /products fetch.
+  if (!hits.length && searchPage.length) {
+    hits = searchPage.slice(0, MAX_PRODUCTS_FETCHED);
+  }
+
+  if (!hits.length) {
+    const prefix = partPrefixKey(token);
+    hits = searchPage
+      .filter((product) => {
+        const blob = normalizePartKey(
+          `${field(product.fields, "ProductCode")} ${product.name || ""} ${product.id || ""}`
+        );
+        return blob.includes(prefix) || scoreCatalogHit(product, token) >= 8;
+      })
+      .sort((a, b) => scoreCatalogHit(b, token) - scoreCatalogHit(a, token))
+      .slice(0, MAX_PRODUCTS_FETCHED);
+  }
+
+  if (!hits.length) return [];
+
+  let details = await fetchProductsByIds(cfg, hits.map((h) => h.id), fetchImpl, timeoutMs);
+  details = await enrichProductsWithGuestPricing(cfg, details, fetchImpl, timeoutMs);
+  return prioritizeCatalogProductsForDisplay(details, {
+    limit: Math.max(1, details.length),
+    preferInStock: true,
+  });
+}
+
+/** Live commerce product record(s) for OPN — optional cache bypass for price verification. */
+export async function fetchRochesterCatalogProducts({
   query = "",
   clientConfig = {},
   fetchImpl = fetch,
   timeoutMs = CATALOG_TIMEOUT_MS,
+  bypassCache = false,
 } = {}) {
   const part = resolveCatalogPartToken(query, 6);
   if (!part) return [];
   const cfg = catalogConfig(clientConfig);
   if (!cfg.webstoreId) return [];
+  const cacheKey = `roc|${cfg.webstoreId}|${normalizePartKey(part)}|v2`;
+  const loader = () =>
+    loadEnrichedCatalogProductsForPart({ part, clientConfig, fetchImpl, timeoutMs });
+  if (bypassCache) return loader();
+  return catalogCache.resolve(cacheKey, loader);
+}
 
-  const cacheKey = `roc|${cfg.webstoreId}|${normalizePartKey(part)}`;
-  return catalogCache.resolve(cacheKey, async () => {
-    const { products: searchPage } = await crawlCommerceSearchPage(cfg, part, fetchImpl, timeoutMs, 0, null);
-    let hits = searchPage
-      .filter((product) => mentionsPart(product, part))
-      .sort((a, b) => scoreCatalogHit(b, part) - scoreCatalogHit(a, part))
-      .slice(0, MAX_PRODUCTS_FETCHED);
-
-    // Guest search often returns id-only rows until the bulk /products fetch.
-    if (!hits.length && searchPage.length) {
-      hits = searchPage.slice(0, MAX_PRODUCTS_FETCHED);
-    }
-
-    if (!hits.length) {
-      const prefix = partPrefixKey(part);
-      hits = searchPage
-        .filter((product) => {
-          const blob = normalizePartKey(
-            `${field(product.fields, "ProductCode")} ${product.name || ""} ${product.id || ""}`
-          );
-          return blob.includes(prefix) || scoreCatalogHit(product, part) >= 8;
-        })
-        .sort((a, b) => scoreCatalogHit(b, part) - scoreCatalogHit(a, part))
-        .slice(0, MAX_PRODUCTS_FETCHED);
-    }
-
-    if (!hits.length) return [];
-
-    let details = await fetchProductsByIds(cfg, hits.map((h) => h.id), fetchImpl, timeoutMs);
-    // Bulk /products often omits UnitPrice__c; the guest pricing endpoint is
-    // what actually fills it in. Without this, every targeted/single-part
-    // lookup (including the discovery backfill path) shows "Not shown" for
-    // price even though stock/availability come through fine.
-    details = await enrichProductsWithGuestPricing(cfg, details, fetchImpl, timeoutMs);
-    details = prioritizeCatalogProductsForDisplay(details, {
-      limit: Math.max(1, details.length),
-      preferInStock: true,
-    });
-
-    const rows = details.flatMap((product) =>
-      toSearchResults(product, part, cfg.origin, cfg.productPath)
-    );
-    return dedupeCatalogSearchResults(rows, rows.length);
+export async function lookupRochesterCatalog({
+  query = "",
+  clientConfig = {},
+  fetchImpl = fetch,
+  timeoutMs = CATALOG_TIMEOUT_MS,
+  bypassCache = false,
+} = {}) {
+  const part = resolveCatalogPartToken(query, 6);
+  if (!part) return [];
+  const details = await fetchRochesterCatalogProducts({
+    query: part,
+    clientConfig,
+    fetchImpl,
+    timeoutMs,
+    bypassCache,
   });
+  if (!details.length) return [];
+  const cfg = catalogConfig(clientConfig);
+  const rows = details.flatMap((product) =>
+    toSearchResults(product, part, cfg.origin, cfg.productPath)
+  );
+  return dedupeCatalogSearchResults(rows, rows.length);
 }
 
 /**
