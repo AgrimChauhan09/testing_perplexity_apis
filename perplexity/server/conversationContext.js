@@ -86,6 +86,7 @@ function isFacetAttributeFollowUp(text = "") {
 import { extractProductHintsFromQuery } from "./groundedAnswerFinalize.js";
 import {
   extractPartCandidates,
+  extractRequestedCatalogPart,
   normalizePartKey,
   partPrefixKey,
   preferPartCandidate,
@@ -253,6 +254,7 @@ export function sliceMessagesForActiveTopic(messages = []) {
     const q = String(m.content || "").trim();
     if (!q) continue;
     if (isStandaloneTopicAnchor(q, list.slice(0, i + 1))) start = i;
+    if (isExplicitTopicSwitchRequest(q)) start = i;
   }
   return list.slice(start);
 }
@@ -313,6 +315,7 @@ export function listTopicAnchorIndices(messages = []) {
     const q = String(list[i].content || "").trim();
     if (!q) continue;
     if (isStandaloneTopicAnchor(q, list.slice(0, i + 1))) indices.push(i);
+    if (isExplicitTopicSwitchRequest(q)) indices.push(i);
   }
   if (!indices.length) {
     const firstUser = list.findIndex((m) => m?.role === "user");
@@ -928,6 +931,19 @@ export function buildPartSearchQuery(userQuery = "", part = "") {
     }
   }
   return [partToken, ...intents].join(" ").trim();
+}
+
+/** Active-topic MPN for commerce follow-ups (respects topic-switch boundaries). */
+export function resolveActiveTopicPart(messages = [], userQuery = "") {
+  const named = extractRequestedCatalogPart(userQuery);
+  if (named) return named;
+  const scoped = sliceMessagesForActiveTopic(messages);
+  const topicPart = resolveCompanyTopicFromMessages([
+    ...scoped,
+    { role: "user", content: userQuery },
+  ]);
+  if (topicPart) return topicPart;
+  return resolveActivePartForFollowUp(messages, userQuery) || "";
 }
 
 /** Most recent part / program named in the scoped conversation before this turn. */
