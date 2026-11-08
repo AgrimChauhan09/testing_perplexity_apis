@@ -444,6 +444,17 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
             listProductMpn: requestedPart,
           },
         ];
+      } else {
+        searchResults = [
+          {
+            title: requestedPart,
+            url: "",
+            snippet: `No verified datasheet PDF mapped to exact MPN ${requestedPart} in Rochester catalogue or scoped RAG results. Do not cite a different product's PDF.`,
+            sourceType: "catalog",
+            officialTechnicalPdf: false,
+            listProductMpn: requestedPart,
+          },
+        ];
       }
     }
   }

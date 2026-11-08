@@ -8,6 +8,31 @@ import {
 } from "./rochesterCommerceTools.js";
 import { formatCountEn, formatUsdAmount, tierRangeLabel } from "./rochesterPricingPresentation.js";
 
+const PRIOR_UNIT_PRICE_PATTERNS = [
+  /\*\*Unit price:\*\*\s*\$?([\d,]+(?:\.\d{2})?)/i,
+  /Unit price:\s*\$?([\d,]+(?:\.\d{2})?)/i,
+  /\*\*\$([\d,]+(?:\.\d{2})?)\*\*\s*(?:USD\s+)?(?:each|per unit)/i,
+  /\$([\d,]+(?:\.\d{2})?)\s*(?:USD\s+)?each\b/i,
+  /at\s+\*\*\$([\d,]+(?:\.\d{2})?)\*\*\s+each/i,
+];
+
+/** Parse the last assistant-quoted unit price from thread prose (bullet or bold formats). */
+export function extractPreviousUnitPriceFromThread(messages = []) {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i]?.role !== "assistant") continue;
+    const body = String(list[i].content || "");
+    for (const re of PRIOR_UNIT_PRICE_PATTERNS) {
+      const m = body.match(re);
+      if (m) {
+        const v = Number(String(m[1]).replace(/,/g, ""));
+        if (Number.isFinite(v) && v > 0) return v;
+      }
+    }
+  }
+  return null;
+}
+
 function parseToolJson(raw = "") {
   try {
     return JSON.parse(raw);
@@ -47,6 +72,71 @@ function formatSinglePriceBlock({
   }
   lines.push("", "Pricing excludes shipping, taxes, and fees unless stated on rocelec.com.");
   return lines.join("\n").trim();
+}
+
+export function computeExtendedTotal(unitPriceUsd, quantity) {
+  const u = Number(unitPriceUsd);
+  const q = Math.floor(Number(quantity));
+  if (!Number.isFinite(u) || !Number.isFinite(q) || q < 1) return null;
+  return Math.round(u * q * 100) / 100;
+}
+
+function validateLivePricePayload(data = {}, quantity = null) {
+  if (!data?.ok) return false;
+  const qty = Math.floor(Number(quantity ?? data.quantity));
+  if (!Number.isFinite(qty) || qty < 1) return false;
+  const unit = data.liveUnitPriceUsd ?? data.unitPriceUsd;
+  if (unit != null && (!Number.isFinite(Number(unit)) || Number(unit) <= 0)) return false;
+  const ext = data.extendedPriceUsd ?? (unit != null ? computeExtendedTotal(unit, qty) : null);
+  if (unit != null && ext != null) {
+    const expect = computeExtendedTotal(unit, qty);
+    if (expect != null && Math.abs(expect - ext) > 0.02) return false;
+  }
+  return unit != null || data.tierLabel != null || data.availability != null;
+}
+
+export function formatPriceVerificationResponse({
+  partNumber = "",
+  quantity = 1,
+  previousUnitUsd = null,
+  liveUnitUsd = null,
+  tierLabel = "",
+  availability = "",
+  priceMatchesPrevious = null,
+  verifiedViaApi = true,
+}) {
+  if (!verifiedViaApi) {
+    return "I could not complete a live price verification against the Rochester Commerce API for this part. Please retry in a moment or confirm on rocelec.com.";
+  }
+  const ext = liveUnitUsd != null ? computeExtendedTotal(liveUnitUsd, quantity) : null;
+  const lines = [
+    `I rechecked **${partNumber}** on the Rochester Commerce API for **${formatCountEn(quantity)}** units.`,
+  ];
+  if (priceMatchesPrevious === true) {
+    lines.push(
+      `**Unchanged** — the unit price is still **${formatUsdAmount(liveUnitUsd)}**${tierLabel ? ` (${tierLabel} tier)` : ""}.`
+    );
+  } else if (priceMatchesPrevious === false && previousUnitUsd != null) {
+    lines.push(
+      `**Updated** — the earlier quoted unit price was **${formatUsdAmount(previousUnitUsd)}**; the live unit price is now **${formatUsdAmount(liveUnitUsd)}**${tierLabel ? ` (${tierLabel} tier)` : ""}.`
+    );
+  } else if (previousUnitUsd == null) {
+    lines.push(
+      `The verified unit price is **${formatUsdAmount(liveUnitUsd)}**${tierLabel ? ` (${tierLabel} tier)` : ""}.`
+    );
+  } else {
+    lines.push(
+      `Verified unit price: **${formatUsdAmount(liveUnitUsd)}**${tierLabel ? ` (${tierLabel} tier)` : ""} (prior quote in thread: **${formatUsdAmount(previousUnitUsd)}**).`
+    );
+  }
+  if (ext != null) {
+    lines.push(
+      `- **Line total:** ${formatUsdAmount(ext)} (${formatCountEn(quantity)} × ${formatUsdAmount(liveUnitUsd)})`
+    );
+  }
+  if (availability) lines.push(`- **Availability:** ${availability}`);
+  lines.push("", "*Source: live Rochester commerce guest API (not earlier chat prose).*");
+  return lines.join("\n");
 }
 
 export async function tryDeterministicCommerceAnswer({
@@ -149,16 +239,7 @@ export async function tryDeterministicCommerceAnswer({
 
   if (pack.intent === ROCHESTER_COMMERCE_INTENT.PRICE_VERIFICATION) {
     const qty = Math.max(1, pack.quantity || 1);
-    let previous = null;
-    const list = Array.isArray(messages) ? messages : [];
-    for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i]?.role !== "assistant") continue;
-      const m = String(list[i].content || "").match(/\*\*\$([\d,]+(?:\.\d{2})?)\*\*\s*(?:each|per unit)/i);
-      if (m) {
-        previous = Number(m[1].replace(/,/g, ""));
-        break;
-      }
-    }
+    const previous = extractPreviousUnitPriceFromThread(messages);
     const raw = await executeRochesterCommerceTool(
       "verify_product_quote",
       {
@@ -166,34 +247,20 @@ export async function tryDeterministicCommerceAnswer({
         quantity: qty,
         previous_price: previous,
       },
-      ctx
+      { ...ctx, bypassToolCache: true }
     );
     const data = parseToolJson(raw);
-    if (!data.ok) return null;
-    const unit = data.liveUnitPriceUsd;
-    const ext = unit != null ? unit * qty : null;
-    const matchLine =
-      data.priceMatchesPrevious === true
-        ? "The live unit price matches what was quoted earlier in this thread."
-        : data.priceMatchesPrevious === false
-          ? "The live unit price **differs** from the earlier quote — use the live figures below."
-          : "";
-    return [
-      formatSinglePriceBlock({
-        partNumber: data.part_number,
-        quantity: qty,
-        unitPriceUsd: unit,
-        extendedPriceUsd: ext,
-        tierLabel: data.tierLabel,
-        availability: data.availability,
-        emphasizeTotal: true,
-        verificationNote: true,
-      }),
-      matchLine,
-    ]
-      .filter(Boolean)
-      .join("\n\n")
-      .trim();
+    if (!validateLivePricePayload(data, qty)) return null;
+    return formatPriceVerificationResponse({
+      partNumber: data.part_number || pack.partNumber,
+      quantity: qty,
+      previousUnitUsd: previous,
+      liveUnitUsd: data.liveUnitPriceUsd,
+      tierLabel: data.tierLabel,
+      availability: data.availability,
+      priceMatchesPrevious: data.priceMatchesPrevious,
+      verifiedViaApi: true,
+    });
   }
 
   if (
@@ -208,7 +275,7 @@ export async function tryDeterministicCommerceAnswer({
       { ...ctx, bypassToolCache: pack.requiresFreshRetrieval || pack.intent === ROCHESTER_COMMERCE_INTENT.UPDATE_QUANTITY }
     );
     const data = parseToolJson(raw);
-    if (!data.ok) return null;
+    if (!validateLivePricePayload(data, qty)) return null;
     return formatSinglePriceBlock({
       partNumber: data.part_number,
       quantity: data.quantity ?? qty,
@@ -225,30 +292,35 @@ export async function tryDeterministicCommerceAnswer({
     const raw = await executeRochesterCommerceTool(
       "get_live_inventory",
       { part_number: pack.partNumber },
-      ctx
+      { ...ctx, bypassToolCache: pack.requiresFreshRetrieval }
     );
     const data = parseToolJson(raw);
     if (!data.ok) return null;
-    const sellable =
-      data.sellableUnits != null ? `${formatCountEn(data.sellableUnits)} sellable units` : null;
-    return [
-      `**${data.part_number}**`,
-      sellable ? `- **Sellable units:** ${sellable}` : "",
-      data.availability ? `- **Catalogue status:** ${data.availability}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
+    const sellable = data.sellableUnits;
+    const lines = [`**${data.part_number || pack.partNumber}**`];
+    if (sellable != null) {
+      lines.push(`- **Sellable units:** ${formatCountEn(sellable)}`);
+    }
+    if (data.availability) lines.push(`- **Catalogue status:** ${data.availability}`);
+    const needQty = pack.quantity;
+    if (needQty != null && sellable != null) {
+      lines.push(
+        needQty <= sellable
+          ? `Yes — listed inventory can cover **${formatCountEn(needQty)}** units.`
+          : `Listed inventory (**${formatCountEn(sellable)}** units) may not cover **${formatCountEn(needQty)}** units — confirm with Rochester.`
+      );
+    } else if (/\b(?:available|in stock)\b/i.test(userQuery)) {
+      lines.push(
+        sellable != null && sellable > 0
+          ? "Yes — this part shows availability in the Rochester guest catalogue."
+          : "No confident in-stock signal from the guest catalogue — contact Rochester to confirm."
+      );
+    }
+    lines.push("", "*Source: Rochester commerce guest API.*");
+    return lines.filter(Boolean).join("\n");
   }
 
   return null;
-}
-
-/** @deprecated import name for tests — extended total is always backend-derived */
-export function computeExtendedTotal(unitPriceUsd, quantity) {
-  const u = Number(unitPriceUsd);
-  const q = Math.floor(Number(quantity));
-  if (!Number.isFinite(u) || !Number.isFinite(q) || q < 1) return null;
-  return Math.round(u * q * 100) / 100;
 }
 
 export { tierRangeLabel, formatUsdAmount };

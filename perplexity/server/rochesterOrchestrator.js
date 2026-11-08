@@ -103,6 +103,22 @@ function buildOrchestratorUserPrompt({ userQuery, messages, topicHint, memoryTex
   if (topicHint) {
     blocks.push(`AUTHORITATIVE ACTIVE MPN (use for all tools): ${topicHint}`);
   }
+  const intentPack = resolveRochesterTurnCommerceIntent({
+    userQuery: String(userQuery || "").trim(),
+    messages,
+    topicHint: topicHint || "",
+  });
+  if (intentPack?.intent) {
+    blocks.push(
+      "",
+      "Resolved turn context (application):",
+      JSON.stringify({
+        intent: intentPack.intent,
+        partNumber: intentPack.partNumber || topicHint || null,
+        quantity: intentPack.quantity,
+      })
+    );
+  }
   if (memoryText) {
     blocks.push("", "Structured product memory from earlier turns:", memoryText);
   }

@@ -15,6 +15,7 @@ import {
   isStockPriceTableRequest,
   isBareQuantityPriceFollowUp,
   isStockInventoryConfirmationQuestion,
+  isInventoryAvailabilityQuestion,
   resolveOrderQuantityFromTurn,
 } from "./rochesterProductMemory.js";
 import { rochesterQueryRequestsCommerce } from "./rochesterPrompt.js";
@@ -132,6 +133,17 @@ export function resolveRochesterTurnCommerceIntent({
     };
   }
 
+  if (isInventoryAvailabilityQuestion(q) && partNumber) {
+    return {
+      intent: ROCHESTER_COMMERCE_INTENT.INVENTORY_LOOKUP,
+      partNumber,
+      quantity,
+      requiresFreshRetrieval: true,
+      requiresTool: true,
+      includeLineTotal: false,
+    };
+  }
+
   if (isStockInventoryConfirmationQuestion(q)) {
     return {
       intent: ROCHESTER_COMMERCE_INTENT.PRICE_VERIFICATION,
@@ -219,11 +231,15 @@ export function resolveRochesterTurnCommerceIntent({
     };
   }
 
-  if (/\b(stock|inventory|availability|in stock)\b/i.test(q) && partNumber) {
+  if (
+    /\b(stock|inventory|availability|in stock)\b/i.test(q) &&
+    partNumber &&
+    !/\b(price|pricing|cost)\b/i.test(q)
+  ) {
     return {
       intent: ROCHESTER_COMMERCE_INTENT.INVENTORY_LOOKUP,
       partNumber,
-      quantity: null,
+      quantity,
       requiresFreshRetrieval: true,
       requiresTool: true,
       includeLineTotal: false,
@@ -231,8 +247,10 @@ export function resolveRochesterTurnCommerceIntent({
   }
 
   if (commerceQty && partNumber && quantity != null) {
+    const pricedQtyTurn =
+      totalTurn || /\b(?:price|pricing|cost|how much)\b/i.test(q) || /\bunits?\b/i.test(q);
     return {
-      intent: totalTurn ? ROCHESTER_COMMERCE_INTENT.TOTAL_PRICE : ROCHESTER_COMMERCE_INTENT.UNIT_PRICE,
+      intent: pricedQtyTurn ? ROCHESTER_COMMERCE_INTENT.TOTAL_PRICE : ROCHESTER_COMMERCE_INTENT.UNIT_PRICE,
       partNumber,
       quantity,
       requiresFreshRetrieval: isCommerceConfirmationFollowUp(q),
