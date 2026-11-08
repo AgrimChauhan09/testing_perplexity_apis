@@ -483,6 +483,8 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
       userQuery,
       queryRoute,
       ragTheoryOnlyTurn: String(retrieval.route || "").toLowerCase() === "theory",
+      topicHint: topicHintEarly,
+      messages,
     })
   ) {
     const fallbackHits = await fetchRochesterRagPerplexityFallback({
@@ -509,7 +511,7 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
       searchResults,
       answer: null,
       synthesisError:
-        "Set OPENAI_API_KEY (or LLM_API_KEY), LLM_STANDARD_CHAT_URL, and LLM_STANDARD_MODEL=gpt-5.4-mini in perplexity/.env.",
+        "Set OPENAI_API_KEY (or LLM_API_KEY), LLM_STANDARD_CHAT_URL, and LLM_STANDARD_MODEL=gpt-5-nano in perplexity/.env.",
     };
   }
 

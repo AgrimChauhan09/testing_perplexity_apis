@@ -61,7 +61,7 @@ const POLICY_SOURCES = {
 };
 
 const POLICY_INTENT_RE =
-  /\b(obsolete|obsolescence|discontinued|eol|end[- ]of[- ]life|legacy|lifecycle|long[- ]term supply|licensed manufacturing|replicat(?:e|ion)|authorized(?:\s+source|\s+distribution)?|traceability|traceable|certificate of conformance|\bcoc\b|aerospace[- ]qualified|quality policy|bom|bill of materials|product list|upload|portal workflow|help center|knowledge base|customer support|return policy|warranty|not a broker|broker[- ]sourced|original manufacturer parts?)\b/i;
+  /\b(obsolete|obsolescence|discontinued|eol|end[- ]of[- ]life|legacy|lifecycle|long[- ]term supply|licensed manufacturing|replicat(?:e|ion)|authorized(?:\s+source|\s+distribution|\s+sourcing)?|traceability|traceable|certificate of conformance|\bcoc\b|aerospace[- ]qualified|quality policy|bom|bill of materials|product list|upload|portal workflow|help center|knowledge base|customer support|return policy|warranty|not a broker|broker[- ]sourced|original manufacturer(?:\s+parts?)?)\b/i;
 const TECHNICAL_DOCUMENT_RE =
   /\b(datasheet|data sheet|\bpdf\b|pinout|package|operating voltage|supply voltage|dropout|rds\(?on\)?|electrical characteristics|timing|temperature rating|specification)\b/i;
 
