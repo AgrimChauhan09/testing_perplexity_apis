@@ -18,7 +18,7 @@ const ROCHESTER_SYNTHESIS_KEY_ENV_KEYS = [
   "VITE_LLM_API_KEY",
 ];
 
-const ROCHESTER_SYNTHESIS_MODEL = "gpt-4o-mini";
+const ROCHESTER_SYNTHESIS_MODEL = "gpt-4.1-mini";
 const ROCHESTER_SYNTHESIS_CHAT_URL = "https://api.openai.com/v1";
 
 const PERPLEXITY_KEY_ENV_KEYS = ["VITE_PERPLEXITY_API_KEY", "PERPLEXITY_API_KEY"];
@@ -67,7 +67,10 @@ export function resolveRochesterSynthesisConfig(readEnvVar, initialEnv = {}) {
     resolveStandardChatUrl(readEnvVar, initialEnv) ||
     normalizeOpenAiChatCompletionsUrl(ROCHESTER_SYNTHESIS_CHAT_URL);
   const apiKey = firstEnv(readEnvVar, ROCHESTER_SYNTHESIS_KEY_ENV_KEYS, initialEnv);
-  const model = resolveStandardModel(readEnvVar, initialEnv, { clientId: "rochester-electronics" });
+  const model =
+    readEnvVar("LLM_STANDARD_MODEL") ||
+    initialEnv.LLM_STANDARD_MODEL ||
+    ROCHESTER_SYNTHESIS_MODEL;
   return { url, apiKey, model };
 }
 

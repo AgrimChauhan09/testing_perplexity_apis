@@ -466,7 +466,7 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
       searchResults,
       answer: null,
       synthesisError:
-        "Set OPENAI_API_KEY (or LLM_API_KEY), LLM_STANDARD_CHAT_URL, and LLM_STANDARD_MODEL=gpt-4o-mini in perplexity/.env.",
+        "Set OPENAI_API_KEY (or LLM_API_KEY), LLM_STANDARD_CHAT_URL, and LLM_STANDARD_MODEL=gpt-4.1-mini in perplexity/.env.",
     };
   }
 
