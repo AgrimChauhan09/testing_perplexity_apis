@@ -318,6 +318,8 @@ export function parseRequestedUnitCount(text = "") {
   if (m) return parseInt(m[1], 10);
   m = q.match(/\b(\d{1,9})\s*[- ]?\s*(?:unit|units)\s*build\b/i);
   if (m) return parseInt(m[1], 10);
+  m = q.match(/\bfor\s+(\d{1,9})\b/i);
+  if (m) return parseInt(m[1], 10);
   return null;
 }
 

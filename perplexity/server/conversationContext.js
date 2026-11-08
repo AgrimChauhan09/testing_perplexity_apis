@@ -591,7 +591,31 @@ const COMPANY_DENIAL_REASSURANCE_FOLLOW_UP =
 export function isDenialReassuranceFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 120) return false;
+  if (isPartIdentityConfirmationFollowUp(q)) return false;
   return COMPANY_DENIAL_REASSURANCE_FOLLOW_UP.test(q);
+}
+
+/**
+ * User asks to confirm the active MPN (e.g. "are you sure it is EN80C186XL-12?")
+ * — prose yes/no only, not a Part details table.
+ */
+export function isPartIdentityConfirmationFollowUp(text = "", messages = []) {
+  const q = String(text || "").trim();
+  if (!q || q.length > 180) return false;
+  if (/\b(stock|price|pricing|cost|inventory|in stock)\b/i.test(q)) return false;
+  const [named] = extractPartCandidates(q, { max: 1 });
+  if (!named || named.length < 4) return false;
+  const asksIdentity =
+    (/\b(are you sure|you sure)\b/i.test(q) && /\b(it\s+is|that's|this\s+is|the\s+right)\b/i.test(q)) ||
+    /\b(is it really|confirm (that )?it is|confirm (this|that) (is|part))\b/i.test(q) ||
+    (/\b(are you sure|you sure)\b/i.test(q) && normalizePartKey(q).includes(normalizePartKey(named)));
+  if (!asksIdentity) return false;
+  const threadPart =
+    resolveAuthoritativeListedMpnFromThread(messages, q) ||
+    resolvePartFromLastAssistant(messages, q) ||
+    "";
+  if (threadPart && normalizePartKey(threadPart) === normalizePartKey(named)) return true;
+  return /\b(are you sure|you sure)\b/i.test(q) && /\bit\s+is\b/i.test(q);
 }
 
 export function isPriorAnswerRecallFollowUp(text = "") {

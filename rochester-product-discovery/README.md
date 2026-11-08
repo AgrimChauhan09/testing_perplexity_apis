@@ -61,7 +61,7 @@ Options: `--concurrency 8`, `--no-resume`, `--limit N`, `--input <path>`.
 
 ## Phase 3 — RAG (PDF → text → chunks → Chroma → Groq)
 
-Same pipeline for each manufacturer folder. Embedding default: **Xenova/all-MiniLM-L6-v2**. Answer synthesis in `perplexity/` uses **Groq `openai/gpt-oss-120b`** with `ROCHESTER_RETRIEVAL_MODE=datasheet_rag`.
+Same pipeline for each manufacturer folder. Embedding default: **Xenova/all-MiniLM-L6-v2**. Answer synthesis in `perplexity/` uses **OpenAI GPT-5.4 mini** with `ROCHESTER_RETRIEVAL_MODE=datasheet_rag`.
 
 | Profile | PDF folder | Mapping | Chroma collection |
 |---------|------------|---------|-------------------|
@@ -70,7 +70,7 @@ Same pipeline for each manufacturer folder. Embedding default: **Xenova/all-Mini
 | `nsc` | `National_Semiconductor/` | `output/nsc-manufacturer/...` | `nsc_datasheets_poc` |
 | `onsemi` | `onsemi_datasheets/` | `output/onsemi-manufacturer/...` | `onsemi_datasheets_poc` |
 
-Flow: **PDF → pdf.js text extract → (Tesseract OCR sidecar if scanned) → clean → section chunks → Xenova embeddings → ChromaDB → hybrid retrieval → Groq.**
+Flow: **PDF → pdf.js text extract → (Tesseract OCR sidecar if scanned) → clean → section chunks → Xenova embeddings → ChromaDB → hybrid retrieval → GPT-5.4 mini.**
 
 Low-text / image PDFs: set `RAG_AUTO_OCR=1` (default). OCR writes `{hash}.ocr.txt` next to the PDF (text only; diagram speckle filtered). Disable with `RAG_AUTO_OCR=0` or `--skip-auto-ocr`.
 

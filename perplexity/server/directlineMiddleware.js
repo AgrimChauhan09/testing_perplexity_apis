@@ -24,6 +24,7 @@ import {
   validateChatCompletionsUrl,
   buildWebSearchOptions,
   validateOpenRouterWebSetup,
+  resolveRochesterSynthesisConfig,
 } from "./llmProviderConfig.js";
 import {
   isRochesterPipelineDebug,
@@ -105,6 +106,20 @@ function resolveKeywordSearch(readEnvVar, initialEnv, clientConfig) {
     apiKey,
     searchUrl: resolveSerperSearchUrl(readEnvVar, initialEnv),
   };
+}
+
+function resolveClientSynthesisConfig(clientConfig, readEnvVar, initialEnv, { tier = "standard" } = {}) {
+  if (clientConfig?.clientId === "rochester-electronics") {
+    return resolveRochesterSynthesisConfig(readEnvVar, initialEnv);
+  }
+  const url = resolveStandardChatUrl(readEnvVar, initialEnv);
+  const apiKey = resolveLlmApiKey(readEnvVar, initialEnv, "openai");
+  const model =
+    tier === "pro"
+      ? resolveProSynthesisModel(readEnvVar, initialEnv) ||
+        resolveStandardModel(readEnvVar, initialEnv)
+      : resolveStandardModel(readEnvVar, initialEnv);
+  return { url, apiKey, model };
 }
 
 /**
@@ -385,13 +400,12 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")
           );
           const searchUrl = resolveProSearchUrl(readEnvVar, initialEnv);
-          const synthesisApiKey = cleanHeaderValue(
-            resolveLlmApiKey(readEnvVar, initialEnv, "openai")
-          );
-          const synthesisUrl = resolveStandardChatUrl(readEnvVar, initialEnv);
-          const synthesisModel =
-            resolveProSynthesisModel(readEnvVar, initialEnv) ||
-            resolveStandardModel(readEnvVar, initialEnv);
+          const {
+            url: synthesisUrl,
+            apiKey: synthesisApiKeyRaw,
+            model: synthesisModel,
+          } = resolveClientSynthesisConfig(clientConfig, readEnvVar, initialEnv, { tier: "pro" });
+          const synthesisApiKey = cleanHeaderValue(synthesisApiKeyRaw);
           const maxSearchRaw =
             readEnvVar("LLM_PRO_SEARCH_MAX_RESULTS") ||
             initialEnv.LLM_PRO_SEARCH_MAX_RESULTS ||
@@ -415,7 +429,10 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             stopHeartbeat();
             res.write(
               `data: ${JSON.stringify({
-                error: "Set SUPERDEV_API_KEY and LLM_STANDARD_CHAT_URL for OpenRouter synthesis on Pro",
+                error:
+                  clientConfig.clientId === "rochester-electronics"
+                    ? "Set OPENAI_API_KEY and LLM_STANDARD_CHAT_URL=https://api.openai.com/v1/chat/completions (GPT-5.4 mini) for Pro synthesis."
+                    : "Set SUPERDEV_API_KEY and LLM_STANDARD_CHAT_URL for OpenRouter synthesis on Pro",
               })}\n\n`
             );
             res.write("data: [DONE]\n\n");
@@ -522,7 +539,11 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           }
         } else if (searchMode === "standard") {
           const standardSearchProvider = resolveStandardSearchProvider(readEnvVar, initialEnv);
-          const synthesisUrl = resolveStandardChatUrl(readEnvVar, initialEnv);
+          const {
+            url: synthesisUrl,
+            apiKey: synthesisApiKeyRaw,
+            model: synthesisModel,
+          } = resolveClientSynthesisConfig(clientConfig, readEnvVar, initialEnv);
           const urlError = validateChatCompletionsUrl(synthesisUrl);
           if (urlError) {
             stopHeartbeat();
@@ -532,8 +553,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             return;
           }
           const synthesisApiKey =
-            cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "openai")) || apiKey;
-          const synthesisModel = resolveStandardModel(readEnvVar, initialEnv);
+            cleanHeaderValue(synthesisApiKeyRaw) || apiKey;
 
           if (
             standardSearchProvider === "serper" ||
@@ -570,7 +590,9 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               res.write(
                 `data: ${JSON.stringify({
                   error:
-                    "Set SUPERDEV_API_KEY (OpenRouter sk-or-…) and LLM_STANDARD_CHAT_URL for grounded answer synthesis.",
+                    clientConfig.clientId === "rochester-electronics"
+                      ? "Set OPENAI_API_KEY and LLM_STANDARD_CHAT_URL for GPT-5.4 mini grounded answer synthesis."
+                      : "Set SUPERDEV_API_KEY (OpenRouter sk-or-…) and LLM_STANDARD_CHAT_URL for grounded answer synthesis.",
                 })}\n\n`
               );
               res.write("data: [DONE]\n\n");

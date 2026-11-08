@@ -2,6 +2,7 @@ import {
   isTypoClarificationFollowUp,
   isPriorAnswerRecallFollowUp,
   isAttributeFacetQuestion,
+  isPartIdentityConfirmationFollowUp,
 } from "./conversationContext.js";
 import {
   isSamePartEquivalenceQuestion,
@@ -706,6 +707,21 @@ export function buildRochesterTurnInstructions({
         : "BARE PART NUMBER TURN: user supplied an MPN — identify and explain it for an engineer.",
       ROCHESTER_BARE_PART_NARRATIVE_RULES.trim(),
     ].join("\n\n");
+  }
+
+  // 2a. Confirm the active MPN — short yes/no prose, never a Part details table.
+  const [identityPart] = extractPartCandidates(q, { max: 1 });
+  if (
+    isPartIdentityConfirmationFollowUp(q, threadMessages) ||
+    (isFollowUp && identityPart && /\b(are you sure|you sure)\b/i.test(q) && /\bit\s+is\b/i.test(q))
+  ) {
+    const mpn = topicHint || identityPart || "";
+    return [
+      `PART IDENTITY CONFIRM for **${mpn}**.`,
+      'Answer in 2–3 sentences. Start with "Yes" when catalogue evidence supports the exact OPN.',
+      "Do NOT output ## Part details, Attribute | Value tables, Field | Value tables, or any markdown table.",
+      "Do NOT paste raw catalogue key-value blocks.",
+    ].join("\n");
   }
 
   // 2. Confirmation of absence.
