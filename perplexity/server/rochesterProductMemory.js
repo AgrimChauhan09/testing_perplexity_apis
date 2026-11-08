@@ -529,6 +529,7 @@ export function isStockOrPriceFollowUp(text = "") {
   const q = String(text || "").trim().toLowerCase();
   if (!q || q.length > 160) return false;
   if (isCommerceConfirmationFollowUp(text)) return true;
+  if (isCommercePricingTableFollowUp(text)) return true;
   if (isStockPriceTableRequest(text)) return true;
   return (
     /\b(stock|availability|price|pricing|inventory|in stock|how many|units available|cost)\b/.test(q) ||
@@ -556,8 +557,41 @@ export function isCommerceConfirmationFollowUp(text = "") {
   );
 }
 
+/** Price/stock table follow-up with no MPN in the message (e.g. "give me table range 0-1000"). */
+export function isCommercePricingTableFollowUp(text = "") {
+  const q = String(text || "").trim().toLowerCase();
+  if (isCompletePricingBreakRequest(text) || isStockPriceTableRequest(text)) return true;
+  if (/\b(give\s+me|show\s+me|show)\b/.test(q) && /\btable\b/.test(q)) {
+    if (/\b(price|pricing|tier|break|stock|unit|volume)\b/.test(q)) return true;
+    if (/\d\s*[-–]\s*\d/.test(q)) return true;
+    if (/\bfrom\s+\d/.test(q)) return true;
+  }
+  if (/\btable\b/.test(q) && /\b(range|tier|break|pricing|price)\b/.test(q)) return true;
+  return false;
+}
+
+/** User wants the full volume-pricing structure (not a single qty quote). */
+export function isCompletePricingBreakRequest(text = "") {
+  const q = String(text || "").trim().toLowerCase();
+  if (!q || q.length > 280) return false;
+  if (/\b(price|pricing)\s*breaks?\b/.test(q)) return true;
+  if (/\ball\s+(?:the\s+)?(?:price|pricing)\s*(?:tiers?|breaks?|levels?|steps?)\b/.test(q)) {
+    return true;
+  }
+  if (/\b(volume|quantity)\s+pricing\b/.test(q) && /\btiers?\b/.test(q)) return true;
+  if (
+    /\b(price|pricing|tier|break)\b/.test(q) &&
+    /\b(?:from|starting)\b/.test(q) &&
+    (/\bto\b/.test(q) || /\d\s*[-–]\s*\d/.test(q))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function isStockPriceTableRequest(text = "") {
   const q = String(text || "").trim().toLowerCase();
+  if (isCompletePricingBreakRequest(text)) return true;
   return (
     /\b(table|tier(?:s)?|breakdown|price\s*list)\b/.test(q) &&
     /\b(price|pricing|stock|availability|inventory|unit)\b/.test(q)
@@ -745,7 +779,7 @@ function tierRangeLabelLocal(tier) {
   return tierRangeLabel(tier);
 }
 
-function tierForQuantity(tiers, quantity) {
+export function tierForQuantity(tiers, quantity) {
   if (!tiers.length || quantity == null) return null;
   const qty = Math.floor(quantity);
   const hit = tiers.find(
@@ -783,7 +817,9 @@ export function tryAnswerProcurementFromMemory(userQuery = "", activePart = "", 
   if (!rec) return null;
 
   if (tableFollowUp) {
-    return buildStockPriceTableAnswer(rec, activePart, userQuery, messages);
+    const tableAnswer = buildStockPriceTableAnswer(rec, activePart, userQuery, messages);
+    if (tableAnswer) return tableAnswer;
+    return null;
   }
   if (compareQty) {
     return buildQuantityComparisonAnswer(rec, activePart, userQuery);

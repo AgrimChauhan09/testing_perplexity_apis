@@ -138,6 +138,8 @@ import {
   isStockOrPriceFollowUp,
   isCommerceConfirmationFollowUp,
   isStockPriceTableRequest,
+  isCompletePricingBreakRequest,
+  isCommercePricingTableFollowUp,
   isQuantityComparisonRequest,
   isEngineeringSpecNumericTurn,
 } from "./rochesterProductMemory.js";
@@ -198,6 +200,10 @@ import {
   validateRetrievalPayload,
 } from "./rochesterEvidenceValidation.js";
 import { classifyRochesterUserTurn } from "./rochesterConversationalIntent.js";
+import {
+  runRochesterOrchestrator,
+  shouldDelegateToRochesterOrchestrator,
+} from "./rochesterOrchestrator.js";
 
 export { extractLastUserQuery };
 
@@ -1063,6 +1069,7 @@ export async function streamProTierAnswer({
   let memoryFirstAnswer = null;
   let skipSiteSearch = false;
   let requiresFreshSearch = false;
+  let rochesterUseOrchestrator = false;
   if (isRochesterClient) {
     if (rochesterConversationalAnswer) {
       skipSiteSearch = true;
@@ -1118,6 +1125,7 @@ export async function streamProTierAnswer({
       !isOrdinalProductReferenceQuery(userQuery) &&
       !isProcurementQuantityFollowUp(userQuery) &&
       !isStockOrPriceFollowUp(userQuery) &&
+      !isCommercePricingTableFollowUp(userQuery) &&
       (isRochesterCatalogDiscoveryTurn(userQuery) || isStandaloneTopicAnchor(userQuery, messages))
     ) {
       activePart = "";
@@ -1177,6 +1185,7 @@ export async function streamProTierAnswer({
     if (
       isCommerceConfirmationFollowUp(userQuery) ||
       isStockPriceTableRequest(userQuery) ||
+      isCompletePricingBreakRequest(userQuery) ||
       isQuantityComparisonRequest(userQuery)
     ) {
       requiresFreshSearch = true;
@@ -1186,7 +1195,19 @@ export async function streamProTierAnswer({
       isFollowUp = true;
     }
     requiresFreshSearch = requiresFreshSearch || requiresFreshCatalogSearch(userQuery);
-    if (!newTopicTurn) {
+    rochesterUseOrchestrator = shouldDelegateToRochesterOrchestrator({
+      userQuery,
+      messages,
+      topicHint,
+      rochesterDatasheetRagMode,
+      clientConfig,
+    });
+    if (rochesterUseOrchestrator) {
+      requiresFreshSearch = true;
+      skipSiteSearch = false;
+      memoryFirstAnswer = null;
+    }
+    if (!newTopicTurn && !rochesterUseOrchestrator) {
       memoryFirstAnswer = tryMemoryDeterministicAnswer(
         userQuery,
         topicHint,
@@ -1496,8 +1517,41 @@ export async function streamProTierAnswer({
         );
       const informationalTurn =
         rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED;
+      const commercePrimaryTurn =
+        rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE &&
+        (rochesterUseOrchestrator ||
+          isCompletePricingBreakRequest(userQuery) ||
+          isCommercePricingTableFollowUp(userQuery) ||
+          isStockPriceTableRequest(userQuery) ||
+          isQuantityComparisonRequest(userQuery));
 
-      if (informationalTurn) {
+      if (commercePrimaryTurn) {
+        const part =
+          topicHint ||
+          extractRequestedCatalogPart(userQuery) ||
+          extractPartCandidates(userQuery, { max: 1 })[0] ||
+          "";
+        const catalog = part
+          ? await fetchRochesterCatalogEvidence({
+              query: part,
+              clientConfig,
+              bypassCache:
+                requiresFreshSearch ||
+                isCompletePricingBreakRequest(userQuery) ||
+                isCommerceConfirmationFollowUp(userQuery),
+            }).catch(() => [])
+          : [];
+        catalogResults = dedupeCatalogSearchResults(catalog, 24);
+        searchResults = catalogResults;
+        if (isRochesterPipelineDebug()) {
+          logRochesterPipeline("COMMERCE_PRIMARY_TURN", {
+            userQuery,
+            part: part || null,
+            catalogRows: catalogResults.length,
+            orchestrator: rochesterUseOrchestrator,
+          });
+        }
+      } else if (informationalTurn) {
         searchResults = await fetchRochesterInformationalEvidence({
           userQuery,
           topicHint,
@@ -2097,15 +2151,56 @@ export async function streamProTierAnswer({
   let rochesterListDeterministic = false;
   if (rochesterConversationalAnswer) {
     rochesterDeterministicAnswer = rochesterConversationalAnswer;
-  } else if (isRochester && isRochesterCompliancePolicyQuery(userQuery)) {
+  }
+  if (
+    !rochesterDeterministicAnswer &&
+    isRochester &&
+    rochesterUseOrchestrator &&
+    !isRochesterCompliancePolicyQuery(userQuery) &&
+    !isRochesterFulfillmentGuaranteeQuery(userQuery) &&
+    !isRochesterPriorAnswerRecallTurn(userQuery) &&
+    !isPartIdentityConfirmationFollowUp(userQuery, messages) &&
+    !isTypoClarificationFollowUp(userQuery) &&
+    !(commerceSupplement && isRochesterProductListTurn(userQuery, messages))
+  ) {
+    try {
+      const orch = await runRochesterOrchestrator({
+        userQuery,
+        messages,
+        topicHint,
+        clientConfig,
+        readEnvVar,
+        initialEnv,
+      });
+      if (orch?.ok && orch.text) {
+        rochesterDeterministicAnswer = orch.text;
+        if (isRochesterPipelineDebug()) {
+          logRochesterPipeline("ORCHESTRATOR_ANSWER", {
+            userQuery,
+            topicHint: topicHint || null,
+            toolTrace: orch.toolTrace,
+            chars: orch.text.length,
+            preview: orch.text.slice(0, 400),
+          });
+        }
+      }
+    } catch (orchErr) {
+      console.warn("[Rochester orchestrator]", orchErr?.message || orchErr);
+    }
+  }
+  if (!rochesterDeterministicAnswer && isRochester && isRochesterCompliancePolicyQuery(userQuery)) {
     rochesterDeterministicAnswer = buildRochesterCompliancePolicyAnswer(userQuery);
-  } else if (isRochester && isRochesterFulfillmentGuaranteeQuery(userQuery)) {
+  }
+  if (!rochesterDeterministicAnswer && isRochester && isRochesterFulfillmentGuaranteeQuery(userQuery)) {
     rochesterDeterministicAnswer = buildRochesterFulfillmentAnswer();
-  } else if (isRochester && isRochesterSpecAndDatasheetQuery(userQuery) && !rochesterDatasheetRagMode) {
+  }
+  if (!rochesterDeterministicAnswer && isRochester && isRochesterSpecAndDatasheetQuery(userQuery) && !rochesterDatasheetRagMode) {
     const specPart =
       extractRequestedCatalogPart(userQuery) || extractPartCandidates(userQuery, { max: 1 })[0];
     rochesterDeterministicAnswer = buildRochesterSpecAndDatasheetAnswer(searchResults, specPart);
-  } else if (
+  }
+  if (
+    !rochesterDeterministicAnswer &&
     isRochester &&
     commerceSupplement &&
     isRochesterProductListTurn(userQuery, messages)
@@ -2121,13 +2216,16 @@ export async function streamProTierAnswer({
     } else if (catalogDiscoveryTurn) {
       rochesterDeterministicAnswer = buildRochesterNoVerifiedProductsMessage(userQuery);
     }
-  } else if (isRochester && isRochesterPriorAnswerRecallTurn(userQuery)) {
+  }
+  if (!rochesterDeterministicAnswer && isRochester && isRochesterPriorAnswerRecallTurn(userQuery)) {
     rochesterDeterministicAnswer = buildRochesterPriorAnswerRecallAnswer(
       messages,
       userQuery,
       topicHint
     );
-  } else if (
+  }
+  if (
+    !rochesterDeterministicAnswer &&
     isRochester &&
     isPartIdentityConfirmationFollowUp(userQuery, messages)
   ) {
@@ -2143,7 +2241,8 @@ export async function streamProTierAnswer({
         messages
       );
     }
-  } else if (isRochester && isTypoClarificationFollowUp(userQuery)) {
+  }
+  if (!rochesterDeterministicAnswer && isRochester && isTypoClarificationFollowUp(userQuery)) {
     const listed =
       topicHint || resolveAuthoritativeListedMpnFromThread(messages, userQuery);
     if (listed) {
@@ -2154,10 +2253,13 @@ export async function streamProTierAnswer({
         searchResults
       );
     }
-  } else if (datasheetTurn) {
+  }
+  if (!rochesterDeterministicAnswer && datasheetTurn) {
     searchResults = await ensureDatasheetEvidence(searchResults, topicHint, clientConfig);
     rochesterDeterministicAnswer = buildRochesterDatasheetAnswer(searchResults, topicHint);
-  } else if (
+  }
+  if (
+    !rochesterDeterministicAnswer &&
     catalogLookupTurn &&
     !specLookupTurn &&
     commerceSupplement &&
@@ -2169,10 +2271,11 @@ export async function streamProTierAnswer({
       userQuery,
       messages
     );
-  } else if (
+  }
+  if (
+    !rochesterDeterministicAnswer &&
     isRochester &&
     commerceSupplement &&
-    !rochesterDeterministicAnswer &&
     rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED
   ) {
     const reqPart =
@@ -2188,7 +2291,8 @@ export async function streamProTierAnswer({
       );
       rochesterNearMissDeterministic = Boolean(rochesterDeterministicAnswer);
     }
-  } else if (memoryFirstAnswer && skipSiteSearch) {
+  }
+  if (!rochesterDeterministicAnswer && memoryFirstAnswer && skipSiteSearch) {
     rochesterDeterministicAnswer = memoryFirstAnswer;
   }
   // Product-list / browse turns: live catalogue evidence → Groq (no server-side table bypass).
