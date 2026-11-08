@@ -22,6 +22,7 @@ export const ROCHESTER_CONVERSATIONAL_INTENT = {
   ACKNOWLEDGEMENT: "acknowledgement",
   SMALL_TALK: "small_talk",
   TOPIC_SWITCH: "topic_switch",
+  NEW_PART_REQUEST: "new_part_request",
   COMPARISON_CLARIFY: "comparison_clarify",
   QUANTITY_CLARIFY: "quantity_clarify",
   CONFIRM_PART_MATCH: "confirm_part_match",
@@ -78,6 +79,24 @@ const AWAITING_NEW_TOPIC_ASSISTANT_RE =
 
 const RETRIEVAL_LEAD_RE =
   /\b(find|show|list|recommend|suggest|stock|price|pricing|cost|availability|datasheet|regulator|mpn|part\s+number|return\s+policy|warranty|obsolete|broker|spec|voltage|compare|explain|tell\s+me\s+about|what\s+is|how\s+does)\b/i;
+
+/** User wants a different catalogue part — no MPN in message yet. */
+export function isNewPartRequest(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 240) return false;
+  if (extractPartCandidates(q, { max: 1 }).length) return false;
+  const differentPart =
+    /\b(?:different|another|other|new)\s+(?:part|component|product|mpn|opn|device|chip)s?\b/i.test(q) ||
+    /\b(?:check|search|look)\s+(?:for\s+)?(?:a\s+)?(?:different|another|new|other)\b/i.test(q) ||
+    /\bforget\s+(?:this|that)\s+part\b/i.test(q) ||
+    /\b(?:i\s+have\s+a\s+)?new\s+part\s+number\b/i.test(q) ||
+    /\b(?:move|switch)\s+to\s+(?:a\s+)?(?:different|another)\s+(?:part|product)\b/i.test(q);
+  if (!differentPart) return false;
+  if (RETRIEVAL_LEAD_RE.test(q) && /\b(price|stock|datasheet)\b/i.test(q) && /\bfor\b/i.test(q)) {
+    return false;
+  }
+  return true;
+}
 
 export function isExplicitTopicSwitchRequest(text = "") {
   const q = String(text || "").trim();
@@ -262,6 +281,13 @@ export const ROCHESTER_CONVERSATIONAL_REPLIES = {
     "Of course. Tell me what you'd like to cover next.",
     "Sounds good. What's the new topic you have in mind?",
   ],
+  newPart: [
+    "Sure — share the new orderable part number (MPN/OPN) and I'll look it up fresh.",
+    "No problem. What part number should I check next?",
+    "Got it. Send the new MPN and whether you need specs, stock, pricing, or the datasheet.",
+    "Happy to switch parts — which catalogue part number should we use?",
+    "Understood. Paste the new part number when you're ready and I'll start from a clean lookup.",
+  ],
   greeting: [
     "Hello! How can I help you today?",
     "Hi there! I can help with Rochester parts, specs, live stock and pricing, or company and sourcing questions.",
@@ -313,6 +339,11 @@ export function buildRochesterConversationalReply(
       avoidSimilarTo: lastAssistant,
     });
   }
+  if (intent === ROCHESTER_CONVERSATIONAL_INTENT.NEW_PART_REQUEST) {
+    return pickVariant(ROCHESTER_CONVERSATIONAL_REPLIES.newPart, {
+      avoidSimilarTo: lastAssistant,
+    });
+  }
   if (intent === ROCHESTER_CONVERSATIONAL_INTENT.GREETING) {
     return pickVariant(ROCHESTER_CONVERSATIONAL_REPLIES.greeting, {
       avoidSimilarTo: lastAssistant,
@@ -353,6 +384,17 @@ export function classifyRochesterUserTurn(userQuery = "", messages = []) {
     reply: "",
   };
   if (!q) return none;
+
+  if (isNewPartRequest(q)) {
+    return {
+      intent: ROCHESTER_CONVERSATIONAL_INTENT.NEW_PART_REQUEST,
+      skipRetrieval: true,
+      clearTopicContext: true,
+      reply: buildRochesterConversationalReply(ROCHESTER_CONVERSATIONAL_INTENT.NEW_PART_REQUEST, {
+        messages,
+      }),
+    };
+  }
 
   if (isExplicitTopicSwitchRequest(q)) {
     return {

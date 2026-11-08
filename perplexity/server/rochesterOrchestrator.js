@@ -21,6 +21,8 @@ import {
   ROCHESTER_COMMERCE_TOOL_SPECS,
   executeRochesterCommerceTool,
 } from "./rochesterCommerceTools.js";
+import { resolveRochesterTurnCommerceIntent } from "./rochesterTurnCommerceIntent.js";
+import { tryDeterministicCommerceAnswer } from "./rochesterCommerceQuote.js";
 
 const MAX_TOOL_ROUNDS = Number(process.env.ROCHESTER_ORCHESTRATOR_MAX_TOOL_ROUNDS) || 5;
 
@@ -32,7 +34,8 @@ Responsibilities:
 - Never invent prices, stock counts, or tier breaks. Tool JSON is the source of truth.
 - When tier data is missing, say Rochester's API did not return complete breaks — do not estimate tiers.
 - Distinguish catalogue inventory from confirmed sellable availability when tools return both signals.
-- When the user requests a table, include a markdown table with Quantity and Unit price columns using only tool data.
+- When the user requests a table, include a markdown table with Quantity, Unit price, and Extended columns using only tool data.
+- When quoting a quantity, always state unit price AND line total (quantity × unit price from tools) when tool JSON includes extendedPriceUsd.
 - Keep answers concise and conversational; use **bold** for part numbers and key quantities when helpful.
 - When AUTHORITATIVE ACTIVE MPN is provided, every tool must use that part_number unless the latest user message explicitly names a different orderable MPN.
 - Never answer about a different MPN than the active one when the user only changed quantity or asked for a table.`;
@@ -164,6 +167,24 @@ export async function runRochesterOrchestrator({
     extractRequestedCatalogPart(userQuery) ||
     resolveActivePartForFollowUp(messages, userQuery) ||
     "";
+
+  const intentPack = resolveRochesterTurnCommerceIntent({
+    userQuery,
+    messages,
+    topicHint: activePart || topicHint,
+  });
+  const deterministic = await tryDeterministicCommerceAnswer({
+    intentPack,
+    userQuery,
+    messages,
+    topicHint: activePart || topicHint,
+    clientConfig,
+    fetchImpl,
+    timeoutMs,
+  });
+  if (deterministic) {
+    return { ok: true, text: deterministic, toolTrace: [], intent: intentPack.intent };
+  }
 
   const chatMessages = [
     { role: "system", content: ORCHESTRATOR_SYSTEM },

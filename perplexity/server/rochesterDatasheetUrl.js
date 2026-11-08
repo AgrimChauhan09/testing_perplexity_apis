@@ -231,6 +231,35 @@ export function datasheetUrlMatchesPart(url = "", part = "") {
 /**
  * Pick one verified PDF for a part from catalogue + RAG metadata (never a product page).
  */
+/**
+ * Keep only search/RAG rows tied to the requested MPN; dedupe identical PDF URLs.
+ */
+export function filterSearchResultsForExactPart(results = [], requestedPart = "") {
+  const part = String(requestedPart || "").trim();
+  const rows = Array.isArray(results) ? results : [];
+  if (!part) return [...new Map(rows.map((r) => [sanitizeCitationUrl(r.url || ""), r])).values()].filter((r) => r.url);
+  const want = normalizePartKey(part);
+  const seen = new Set();
+  const out = [];
+  for (const row of rows) {
+    const url = sanitizeCitationUrl(row.url || "");
+    if (url && seen.has(url)) continue;
+    const listMpn = String(row.listProductMpn || "").trim();
+    const titlePart = listMpn || String(row.title || "").split(/[|—–]/)[0].trim();
+    const titleKey = normalizePartKey(titlePart);
+    const mpnMatch = titleKey && titleKey === want;
+    if (url && isDirectDatasheetPdfUrl(url)) {
+      if (!datasheetUrlMatchesPart(url, part)) continue;
+    } else if (!mpnMatch) {
+      continue;
+    }
+    if (listMpn && normalizePartKey(listMpn) !== want) continue;
+    if (url) seen.add(url);
+    out.push(row);
+  }
+  return out;
+}
+
 export function pickVerifiedDatasheetUrl(candidates = [], part = "") {
   const hint = String(part || "").trim();
   const urls = [];

@@ -32,7 +32,14 @@ import {
   shouldReplaceWithNearMissEvidenceAnswer,
   isNearMissPartEvidenceTurn,
 } from "./rochesterDeterministicAnswers.js";
-import { sanitizeCitationUrl, pickVerifiedDatasheetUrl, datasheetUrlMatchesPart } from "./rochesterDatasheetUrl.js";
+import {
+  sanitizeCitationUrl,
+  pickVerifiedDatasheetUrl,
+  datasheetUrlMatchesPart,
+  filterSearchResultsForExactPart,
+  refineDatasheetUrlForPart,
+} from "./rochesterDatasheetUrl.js";
+import { loadRochesterCommerceRecord } from "./rochesterCommerceRecord.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import { filterResultsForProductScope } from "../../rochester-product-discovery/src/rag/retrieval/productContextFilter.js";
 import {
@@ -415,6 +422,31 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
     retrieval.requestedPart ||
     extractPartCandidates(userQuery, { max: 1 })[0] ||
     "";
+
+  if (requestedPart) {
+    searchResults = filterSearchResultsForExactPart(searchResults, requestedPart);
+    searchResults = dedupeSearchResultsByUrl(searchResults);
+    if (!searchResults.length) {
+      const record = await loadRochesterCommerceRecord({
+        partNumber: requestedPart,
+        clientConfig,
+        bypassCache: true,
+      }).catch(() => null);
+      const catalogPdf = refineDatasheetUrlForPart(requestedPart, record?.datasheetUrl || "");
+      if (catalogPdf) {
+        searchResults = [
+          {
+            title: `${requestedPart} datasheet (PDF)`,
+            url: catalogPdf,
+            snippet: `Official Rochester Electronics catalogue datasheet for ${requestedPart}.`,
+            sourceType: "datasheet",
+            officialTechnicalPdf: true,
+            listProductMpn: requestedPart,
+          },
+        ];
+      }
+    }
+  }
   const topicHintEarly =
     options.topicHint ||
     retrieval.results[0]?.product ||
