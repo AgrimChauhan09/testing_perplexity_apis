@@ -179,6 +179,7 @@ import {
   shouldContextualizeSearchQuery,
   sliceMessagesForActiveTopic,
   sliceMessagesForActiveTopicWindow,
+  resolveActiveTopicPart,
   isRefiningPriorProductSearch,
   resolveLikelyCorrectedPartFromThread,
   resolveAuthoritativeListedMpnFromThread,
@@ -1112,11 +1113,24 @@ export async function streamProTierAnswer({
     }
     if (!newTopicTurn) {
       const authoritative = resolveAuthoritativeListedMpnFromThread(messages, userQuery);
-      if (authoritative && !requestedPart) {
+      const topicPart = resolveActiveTopicPart(messages, userQuery);
+      const commerceContextFollowUp =
+        isProcurementQuantityFollowUp(userQuery) ||
+        isStockOrPriceFollowUp(userQuery) ||
+        isCommercePricingTableFollowUp(userQuery) ||
+        isCommerceConfirmationFollowUp(userQuery) ||
+        isQuantityComparisonRequest(userQuery);
+      if (commerceContextFollowUp && topicPart && !requestedPart) {
+        activePart = topicPart;
+        topicHint = sanitizeDisplayMpn(topicPart) || topicPart;
+      } else if (authoritative && !requestedPart) {
         activePart = authoritative;
         topicHint = authoritative;
       } else if (!activePart) {
         activePart = resolveActivePartForFollowUp(messages, userQuery) || topicHint;
+      } else if (topicPart && !requestedPart && commerceContextFollowUp) {
+        activePart = topicPart;
+        topicHint = sanitizeDisplayMpn(topicPart) || topicPart;
       }
     }
     if (

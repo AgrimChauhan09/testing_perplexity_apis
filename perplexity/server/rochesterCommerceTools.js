@@ -6,7 +6,7 @@ import {
   tierRangeLabel,
 } from "./rochesterPricingPresentation.js";
 import { tierForQuantity } from "./rochesterProductMemory.js";
-import { normalizePartKey } from "./partNumbers.js";
+import { extractRequestedCatalogPart, normalizePartKey } from "./partNumbers.js";
 
 const structuredToolCache = createTtlCache({
   ttlMs: Number(process.env.ROCHESTER_TOOL_CACHE_MS) || 90_000,
@@ -139,6 +139,26 @@ function priceRowForQuantity(record, quantity) {
   };
 }
 
+function partKeysEquivalent(a = "", b = "") {
+  const ka = normalizePartKey(a);
+  const kb = normalizePartKey(b);
+  if (!ka || !kb) return false;
+  if (ka === kb) return true;
+  const stripRoc = (k) => k.replace(/roc$/i, "");
+  return stripRoc(ka) === stripRoc(kb);
+}
+
+/** Bind tool lookups to the pipeline-resolved MPN when the model picks a stale thread part. */
+export function resolveCommerceToolPartNumber(args = {}, ctx = {}) {
+  const requested = String(args.part_number || "").trim();
+  const active = String(ctx.activePart || ctx.topicHint || ctx.resolvedPart || "").trim();
+  const userNamed = extractRequestedCatalogPart(ctx.userQuery || "");
+  if (userNamed) return userNamed;
+  if (!active) return requested;
+  if (!requested || !partKeysEquivalent(requested, active)) return active;
+  return requested;
+}
+
 async function getRecord(ctx, partNumber, { bypassCache = false } = {}) {
   return loadRochesterCommerceRecord({
     partNumber,
@@ -150,13 +170,20 @@ async function getRecord(ctx, partNumber, { bypassCache = false } = {}) {
 }
 
 async function runTool(name, args = {}, ctx = {}) {
-  const part = String(args.part_number || "").trim();
+  const resolvedPart = resolveCommerceToolPartNumber(args, ctx);
+  const part = String(resolvedPart || args.part_number || "").trim();
   if (!part) {
     return { ok: false, error: "part_number is required." };
   }
+  const toolArgs = { ...args, part_number: part };
+  const modelPart = String(args.part_number || "").trim();
+  const partCorrected =
+    modelPart && part && !partKeysEquivalent(modelPart, part)
+      ? { model_part_number: modelPart, used_part_number: part }
+      : null;
 
   const alwaysFresh = name === "verify_product_quote";
-  const cacheKey = toolCacheKey(name, args);
+  const cacheKey = toolCacheKey(name, toolArgs);
   if (!alwaysFresh && !ctx.bypassToolCache) {
     const cached = structuredToolCache.get(cacheKey);
     if (cached !== undefined) return cached;
@@ -164,7 +191,7 @@ async function runTool(name, args = {}, ctx = {}) {
 
   let result;
   if (name === "get_product_price") {
-    const quantity = Math.max(1, Math.floor(Number(args.quantity) || 1));
+    const quantity = Math.max(1, Math.floor(Number(toolArgs.quantity) || 1));
     const record = await getRecord(ctx, part, { bypassCache: false });
     if (!record) result = { ok: false, error: `No catalogue record for ${part}.` };
     else {
@@ -177,6 +204,7 @@ async function runTool(name, args = {}, ctx = {}) {
         sellableUnits: record.sellableUnits,
         source: record.source,
         fetchedAt: record.fetchedAt,
+        ...(partCorrected ? { part_corrected: partCorrected } : {}),
       };
     }
   } else if (name === "get_all_price_breaks") {
@@ -185,8 +213,8 @@ async function runTool(name, args = {}, ctx = {}) {
     else {
       const tiers = filterTiersByRange(
         record.priceTiers,
-        args.min_quantity,
-        args.max_quantity
+        toolArgs.min_quantity,
+        toolArgs.max_quantity
       );
       result = {
         ok: true,
@@ -197,6 +225,7 @@ async function runTool(name, args = {}, ctx = {}) {
         hasCompleteTierData: tiers.length > 0,
         source: record.source,
         fetchedAt: record.fetchedAt,
+        ...(partCorrected ? { part_corrected: partCorrected } : {}),
       };
     }
   } else if (name === "get_live_inventory") {

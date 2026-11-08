@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { productToCommerceRecord } from "./rochesterCommerceRecord.js";
+import { resolveCommerceToolPartNumber } from "./rochesterCommerceTools.js";
 import {
   tierForQuantity,
   isCompletePricingBreakRequest,
@@ -15,6 +16,14 @@ import {
 import { isStandaloneTopicAnchor } from "./conversationContext.js";
 
 const rochesterClient = { clientId: "rochester-electronics", catalog: { type: "salesforce-commerce" } };
+
+test("commerce tools override wrong model part with authoritative active MPN", () => {
+  const resolved = resolveCommerceToolPartNumber(
+    { part_number: "EN87C196NT-ROC", quantity: 200 },
+    { activePart: "PEF24628EV1X-ROC", userQuery: "what price is for 200 units??" }
+  );
+  assert.equal(resolved, "PEF24628EV1X-ROC");
+});
 
 test("orchestrator enabled by default", () => {
   const prev = process.env.ROCHESTER_ORCHESTRATOR;

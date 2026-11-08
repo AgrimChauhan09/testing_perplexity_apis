@@ -3,7 +3,10 @@ import {
   normalizeOpenAiChatCompletionsPayload,
   resolveRochesterSynthesisConfig,
 } from "./llmProviderConfig.js";
-import { sliceMessagesForActiveTopicWindow } from "./conversationContext.js";
+import {
+  sliceMessagesForActiveTopicWindow,
+  resolveActiveTopicPart,
+} from "./conversationContext.js";
 import { extractRequestedCatalogPart } from "./partNumbers.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
 import { formatProductMemoryForSynthesis, buildRochesterProductMemory } from "./rochesterProductMemory.js";
@@ -30,7 +33,9 @@ Responsibilities:
 - When tier data is missing, say Rochester's API did not return complete breaks — do not estimate tiers.
 - Distinguish catalogue inventory from confirmed sellable availability when tools return both signals.
 - When the user requests a table, include a markdown table with Quantity and Unit price columns using only tool data.
-- Keep answers concise and conversational; use **bold** for part numbers and key quantities when helpful.`;
+- Keep answers concise and conversational; use **bold** for part numbers and key quantities when helpful.
+- When AUTHORITATIVE ACTIVE MPN is provided, every tool must use that part_number unless the latest user message explicitly names a different orderable MPN.
+- Never answer about a different MPN than the active one when the user only changed quantity or asked for a table.`;
 
 export function rochesterOrchestratorEnabled() {
   return String(process.env.ROCHESTER_ORCHESTRATOR ?? "1").trim() !== "0";
@@ -92,7 +97,9 @@ function buildOrchestratorUserPrompt({ userQuery, messages, topicHint, memoryTex
     "",
     `Latest user message: ${String(userQuery || "").trim()}`,
   ];
-  if (topicHint) blocks.push(`Resolved active part hint: ${topicHint}`);
+  if (topicHint) {
+    blocks.push(`AUTHORITATIVE ACTIVE MPN (use for all tools): ${topicHint}`);
+  }
   if (memoryText) {
     blocks.push("", "Structured product memory from earlier turns:", memoryText);
   }
@@ -151,12 +158,32 @@ export async function runRochesterOrchestrator({
     memoryText,
   });
 
+  const activePart =
+    resolveActiveTopicPart(messages, userQuery) ||
+    topicHint ||
+    extractRequestedCatalogPart(userQuery) ||
+    resolveActivePartForFollowUp(messages, userQuery) ||
+    "";
+
   const chatMessages = [
     { role: "system", content: ORCHESTRATOR_SYSTEM },
     { role: "user", content: userPrompt },
   ];
+  if (activePart) {
+    chatMessages.push({
+      role: "system",
+      content: `AUTHORITATIVE ACTIVE MPN for tool calls: **${activePart}**. Do not use other MPNs from earlier unrelated turns.`,
+    });
+  }
 
-  const toolCtx = { clientConfig, fetchImpl, timeoutMs };
+  const toolCtx = {
+    clientConfig,
+    fetchImpl,
+    timeoutMs,
+    userQuery,
+    topicHint: activePart,
+    activePart,
+  };
   const toolTrace = [];
 
   let response;
