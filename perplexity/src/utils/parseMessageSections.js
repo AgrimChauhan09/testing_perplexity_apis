@@ -70,12 +70,36 @@ export function parseMessageSections(body) {
   if (current) flushCurrent();
   else flushPreamble();
 
-  return sections.filter((s) => s.title || s.content?.trim());
+  const merged = [];
+  for (const section of sections) {
+    const last = merged[merged.length - 1];
+    if (
+      last?.title &&
+      section.title &&
+      last.title.toLowerCase() === section.title.toLowerCase()
+    ) {
+      const a = String(last.content || "").trim();
+      const b = String(section.content || "").trim();
+      last.content = [a, b].filter(Boolean).join("\n\n");
+      last.defaultOpen = last.defaultOpen || section.defaultOpen;
+      continue;
+    }
+    merged.push(section);
+  }
+
+  return merged.filter((s) => s.title || s.content?.trim());
 }
 
 /** Use card layout when there are multiple titled sections or intro + titled blocks. */
 export function shouldUseSectionedLayout(sections) {
   const titled = sections.filter((s) => s.title);
+  if (
+    titled.length === 1 &&
+    titled[0].title?.toLowerCase() === "datasheet" &&
+    !sections.some((s) => !s.title)
+  ) {
+    return false;
+  }
   return titled.length >= 2 || (titled.length === 1 && sections.some((s) => !s.title));
 }
 

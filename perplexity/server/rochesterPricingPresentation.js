@@ -8,10 +8,14 @@ export function formatCountEn(n) {
   return v.toLocaleString("en-US");
 }
 
-export function formatUsdAmount(amount) {
+/** Match rocelec.com unit prices (often 3–4 decimal places, e.g. $0.9785). */
+export const ROCHESTER_UNIT_PRICE_MAX_DECIMALS = 4;
+
+export function formatUsdAmount(amount, { maxFractionDigits = ROCHESTER_UNIT_PRICE_MAX_DECIMALS } = {}) {
   const v = Number(amount);
   if (!Number.isFinite(v)) return String(amount ?? "");
-  return `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const maxFrac = Math.min(Math.max(2, Number(maxFractionDigits) || ROCHESTER_UNIT_PRICE_MAX_DECIMALS), 6);
+  return `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: maxFrac })}`;
 }
 
 /** Parse "25-99 @ $6.26 · 10000+ @ $5.01" and similar catalogue strings. */

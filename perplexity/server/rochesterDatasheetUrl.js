@@ -25,6 +25,32 @@ export function resolveWidenViewerToDownloadUrl(url = "") {
   return u;
 }
 
+/** Alternate Widen hosts to try when a download URL returns 403 to bots. */
+export function widenDatasheetFetchCandidates(url = "") {
+  const raw = String(url || "").trim();
+  if (!raw) return [];
+  const normalized = normalizeRochesterDatasheetUrl(raw);
+  const candidates = [];
+  const add = (u) => {
+    const v = String(u || "").trim();
+    if (v) candidates.push(v);
+  };
+  add(normalized);
+  add(resolveWidenViewerToDownloadUrl(raw));
+
+  let m =
+    normalized.match(/rocelec\.widen\.net\/download\/rocelec\/([^/]+)\/([^/?#]+)/i) ||
+    raw.match(/embed\.widencdn\.net\/pdf\/plus\/rocelec\/([^/]+)\/([^/?#]+)/i) ||
+    raw.match(/rocelec\.widen\.net\/view\/pdf\/([^/]+)\/([^/?#]+)/i);
+  if (m) {
+    const [, id, file] = m;
+    add(`https://rocelec.widen.net/download/rocelec/${id}/${file}`);
+    add(`https://embed.widencdn.net/pdf/plus/rocelec/${id}/${file}`);
+    add(`https://rocelec.widen.net/view/pdf/${id}/${file}`);
+  }
+  return [...new Set(candidates)];
+}
+
 /**
  * ST AEM often exposes translation servlets (.../file.pdf/jcr:content/...).
  * Browsers and server-side fetch both work more reliably on the direct /files/*.pdf asset.

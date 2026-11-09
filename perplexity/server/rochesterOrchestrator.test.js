@@ -1,8 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { productToCommerceRecord } from "./rochesterCommerceRecord.js";
-import { resolveCommerceToolPartNumber } from "./rochesterCommerceTools.js";
+import { pickAuthoritativePriceTiers, productToCommerceRecord } from "./rochesterCommerceRecord.js";
+import { resolveGuestPricingTiers } from "./rochesterCatalogFilters.js";
+import {
+  resolveCommerceToolPartNumber,
+  applyAuthoritativeCommercePricingFromTools,
+} from "./rochesterCommerceTools.js";
 import {
   tierForQuantity,
   isCompletePricingBreakRequest,
@@ -14,6 +18,7 @@ import {
   rochesterOrchestratorEnabled,
 } from "./rochesterOrchestrator.js";
 import { isStandaloneTopicAnchor } from "./conversationContext.js";
+import { formatUsdAmount } from "./rochesterPricingPresentation.js";
 
 const rochesterClient = { clientId: "rochester-electronics", catalog: { type: "salesforce-commerce" } };
 
@@ -91,4 +96,63 @@ test("commerce record normalizes guest tier arrays", () => {
   assert.equal(record.partNumber, "EN80C186XL-20");
   assert.equal(record.priceTiers.length, 2);
   assert.equal(tierForQuantity(record.priceTiers, 500)?.unitPrice, 5.5);
+});
+
+test("formatUsdAmount preserves up to 4 decimal unit prices", () => {
+  assert.equal(formatUsdAmount(0.9785), "$0.9785");
+  assert.equal(formatUsdAmount(1.99), "$1.99");
+  assert.equal(formatUsdAmount(0.8807), "$0.8807");
+});
+
+test("guest pricing tiers derive full precision from unitPrice + adjustment", () => {
+  const tiers = resolveGuestPricingTiers({
+    unitPrice: "0.9785",
+    priceAdjustment: {
+      priceAdjustmentTiers: [
+        {
+          adjustmentType: "PercentageBasedAdjustment",
+          adjustmentValue: "0",
+          lowerBound: "100",
+          upperBound: "499",
+          tierUnitPrice: "0.98",
+        },
+        {
+          adjustmentType: "PercentageBasedAdjustment",
+          adjustmentValue: "10",
+          lowerBound: "500",
+          upperBound: "999",
+          tierUnitPrice: "0.88",
+        },
+      ],
+    },
+  });
+  assert.equal(tiers[0].unitPrice, 0.9785);
+  assert.ok(Math.abs(tiers[1].unitPrice - 0.88065) < 0.0001);
+});
+
+test("live page tiers beat guest API when guest is 2dp rounded", () => {
+  const tiers = pickAuthoritativePriceTiers({
+    _guestPriceTiers: [{ minimumQuantity: 100, maximumQuantity: 499, tierUnitPrice: 0.98 }],
+    _livePagePriceTiers: [{ minimumQuantity: 100, maximumQuantity: 499, unitPrice: 0.9785 }],
+  });
+  assert.equal(tiers[0].unitPrice, 0.9785);
+});
+
+test("authoritative pricing replaces LLM-rounded volume table", () => {
+  const llm =
+    "Here is pricing:\n\n| Quantity       | Unit Price (USD) |\n|----------------|------------------|\n| 100 - 499      | $0.98            |";
+  const tool = JSON.stringify({
+    ok: true,
+    part_number: "PSMN4R3-40MLHX",
+    tiers: [
+      { minQuantity: 1, maxQuantity: 99, unitPrice: 0.9785 },
+      { minQuantity: 100, maxQuantity: null, unitPrice: 0.8807 },
+    ],
+  });
+  const out = applyAuthoritativeCommercePricingFromTools(llm, [
+    { name: "get_all_price_breaks", result: tool },
+  ]);
+  assert.match(out, /\$0\.9785/);
+  assert.match(out, /\$0\.8807/);
+  assert.doesNotMatch(out, /\| 1–99 \| \$0\.98 \|/);
 });

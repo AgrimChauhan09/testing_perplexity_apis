@@ -234,12 +234,88 @@ function verifiedDatasheetForPart(part, { catalogUrl = "", ragHits = [], extraUr
   return pickVerifiedDatasheetUrl([catalogUrl, ...fromHits, ...extraUrls], part);
 }
 
+async function vectorlessSpecHitsForPart(part, specQ, topK = 8) {
+  const rag = await searchDatasheetRag(specQ, topK, { requestedPart: part, forceRag: true });
+  const hits = rag.results || [];
+  const scoped = filterResultsForProductScope(hits, part);
+  return { hits: scoped.length ? scoped : hits, retrievalBackend: rag.retrievalBackend || "vectorless_opensearch" };
+}
+
+async function enrichCatalogEntryForProductList(entry, { vectorlessList, maxSnip, logRetrieval = false }) {
+  const { part, row, catalogSnippet, pageUrl, datasheetUrl: dsFromCatalog } = entry;
+  const specQ = `${part} supply voltage V recommended operating conditions absolute maximum ratings temperature package access time MHz ns`;
+  const pack = vectorlessList
+    ? await vectorlessSpecHitsForPart(part, specQ, 8)
+    : await (async () => {
+        const embedder = await createPerplexityRagEmbedder();
+        const { hybridRetrieveFormatted } = await import(RAG_HYBRID_URL);
+        const hybrid = await hybridRetrieveFormatted(specQ, {
+          topK: 8,
+          embedder,
+          requestedPart: part,
+        });
+        return { hits: hybrid.results, retrievalBackend: "hybrid_chroma_bge" };
+      })();
+  if (logRetrieval) {
+    console.info(
+      "[Rochester retrieval] " +
+        JSON.stringify({
+          strategy: "datasheet_rag",
+          mode: "product_list_plus_specs",
+          retrievalBackend: pack.retrievalBackend,
+          vectorless: Boolean(vectorlessList),
+        })
+    );
+  }
+  const scoped = filterResultsForProductScope(pack.hits, part);
+  const merged = scoped.map((r) => r.text).filter(Boolean).join("\n\n");
+  const verifiedUrl = verifiedDatasheetForPart(part, {
+    catalogUrl: dsFromCatalog,
+    ragHits: scoped.length ? scoped : pack.hits,
+    extraUrls: [row.datasheet, row.url],
+  });
+  const catalogBlock = catalogSnippet ? `Catalogue record:\n${catalogSnippet}` : "";
+  const pageNote = pageUrl ? `Rochester product page (not the datasheet PDF): ${pageUrl}` : "";
+  const datasheetNote = verifiedUrl ? `Verified datasheet PDF: ${verifiedUrl}` : "";
+  const snippetBody = [catalogBlock, pageNote, datasheetNote, buildSpecRichSnippet(merged || row.snippet || "", maxSnip)]
+    .filter(Boolean)
+    .join("\n\n");
+  return {
+    title: part,
+    url: pageUrl || "",
+    snippet: snippetBody,
+    sourceType: "catalog",
+    officialCatalogRecord: true,
+    officialTechnicalPdf: Boolean(verifiedUrl),
+    listProductMpn: part,
+    productPageUrl: pageUrl,
+    datasheetUrl: verifiedUrl || "",
+  };
+}
+
+async function loadMoreCatalogProductRows(userQuery, need, clientConfig, excludePartKeys = []) {
+  const { fetchRochesterCommerceSearchResults } = await import("./rochesterCatalog.js");
+  const catalog = await fetchRochesterCommerceSearchResults({
+    query: userQuery,
+    maxResults: Math.max(need * 5, 28),
+    clientConfig,
+    catalogContinuation: excludePartKeys.length
+      ? { baseUserQuery: userQuery, count: need, excludePartKeys }
+      : null,
+    bypassCache: Boolean(excludePartKeys.length),
+  });
+  return pickDistinctCatalogProducts(catalog, need);
+}
+
 export async function searchDatasheetRagForProductList(userQuery, count = 5, clientConfig) {
+  const { isRochesterVectorlessRagMode } = await import("./rochesterVectorlessRag.js");
+  const vectorlessList = isRochesterVectorlessRagMode();
+
   const { fetchRochesterCommerceSearchResults } = await import("./rochesterCatalog.js");
   const need = Math.min(Math.max(1, Number(count) || 5), 20);
   const catalog = await fetchRochesterCommerceSearchResults({
     query: userQuery,
-    maxResults: Math.min(Math.max(need + 12, need), 24),
+    maxResults: Math.max(need * 5, 28),
     clientConfig,
   });
   let productRows = pickDistinctCatalogProducts(catalog, need);
@@ -249,86 +325,57 @@ export async function searchDatasheetRagForProductList(userQuery, count = 5, cli
     return ragHitsToSearchResults(rag.results).slice(0, need);
   }
 
-  const embedder = await createPerplexityRagEmbedder();
-  const { hybridRetrieveFormatted } = await import(RAG_HYBRID_URL);
   const maxSnip = Math.max(ragSnippetChars(), 3200);
   const out = [];
+  const seen = new Set();
 
-  for (const entry of productRows) {
-    const { part, row, catalogSnippet, pageUrl, datasheetUrl: dsFromCatalog } = entry;
-    const specQ = `${part} supply voltage V recommended operating conditions absolute maximum ratings temperature package access time MHz ns`;
-    const pack = await hybridRetrieveFormatted(specQ, {
-      topK: 8,
-      embedder,
-      requestedPart: part,
-    });
-    const scoped = filterResultsForProductScope(pack.results, part);
-    const merged = scoped.map((r) => r.text).filter(Boolean).join("\n\n");
-    const verifiedUrl = verifiedDatasheetForPart(part, {
-      catalogUrl: dsFromCatalog,
-      ragHits: scoped.length ? scoped : pack.results,
-      extraUrls: [row.datasheet, row.url],
-    });
-    const catalogBlock = catalogSnippet ? `Catalogue record:\n${catalogSnippet}` : "";
-    const pageNote = pageUrl ? `Rochester product page (not the datasheet PDF): ${pageUrl}` : "";
-    const snippetBody = [catalogBlock, pageNote, buildSpecRichSnippet(merged || row.snippet || "", maxSnip)]
-      .filter(Boolean)
-      .join("\n\n");
-    out.push({
-      title: part,
-      url: verifiedUrl,
-      snippet: snippetBody,
-      sourceType: verifiedUrl ? "datasheet" : "catalog",
-      officialTechnicalPdf: Boolean(verifiedUrl),
-      listProductMpn: part,
-      productPageUrl: pageUrl,
-    });
-  }
-
-  if (out.length < need) {
-    const seen = new Set(
-      out.map((o) => normalizePartKey(o.listProductMpn || extractPartCandidates(o.title || "", { max: 1 })[0] || o.title))
-    );
-    const rag = await searchDatasheetRag(
-      "Rochester datasheet recommended operating conditions supply voltage temperature",
-      need * 4
-    );
-    for (const h of rag.results) {
-      const part = h.product || extractPartCandidates(h.text || "", { max: 1 })[0];
-      const key = normalizePartKey(part || "");
+  async function addCatalogEntries(entries) {
+    for (const entry of entries) {
+      if (out.length >= need) break;
+      const key = entry.key || normalizePartKey(entry.part || "");
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      const specQ = `${part} supply voltage V recommended operating conditions absolute maximum ratings temperature package access time MHz ns`;
-      const pack = await hybridRetrieveFormatted(specQ, {
-        topK: 8,
-        embedder,
-        requestedPart: part,
-      });
-      const scoped = filterResultsForProductScope(pack.results, part);
-      const merged = scoped.map((r) => r.text).filter(Boolean).join("\n\n");
-      const verifiedUrl =
-        verifiedDatasheetForPart(part, { ragHits: scoped, extraUrls: [h.datasheet] }) ||
-        pickVerifiedDatasheetUrl([h.datasheet], part);
-      out.push({
-        title: part,
-        url: verifiedUrl,
-        snippet: buildSpecRichSnippet(merged || h.text || "", maxSnip),
-        sourceType: verifiedUrl ? "datasheet" : "catalog",
-        officialTechnicalPdf: Boolean(verifiedUrl),
-        listProductMpn: part,
-      });
-      if (out.length >= need) break;
+      out.push(
+        await enrichCatalogEntryForProductList(entry, {
+          vectorlessList,
+          maxSnip,
+          logRetrieval: vectorlessList && out.length === 0,
+        })
+      );
     }
   }
 
-  return out.length
-    ? out.slice(0, need)
-    : ragHitsToSearchResults((await searchDatasheetRag(userQuery, need)).results).slice(0, need);
+  await addCatalogEntries(productRows);
+  for (let pass = 0; out.length < need && pass < 3; pass++) {
+    const more = await loadMoreCatalogProductRows(userQuery, need - out.length, clientConfig, [...seen]);
+    if (!more.length) break;
+    await addCatalogEntries(more);
+  }
+
+  console.info(
+    "[Rochester retrieval] " +
+      JSON.stringify({
+        strategy: "datasheet_rag",
+        mode: "product_list_plus_specs",
+        count: need,
+        catalogueRows: out.length,
+        vectorless: Boolean(vectorlessList),
+      })
+  );
+
+  return out.slice(0, need);
 }
 
 export async function searchDatasheetRag(query, topK = 5, options = {}) {
   const q = String(query || "").trim();
   if (!q) throw new Error("query is required");
+
+  const { isRochesterVectorlessRagMode, searchDatasheetRag: vectorlessSearch } = await import(
+    "./rochesterVectorlessRag.js"
+  );
+  if (isRochesterVectorlessRagMode()) {
+    return vectorlessSearch(query, topK, options);
+  }
 
   const { orchestratedRetrieve } = await import(RAG_ORCHESTRATOR_URL);
   const { filterProfilesByManufacturerHint, listDatasheetRagProfiles } = await import(
@@ -511,7 +558,7 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
       searchResults,
       answer: null,
       synthesisError:
-        "Set OPENAI_API_KEY (or LLM_API_KEY), LLM_STANDARD_CHAT_URL, and LLM_STANDARD_MODEL=gpt-5-nano in perplexity/.env.",
+        "Set OPENAI_API_KEY (or LLM_API_KEY), LLM_STANDARD_CHAT_URL, and LLM_STANDARD_MODEL=gpt-4.1-mini in perplexity/.env.",
     };
   }
 

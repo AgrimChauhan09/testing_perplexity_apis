@@ -316,6 +316,46 @@ function collectPriceTierArrays(value, out = [], depth = 0) {
   return out;
 }
 
+/**
+ * Guest API returns 2dp tierUnitPrice strings, but row.unitPrice keeps full precision.
+ * PercentageBasedAdjustment tiers match rocelec.com when derived from that base.
+ */
+export function resolveGuestPricingTiers(pricingRow = {}) {
+  const rawTiers = collectPriceTierArrays(pricingRow);
+  const base = Number(
+    String(pricingRow?.unitPrice ?? pricingRow?.lowestUnitPrice ?? "").replace(/[^0-9.]/g, "")
+  );
+  if (!rawTiers.length || !Number.isFinite(base) || base <= 0) {
+    return normalizeRochesterPriceTiers(rawTiers);
+  }
+  const refined = [];
+  for (const tier of rawTiers) {
+    if (!tier || typeof tier !== "object") continue;
+    const rounded = Number(
+      String(tier.tierUnitPrice ?? tier.unitPrice ?? "").replace(/[^0-9.]/g, "")
+    );
+    const adj = Number(tier.adjustmentValue);
+    let unit = rounded;
+    if (
+      tier.adjustmentType === "PercentageBasedAdjustment" &&
+      Number.isFinite(adj) &&
+      adj >= 0 &&
+      adj < 100
+    ) {
+      const computed = base * (1 - adj / 100);
+      if (Number.isFinite(computed) && computed > 0) unit = computed;
+    } else if (!Number.isFinite(unit) || unit <= 0) {
+      unit = base;
+    }
+    refined.push({
+      ...tier,
+      tierUnitPrice: unit,
+      unitPrice: unit,
+    });
+  }
+  return normalizeRochesterPriceTiers(refined.length ? refined : rawTiers);
+}
+
 /** When the user names a package (SOIC, QFN, …), bias commerce search toward that package + category. */
 /** Merge guest pricing API rows onto commerce product records. */
 export function mergeGuestPricingIntoProducts(products = [], pricingLineItems = []) {
@@ -325,7 +365,7 @@ export function mergeGuestPricingIntoProducts(products = [], pricingLineItems = 
     const raw = row?.unitPrice ?? row?.lowestUnitPrice;
     const n = Number(String(raw).replace(/[^0-9.]/g, ""));
     if (!id) continue;
-    const tiers = normalizeRochesterPriceTiers(collectPriceTierArrays(row));
+    const tiers = resolveGuestPricingTiers(row);
     if (Number.isFinite(n) && n > 0 || tiers.length) {
       byId.set(id, { unitPrice: Number.isFinite(n) && n > 0 ? n : tiers[0]?.unitPrice ?? null, tiers });
     }

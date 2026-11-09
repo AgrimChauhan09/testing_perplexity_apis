@@ -9,7 +9,7 @@ const OPENAI_KEY_ENV_KEYS = [
   "VITE_LLM_API_KEY",
 ];
 
-/** Rochester widget + datasheet RAG — OpenAI (default gpt-5-nano; override via LLM_STANDARD_MODEL). */
+/** Rochester widget + datasheet RAG — OpenAI (default gpt-4.1-mini; override via LLM_STANDARD_MODEL). */
 const ROCHESTER_SYNTHESIS_KEY_ENV_KEYS = [
   "OPENAI_API_KEY",
   "LLM_API_KEY",
@@ -18,7 +18,7 @@ const ROCHESTER_SYNTHESIS_KEY_ENV_KEYS = [
   "VITE_LLM_API_KEY",
 ];
 
-const ROCHESTER_SYNTHESIS_MODEL = "gpt-5-nano";
+const ROCHESTER_SYNTHESIS_MODEL = "gpt-4.1-mini";
 const ROCHESTER_SYNTHESIS_CHAT_URL = "https://api.openai.com/v1";
 
 const PERPLEXITY_KEY_ENV_KEYS = ["VITE_PERPLEXITY_API_KEY", "PERPLEXITY_API_KEY"];

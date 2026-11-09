@@ -1,4 +1,6 @@
 output/
+data/opensearch/*
+!data/opensearch/.gitkeep
 datasheets/
 rochester_datasheets/
 Texus_datasheets/

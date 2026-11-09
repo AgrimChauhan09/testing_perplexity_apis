@@ -3,7 +3,12 @@
  */
 import { sanitizeCitationUrl } from "./rochesterDatasheetUrl.js";
 import { lookupTestpackDatasheetUrl, resolveTestpackDatasheetForPart } from "./testpackDatasheetRegistry.js";
-import { extractPartCandidates, extractRequestedCatalogPart, isPartLikeToken } from "./partNumbers.js";
+import {
+  extractPartCandidates,
+  extractRequestedCatalogPart,
+  isPartLikeToken,
+  normalizePartKey,
+} from "./partNumbers.js";
 import {
   isComparisonOrPluralReferenceQuery,
   isComparisonSummaryRequest,
@@ -174,25 +179,59 @@ export function datasheetPartsForTurn(userQuery = "", options = {}) {
   return resolved?.part ? [resolved.part] : [];
 }
 
+function stripStrayDatasheetPdfLinks(text = "") {
+  return String(text || "")
+    .replace(/^\s*\[[^\]]*(?:datasheet|PDF)[^\]]*\]\(https?:\/\/[^)]+\)\s*$/gim, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * One ## Datasheet block and one link per unique PDF URL (injection can run twice on follow-ups).
+ */
+export function consolidateDatasheetMarkdown(text = "") {
+  const raw = String(text || "");
+  const linkRe = /\[[^\]]*(?:datasheet|PDF)[^\]]*\]\((https?:\/\/[^)\s]+)\)/gi;
+  const links = [];
+  const seenUrl = new Set();
+  let match;
+  while ((match = linkRe.exec(raw))) {
+    const full = match[0];
+    const url = match[1];
+    const key = url.toLowerCase();
+    if (seenUrl.has(key)) continue;
+    seenUrl.add(key);
+    const label = full.match(/\[([^\]]+)\]/)?.[1] || "datasheet (PDF)";
+    links.push(`[${label}](${url})`);
+  }
+
+  let body = raw
+    .replace(/^#{1,3}\s*Datasheet[^\n]*\n[\s\S]*?(?=\n#{1,3}\s+\S|\n*$)/gim, "")
+    .replace(/^#{1,3}\s*Datasheet[^\n]*\n?/gim, "");
+  body = stripStrayDatasheetPdfLinks(body).replace(/\n{3,}/g, "\n\n").trim();
+
+  if (!links.length) return body.trim();
+
+  const block = `## Datasheet\n\n${links.join("\n\n")}`;
+  if (!body) return block;
+  return `${body}\n\n${block}`.trim();
+}
+
 export function applyVerifiedDatasheetsMarkdown(out = "", entries = []) {
   const links = [];
-  const seen = new Set();
+  const seenUrl = new Set();
+  const seenPart = new Set();
   for (const entry of entries) {
     const mpn = String(entry?.part || "").trim();
     const url = sanitizeCitationUrl(String(entry?.url || "").trim());
     if (!mpn || !url || !/^https?:\/\//i.test(url)) continue;
-    const key = url.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const partKey = normalizePartKey(mpn);
+    const urlKey = url.toLowerCase();
+    if (seenUrl.has(urlKey) || (partKey && seenPart.has(partKey))) continue;
+    seenUrl.add(urlKey);
+    if (partKey) seenPart.add(partKey);
     links.push(`[${mpn} datasheet (PDF)](${url})`);
   }
   if (!links.length) return String(out || "").trim();
-  const block = `## Datasheet\n\n${links.join("\n\n")}`;
-  let text = String(out || "").trim();
-  if (/^#{1,3}\s*Datasheet\b/im.test(text)) {
-    return text
-      .replace(/^#{1,3}\s*Datasheet[^\n]*\n[\s\S]*?(?=\n#{1,3}\s+\S|\n*$)/im, block)
-      .trim();
-  }
-  return `${text}\n\n${block}`.trim();
+  return consolidateDatasheetMarkdown(`${out}\n\n${links.map((l) => l).join("\n")}`);
 }

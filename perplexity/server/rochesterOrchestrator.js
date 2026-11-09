@@ -20,6 +20,7 @@ import { transformInlinePriceTierContent } from "./rochesterPricingPresentation.
 import {
   ROCHESTER_COMMERCE_TOOL_SPECS,
   executeRochesterCommerceTool,
+  applyAuthoritativeCommercePricingFromTools,
 } from "./rochesterCommerceTools.js";
 import { resolveRochesterTurnCommerceIntent } from "./rochesterTurnCommerceIntent.js";
 import { tryDeterministicCommerceAnswer } from "./rochesterCommerceQuote.js";
@@ -41,6 +42,7 @@ Phase 1 — understand and act:
 - When tier data is missing, say Rochester's API did not return complete breaks — do not estimate tiers.
 - Distinguish catalogue inventory from confirmed sellable availability when tools return both signals.
 - When the user requests a table, include a markdown table with Quantity, Unit price, and Extended columns using only tool data.
+- Show unit prices with the same decimal precision as tool JSON (up to 4 places, e.g. $0.9785 — never round catalogue tiers to $0.98).
 - When quoting a quantity, always state unit price AND line total (quantity × unit price from tools) when tool JSON includes extendedPriceUsd.
 - Keep answers concise and conversational; use **bold** for part numbers and key quantities when helpful.
 - When AUTHORITATIVE ACTIVE MPN is provided, every tool must use that part_number unless the latest user message explicitly names a different orderable MPN.
@@ -50,7 +52,7 @@ Phase 2 is handled in a separate answer-generation pass after tool JSON returns 
 
 const ANSWER_FROM_TOOLS_SYSTEM = `You format the final Rochester commerce answer from tool JSON only.
 
-- Use structured API numbers for unit price, tier, quantity, extended total, and stock.
+- Use structured API numbers for unit price, tier, quantity, extended total, and stock (preserve fractional digits from JSON — up to 4 decimal places on unit prices).
 - For price verification: state whether the live price matches the earlier quote; show previous vs verified unit price when tool data allows.
 - Never calculate prices yourself — multiply quantity × unit price only if extendedPriceUsd is present in tool JSON.
 - Be concise and natural; use **bold** for MPN and key numbers.`;
@@ -240,6 +242,7 @@ export async function runRochesterOrchestrator({
     activePart,
   };
   const toolTrace = [];
+  const pricingToolResults = [];
 
   let response;
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -262,9 +265,10 @@ export async function runRochesterOrchestrator({
     if (!toolCalls.length) {
       const text = String(message.content || "").trim();
       if (text) {
+        const grounded = applyAuthoritativeCommercePricingFromTools(text, pricingToolResults);
         return {
           ok: true,
-          text: transformInlinePriceTierContent(text),
+          text: transformInlinePriceTierContent(grounded),
           toolTrace,
         };
       }
@@ -277,6 +281,13 @@ export async function runRochesterOrchestrator({
       const args = call?.function?.arguments;
       const toolResult = await executeRochesterCommerceTool(name, args, toolCtx);
       toolTrace.push({ name, args, resultPreview: toolResult.slice(0, 500) });
+      if (
+        name === "get_all_price_breaks" ||
+        name === "compare_quantity_prices" ||
+        name === "get_product_price"
+      ) {
+        pricingToolResults.push({ name, result: toolResult });
+      }
       chatMessages.push({
         role: "tool",
         tool_call_id: call.id,
@@ -308,9 +319,10 @@ export async function runRochesterOrchestrator({
   if (!finalText) {
     return { ok: false, error: "Orchestrator produced no final text.", toolTrace };
   }
+  const grounded = applyAuthoritativeCommercePricingFromTools(finalText, pricingToolResults);
   return {
     ok: true,
-    text: transformInlinePriceTierContent(finalText),
+    text: transformInlinePriceTierContent(grounded),
     toolTrace,
   };
 }

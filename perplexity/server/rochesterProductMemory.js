@@ -44,9 +44,14 @@ const FACET_LABEL = {
   rochesterSku: "Rochester SKU",
   manufacturer: "Manufacturer",
   category: "Category",
+  technologySubcategory: "Technology Subcategory",
+  technologyGroup: "Technology Group",
+  genericPn: "Generic PN",
+  lifecycle: "Manufacturer life cycle",
   package: "Package",
   packaging: "Packaging",
   description: "Description",
+  msl: "Moisture sensitivity",
   rohs: "RoHS",
   leadFree: "Lead-free",
   stock: "Stock",
@@ -122,8 +127,13 @@ function fieldKeyFromLabel(label = "") {
   if (/rochester sku|^sku$/.test(l)) return "rochesterSku";
   if (/^manufacturer$/.test(l)) return "manufacturer";
   if (/^category$/.test(l)) return "category";
+  if (/technology\s*subcategory/.test(l)) return "technologySubcategory";
+  if (/technology\s*group/.test(l)) return "technologyGroup";
+  if (/^generic\s*pn$/.test(l)) return "genericPn";
+  if (/manufacturer\s*life\s*cycle|life\s*cycle/.test(l)) return "lifecycle";
   if (/^package$/.test(l)) return "package";
   if (/^description$/.test(l)) return "description";
+  if (/moisture\s*sensitivity/.test(l)) return "msl";
   if (/^rohs$/.test(l)) return "rohs";
   if (/lead[- ]?free/.test(l)) return "leadFree";
   if (/availability|^stock/.test(l)) return "stock";
@@ -153,7 +163,9 @@ function ingestCatalogSnippet(memory, part, snippet = "") {
   const rec = recordForPart(memory, part);
   if (!rec || !snippet) return;
   for (const line of String(snippet).split("\n")) {
-    const m = /^([^:]+):\s*(.+)$/.exec(line.trim());
+    const trimmed = line.trim();
+    if (/\blast\s*time\s*(buy|ship)\b/i.test(trimmed)) continue;
+    const m = /^([^:]+):\s*(.+)$/.exec(trimmed);
     if (!m) continue;
     const fk = fieldKeyFromLabel(m[1]);
     if (fk) assignProductField(rec, fk, m[2]);
@@ -1174,8 +1186,8 @@ export function tryAnswerPriorProductListFollowUp(userQuery = "", memory = null)
     priced.sort((a, b) => a.p - b.p);
     const { part, p } = priced[0];
     memory.cheapestPart = part;
-    const summary = priced.map((row) => `${row.part} ($${row.p.toFixed(2)})`).join(", ");
-    return `From the parts in the prior table, **${part}** has the lowest listed unit price at **$${p.toFixed(2)}**. Catalogue prices: ${summary}.`;
+    const summary = priced.map((row) => `${row.part} (${formatUsd(row.p)})`).join(", ");
+    return `From the parts in the prior table, **${part}** has the lowest listed unit price at **${formatUsd(p)}**. Catalogue prices: ${summary}.`;
   }
 
   if (/\b(most expensive|highest price|priciest)\b/i.test(q)) {
@@ -1188,7 +1200,7 @@ export function tryAnswerPriorProductListFollowUp(userQuery = "", memory = null)
     if (!priced.length) return null;
     priced.sort((a, b) => b.p - a.p);
     const { part, p } = priced[0];
-    return `From the prior table, **${part}** has the highest listed unit price at **$${p.toFixed(2)}**.`;
+    return `From the prior table, **${part}** has the highest listed unit price at **${formatUsd(p)}**.`;
   }
 
   return null;

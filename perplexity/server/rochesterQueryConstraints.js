@@ -4,7 +4,7 @@
  * unless the user explicitly replaces them.
  */
 import { sliceMessagesForActiveTopicWindow } from "./conversationContext.js";
-import { extractPartCandidates, extractRequestedCatalogPart } from "./partNumbers.js";
+import { extractPartCandidates, extractRequestedCatalogPart, isPartLikeToken } from "./partNumbers.js";
 import { extractOutputVoltageHint } from "./rochesterCatalogFilters.js";
 import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
 
@@ -80,7 +80,9 @@ export function extractConstraintsFromText(text = "") {
   };
   if (!q) return out;
 
-  out.namedPart = extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0] || "";
+  const namedCandidate =
+    extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0] || "";
+  out.namedPart = isPartLikeToken(namedCandidate) ? namedCandidate : "";
 
   const typeMatch = q.match(PRODUCT_TYPE_RE);
   if (typeMatch) out.productTypes.push(typeMatch[1].toLowerCase().replace(/\s+/g, " "));

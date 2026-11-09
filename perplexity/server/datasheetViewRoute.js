@@ -7,14 +7,26 @@ import {
   isDirectDatasheetPdfUrl,
   resolveStComDirectPdfUrl,
   sanitizeCitationUrl,
+  widenDatasheetFetchCandidates,
 } from "./rochesterDatasheetUrl.js";
 
-function fetchHeadersForUrl(target = "") {
+const CHROME_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+
+export function fetchHeadersForUrl(target = "") {
   const u = String(target || "").toLowerCase();
   const base = {
     Accept: "application/pdf,application/octet-stream,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
   };
+  if (/widen\.net|widencdn\.net/i.test(u)) {
+    return {
+      ...base,
+      "User-Agent": CHROME_UA,
+      Referer: "https://www.rocelec.com/",
+      Origin: "https://www.rocelec.com",
+    };
+  }
   if (/st\.com/i.test(u)) {
     return {
       ...base,
@@ -26,9 +38,30 @@ function fetchHeadersForUrl(target = "") {
   if (/ti\.com/i.test(u)) {
     return {
       ...base,
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+      "User-Agent": CHROME_UA,
       Referer: "https://www.ti.com/",
+    };
+  }
+  if (/nexperia\.com/i.test(u)) {
+    return {
+      ...base,
+      "User-Agent": CHROME_UA,
+      Referer: "https://www.nexperia.com/",
+      Origin: "https://www.nexperia.com",
+    };
+  }
+  if (/onsemi\.com/i.test(u)) {
+    return {
+      ...base,
+      "User-Agent": CHROME_UA,
+      Referer: "https://www.onsemi.com/",
+    };
+  }
+  if (/microchip\.com/i.test(u)) {
+    return {
+      ...base,
+      "User-Agent": CHROME_UA,
+      Referer: "https://www.microchip.com/",
     };
   }
   return {
@@ -41,6 +74,9 @@ function fetchHeadersForUrl(target = "") {
 async function fetchDatasheetBytes(target = "") {
   const primary = sanitizeCitationUrl(target);
   const candidates = [primary];
+  if (/widen\.net|widencdn\.net/i.test(primary) || /widen\.net|widencdn\.net/i.test(String(target))) {
+    candidates.unshift(...widenDatasheetFetchCandidates(target));
+  }
   if (/st\.com/i.test(primary)) {
     const direct = resolveStComDirectPdfUrl(primary);
     if (direct && direct !== primary) candidates.unshift(direct);
