@@ -7,7 +7,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ensureAutoOcrSidecar, autoOcrEnabled } from "./autoOcr.js";
+import { ensureAutoOcrSidecar, autoOcrEnabled, documentNeedsAutoOcr } from "./autoOcr.js";
 import { cleanDocumentPages } from "./cleanText.js";
 import {
   attachProductMetadata,
@@ -18,7 +18,7 @@ import {
 import { DEFAULT_OUTPUT_DIR, DEFAULT_PDF_DIR, MAPPING_PATHS } from "./config.js";
 import { detectSectionsFromPages } from "./detectSections.js";
 import { extractAllPdfs } from "./extractPdf.js";
-import { loadOcrSidecarIfPresent, materializeOcrSidecars } from "./ocrSidecars.js";
+import { EXCLUDED_DOCUMENT_IDS, loadOcrSidecarIfPresent, materializeOcrSidecars } from "./ocrSidecars.js";
 import {
   buildDocumentProductIndex,
   loadReiMapping,
@@ -131,11 +131,9 @@ function chunkDocument(doc, cleanedPages, docMeta, products) {
   return { chunks, sectionCount, chunkCapApplied, extractionMode: mode };
 }
 
-async function needsAutoOcr(doc, ocrDoc, opts) {
+function needsAutoOcr(doc, ocrDoc, opts) {
   if (ocrDoc || opts.skipAutoOcr || !autoOcrEnabled()) return false;
-  if (doc.likelyScanned) return true;
-  if (doc.totalChars < 500) return true;
-  return false;
+  return documentNeedsAutoOcr(doc);
 }
 
 async function main() {
@@ -182,7 +180,7 @@ async function main() {
     }
 
     let ocrDoc = await loadOcrSidecarIfPresent(opts.pdfDir, doc.documentId);
-    if (!ocrDoc && (await needsAutoOcr(doc, ocrDoc, opts))) {
+    if (!ocrDoc && needsAutoOcr(doc, ocrDoc, opts)) {
       ocrDoc = await ensureAutoOcrSidecar(doc.pdfPath, opts.pdfDir, doc.documentId);
       if (ocrDoc) autoOcrApplied += 1;
     }
@@ -243,6 +241,66 @@ async function main() {
 
   for (const err of extractErrors) {
     if (opts.excludedDocumentIds.has(err.documentId)) continue;
+    const errPdfPath = path.join(opts.pdfDir, err.fileName);
+    let errOcrDoc = null;
+    if (!opts.skipAutoOcr && autoOcrEnabled()) {
+      errOcrDoc = await ensureAutoOcrSidecar(errPdfPath, opts.pdfDir, err.documentId);
+      if (errOcrDoc) autoOcrApplied += 1;
+    }
+    if (errOcrDoc) {
+    const doc = {
+      documentId: err.documentId,
+      fileName: err.fileName,
+      pdfPath: errPdfPath,
+      pages: errOcrDoc.pages,
+      pageCount: errOcrDoc.pageCount,
+      totalChars: errOcrDoc.totalChars,
+      avgCharsPerPage: errOcrDoc.avgCharsPerPage,
+      likelyScanned: false,
+      extractionMethod: "ocr_sidecar",
+    };
+    const cleanedPages = cleanDocumentPages(doc.pages);
+    const products = productsForDocument(err.documentId, productIndex);
+    const primary = products[0] || {};
+    const datasheetName =
+      primary.productName || primary.series || doc.fileName.replace(/\.pdf$/i, "");
+    await writeJson(path.join(extractedDir, `${doc.documentId}.json`), {
+      documentId: doc.documentId,
+      fileName: doc.fileName,
+      pageCount: doc.pageCount,
+      totalChars: cleanedPages.reduce((n, p) => n + p.charCount, 0),
+      likelyScanned: false,
+      extractionMethod: "ocr_sidecar",
+      ocrSidecar: true,
+      products,
+      pages: cleanedPages,
+      extractErrorRecovered: err.error || null,
+    });
+    const docMeta = buildDocMeta(doc, primary, datasheetName, opts.defaultManufacturer);
+    const { chunks, sectionCount, chunkCapApplied, extractionMode } = chunkDocument(
+      doc,
+      cleanedPages,
+      docMeta,
+      products
+    );
+    allChunks.push(...chunks);
+    indexedDocumentIds.add(doc.documentId);
+    docSummaries.push({
+      documentId: doc.documentId,
+      fileName: doc.fileName,
+      pageCount: doc.pageCount,
+      sectionCount,
+      chunkCount: chunks.length,
+      chunkCapApplied,
+      extractionMode,
+      likelyScanned: false,
+      totalExtractedChars: cleanedPages.reduce((n, p) => n + p.charCount, 0),
+      productCount: products.length,
+      datasheetUrl: primary.datasheetUrl || null,
+      extractErrorRecovered: err.error || null,
+    });
+      continue;
+    }
     const products = productsForDocument(err.documentId, productIndex);
     const primary = products[0] || {};
     const docMeta = {
@@ -291,10 +349,10 @@ async function main() {
   await writeJson(path.join(opts.outputDir, "excluded_documents.json"), excludedSummaries);
   await writeJson(path.join(opts.outputDir, "document_summaries.json"), docSummaries);
 
-  const expectedIndexed =
-    (Number.isFinite(opts.limitDocs) && opts.limitDocs < pdfCount ?
-      opts.limitDocs
-    : pdfCount) - opts.excludedDocumentIds.size;
+  const limitedRun = Number.isFinite(opts.limitDocs) && opts.limitDocs < Infinity;
+  const expectedIndexed = limitedRun
+    ? Math.min(opts.limitDocs, pdfCount)
+    : pdfCount - opts.excludedDocumentIds.size;
 
   const summary = {
     profile: opts.profile,

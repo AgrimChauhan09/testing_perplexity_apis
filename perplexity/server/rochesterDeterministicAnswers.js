@@ -18,6 +18,7 @@ import {
 } from "./groundedAnswerFinalize.js";
 import { fetchRochesterCatalogEvidence } from "./rochesterCatalog.js";
 import { rochesterNoMatchGuidance } from "./rochesterAnswerValidate.js";
+import { consolidateDatasheetMarkdown } from "./rochesterDatasheetLinkInject.js";
 import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
 import {
   isProcurementQuantityFollowUp,
@@ -547,6 +548,15 @@ export function isPartIdentificationQuery(userQuery = "") {
 }
 
 /** User message is essentially an MPN (incl. after "which part?" clarification) — not a table/commerce turn. */
+/** "Tell me about STM32L151…" / "what is {MPN}" — full part profile, not commerce-only. */
+export function isPartIdentificationQuery(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  if (!q || rochesterQueryRequestsCommerce(q)) return false;
+  const part = extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0];
+  if (!part) return false;
+  return /\b(tell\s+me\s+about|what\s+is|what's|explain|describe)\b/i.test(q);
+}
+
 export function isBarePartNumberTurn(userQuery = "") {
   const q = String(userQuery || "").trim();
   const part = extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0];
@@ -960,7 +970,7 @@ export function buildRochesterDatasheetAnswer(results = [], part = "") {
   const mpn = String(part || "").trim();
   const pdf = pickBestDatasheetUrl(results, mpn);
   const ds = formatDatasheetMarkdownSection(mpn, pdf?.url);
-  if (ds) return ds;
+  if (ds) return consolidateDatasheetMarkdown(ds);
 
   const page = pickCatalogPageUrl(results, mpn);
   if (page) {

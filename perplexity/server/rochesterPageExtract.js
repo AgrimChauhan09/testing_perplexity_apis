@@ -6,6 +6,8 @@ import crypto from "crypto";
 import { normalizeRochesterPriceTiers } from "./rochesterCatalogFilters.js";
 
 const PAGE_TIMEOUT_MS = 22_000;
+/** Guest / LWR pages list unit prices with up to 4 decimal places ($0.9785). */
+const USD_PRICE_CAPTURE_RE = /([0-9]+(?:\.[0-9]{1,6})?)/;
 
 export function isLwrPageCrawlEnabled() {
   if (process.env.ROCHESTER_LWR_CRAWL === "0") return false;
@@ -36,7 +38,7 @@ async function evaluateDomProductPage(page) {
       // currency amount encountered on the page.
       for (let i = 0; i < lines.length - 1; i += 1) {
         const qty = /^(\d[\d,]*)(?:\s*[-–]\s*(\d[\d,]*))?\s*(\+)?$/.exec(lines[i]);
-        const price = /^\$\s*([0-9]+(?:\.[0-9]{2})?)\b/.exec(lines[i + 1]);
+        const price = new RegExp(`^\\$\\s*(${USD_PRICE_CAPTURE_RE.source})\\b`).exec(lines[i + 1]);
         if (!qty || !price) continue;
         priceTiers.push({
           minimumQuantity: Number(qty[1].replace(/,/g, "")),
@@ -49,14 +51,16 @@ async function evaluateDomProductPage(page) {
       for (const line of lines) {
         if (!/\$/.test(line)) continue;
         if (!/price|unit|each|qty|quantity/i.test(line) && !/^\$/.test(line.trim())) continue;
-        const m = line.match(/\$\s*([0-9]+(?:\.[0-9]{2})?)/);
+        const m = line.match(new RegExp(`\\$\\s*(${USD_PRICE_CAPTURE_RE.source})`));
         if (m) {
           unitPriceUsd = parseFloat(m[1]);
           break;
         }
       }
       if (unitPriceUsd == null) {
-        const m = bodyText.match(/(?:unit\s+)?price[:\s]*\$?\s*([0-9]+(?:\.[0-9]{2})?)/i);
+        const m = bodyText.match(
+          new RegExp(`(?:unit\\s+)?price[:\\s]*\\$?\\s*(${USD_PRICE_CAPTURE_RE.source})`, "i")
+        );
         if (m) unitPriceUsd = parseFloat(m[1]);
       }
 

@@ -431,7 +431,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               `data: ${JSON.stringify({
                 error:
                   clientConfig.clientId === "rochester-electronics"
-                    ? "Set OPENAI_API_KEY and LLM_STANDARD_CHAT_URL=https://api.openai.com/v1/chat/completions (LLM_STANDARD_MODEL, e.g. gpt-5-nano) for Pro synthesis."
+                    ? "Set OPENAI_API_KEY and LLM_STANDARD_CHAT_URL=https://api.openai.com/v1/chat/completions (LLM_STANDARD_MODEL, e.g. gpt-4.1-mini) for Pro synthesis."
                     : "Set SUPERDEV_API_KEY and LLM_STANDARD_CHAT_URL for OpenRouter synthesis on Pro",
               })}\n\n`
             );

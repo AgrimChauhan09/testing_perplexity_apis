@@ -9,7 +9,7 @@ const OPENAI_KEY_ENV_KEYS = [
   "VITE_LLM_API_KEY",
 ];
 
-/** Rochester widget + datasheet RAG — OpenAI (default gpt-5-nano; override via LLM_STANDARD_MODEL). */
+/** Rochester widget + datasheet RAG — OpenAI (default gpt-4.1-mini; override via LLM_STANDARD_MODEL). */
 const ROCHESTER_SYNTHESIS_KEY_ENV_KEYS = [
   "OPENAI_API_KEY",
   "LLM_API_KEY",
