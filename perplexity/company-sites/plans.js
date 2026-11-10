@@ -13,13 +13,13 @@
   const RAG_STORAGE_KEY = `se_rag_retrieval_${clientId}`;
   const showRagPicker = clientId === "rochester-electronics";
   const RAG_MODES = [
-    { id: "vector", value: "datasheet_rag", label: "Vector RAG", short: "Vector", subtitle: "Chroma hybrid retrieval" },
+    { id: "vector", value: "datasheet_rag", label: "RAG", short: "Mode", subtitle: "Chroma hybrid retrieval" },
     {
       id: "vectorless",
       value: "vectorless_rag",
-      label: "Vectorless RAG",
+      label: "RAG Dynamic",
       short: "Vectorless",
-      subtitle: "OpenSearch BM25 (no embeddings)",
+      subtitle: "Dynamic Pro",
     },
   ];
 
@@ -250,7 +250,7 @@
       background: #fff; font-weight: 700; cursor: pointer;
     }
     .se-composer .se-rag-picker {
-      position: relative; flex-shrink: 0; margin-right: 4px; align-self: center;
+      position: relative; flex-shrink: 0; margin: 0; align-self: center;
     }
     .se-composer .se-rag-picker .se-tier-menu { left: 0; right: auto; width: 300px; }
     .se-composer .se-tier-mode-cluster {
@@ -482,12 +482,12 @@
     ragPicker.innerHTML = `
       <button type="button" class="se-tier-picker-btn" data-rag="picker" aria-haspopup="listbox">
         <span>RAG</span>
-        <b data-rag="mode-label">Vector</b>
+        <b data-rag="mode-label">Mode</b>
         <i aria-hidden="true">▾</i>
       </button>
       <div class="se-tier-menu" data-rag="menu" hidden></div>
     `;
-    composerForm.insertBefore(ragPicker, composerForm.querySelector('[data-se="input"]'));
+    composerForm.insertBefore(ragPicker, modeCluster);
     ragMenu = ragPicker.querySelector("[data-rag='menu']");
     ragModeLabel = ragPicker.querySelector("[data-rag='mode-label']");
     ragPicker.querySelector("[data-rag='picker']").addEventListener("click", () => {
@@ -505,7 +505,11 @@
       } catch {
         /* ignore */
       }
-      console.info("[Rochester RAG] UI selection →", ragModeApiValue());
+      console.info("[Rochester RAG] UI mode switched", {
+        uiMode: ragUiMode,
+        apiMode: ragModeApiValue(),
+        label: (RAG_MODES.find((m) => m.id === ragUiMode) || RAG_MODES[0]).label,
+      });
       render();
     });
   }
@@ -790,6 +794,7 @@
 
   document.addEventListener("click", (event) => {
     if (!event.target.closest("[data-tier='picker-wrap']")) menu.hidden = true;
+    if (ragMenu && !event.target.closest(".se-rag-picker")) ragMenu.hidden = true;
   });
 
   upgradeBtn.addEventListener("click", () => {

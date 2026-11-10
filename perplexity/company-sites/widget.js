@@ -43,6 +43,40 @@
     tiers: script?.dataset.tiers === "1" || script?.dataset.tiers === "true",
   };
 
+  function looksLikeHtmlErrorPage(text) {
+    const s = String(text || "").trim().slice(0, 2048);
+    if (!s) return false;
+    if (/^<!DOCTYPE\s+html/i.test(s)) return true;
+    if (/<html[\s>]/i.test(s) && /bad\s+gateway|502|503|504|service\s+unavailable/i.test(s)) return true;
+    return false;
+  }
+
+  function friendlyFetchError(status, body) {
+    const code = Number(status) || 0;
+    const raw = String(body || "").trim();
+    if (looksLikeHtmlErrorPage(raw) || code === 502 || code === 503 || code === 504) {
+      if (code === 502) {
+        return "The search service is temporarily unavailable (502). The server may still be starting or under heavy load — wait a moment and try again.";
+      }
+      if (code === 503) {
+        return "The search service is temporarily unavailable (503). Please retry shortly.";
+      }
+      if (code === 504) {
+        return "The search request timed out (504). Try a shorter question or a lighter search tier.";
+      }
+      return "The search service returned an error page instead of an answer. Please retry shortly.";
+    }
+    if (raw.length > 500) return `Search failed (${code || "error"}).`;
+    return raw || `Search failed (${code || "unknown"})`;
+  }
+
+  function sanitizeTurnAnswer(text) {
+    if (looksLikeHtmlErrorPage(text)) {
+      return "The search service returned an error page instead of an answer. The backend may be restarting or overloaded — please retry.";
+    }
+    return String(text || "");
+  }
+
   function escapeHtml(text) {
     return String(text || "")
       .replace(/&/g, "&amp;")
@@ -1303,6 +1337,8 @@
           search_mode: tier?.mode || "standard",
           query: String(query).slice(0, 160),
           session_id: project.id,
+          turn: project.messages.length,
+          history_messages: messages.length,
         });
       }
       const response = await fetch(cfg.apiUrl, {
@@ -1323,7 +1359,10 @@
           ...(ragMode ? { rochester_retrieval_mode: ragMode } : {}),
         }),
       });
-      if (!response.ok) throw new Error((await response.text()) || `Search failed (${response.status})`);
+      if (!response.ok) {
+        const errBody = await response.text();
+        throw new Error(friendlyFetchError(response.status, errBody));
+      }
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -1388,7 +1427,13 @@
       // that final frame so a completed answer can never be saved as blank.
       consumeFrame(buffer);
       const split = splitRelatedSection(rawAnswer);
-      if (rawAnswer) turn.answer = stripInlineCitations(split.answer);
+      if (rawAnswer) {
+        if (looksLikeHtmlErrorPage(rawAnswer)) {
+          turn.answer = sanitizeTurnAnswer(rawAnswer);
+        } else {
+          turn.answer = stripInlineCitations(split.answer);
+        }
+      }
       if (!turn.answer.trim()) {
         turn.answer = "The search service completed without returning answer text. Please retry this question.";
       }
@@ -1401,7 +1446,7 @@
       renderChat();
       syncSessionToBackend(project);
     } catch (err) {
-      turn.answer = err.message || "Search failed.";
+      turn.answer = sanitizeTurnAnswer(err.message) || "Search failed.";
       turn.streaming = false;
       turn.responseTimeMs = Date.now() - startedAt;
       saveProjects();
