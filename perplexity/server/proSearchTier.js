@@ -102,6 +102,7 @@ import {
   buildRochesterPartResearchOverview,
   isRochesterPartBriefQuery,
   isBarePartNumberTurn,
+  isPartIdentificationQuery,
   rochesterUserRequestedOfficialSources,
   resolveEvidencePartMatch,
   buildRochesterNearMissEvidenceAnswer,
@@ -520,6 +521,19 @@ export function formatSearchResultsBlock(results = [], options = {}) {
 
 function extractGroqStreamText(payload) {
   if (!payload || typeof payload !== "object") return "";
+  if (typeof payload.output_text === "string" && payload.output_text.trim()) {
+    return payload.output_text.trim();
+  }
+  if (Array.isArray(payload.output)) {
+    let acc = "";
+    for (const item of payload.output) {
+      if (item?.type !== "message" || !Array.isArray(item.content)) continue;
+      for (const block of item.content) {
+        if (block?.type === "output_text" && block.text) acc += block.text;
+      }
+    }
+    if (acc.trim()) return acc.trim();
+  }
   const choice = payload.choices?.[0];
   if (!choice) return "";
   return (
@@ -1692,6 +1706,13 @@ export async function streamProTierAnswer({
             requestedPart: ragOut.requestedPart,
             chunkHits: ragOut.results?.length ?? 0,
             scopeValidation: ragOut.scopeValidation || null,
+            comparisonPair: requestedComparison.pair?.length ? requestedComparison.pair : undefined,
+            chunkPreviews: (ragOut.results || []).slice(0, 5).map((h, i) => ({
+              rank: i + 1,
+              product: h.product || h.metadata?.productName,
+              section: h.section,
+              text: String(h.text || "").replace(/\s+/g, " ").trim().slice(0, 120),
+            })),
           });
         }
         if (ragOut.route === "theory" && !namedPart) {
@@ -2468,9 +2489,16 @@ export async function streamProTierAnswer({
         : snippetLimitFromBudget(budget);
   // Datasheets are appended after the search hits, so without ranking they are
   // the first thing the input-size trim throws away.
-  const evidence = clientConfig.clientId === "advanced-energy"
+  let evidence = clientConfig.clientId === "advanced-energy"
     ? searchResults
     : rankSearchResultsForQuery(searchResults, searchQuery || userQuery);
+  if (isRochester && rochesterProductListCount) {
+    const cataloguePool = dedupeCatalogSearchResults(
+      [...catalogResults, ...rochesterCatalogRowsFromResults(searchResults)],
+      rochesterProductListCount
+    );
+    if (cataloguePool.length) evidence = cataloguePool;
+  }
   const memoryBlock =
     productMemory && clientConfig.clientId === "rochester-electronics"
       ? formatProductMemoryForSynthesis(productMemory, {
@@ -2493,7 +2521,9 @@ export async function streamProTierAnswer({
   const holdClientStreamUntilFinalize =
     isRochester &&
     Boolean(
-      isComparisonSummaryRequest(userQuery) || requestedComparison.summaryOnly
+      rochesterDeterministicAnswer ||
+        isComparisonSummaryRequest(userQuery) ||
+        requestedComparison.summaryOnly
     );
 
   if (rochesterDeterministicAnswer) {
@@ -2507,7 +2537,9 @@ export async function streamProTierAnswer({
         preview: accumulatedText.slice(0, 500),
       });
     }
-    res.write(`data: ${JSON.stringify(toSonarDeltaFrame(accumulatedText))}\n\n`);
+    if (!holdClientStreamUntilFinalize) {
+      res.write(`data: ${JSON.stringify(toSonarDeltaFrame(accumulatedText))}\n\n`);
+    }
   } else {
   const synthesisMessages = Array.isArray(requestPayload.messages)
     ? isRochester
@@ -2769,6 +2801,16 @@ export async function streamProTierAnswer({
       clientConfig,
       topicHint
     );
+    if (
+      clientConfig.clientId === "rochester-electronics" &&
+      (isBarePartNumberTurn(userQuery) || isPartIdentificationQuery(userQuery)) &&
+      topicHint
+    ) {
+      const rich = buildRochesterPartResearchOverview(searchResults, topicHint);
+      if (rich && rich.trim().length > accumulatedText.trim().length) {
+        accumulatedText = rich;
+      }
+    }
   }
 
   if (
@@ -2843,7 +2885,8 @@ export async function streamProTierAnswer({
   if (useGroqSynthesis && !rochesterListDeterministic && !isRochesterCompliancePolicyQuery(userQuery)) {
     const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
     const partIdentityConfirmTurn = isPartIdentityConfirmationFollowUp(userQuery, messages);
-    const barePartNarrativeTurn = isBarePartNumberTurn(userQuery);
+    const barePartNarrativeTurn =
+      isBarePartNumberTurn(userQuery) || isPartIdentificationQuery(userQuery);
     const reqPartNearMiss =
       extractRequestedCatalogPart(userQuery) ||
       extractPartCandidates(userQuery, { max: 1 })[0] ||

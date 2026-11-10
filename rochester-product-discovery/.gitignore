@@ -7,3 +7,4 @@ onsemi_datasheets/
 *.ocr.txt
 node_modules/
 other_product_datasheets/
+data/

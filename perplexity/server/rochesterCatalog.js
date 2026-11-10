@@ -13,6 +13,7 @@ import {
 } from "./partNumbers.js";
 import { normalizeRochesterDatasheetUrl, refineDatasheetUrlForPart } from "./rochesterDatasheetUrl.js";
 import { formatPriceTiersInline } from "./rochesterPricingPresentation.js";
+import { fetchProductPageBundle } from "./rochesterPageExtract.js";
 import {
   planRochesterCommerceSearch,
   scoreCommerceSearchHit,
@@ -501,9 +502,12 @@ function catalogSnippetFromProduct(product) {
   if (priceTiers) snippet += `\nPrice tiers: ${priceTiers}`;
   const blocks = product._pageSpecBlocks || [];
   if (blocks.length) {
-    snippet +=
-      "\n\n" +
-      blocks.map((b) => `${b.title}:\n${String(b.text || "").trim()}`).filter(Boolean).join("\n\n");
+    const ltbLts = /\blast\s*time\s*(buy|ship)\b/i;
+    const kept = blocks
+      .filter((b) => !ltbLts.test(String(b.title || "")) && !ltbLts.test(String(b.text || "")))
+      .map((b) => `${b.title}:\n${String(b.text || "").trim()}`)
+      .filter(Boolean);
+    if (kept.length) snippet += "\n\n" + kept.join("\n\n");
   }
   if (product._liveAvailabilityText) {
     snippet += `\nLive page availability: ${product._liveAvailabilityText}`;
@@ -771,6 +775,19 @@ async function loadEnrichedCatalogProductsForPart({
 
   let details = await fetchProductsByIds(cfg, hits.map((h) => h.id), fetchImpl, timeoutMs);
   details = await enrichProductsWithGuestPricing(cfg, details, fetchImpl, timeoutMs);
+  if (details.length === 1 && process.env.ROCHESTER_COMMERCE_LIVE_TIERS !== "0") {
+    const product = details[0];
+    const pageUrl = partPageUrl(cfg.origin, cfg.productPath, product);
+    if (pageUrl) {
+      try {
+        const bundle = await fetchProductPageBundle(pageUrl);
+        if (bundle?.priceTiers?.length) product._livePagePriceTiers = bundle.priceTiers;
+        if (bundle?.unitPriceUsd != null) product._livePagePriceUsd = bundle.unitPriceUsd;
+      } catch (err) {
+        console.warn("[Rochester commerce live tiers] " + (err?.message || err));
+      }
+    }
+  }
   return prioritizeCatalogProductsForDisplay(details, {
     limit: Math.max(1, details.length),
     preferInStock: true,
