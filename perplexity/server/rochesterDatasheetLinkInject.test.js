@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   applyVerifiedDatasheetsMarkdown,
+  consolidateDatasheetMarkdown,
   shouldAttachRochesterDatasheet,
   stripDatasheetSections,
 } from "./rochesterDatasheetLinkInject.js";
@@ -40,6 +41,38 @@ test("comparison datasheet block keeps one link per MPN", () => {
   assert.match(out, /STM32L151VCT6TR datasheet/);
   assert.match(out, /https:\/\/example.com\/nb6\.pdf/);
   assert.match(out, /https:\/\/example.com\/stm\.pdf/);
+});
+
+test("consolidate removes repeated headings and triple links", () => {
+  const url = "https://assets.nexperia.com/documents/data-sheet/PSMN4R3-40MLH.pdf";
+  const messy = [
+    "## Datasheet",
+    "",
+    "## Datasheet",
+    "",
+    `[PSMN4R3-40MLHX datasheet (PDF)](${url})`,
+    `[PSMN4R3-40MLHX datasheet (PDF)](${url})`,
+    `[PSMN4R3-40MLHX datasheet (PDF)](${url})`,
+  ].join("\n");
+  const out = consolidateDatasheetMarkdown(messy);
+  assert.equal((out.match(/^##\s*Datasheet/gm) || []).length, 1);
+  assert.equal((out.match(/PSMN4R3-40MLHX datasheet/g) || []).length, 1);
+});
+
+test("replaces duplicate datasheet links with one canonical block", () => {
+  const url = "https://assets.nexperia.com/documents/data-sheet/PSMN4R3-40MLH.pdf";
+  const messy = [
+    "Price table here.",
+    "",
+    `[PSMN4R3-40MLHX datasheet (PDF)](${url})`,
+    "",
+    "## Datasheet",
+    "",
+    `[PSMN4R3-40MLHX datasheet (PDF)](${url})`,
+  ].join("\n");
+  const out = applyVerifiedDatasheetsMarkdown(messy, [{ part: "PSMN4R3-40MLHX", url }]);
+  assert.equal((out.match(/PSMN4R3-40MLHX datasheet/g) || []).length, 1);
+  assert.match(out, new RegExp(url.replace(/\./g, "\\.")));
 });
 
 test("stripDatasheetSections removes leftover PDF blocks", () => {

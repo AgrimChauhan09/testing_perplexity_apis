@@ -105,6 +105,12 @@ function SectionedMarkdown({ sections }) {
           );
         }
 
+        let sectionBody = section.content;
+        if (section.title?.toLowerCase() === "datasheet") {
+          sectionBody = String(sectionBody || "")
+            .replace(/^#{1,4}\s*Datasheet\s*\n?/im, "")
+            .trim();
+        }
         return (
           <SectionBlock
             key={`${section.title}-${idx}`}
@@ -112,7 +118,7 @@ function SectionedMarkdown({ sections }) {
             badges={section.badges}
             defaultOpen={section.defaultOpen}
           >
-            <StreamingMarkdown text={section.content} />
+            <StreamingMarkdown text={sectionBody} />
           </SectionBlock>
         );
       })}

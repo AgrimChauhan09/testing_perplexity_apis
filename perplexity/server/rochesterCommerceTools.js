@@ -309,6 +309,55 @@ export async function executeRochesterCommerceTool(toolName, rawArgs, ctx = {}) 
   return JSON.stringify(out);
 }
 
+function replaceOrAppendVolumePricingTable(text = "", table = "") {
+  const body = String(text || "");
+  const block = String(table || "").trim();
+  if (!block) return body;
+  const tableBlockRe =
+    /\n\| Quantity\s*\| Unit [Pp]rice[^\n]*\n\|[^\n]+\|\n(?:\|[^\n]+\|\n?)+/;
+  if (tableBlockRe.test(body)) {
+    return body.replace(tableBlockRe, `\n${block}\n`);
+  }
+  if (body.includes("| Quantity | Unit price |") && block.includes("| Quantity | Unit price |")) {
+    return body.replace(/\| Quantity \| Unit price \|[\s\S]*?(?=\n\n|\n#|\n\*|$)/, block.trim());
+  }
+  const sep = body.endsWith("\n") || !body ? "" : "\n";
+  return `${body.trimEnd()}${sep}${block.startsWith("\n") ? block : `\n${block}`}`.trimEnd();
+}
+
+/**
+ * Replace LLM-rounded pricing tables with tiers from commerce tool JSON (full precision).
+ */
+export function applyAuthoritativeCommercePricingFromTools(text = "", toolResults = []) {
+  let out = String(text || "");
+  const list = Array.isArray(toolResults) ? toolResults : [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const tr = list[i];
+    const name = String(tr?.name || "");
+    const raw = tr?.result ?? tr?.resultPreview;
+    if (!raw) continue;
+    let payload;
+    try {
+      payload = typeof raw === "string" ? JSON.parse(raw) : raw;
+    } catch {
+      continue;
+    }
+    if (!payload?.ok) continue;
+    if (name === "get_product_price" && payload.unitPriceUsd != null) {
+      const formatted = formatUsdAmount(payload.unitPriceUsd);
+      out = out
+        .replace(/\*\*Unit price:\*\*\s*\$[0-9,]+(?:\.[0-9]+)?/gi, `**Unit price:** ${formatted}`)
+        .replace(/\*\*\$[0-9,]+(?:\.[0-9]+)?\*\*\s*(?:USD\s+)?(?:each|per unit)/gi, `**${formatted}** each`);
+    }
+    if (name === "get_all_price_breaks" || name === "compare_quantity_prices") {
+      const table = formatCommerceToolTableFromPayload(payload);
+      if (!table) continue;
+      out = replaceOrAppendVolumePricingTable(out, table);
+    }
+  }
+  return out;
+}
+
 /** Deterministic markdown table when the model asks for tabular pricing in the final pass. */
 export function formatCommerceToolTableFromPayload(payload = {}) {
   const tiers = payload.tiers;

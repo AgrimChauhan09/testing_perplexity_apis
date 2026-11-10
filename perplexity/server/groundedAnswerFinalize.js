@@ -16,12 +16,14 @@ import {
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import {
   applyVerifiedDatasheetsMarkdown,
+  consolidateDatasheetMarkdown,
   datasheetPartsForTurn,
   shouldAttachRochesterDatasheet,
   stripDatasheetSections,
 } from "./rochesterDatasheetLinkInject.js";
 import { buildParametricDatasheetSourcesMarkdown } from "./parametricPresentation.js";
 import { rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
+import { pickBestDatasheetUrl } from "./rochesterDeterministicAnswers.js";
 import {
   formatCommerceNumberRuns,
   formatPriceTiersInline,
@@ -570,27 +572,7 @@ function formatRelatedQuestionsBlock(questions = []) {
 }
 
 function pdfUrlForPart(searchResults = [], part = "") {
-  const ranked = selectResultsForOfficialSources(searchResults, {
-    topicHint: part,
-    query: `${part} datasheet`,
-  });
-  for (const item of ranked) {
-    if (!(item.officialCatalogRecord || item.sourceType === "catalog")) continue;
-    const fromSnippet = catalogDatasheetUrlFromSnippet(item, part);
-    if (fromSnippet) return fromSnippet;
-  }
-  for (const item of ranked) {
-    const url = datasheetUrlFromResult(item);
-    const mpn = String(item.listProductMpn || item.title || "").trim();
-    if (
-      url &&
-      (datasheetUrlMatchesPart(url, part) ||
-        (mpn && normalizePartKey(mpn) === normalizePartKey(part)))
-    ) {
-      return url;
-    }
-  }
-  return lookupTestpackDatasheetUrl(part) || "";
+  return pickBestDatasheetUrl(searchResults, part)?.url || lookupTestpackDatasheetUrl(part) || "";
 }
 
 function injectVerifiedDatasheetLinks(body = "", searchResults = [], options = {}) {
@@ -677,7 +659,12 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   }
   if (options.skipDatasheetInject || options.conversationalTurn) {
     body = stripDatasheetSections(body);
-  } else if (options.pruneHollowDatasheet && !options.omitOfficialSources && !options.policyInformationalTurn) {
+  } else if (
+    options.pruneHollowDatasheet &&
+    !options.datasheetOnly &&
+    !options.omitOfficialSources &&
+    !options.policyInformationalTurn
+  ) {
     body = injectVerifiedDatasheetLinks(body, searchResults, {
       query,
       topicHint,
@@ -688,6 +675,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   body = body.replace(/\[([^\]]+)\]\(\s*\)/g, "$1");
 
   if (datasheetOnly) {
+    body = consolidateDatasheetMarkdown(body);
     return rewriteMarkdownDatasheetLinksForBrowser(body.trim(), "rochester-electronics");
   }
 
@@ -715,6 +703,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   const related =
     relatedQuestions.length > 0 ? relatedQuestions : split.questions;
 
+  body = consolidateDatasheetMarkdown(body);
   const parts = [body];
   if (official) parts.push("", official);
   const relatedBlock = formatRelatedQuestionsBlock(related);
