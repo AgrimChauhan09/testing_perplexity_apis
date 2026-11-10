@@ -10,11 +10,25 @@ import { filterProfilesByManufacturerHint, listDatasheetRagProfiles } from "../.
 import { orchestratedVectorlessRetrieve } from "../../rochester-product-discovery/src/rag/vectorlessOrchestrator.js";
 import { buildVectorlessSearchPlan } from "./rochesterVectorlessIntelligence.js";
 import { ragHitsToSearchResults } from "./rochesterDatasheetRag.js";
+import {
+  isVectorlessRochesterRetrievalMode,
+  resolveRochesterRetrievalMode,
+} from "./rochesterRetrievalModeContext.js";
 
-export function isRochesterVectorlessRagMode() {
-  const mode = String(process.env.ROCHESTER_RETRIEVAL_MODE || "").trim().toLowerCase();
-  if (mode === "vectorless_rag" || mode === "vectorless") return true;
-  return String(process.env.ROCHESTER_VECTORLESS_RAG || "").trim() === "1";
+export function isRochesterVectorlessRagMode(options = {}) {
+  const override =
+    options.retrievalModeOverride ??
+    options.rochesterRetrievalMode ??
+    options.retrieval_mode;
+  return isVectorlessRochesterRetrievalMode(override);
+}
+
+export function effectiveRochesterRetrievalMode(options = {}) {
+  const override =
+    options.retrievalModeOverride ??
+    options.rochesterRetrievalMode ??
+    options.retrieval_mode;
+  return resolveRochesterRetrievalMode(override);
 }
 
 export async function searchDatasheetRag(query, topK = 5, options = {}) {
@@ -35,6 +49,10 @@ export async function searchDatasheetRag(query, topK = 5, options = {}) {
     comparisonParts: comparison.needsClarification ? null : comparison.pair,
   });
 
+  console.info(
+    "[Rochester RAG] vectorless retrieve",
+    JSON.stringify({ query: q.slice(0, 160), topK })
+  );
   const { logProcessMemory } = await import("./memoryDiagnostics.js");
   logProcessMemory("Vectorless RAG start", {
     q: q.slice(0, 80),

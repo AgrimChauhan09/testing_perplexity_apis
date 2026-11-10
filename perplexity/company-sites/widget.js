@@ -1296,6 +1296,15 @@
       });
       messages.push({ role: "user", content: query });
 
+      const ragMode = tier?.ragMode ? String(tier.ragMode) : "";
+      if (ragMode) {
+        console.info("[Rochester RAG] client request", {
+          retrieval_mode: ragMode,
+          search_mode: tier?.mode || "standard",
+          query: String(query).slice(0, 160),
+          session_id: project.id,
+        });
+      }
       const response = await fetch(cfg.apiUrl, {
         method: "POST",
         headers: {
@@ -1311,6 +1320,7 @@
           stream: true,
           skip_cache: true,
           ...(tier?.mode ? { search_mode: tier.mode } : {}),
+          ...(ragMode ? { rochester_retrieval_mode: ragMode } : {}),
         }),
       });
       if (!response.ok) throw new Error((await response.text()) || `Search failed (${response.status})`);

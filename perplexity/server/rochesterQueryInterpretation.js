@@ -35,6 +35,7 @@ import {
   evidenceInsufficientForNeed,
   ROCHESTER_EVIDENCE_NEED,
 } from "./rochesterRetrievalSourceSelection.js";
+import { resolveRochesterRetrievalMode } from "./rochesterRetrievalModeContext.js";
 
 export const ROCHESTER_RETRIEVAL = {
   TAVILY_WEB: "tavily_web",
@@ -54,18 +55,18 @@ export const ROCHESTER_QUERY_ROUTE = {
   COMMERCE_LIVE: "commerce_live",
 };
 
-function retrievalMode() {
-  return String(process.env.ROCHESTER_RETRIEVAL_MODE || "").trim().toLowerCase();
+function retrievalMode(requestOverride = "") {
+  return resolveRochesterRetrievalMode(requestOverride);
 }
 
 /** POC: evidence from ingested REI datasheet RAG only (Groq prompt unchanged). */
-export function isRochesterDatasheetRagMode() {
-  const mode = retrievalMode();
-  return mode === "datasheet_rag" || mode === "vectorless_rag" || mode === "vectorless";
+export function isRochesterDatasheetRagMode(requestOverride = "") {
+  const mode = retrievalMode(requestOverride);
+  return mode === "datasheet_rag" || mode === "vectorless_rag";
 }
 
 function tavilyOnlyMode() {
-  return retrievalMode() === "tavily_only";
+  return String(process.env.ROCHESTER_RETRIEVAL_MODE || "").trim().toLowerCase() === "tavily_only";
 }
 
 const THEORY_RE =

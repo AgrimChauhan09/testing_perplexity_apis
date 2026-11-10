@@ -307,9 +307,14 @@ async function loadMoreCatalogProductRows(userQuery, need, clientConfig, exclude
   return pickDistinctCatalogProducts(catalog, need);
 }
 
-export async function searchDatasheetRagForProductList(userQuery, count = 5, clientConfig) {
+export async function searchDatasheetRagForProductList(
+  userQuery,
+  count = 5,
+  clientConfig,
+  options = {}
+) {
   const { isRochesterVectorlessRagMode } = await import("./rochesterVectorlessRag.js");
-  const vectorlessList = isRochesterVectorlessRagMode();
+  const vectorlessList = isRochesterVectorlessRagMode(options);
 
   const { fetchRochesterCommerceSearchResults } = await import("./rochesterCatalog.js");
   const need = Math.min(Math.max(1, Number(count) || 5), 20);
@@ -321,7 +326,7 @@ export async function searchDatasheetRagForProductList(userQuery, count = 5, cli
   let productRows = pickDistinctCatalogProducts(catalog, need);
 
   if (!productRows.length) {
-    const rag = await searchDatasheetRag(userQuery, Math.max(need * 2, 8));
+    const rag = await searchDatasheetRag(userQuery, Math.max(need * 2, 8), options);
     return ragHitsToSearchResults(rag.results).slice(0, need);
   }
 
@@ -373,9 +378,14 @@ export async function searchDatasheetRag(query, topK = 5, options = {}) {
   const { isRochesterVectorlessRagMode, searchDatasheetRag: vectorlessSearch } = await import(
     "./rochesterVectorlessRag.js"
   );
-  if (isRochesterVectorlessRagMode()) {
+  if (isRochesterVectorlessRagMode(options)) {
     return vectorlessSearch(query, topK, options);
   }
+
+  console.info(
+    "[Rochester RAG] vector retrieve",
+    JSON.stringify({ query: q.slice(0, 160), topK })
+  );
 
   const { orchestratedRetrieve } = await import(RAG_ORCHESTRATOR_URL);
   const { filterProfilesByManufacturerHint, listDatasheetRagProfiles } = await import(
