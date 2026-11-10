@@ -67,7 +67,7 @@
 
   const MODES = [
     { id: "standard", label: "Standard", subtitle: "Serper live search + Groq 120B synthesis" },
-    { id: "pro", label: "Pro", subtitle: "Search API + Groq — grounded structured answers" },
+    { id: "pro", label: "Pro", subtitle: "Search API + Gpt — grounded structured answers" },
     { id: "agent", label: "Max", subtitle: "Deep Search — expert multi-step research" },
   ];
 
