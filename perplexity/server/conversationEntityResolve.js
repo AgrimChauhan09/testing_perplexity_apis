@@ -131,7 +131,11 @@ export function resolveActivePartForFollowUp(messages = [], userQuery = "") {
   const scopeUserParts = collectUserIntroducedParts(scope);
   if (scopeUserParts.length === 1) return scopeUserParts[0];
 
-  if (isCompanyFollowUp(q) || PRONOUN_RE.test(q)) {
+  if (
+    isCompanyFollowUp(q) ||
+    PRONOUN_RE.test(q) ||
+    /\b(this|that|its?)\s+(part|product)\b/i.test(q)
+  ) {
     for (let i = list.length - 2; i >= 0; i--) {
       if (list[i]?.role !== "assistant") continue;
       const body = stripRelatedQuestionsSection(String(list[i].content || ""));
@@ -144,10 +148,14 @@ export function resolveActivePartForFollowUp(messages = [], userQuery = "") {
     }
   }
 
-  if ((isCompanyFollowUp(q) || PRONOUN_RE.test(q)) && order.length) {
+  const pronounPartFollowUp =
+    isCompanyFollowUp(q) ||
+    PRONOUN_RE.test(q) ||
+    /\b(this|that|its?)\s+(part|product)\b/i.test(q);
+  if (pronounPartFollowUp && order.length) {
     return order[order.length - 1];
   }
-  if ((isCompanyFollowUp(q) || PRONOUN_RE.test(q)) && userParts.length) {
+  if (pronounPartFollowUp && userParts.length) {
     return userParts[userParts.length - 1];
   }
   return "";

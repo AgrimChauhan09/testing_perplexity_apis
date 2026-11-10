@@ -10,6 +10,34 @@
   const clientId = widget.dataset.clientId || "company";
   const storageKey = `se_tier_${clientId}`;
   const DEEP_RESEARCH_KEY = `se_deep_research_${clientId}`;
+  const RAG_STORAGE_KEY = `se_rag_retrieval_${clientId}`;
+  const showRagPicker = clientId === "rochester-electronics";
+  const RAG_MODES = [
+    { id: "vector", value: "datasheet_rag", label: "RAG", short: "Mode", subtitle: "Chroma hybrid retrieval" },
+    {
+      id: "vectorless",
+      value: "vectorless_rag",
+      label: "RAG Dynamic",
+      short: "Vectorless",
+      subtitle: "Dynamic Pro",
+    },
+  ];
+
+  function readStoredRagUiMode() {
+    try {
+      const v = String(localStorage.getItem(RAG_STORAGE_KEY) || "").trim().toLowerCase();
+      if (v === "vectorless" || v === "vectorless_rag") return "vectorless";
+      if (v === "vector" || v === "datasheet_rag" || v === "chroma") return "vector";
+    } catch {
+      /* ignore */
+    }
+    return "vector";
+  }
+
+  function ragModeApiValue(uiMode = ragUiMode) {
+    const item = RAG_MODES.find((m) => m.id === uiMode) || RAG_MODES[0];
+    return item.value;
+  }
 
   function readDeepResearchEnabled() {
     try {
@@ -145,6 +173,7 @@
   let auth = load();
   let searchMode = canAccess(auth.mode, auth.plan) ? auth.mode : "standard";
   let deepResearchEnabled = readDeepResearchEnabled();
+  let ragUiMode = showRagPicker ? readStoredRagUiMode() : "vector";
 
   function effectiveSearchMode() {
     return deepResearchEnabled ? "agent" : searchMode;
@@ -220,6 +249,10 @@
       width: 100%; height: 36px; border-radius: 8px; border: 1px solid var(--se-line);
       background: #fff; font-weight: 700; cursor: pointer;
     }
+    .se-composer .se-rag-picker {
+      position: relative; flex-shrink: 0; margin: 0; align-self: center;
+    }
+    .se-composer .se-rag-picker .se-tier-menu { left: 0; right: auto; width: 300px; }
     .se-composer .se-tier-mode-cluster {
       display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
       margin-left: auto; margin-right: 6px; align-self: center;
@@ -440,6 +473,47 @@
 
   const composerForm = composer.querySelector(".se-composer");
   composerForm.insertBefore(modeCluster, composerForm.querySelector('button[type="submit"]'));
+
+  let ragMenu = null;
+  let ragModeLabel = null;
+  if (showRagPicker) {
+    const ragPicker = document.createElement("div");
+    ragPicker.className = "se-tier-picker se-rag-picker";
+    ragPicker.innerHTML = `
+      <button type="button" class="se-tier-picker-btn" data-rag="picker" aria-haspopup="listbox">
+        <span>RAG</span>
+        <b data-rag="mode-label">Mode</b>
+        <i aria-hidden="true">▾</i>
+      </button>
+      <div class="se-tier-menu" data-rag="menu" hidden></div>
+    `;
+    composerForm.insertBefore(ragPicker, modeCluster);
+    ragMenu = ragPicker.querySelector("[data-rag='menu']");
+    ragModeLabel = ragPicker.querySelector("[data-rag='mode-label']");
+    ragPicker.querySelector("[data-rag='picker']").addEventListener("click", () => {
+      if (!ragMenu) return;
+      menu.hidden = true;
+      ragMenu.hidden = !ragMenu.hidden;
+    });
+    ragMenu.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-rag-mode]");
+      if (!btn) return;
+      ragUiMode = btn.dataset.ragMode === "vectorless" ? "vectorless" : "vector";
+      ragMenu.hidden = true;
+      try {
+        localStorage.setItem(RAG_STORAGE_KEY, ragUiMode);
+      } catch {
+        /* ignore */
+      }
+      console.info("[Rochester RAG] UI mode switched", {
+        uiMode: ragUiMode,
+        apiMode: ragModeApiValue(),
+        label: (RAG_MODES.find((m) => m.id === ragUiMode) || RAG_MODES[0]).label,
+      });
+      render();
+    });
+  }
+
   const footNote = composer.querySelector(".se-foot");
 
   const pricing = document.createElement("div");
@@ -526,6 +600,17 @@
   function render() {
     const mode = MODES.find((item) => item.id === searchMode) || MODES[0];
     modeLabel.textContent = mode.label;
+    if (showRagPicker && ragModeLabel && ragMenu) {
+      const rag = RAG_MODES.find((item) => item.id === ragUiMode) || RAG_MODES[0];
+      ragModeLabel.textContent = rag.short;
+      ragMenu.innerHTML = `<div class="se-tier-menu-head">Retrieval backend</div>${RAG_MODES.map((item) => {
+        const selected = item.id === ragUiMode;
+        return `<button type="button" class="se-tier-option${selected ? " active" : ""}" data-rag-mode="${item.id}">
+          <span><b>${item.label}</b><small>${item.subtitle}</small></span>
+          <i>${selected ? "✓" : ""}</i>
+        </button>`;
+      }).join("")}`;
+    }
     const deepLocked = !canAccess("agent", auth.plan);
     deepResearchBtn.classList.toggle("active", deepResearchEnabled);
     deepResearchBtn.classList.toggle("locked", deepLocked);
@@ -638,6 +723,8 @@
   window.__seTierState = function () {
     return {
       mode: effectiveSearchMode(),
+      ragMode: showRagPicker ? ragModeApiValue() : "",
+      ragUiMode: showRagPicker ? ragUiMode : "",
       token: auth.token || "",
       email: auth.email || "",
       userId: auth.userId || "",
@@ -654,6 +741,10 @@
   };
 
   window.__seCloseTierModal = function () {
+    if (ragMenu && !ragMenu.hidden) {
+      ragMenu.hidden = true;
+      return true;
+    }
     if (!menu.hidden) {
       menu.hidden = true;
       return true;
@@ -684,6 +775,7 @@
   });
 
   tools.querySelector("[data-tier='picker']").addEventListener("click", () => {
+    if (ragMenu) ragMenu.hidden = true;
     menu.hidden = !menu.hidden;
   });
 
@@ -702,6 +794,7 @@
 
   document.addEventListener("click", (event) => {
     if (!event.target.closest("[data-tier='picker-wrap']")) menu.hidden = true;
+    if (ragMenu && !event.target.closest(".se-rag-picker")) ragMenu.hidden = true;
   });
 
   upgradeBtn.addEventListener("click", () => {

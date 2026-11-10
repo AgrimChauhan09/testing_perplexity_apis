@@ -30,6 +30,18 @@ export function autoOcrEnabled() {
   return envFlag("RAG_AUTO_OCR", true);
 }
 
+/** OCR only when pdf.js/pdf-parse left almost no selectable text (not for "sparse" spec PDFs). */
+export function autoOcrMinExtractedChars() {
+  const n = Number(process.env.RAG_AUTO_OCR_MIN_TOTAL_CHARS ?? 80);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 80;
+}
+
+export function documentNeedsAutoOcr(doc) {
+  if (!doc || typeof doc !== "object") return false;
+  const total = Number(doc.totalChars) || 0;
+  return total < autoOcrMinExtractedChars();
+}
+
 function ocrScale() {
   const n = Number(process.env.RAG_OCR_RENDER_SCALE || 2);
   return Number.isFinite(n) && n >= 1 && n <= 4 ? n : 2;

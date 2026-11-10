@@ -28,12 +28,14 @@ import {
   isCompareClosestMatchesQuery,
 } from "./conversationEntities.js";
 import { isRochesterPolicyOnlyTurn } from "./rochesterPolicyEvidence.js";
+import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
 import { isSourcingDocumentationFollowUp } from "./rochesterClaimContext.js";
 import {
   classifyRochesterEvidenceNeed,
   evidenceInsufficientForNeed,
   ROCHESTER_EVIDENCE_NEED,
 } from "./rochesterRetrievalSourceSelection.js";
+import { resolveRochesterRetrievalMode } from "./rochesterRetrievalModeContext.js";
 
 export const ROCHESTER_RETRIEVAL = {
   TAVILY_WEB: "tavily_web",
@@ -53,17 +55,18 @@ export const ROCHESTER_QUERY_ROUTE = {
   COMMERCE_LIVE: "commerce_live",
 };
 
-function retrievalMode() {
-  return String(process.env.ROCHESTER_RETRIEVAL_MODE || "").trim().toLowerCase();
+function retrievalMode(requestOverride = "") {
+  return resolveRochesterRetrievalMode(requestOverride);
 }
 
 /** POC: evidence from ingested REI datasheet RAG only (Groq prompt unchanged). */
-export function isRochesterDatasheetRagMode() {
-  return retrievalMode() === "datasheet_rag";
+export function isRochesterDatasheetRagMode(requestOverride = "") {
+  const mode = retrievalMode(requestOverride);
+  return mode === "datasheet_rag" || mode === "vectorless_rag";
 }
 
 function tavilyOnlyMode() {
-  return retrievalMode() === "tavily_only";
+  return String(process.env.ROCHESTER_RETRIEVAL_MODE || "").trim().toLowerCase() === "tavily_only";
 }
 
 const THEORY_RE =
@@ -335,7 +338,14 @@ export function isWeakRochesterDatasheetRagEvidence({
   const catalogRows = rows.filter((r) => r.officialCatalogRecord || r.sourceType === "catalog");
   if (!datasheetRows.length && !catalogRows.length) return true;
 
-  if (scopeValidation && scopeValidation.pass === false) return true;
+  if (scopeValidation && scopeValidation.pass === false) {
+    const conflicts = Number(scopeValidation.conflictCount) || 0;
+    const dsCount = datasheetRows.length;
+    if (dsCount >= 1 && conflicts <= Math.max(1, Math.floor(dsCount / 2))) {
+      return false;
+    }
+    return true;
+  }
 
   if (
     isRochesterParametricEngineeringQuery(userQuery) &&
@@ -486,6 +496,14 @@ export function interpretRochesterRetrievalStrategy(userQuery = "", messages = [
         strategy: ROCHESTER_RETRIEVAL.DATASHEET_RAG,
         reason: "parametric_datasheet_rag",
         commerceSupplement: false,
+        queryRoute,
+      };
+    }
+    if (productListCountFromQuery(userQuery)?.count) {
+      return {
+        strategy: ROCHESTER_RETRIEVAL.DATASHEET_RAG,
+        reason: "datasheet_rag_product_list",
+        commerceSupplement: true,
         queryRoute,
       };
     }

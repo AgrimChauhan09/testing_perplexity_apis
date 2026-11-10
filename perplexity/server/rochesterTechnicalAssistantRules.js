@@ -2,6 +2,9 @@
  * Condensed Rochester technical-assistant contract (accuracy, context, voice).
  * Full policy for synthesis — internal numbered results are never described to the user.
  */
+const LIFECYCLE_OUTPUT_RULE =
+  "Never include Last Time Buy, Last Time Ship, or scheduled EOL purchase/ship dates in answers — omit those fields even when present in catalogue crawl text.";
+
 export const ROCHESTER_TECHNICAL_ASSISTANT_RULES =
   "TECHNICAL ASSISTANT CONTRACT:\n" +
   "1) INTENT & FOLLOW-UP CONSTRAINTS: Parse product type, exact part, electrical limits, temperature, and package from the thread. Follow-ups ADD or MODIFY constraints — never drop earlier hard filters unless the user explicitly replaces them.\n" +
@@ -19,4 +22,5 @@ export const ROCHESTER_TECHNICAL_ASSISTANT_RULES =
   "9c) POSSIBLE MATCHES STAY TENTATIVE: A suffix/spelling match you are proposing (not one the user has confirmed) is offered as a possible match with one short reason, then a confirmation question — never presented as already resolved, and never opened with a full details table.\n" +
   "10) VOICE: State facts directly. Never mention snippets, retrieval pipelines, or APIs. Missing info: \"not verified in retrieved sources\" or \"I couldn't verify …\".\n" +
   "11) COMMERCIAL CLAIMS: Never say or imply that stock has been reserved, an RFQ has been submitted, or an order has been placed unless that action actually occurred in this system. Never present current/listed stock as a guarantee of future supply — stock today answers today's question only.\n" +
-  "CORE: Accuracy > completeness > speed. Never guess across multiple interpretations.\n";
+  "CORE: Accuracy > completeness > speed. Never guess across multiple interpretations.\n" +
+  `12) ${LIFECYCLE_OUTPUT_RULE}\n`;

@@ -16,6 +16,7 @@ import {
   rochesterQueryRequestsCommerce,
 } from "./rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "./datasheetDiscovery.js";
+import { mapCitationUrlsForBrowser } from "./datasheetViewRoute.js";
 import {
   fetchRochesterCatalogEvidence,
   fetchRochesterCommerceSearchResults,
@@ -980,7 +981,18 @@ export async function streamProTierAnswer({
       advancedEnergy: clientConfig.clientId === "advanced-energy",
     });
   let rochesterConversationalAnswer = null;
+  let rochesterRagRequestOpts = null;
   if (clientConfig.clientId === "rochester-electronics") {
+    const { resolveRochesterRetrievalModeFromRequest, logRochesterRetrievalModeChoice } =
+      await import("./rochesterRetrievalModeContext.js");
+    const effectiveMode = resolveRochesterRetrievalModeFromRequest(requestPayload);
+    rochesterRagRequestOpts = { retrievalModeOverride: effectiveMode };
+    logRochesterRetrievalModeChoice({
+      requestPayload,
+      userQuery,
+      clientId: clientConfig.clientId,
+      sessionId: requestPayload.session_id,
+    });
     const convEarly = classifyRochesterUserTurn(userQuery, messages);
     if (convEarly.skipRetrieval) {
       rochesterConversationalAnswer = convEarly.reply;
@@ -1072,7 +1084,9 @@ export async function streamProTierAnswer({
   }
 
   const isRochesterClient = clientConfig.clientId === "rochester-electronics";
-  const rochesterDatasheetRagMode = isRochesterClient && isRochesterDatasheetRagMode();
+  const rochesterDatasheetRagMode =
+    isRochesterClient &&
+    isRochesterDatasheetRagMode(rochesterRagRequestOpts?.retrievalModeOverride);
   if (isRochesterClient && isRochesterPriorAnswerRecallTurn(userQuery)) {
     isNarrowFollowUp = false;
     isFollowUp = true;
@@ -1654,7 +1668,8 @@ export async function streamProTierAnswer({
         searchResults = await searchDatasheetRagForProductList(
           userQuery,
           listPlan.count,
-          clientConfig
+          clientConfig,
+          rochesterRagRequestOpts || {}
         );
         console.info(
           "[Rochester retrieval] " +
@@ -1671,6 +1686,7 @@ export async function streamProTierAnswer({
         const ragCallOpts = {
           messages: ragThread,
           conversationState: ragConversationState,
+          ...(rochesterRagRequestOpts || {}),
         };
         const namedPart =
           extractRequestedCatalogPart(userQuery) ||
@@ -2955,6 +2971,9 @@ export async function streamProTierAnswer({
   }
   if (!useGroqSynthesis && Array.isArray(lastParsedPayload?.citations) && lastParsedPayload.citations.length) {
     cites = filterOfficialCitations(lastParsedPayload.citations, clientConfig).map((source) => source.url);
+  }
+  if (clientConfig?.clientId === "rochester-electronics" && cites.length) {
+    cites = mapCitationUrlsForBrowser(cites, clientConfig.clientId);
   }
   const metaPayload = {
     response_time_ms: responseTimeMs,

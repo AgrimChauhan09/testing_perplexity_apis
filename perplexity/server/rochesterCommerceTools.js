@@ -1,6 +1,7 @@
 import { createTtlCache } from "./ttlCache.js";
 import { loadRochesterCommerceRecord } from "./rochesterCommerceRecord.js";
 import {
+  dedupeVolumePricingMarkdown,
   formatNormalizedTiersMarkdownTable,
   formatUsdAmount,
   tierRangeLabel,
@@ -310,16 +311,13 @@ export async function executeRochesterCommerceTool(toolName, rawArgs, ctx = {}) 
 }
 
 function replaceOrAppendVolumePricingTable(text = "", table = "") {
-  const body = String(text || "");
   const block = String(table || "").trim();
-  if (!block) return body;
+  if (!block) return String(text || "");
+  let body = dedupeVolumePricingMarkdown(String(text || ""));
   const tableBlockRe =
-    /\n\| Quantity\s*\| Unit [Pp]rice[^\n]*\n\|[^\n]+\|\n(?:\|[^\n]+\|\n?)+/;
+    /(?:\n|^)(?:#{1,3}\s*Volume pricing[^\n]*\n+)?\|[^\n]*\bQuantity\b[^\n]*\|[^\n]*\bUnit\s+[Pp]rice[^\n]*\|\s*\n\|[^\n]+\|\s*\n(?:\|[^\n]+\|\s*\n)+/;
   if (tableBlockRe.test(body)) {
-    return body.replace(tableBlockRe, `\n${block}\n`);
-  }
-  if (body.includes("| Quantity | Unit price |") && block.includes("| Quantity | Unit price |")) {
-    return body.replace(/\| Quantity \| Unit price \|[\s\S]*?(?=\n\n|\n#|\n\*|$)/, block.trim());
+    return body.replace(tableBlockRe, `\n${block}\n`).trimEnd();
   }
   const sep = body.endsWith("\n") || !body ? "" : "\n";
   return `${body.trimEnd()}${sep}${block.startsWith("\n") ? block : `\n${block}`}`.trimEnd();
@@ -329,7 +327,7 @@ function replaceOrAppendVolumePricingTable(text = "", table = "") {
  * Replace LLM-rounded pricing tables with tiers from commerce tool JSON (full precision).
  */
 export function applyAuthoritativeCommercePricingFromTools(text = "", toolResults = []) {
-  let out = String(text || "");
+  let out = dedupeVolumePricingMarkdown(String(text || ""));
   const list = Array.isArray(toolResults) ? toolResults : [];
   for (let i = list.length - 1; i >= 0; i--) {
     const tr = list[i];
@@ -355,7 +353,7 @@ export function applyAuthoritativeCommercePricingFromTools(text = "", toolResult
       out = replaceOrAppendVolumePricingTable(out, table);
     }
   }
-  return out;
+  return dedupeVolumePricingMarkdown(out);
 }
 
 /** Deterministic markdown table when the model asks for tabular pricing in the final pass. */

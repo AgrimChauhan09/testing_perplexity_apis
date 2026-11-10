@@ -393,7 +393,10 @@ export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
   }
 
   const namedInQuestion = extractPartCandidates(q, { max: 2 });
-  if (namedInQuestion.length >= 2) {
+  const comparisonIntent =
+    /\bcompare\b|\bversus\b|\bvs\.?\b|\bdifference between\b/i.test(q) ||
+    isComparisonOrPluralReferenceQuery(q);
+  if (namedInQuestion.length >= 2 && comparisonIntent) {
     return { pair: namedInQuestion.slice(0, 2), needsClarification: false, clarifyPrompt: "" };
   }
 

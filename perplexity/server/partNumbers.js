@@ -153,7 +153,29 @@ export function extractPartCandidates(text = "", { max = 6 } = {}) {
     }
   }
 
-  return found.slice(0, max);
+  return dropPartCandidatesContainedInLongerMpns(found).slice(0, max);
+}
+
+/** Drop digit-led suffix tokens (e.g. 120DM/B inside AM27C010-120DM/B). */
+export function dropPartCandidatesContainedInLongerMpns(candidates = []) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  const keyed = list.map((part) => ({ part, key: normalizePartKey(part) }));
+  return keyed
+    .filter((item, i) => {
+      for (let j = 0; j < keyed.length; j++) {
+        if (i === j) continue;
+        const other = keyed[j];
+        if (
+          other.key.length > item.key.length &&
+          item.key.length >= 4 &&
+          other.key.includes(item.key)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .map((x) => x.part);
 }
 
 /** "findstm32l151…" without a space — peel common search verbs off the MPN token. */
@@ -165,13 +187,36 @@ function splitGluedSearchVerbToken(token = "") {
   return isPartLikeToken(rest) ? rest : "";
 }
 
+const NON_MPN_CAPTURE_WORDS = new Set([
+  "this",
+  "that",
+  "it",
+  "its",
+  "the",
+  "same",
+  "part",
+  "product",
+  "device",
+  "chip",
+  "one",
+]);
+
+function catalogPartFromCapture(raw = "") {
+  const candidate = String(raw || "")
+    .replace(/[?.!,]+$/, "")
+    .trim();
+  if (candidate.length < 4) return "";
+  if (NON_MPN_CAPTURE_WORDS.has(candidate.toLowerCase())) return "";
+  return isPartLikeToken(candidate) ? candidate : "";
+}
+
 /** Part number in "specs of …" / "details for …" when token rules miss unicode or digit-led OPNs. */
 export function extractRequestedCatalogPart(query = "") {
   const source = sanitizePartTypography(query);
   const aboutPart = source.match(/\btell me about\s+([A-Za-z0-9][A-Za-z0-9\-/]+)/i);
   if (aboutPart?.[1]) {
-    const candidate = aboutPart[1].replace(/[?.!,]+$/, "").trim();
-    if (candidate.length >= 4) return candidate;
+    const candidate = catalogPartFromCapture(aboutPart[1]);
+    if (candidate) return candidate;
   }
 
   const [fromTokens] = extractPartCandidates(source, { max: 1 });
@@ -189,8 +234,8 @@ export function extractRequestedCatalogPart(query = "") {
     /\b(?:spec(?:ification)?s?|details?|info(?:rmation)?|data)\s+(?:of|for|on)\s+([A-Za-z0-9][A-Za-z0-9\-/]+)/i
   );
   if (specOf?.[1]) {
-    const candidate = specOf[1].replace(/[?.!,]+$/, "").trim();
-    if (candidate.length >= 4) return candidate;
+    const candidate = catalogPartFromCapture(specOf[1]);
+    if (candidate) return candidate;
   }
 
   const partLabel = source.match(/\b(?:part|mpn|opn|sku)\s+#?\s*([A-Za-z0-9][A-Za-z0-9\-/]+)/i);

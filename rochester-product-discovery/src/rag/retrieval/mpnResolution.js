@@ -4,6 +4,7 @@
 import {
   extractPartCandidates,
   extractRequestedCatalogPart,
+  isPartLikeToken,
   normalizePartKey,
   sanitizePartTypography,
 } from "../partNumbers.js";
@@ -61,5 +62,8 @@ export function resolveMpnAgainstCatalog(userMpn = "", catalogMpns = []) {
 }
 
 export function extractQueryMpn(query = "") {
-  return extractRequestedCatalogPart(query) || extractPartCandidates(query, { max: 1 })[0] || "";
+  const fromPhrase = extractRequestedCatalogPart(query);
+  if (fromPhrase && isPartLikeToken(fromPhrase)) return fromPhrase;
+  const fromTokens = extractPartCandidates(query, { max: 1 })[0] || "";
+  return fromTokens && isPartLikeToken(fromTokens) ? fromTokens : "";
 }

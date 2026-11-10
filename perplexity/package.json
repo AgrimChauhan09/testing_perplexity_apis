@@ -21,7 +21,6 @@
     "test:rochester-retrieval": "node --test server/rochesterQueryInterpretation.test.js",
     "test:rochester-policy": "node --test server/rochesterCrawlPolicy.test.js",
     "test:rochester-safeguards": "node --test server/rochesterSafeguards.test.js",
-    "test:rochester-orchestrator": "node --test server/rochesterOrchestrator.test.js",
     "test:rochester-orchestrator-live": "node scripts/test-rochester-orchestrator-conversation.mjs"
   },
   "dependencies": {

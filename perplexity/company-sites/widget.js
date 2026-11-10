@@ -43,6 +43,40 @@
     tiers: script?.dataset.tiers === "1" || script?.dataset.tiers === "true",
   };
 
+  function looksLikeHtmlErrorPage(text) {
+    const s = String(text || "").trim().slice(0, 2048);
+    if (!s) return false;
+    if (/^<!DOCTYPE\s+html/i.test(s)) return true;
+    if (/<html[\s>]/i.test(s) && /bad\s+gateway|502|503|504|service\s+unavailable/i.test(s)) return true;
+    return false;
+  }
+
+  function friendlyFetchError(status, body) {
+    const code = Number(status) || 0;
+    const raw = String(body || "").trim();
+    if (looksLikeHtmlErrorPage(raw) || code === 502 || code === 503 || code === 504) {
+      if (code === 502) {
+        return "The search service is temporarily unavailable (502). The server may still be starting or under heavy load — wait a moment and try again.";
+      }
+      if (code === 503) {
+        return "The search service is temporarily unavailable (503). Please retry shortly.";
+      }
+      if (code === 504) {
+        return "The search request timed out (504). Try a shorter question or a lighter search tier.";
+      }
+      return "The search service returned an error page instead of an answer. Please retry shortly.";
+    }
+    if (raw.length > 500) return `Search failed (${code || "error"}).`;
+    return raw || `Search failed (${code || "unknown"})`;
+  }
+
+  function sanitizeTurnAnswer(text) {
+    if (looksLikeHtmlErrorPage(text)) {
+      return "The search service returned an error page instead of an answer. The backend may be restarting or overloaded — please retry.";
+    }
+    return String(text || "");
+  }
+
   function escapeHtml(text) {
     return String(text || "")
       .replace(/&/g, "&amp;")
@@ -61,8 +95,9 @@
 
   function isCompanySource(url) {
     if (!cfg.domains.length) return true;
-    const host = hostname(url);
     const u = String(url || "");
+    if (/\/api\/datasheet\/view/i.test(u)) return true;
+    const host = hostname(url);
     if (
       /\.pdf(\?|$)/i.test(u) &&
       /(?:^|\.)st\.com$|(?:^|\.)ti\.com$|(?:^|\.)onsemi\.com$|(?:^|\.)nxp\.com$|(?:^|\.)microchip\.com$|(?:^|\.)analog\.com$|(?:^|\.)nexperia\.com$/i.test(
@@ -213,9 +248,37 @@
       .join("")}</span>`;
   }
 
+  function datasheetViewHref(url = "") {
+    const u = String(url || "").trim();
+    if (!u) return "";
+    if (u.startsWith("/api/datasheet/view")) return u;
+    try {
+      const parsed = new URL(u, location.origin);
+      if (
+        /\.pdf(\?|$)/i.test(parsed.pathname) ||
+        /widen\.net|widencdn\.net/i.test(parsed.hostname) ||
+        (/(?:^|\.)ti\.com$/i.test(parsed.hostname) && /\/lit\/(ds|pdf)\//i.test(parsed.pathname)) ||
+        (/(?:^|\.)st\.com$/i.test(parsed.hostname) &&
+          (/\/resource\/[^/]+\/datasheet\//i.test(parsed.pathname) ||
+            /\/document\/datasheet\//i.test(parsed.pathname)))
+      ) {
+        return `/api/datasheet/view?url=${encodeURIComponent(u)}`;
+      }
+    } catch {
+      /* ignore */
+    }
+    return u;
+  }
+
   function sourceFromItem(item) {
-    const url = typeof item === "string" ? item : item?.url;
+    let url = typeof item === "string" ? item : item?.url;
     if (!url || !isCompanySource(url)) return null;
+  if (url.startsWith("/api/datasheet/view")) {
+    url = `${location.origin}${url}`;
+  } else {
+    const proxied = datasheetViewHref(url);
+    url = proxied.startsWith("/") ? `${location.origin}${proxied}` : proxied;
+  }
     return {
       url,
       title: sourceLabel(item, url),
@@ -1267,6 +1330,17 @@
       });
       messages.push({ role: "user", content: query });
 
+      const ragMode = tier?.ragMode ? String(tier.ragMode) : "";
+      if (ragMode) {
+        console.info("[Rochester RAG] client request", {
+          retrieval_mode: ragMode,
+          search_mode: tier?.mode || "standard",
+          query: String(query).slice(0, 160),
+          session_id: project.id,
+          turn: project.messages.length,
+          history_messages: messages.length,
+        });
+      }
       const response = await fetch(cfg.apiUrl, {
         method: "POST",
         headers: {
@@ -1282,9 +1356,13 @@
           stream: true,
           skip_cache: true,
           ...(tier?.mode ? { search_mode: tier.mode } : {}),
+          ...(ragMode ? { rochester_retrieval_mode: ragMode } : {}),
         }),
       });
-      if (!response.ok) throw new Error((await response.text()) || `Search failed (${response.status})`);
+      if (!response.ok) {
+        const errBody = await response.text();
+        throw new Error(friendlyFetchError(response.status, errBody));
+      }
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -1349,7 +1427,13 @@
       // that final frame so a completed answer can never be saved as blank.
       consumeFrame(buffer);
       const split = splitRelatedSection(rawAnswer);
-      if (rawAnswer) turn.answer = stripInlineCitations(split.answer);
+      if (rawAnswer) {
+        if (looksLikeHtmlErrorPage(rawAnswer)) {
+          turn.answer = sanitizeTurnAnswer(rawAnswer);
+        } else {
+          turn.answer = stripInlineCitations(split.answer);
+        }
+      }
       if (!turn.answer.trim()) {
         turn.answer = "The search service completed without returning answer text. Please retry this question.";
       }
@@ -1362,7 +1446,7 @@
       renderChat();
       syncSessionToBackend(project);
     } catch (err) {
-      turn.answer = err.message || "Search failed.";
+      turn.answer = sanitizeTurnAnswer(err.message) || "Search failed.";
       turn.streaming = false;
       turn.responseTimeMs = Date.now() - startedAt;
       saveProjects();
