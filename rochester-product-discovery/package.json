@@ -50,8 +50,6 @@
     "vectorless:prepare:rei-ti": "node src/rag/runPipeline.js --profile rei && node src/rag/runPipeline.js --profile ti",
     "vectorless:prepare:extra": "node src/rag/runPipeline.js --profile nsc && node src/rag/runPipeline.js --profile onsemi && node src/rag/runPipeline.js --profile testpack",
     "vectorless:prepare:all-profiles": "node src/rag/runPipeline.js --profile testpack && node src/rag/runPipeline.js --profile rei && node src/rag/runPipeline.js --profile nsc && node src/rag/runPipeline.js --profile onsemi && node src/rag/runPipeline.js --profile ti",
-    "vectorless:full-pipeline": "node scripts/runFullVectorlessPipeline.mjs",
-    "vectorless:full-pipeline:all": "node scripts/runExtendedVectorlessPipeline.mjs",
     "vectorless:prepare:rei-ti:smoke": "node src/rag/runPipeline.js --profile rei --limit-docs 3 && node src/rag/runPipeline.js --profile ti --limit-docs 3",
     "vectorless:ingest": "node src/rag/opensearch/runVectorlessIngest.js --profiles rei,ti,nsc,onsemi,testpack",
     "vectorless:ingest:reset": "node src/rag/opensearch/runVectorlessIngest.js --profiles rei,ti,nsc,onsemi,testpack --reset",
