@@ -87,10 +87,16 @@ class OpenSearchVectorStore {
   async _connect() {
     if (this._client) return;
     const { Client } = await import("@opensearch-project/opensearch");
-    this._client = new Client({
+    const opts = {
       node: this._url,
       ssl: this._url.startsWith("https") ? { rejectUnauthorized: false } : undefined,
-    });
+    };
+    const username = String(process.env.OPENSEARCH_USERNAME || process.env.OPENSEARCH_USER || "").trim();
+    const password = String(process.env.OPENSEARCH_PASSWORD || "").trim();
+    if (username && password) {
+      opts.auth = { username, password };
+    }
+    this._client = new Client(opts);
     await this._ensureIndex();
     this._ready = true;
     console.log(`[VectorStore/OpenSearch] Connected → ${this._url}`);

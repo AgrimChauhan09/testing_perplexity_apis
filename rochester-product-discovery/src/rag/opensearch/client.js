@@ -15,14 +15,25 @@ export function resolveOpenSearchDatasheetUrl(env = process.env) {
   );
 }
 
+/** @param {NodeJS.ProcessEnv} env */
+export function buildOpenSearchClientOptions(url, env = process.env) {
+  const opts = {
+    node: url,
+    ssl: url.startsWith("https") ? { rejectUnauthorized: false } : undefined,
+  };
+  const username = String(env.OPENSEARCH_USERNAME || env.OPENSEARCH_USER || "").trim();
+  const password = String(env.OPENSEARCH_PASSWORD || "").trim();
+  if (username && password) {
+    opts.auth = { username, password };
+  }
+  return opts;
+}
+
 export async function getOpenSearchClient(env = process.env) {
   if (cachedClient) return cachedClient;
   const url = resolveOpenSearchDatasheetUrl(env);
   const { Client } = await import("@opensearch-project/opensearch");
-  cachedClient = new Client({
-    node: url,
-    ssl: url.startsWith("https") ? { rejectUnauthorized: false } : undefined,
-  });
+  cachedClient = new Client(buildOpenSearchClientOptions(url, env));
   return cachedClient;
 }
 
