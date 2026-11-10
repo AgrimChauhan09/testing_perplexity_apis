@@ -9,6 +9,15 @@
 
   const clientId = widget.dataset.clientId || "company";
   const storageKey = `se_tier_${clientId}`;
+  const DEEP_RESEARCH_KEY = `se_deep_research_${clientId}`;
+
+  function readDeepResearchEnabled() {
+    try {
+      return localStorage.getItem(DEEP_RESEARCH_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
 
   function defaultChatUrl() {
     const host = location.hostname;
@@ -58,7 +67,7 @@
 
   const MODES = [
     { id: "standard", label: "Standard", subtitle: "Serper live search + Groq 120B synthesis" },
-    { id: "pro", label: "Pro", subtitle: "Search API + Groq — grounded structured answers" },
+    { id: "pro", label: "Pro", subtitle: "Search API + Gpt — grounded structured answers" },
     { id: "agent", label: "Max", subtitle: "Deep Search — expert multi-step research" },
   ];
 
@@ -135,6 +144,11 @@
 
   let auth = load();
   let searchMode = canAccess(auth.mode, auth.plan) ? auth.mode : "standard";
+  let deepResearchEnabled = readDeepResearchEnabled();
+
+  function effectiveSearchMode() {
+    return deepResearchEnabled ? "agent" : searchMode;
+  }
   let upgrading = null;
   let authView = "login";
   let pendingPlan = null;
@@ -206,7 +220,24 @@
       width: 100%; height: 36px; border-radius: 8px; border: 1px solid var(--se-line);
       background: #fff; font-weight: 700; cursor: pointer;
     }
-    .se-composer .se-tier-picker { position: relative; margin-left: auto; margin-right: 6px; align-self: center; }
+    .se-composer .se-tier-mode-cluster {
+      display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+      margin-left: auto; margin-right: 6px; align-self: center;
+    }
+    .se-composer .se-tier-picker { position: relative; margin-left: 0; margin-right: 0; align-self: center; }
+    .se-composer .se-deep-research-btn {
+      width: auto; height: 28px; display: inline-flex; align-items: center; gap: 4px;
+      border: 1px solid #e5e7eb; background: #fff; color: #1f2937; border-radius: 999px;
+      padding: 0 10px; font-size: 11px; font-weight: 700; cursor: pointer; transform: none; opacity: 1;
+      white-space: nowrap;
+    }
+    .se-composer .se-deep-research-btn:hover { border-color: var(--se-accent); transform: none; opacity: 1; }
+    .se-composer .se-deep-research-btn.active {
+      border-color: var(--se-accent);
+      background: color-mix(in srgb, var(--se-accent) 10%, #fff);
+      color: var(--se-accent);
+    }
+    .se-composer .se-deep-research-btn.locked { opacity: 0.85; }
     .se-composer .se-tier-picker .se-tier-picker-btn {
       width: auto; height: 28px; display: inline-flex; align-items: center; gap: 5px;
       border: 1px solid #e5e7eb; background: #fff; color: #1f2937; border-radius: 999px;
@@ -383,9 +414,19 @@
   `;
   left.appendChild(foot);
 
+  const modeCluster = document.createElement("div");
+  modeCluster.className = "se-tier-mode-cluster";
+  modeCluster.dataset.tier = "picker-wrap";
+
+  const deepResearchBtn = document.createElement("button");
+  deepResearchBtn.type = "button";
+  deepResearchBtn.className = "se-deep-research-btn";
+  deepResearchBtn.dataset.tier = "deep-research";
+  deepResearchBtn.setAttribute("aria-pressed", "false");
+  deepResearchBtn.title = "Run queries with Max Deep Search (Agent API)";
+
   const tools = document.createElement("div");
   tools.className = "se-tier-picker";
-  tools.dataset.tier = "picker-wrap";
   tools.innerHTML = `
     <button type="button" class="se-tier-picker-btn" data-tier="picker" aria-haspopup="listbox">
       <span>Model</span>
@@ -394,8 +435,11 @@
     </button>
     <div class="se-tier-menu" data-tier="menu" hidden></div>
   `;
+  modeCluster.appendChild(deepResearchBtn);
+  modeCluster.appendChild(tools);
+
   const composerForm = composer.querySelector(".se-composer");
-  composerForm.insertBefore(tools, composerForm.querySelector('button[type="submit"]'));
+  composerForm.insertBefore(modeCluster, composerForm.querySelector('button[type="submit"]'));
   const footNote = composer.querySelector(".se-foot");
 
   const pricing = document.createElement("div");
@@ -482,7 +526,19 @@
   function render() {
     const mode = MODES.find((item) => item.id === searchMode) || MODES[0];
     modeLabel.textContent = mode.label;
-    if (footNote) footNote.textContent = `${mode.label} — ${mode.subtitle}`;
+    const deepLocked = !canAccess("agent", auth.plan);
+    deepResearchBtn.classList.toggle("active", deepResearchEnabled);
+    deepResearchBtn.classList.toggle("locked", deepLocked);
+    deepResearchBtn.setAttribute("aria-pressed", deepResearchEnabled ? "true" : "false");
+    deepResearchBtn.title = deepLocked
+      ? "Deep Research uses the Max agent API — upgrade to enable"
+      : "Run queries with Max Deep Search (Agent API)";
+    deepResearchBtn.textContent = deepLocked ? "🔒 Deep Research" : "Deep Research";
+    if (footNote) {
+      footNote.textContent = deepResearchEnabled
+        ? "Deep search activated"
+        : `${mode.label} — ${mode.subtitle}`;
+    }
     menu.innerHTML = `<div class="se-tier-menu-head">Choose search mode</div>${MODES.map((item) => {
       const locked = !canAccess(item.id, auth.plan);
       const selected = item.id === searchMode;
@@ -574,14 +630,14 @@
   }
 
   window.__seBeforeSearch = function () {
-    if (canAccess(searchMode, auth.plan)) return true;
+    if (canAccess(effectiveSearchMode(), auth.plan)) return true;
     openPricing();
     return false;
   };
 
   window.__seTierState = function () {
     return {
-      mode: searchMode,
+      mode: effectiveSearchMode(),
       token: auth.token || "",
       email: auth.email || "",
       userId: auth.userId || "",
@@ -612,6 +668,20 @@
     }
     return false;
   };
+
+  deepResearchBtn.addEventListener("click", () => {
+    if (!canAccess("agent", auth.plan)) {
+      openPricing();
+      return;
+    }
+    deepResearchEnabled = !deepResearchEnabled;
+    try {
+      localStorage.setItem(DEEP_RESEARCH_KEY, deepResearchEnabled ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+    render();
+  });
 
   tools.querySelector("[data-tier='picker']").addEventListener("click", () => {
     menu.hidden = !menu.hidden;

@@ -123,11 +123,26 @@ function decodeTargetUrl(raw = "") {
 }
 
 export function toBrowserViewDatasheetUrl(url = "", clientId = "rochester-electronics") {
-  const target = sanitizeCitationUrl(String(url || "").trim());
-  if (!target || !isDirectDatasheetPdfUrl(target)) return target;
+  const raw = String(url || "").trim();
+  if (raw.startsWith("/api/datasheet/view")) return raw;
+  const target = sanitizeCitationUrl(raw);
+  if (!target || !isDirectDatasheetPdfUrl(target)) return raw;
   const cfg = getClientConfig(clientId);
-  if (!isAllowedDomain(target, citationDomains(cfg))) return target;
+  if (!isAllowedDomain(target, citationDomains(cfg))) return raw;
   return `/api/datasheet/view?url=${encodeURIComponent(target)}`;
+}
+
+/** Citations panel + SSE: open PDFs inline via our proxy instead of upstream attachment. */
+export function mapCitationUrlsForBrowser(urls = [], clientId = "rochester-electronics") {
+  const out = [];
+  const seen = new Set();
+  for (const url of urls || []) {
+    const next = toBrowserViewDatasheetUrl(String(url || "").trim(), clientId);
+    if (!next || seen.has(next)) continue;
+    seen.add(next);
+    out.push(next);
+  }
+  return out;
 }
 
 /** Rewrite markdown PDF links to the inline viewer route. */

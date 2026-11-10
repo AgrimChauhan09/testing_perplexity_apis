@@ -18,7 +18,7 @@ import {
   rochesterOrchestratorEnabled,
 } from "./rochesterOrchestrator.js";
 import { isStandaloneTopicAnchor } from "./conversationContext.js";
-import { formatUsdAmount } from "./rochesterPricingPresentation.js";
+import { dedupeVolumePricingMarkdown, formatUsdAmount } from "./rochesterPricingPresentation.js";
 
 const rochesterClient = { clientId: "rochester-electronics", catalog: { type: "salesforce-commerce" } };
 
@@ -104,38 +104,38 @@ test("formatUsdAmount preserves up to 4 decimal unit prices", () => {
   assert.equal(formatUsdAmount(0.8807), "$0.8807");
 });
 
-test("guest pricing tiers derive full precision from unitPrice + adjustment", () => {
+test("guest pricing tiers prefer tierUnitPrice over percentage recompute", () => {
   const tiers = resolveGuestPricingTiers({
-    unitPrice: "0.9785",
+    unitPrice: "9.01",
     priceAdjustment: {
       priceAdjustmentTiers: [
         {
           adjustmentType: "PercentageBasedAdjustment",
-          adjustmentValue: "0",
+          adjustmentValue: "5",
           lowerBound: "100",
           upperBound: "499",
-          tierUnitPrice: "0.98",
+          tierUnitPrice: "8.56",
         },
         {
           adjustmentType: "PercentageBasedAdjustment",
           adjustmentValue: "10",
           lowerBound: "500",
           upperBound: "999",
-          tierUnitPrice: "0.88",
+          tierUnitPrice: "8.11",
         },
       ],
     },
   });
-  assert.equal(tiers[0].unitPrice, 0.9785);
-  assert.ok(Math.abs(tiers[1].unitPrice - 0.88065) < 0.0001);
+  assert.equal(tiers[0].unitPrice, 8.56);
+  assert.equal(tiers[1].unitPrice, 8.11);
 });
 
-test("live page tiers beat guest API when guest is 2dp rounded", () => {
+test("guest API tiers beat live page scraped tiers for catalogue tables", () => {
   const tiers = pickAuthoritativePriceTiers({
-    _guestPriceTiers: [{ minimumQuantity: 100, maximumQuantity: 499, tierUnitPrice: 0.98 }],
-    _livePagePriceTiers: [{ minimumQuantity: 100, maximumQuantity: 499, unitPrice: 0.9785 }],
+    _guestPriceTiers: [{ minimumQuantity: 100, maximumQuantity: 499, tierUnitPrice: 8.56 }],
+    _livePagePriceTiers: [{ minimumQuantity: 100, maximumQuantity: 499, unitPrice: 8.5595 }],
   });
-  assert.equal(tiers[0].unitPrice, 0.9785);
+  assert.equal(tiers[0].unitPrice, 8.56);
 });
 
 test("authoritative pricing replaces LLM-rounded volume table", () => {
@@ -155,4 +155,11 @@ test("authoritative pricing replaces LLM-rounded volume table", () => {
   assert.match(out, /\$0\.9785/);
   assert.match(out, /\$0\.8807/);
   assert.doesNotMatch(out, /\| 1–99 \| \$0\.98 \|/);
+});
+
+test("dedupeVolumePricingMarkdown keeps one catalogue table", () => {
+  const dup = `Intro\n\n| Quantity | Unit Price (USD) |\n| --- | --- |\n| 25–99 | $9.01 |\n\n## Volume pricing\n\n| Quantity | Unit price |\n| --- | --- |\n| 25–99 | $9.01 |\n\n## Datasheet\n\n[PDF](https://example.com/a.pdf)`;
+  const once = dedupeVolumePricingMarkdown(dup);
+  assert.equal((once.match(/\| 25–99 \|/g) || []).length, 1);
+  assert.match(once, /## Datasheet/);
 });
