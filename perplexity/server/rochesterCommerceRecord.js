@@ -7,22 +7,12 @@ import {
 import { fetchRochesterCatalogProducts } from "./rochesterCatalog.js";
 import { normalizePartKey } from "./partNumbers.js";
 
-function unitPriceDecimalPlaces(value) {
-  const s = String(value ?? "").trim();
-  if (!s || !Number.isFinite(Number(s))) return 0;
-  const frac = s.includes(".") ? s.split(".")[1] : "";
-  return frac.replace(/0+$/, "").length;
-}
-
-/** Guest pricing API often rounds to 2dp; rocelec.com part pages keep 3–4dp. */
+/** Guest API tierUnitPrice matches the rocelec.com pricing table; prefer over scraped live tiers. */
 export function pickAuthoritativePriceTiers(product = {}) {
   const guest = normalizeRochesterPriceTiers(product._guestPriceTiers || []);
   const live = normalizeRochesterPriceTiers(product._livePagePriceTiers || []);
-  if (!live.length) return guest;
-  if (!guest.length) return live;
-  const liveMax = Math.max(...live.map((t) => unitPriceDecimalPlaces(t.unitPrice)));
-  const guestMax = Math.max(...guest.map((t) => unitPriceDecimalPlaces(t.unitPrice)));
-  return liveMax > guestMax ? live : guest;
+  if (guest.length) return guest;
+  return live;
 }
 
 export function productToCommerceRecord(product) {

@@ -61,8 +61,9 @@
 
   function isCompanySource(url) {
     if (!cfg.domains.length) return true;
-    const host = hostname(url);
     const u = String(url || "");
+    if (/\/api\/datasheet\/view/i.test(u)) return true;
+    const host = hostname(url);
     if (
       /\.pdf(\?|$)/i.test(u) &&
       /(?:^|\.)st\.com$|(?:^|\.)ti\.com$|(?:^|\.)onsemi\.com$|(?:^|\.)nxp\.com$|(?:^|\.)microchip\.com$|(?:^|\.)analog\.com$|(?:^|\.)nexperia\.com$/i.test(
@@ -213,9 +214,37 @@
       .join("")}</span>`;
   }
 
+  function datasheetViewHref(url = "") {
+    const u = String(url || "").trim();
+    if (!u) return "";
+    if (u.startsWith("/api/datasheet/view")) return u;
+    try {
+      const parsed = new URL(u, location.origin);
+      if (
+        /\.pdf(\?|$)/i.test(parsed.pathname) ||
+        /widen\.net|widencdn\.net/i.test(parsed.hostname) ||
+        (/(?:^|\.)ti\.com$/i.test(parsed.hostname) && /\/lit\/(ds|pdf)\//i.test(parsed.pathname)) ||
+        (/(?:^|\.)st\.com$/i.test(parsed.hostname) &&
+          (/\/resource\/[^/]+\/datasheet\//i.test(parsed.pathname) ||
+            /\/document\/datasheet\//i.test(parsed.pathname)))
+      ) {
+        return `/api/datasheet/view?url=${encodeURIComponent(u)}`;
+      }
+    } catch {
+      /* ignore */
+    }
+    return u;
+  }
+
   function sourceFromItem(item) {
-    const url = typeof item === "string" ? item : item?.url;
+    let url = typeof item === "string" ? item : item?.url;
     if (!url || !isCompanySource(url)) return null;
+  if (url.startsWith("/api/datasheet/view")) {
+    url = `${location.origin}${url}`;
+  } else {
+    const proxied = datasheetViewHref(url);
+    url = proxied.startsWith("/") ? `${location.origin}${proxied}` : proxied;
+  }
     return {
       url,
       title: sourceLabel(item, url),

@@ -336,7 +336,11 @@ export function resolveGuestPricingTiers(pricingRow = {}) {
     );
     const adj = Number(tier.adjustmentValue);
     let unit = rounded;
-    if (
+    // rocelec.com renders guest tierUnitPrice in the pricing table — do not override with
+    // percentage math on full-precision unitPrice (e.g. $8.56 not $8.5595).
+    if (Number.isFinite(rounded) && rounded > 0) {
+      unit = rounded;
+    } else if (
       tier.adjustmentType === "PercentageBasedAdjustment" &&
       Number.isFinite(adj) &&
       adj >= 0 &&

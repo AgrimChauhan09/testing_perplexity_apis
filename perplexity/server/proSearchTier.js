@@ -16,6 +16,7 @@ import {
   rochesterQueryRequestsCommerce,
 } from "./rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "./datasheetDiscovery.js";
+import { mapCitationUrlsForBrowser } from "./datasheetViewRoute.js";
 import {
   fetchRochesterCatalogEvidence,
   fetchRochesterCommerceSearchResults,
@@ -2955,6 +2956,9 @@ export async function streamProTierAnswer({
   }
   if (!useGroqSynthesis && Array.isArray(lastParsedPayload?.citations) && lastParsedPayload.citations.length) {
     cites = filterOfficialCitations(lastParsedPayload.citations, clientConfig).map((source) => source.url);
+  }
+  if (clientConfig?.clientId === "rochester-electronics" && cites.length) {
+    cites = mapCitationUrlsForBrowser(cites, clientConfig.clientId);
   }
   const metaPayload = {
     response_time_ms: responseTimeMs,

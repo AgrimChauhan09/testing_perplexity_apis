@@ -151,7 +151,7 @@ export function isDirectDatasheetPdfUrl(url = "") {
   if (/widen\.net/i.test(u) && (/\/view\/pdf\//i.test(u) || /\.pdf/i.test(u))) return true;
   if (/st\.com/i.test(u) && /\/files\/[^/?\s]+\.pdf/i.test(u)) return true;
   if (/st\.com/i.test(u) && /\/resource\/[^/?\s]+\/[^/?\s]+\.pdf/i.test(u)) return true;
-  if (/ti\.com/i.test(u) && /\/lit\/ds\//i.test(u)) return true;
+  if (/ti\.com/i.test(u) && /\/lit\/(ds|pdf)\//i.test(u)) return true;
   if (/analog\.com/i.test(u) && /\.pdf/i.test(u)) return true;
   if (/onsemi\.com/i.test(u) && /\.pdf/i.test(u)) return true;
   if (/nxp\.com/i.test(u) && /\.pdf/i.test(u)) return true;

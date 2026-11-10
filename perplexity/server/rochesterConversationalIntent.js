@@ -6,12 +6,14 @@
 import { extractPartCandidates } from "./partNumbers.js";
 import {
   buildUnderspecifiedComparisonReply,
+  collectRecommendedMpnsFromThread,
   collectUserIntroducedParts,
   isComparisonOrPluralReferenceQuery,
   isComparisonSummaryRequest,
   parseRequestedUnitCount,
   resolveComparisonPairFromThread,
 } from "./conversationEntities.js";
+import { normalizePartKey } from "./partNumbers.js";
 
 function stripRelatedQuestionsSection(content = "") {
   return String(content).replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();
@@ -221,6 +223,39 @@ function userNamedPartAfterTopicReset(messages = []) {
   return false;
 }
 
+/** Part the user is pricing/stocking when the current turn has no explicit MPN. */
+function resolveThreadPartForCommerceTurn(messages = [], userQuery = "") {
+  const q = String(userQuery || "").trim();
+  const [inQ] = extractPartCandidates(q, { max: 1 });
+  if (inQ) return inQ;
+
+  const userParts = collectUserIntroducedParts(messages);
+  if (userParts.length === 1) return userParts[userParts.length - 1];
+  if (userParts.length > 1) {
+    return userParts.sort((a, b) => String(b).length - String(a).length)[0];
+  }
+
+  const recommended = collectRecommendedMpnsFromThread(messages, 3);
+  if (recommended.length) return recommended[recommended.length - 1];
+
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i]?.role !== "assistant") continue;
+    const body = stripRelatedQuestionsSection(String(list[i].content || ""));
+    const bold = [...body.matchAll(/\*\*([^*]{4,40})\*\*/g)]
+      .map((m) => m[1].trim())
+      .filter((t) => extractPartCandidates(t, { max: 1 }).length);
+    if (bold.length) {
+      return bold.sort((a, b) => normalizePartKey(b).length - normalizePartKey(a).length)[0];
+    }
+    const parts = extractPartCandidates(body, { max: 6 });
+    if (parts.length) {
+      return parts.sort((a, b) => normalizePartKey(b).length - normalizePartKey(a).length)[0];
+    }
+  }
+  return "";
+}
+
 function isOrphanCommerceQuantityTurn(userQuery = "", messages = []) {
   const q = String(userQuery || "").trim();
   if (!q || extractPartCandidates(q, { max: 1 }).length) return false;
@@ -228,9 +263,13 @@ function isOrphanCommerceQuantityTurn(userQuery = "", messages = []) {
   const stockAsk =
     /\b(stock|availability|price|pricing|units?|pieces?|pcs|quantity|qty)\b/i.test(q);
   if (!qty && !stockAsk) return false;
+
   if (lastTopicResetIndex(messages) >= 0 || assistantPromptedForNewTopic(messages)) {
     return !userNamedPartAfterTopicReset(messages);
   }
+
+  const threadPart = resolveThreadPartForCommerceTurn(messages, q);
+  if (threadPart && normalizePartKey(threadPart).length >= 4) return false;
   const list = Array.isArray(messages) ? messages : [];
   const lastUser = [...list]
     .map((m, i) => (m?.role === "user" ? i : -1))

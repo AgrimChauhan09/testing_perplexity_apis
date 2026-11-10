@@ -8,14 +8,29 @@ export function formatCountEn(n) {
   return v.toLocaleString("en-US");
 }
 
-/** Match rocelec.com unit prices (often 3–4 decimal places, e.g. $0.9785). */
+/** Match rocelec.com table display (typically 2dp; some lines use 3–4dp). */
 export const ROCHESTER_UNIT_PRICE_MAX_DECIMALS = 4;
+
+function inferFractionDigits(value) {
+  const v = Number(value);
+  if (!Number.isFinite(v)) return 2;
+  const s = String(value).trim();
+  if (!s.includes(".")) return 2;
+  const frac = s.split(".")[1]?.replace(/0+$/, "") || "";
+  if (!frac.length) return 2;
+  return Math.min(Math.max(frac.length, 2), ROCHESTER_UNIT_PRICE_MAX_DECIMALS);
+}
 
 export function formatUsdAmount(amount, { maxFractionDigits = ROCHESTER_UNIT_PRICE_MAX_DECIMALS } = {}) {
   const v = Number(amount);
   if (!Number.isFinite(v)) return String(amount ?? "");
-  const maxFrac = Math.min(Math.max(2, Number(maxFractionDigits) || ROCHESTER_UNIT_PRICE_MAX_DECIMALS), 6);
-  return `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: maxFrac })}`;
+  const inferred = inferFractionDigits(amount);
+  const maxFrac = Math.min(
+    Math.max(2, Number(maxFractionDigits) || inferred || ROCHESTER_UNIT_PRICE_MAX_DECIMALS),
+    ROCHESTER_UNIT_PRICE_MAX_DECIMALS
+  );
+  const minFrac = Math.min(2, maxFrac);
+  return `$${v.toLocaleString("en-US", { minimumFractionDigits: minFrac, maximumFractionDigits: maxFrac })}`;
 }
 
 /** Parse "25-99 @ $6.26 · 10000+ @ $5.01" and similar catalogue strings. */
@@ -87,11 +102,29 @@ export function formatCommerceNumberRuns(text = "") {
   return out;
 }
 
+const VOLUME_PRICING_TABLE_RE =
+  /(?:\n|^)(?:#{1,3}\s*Volume pricing[^\n]*\n+)?\|[^\n]*\bQuantity\b[^\n]*\|[^\n]*\bUnit\s+[Pp]rice[^\n]*\|\s*\n\|[^\n]+\|\s*\n(?:\|[^\n]+\|\s*\n)+/g;
+
+export function dedupeVolumePricingMarkdown(text = "") {
+  let out = String(text || "");
+  const matches = [...out.matchAll(VOLUME_PRICING_TABLE_RE)];
+  if (matches.length <= 1) return out;
+  const keepLast = matches[matches.length - 1][0].trim();
+  out = out.replace(VOLUME_PRICING_TABLE_RE, "\n");
+  const datasheetIdx = out.search(/\n##\s*Datasheet\b/i);
+  if (datasheetIdx >= 0) {
+    out = `${out.slice(0, datasheetIdx).trimEnd()}\n\n${keepLast}\n${out.slice(datasheetIdx).trimStart()}`;
+  } else {
+    out = `${out.trimEnd()}\n\n${keepLast}`;
+  }
+  return out.replace(/\n{3,}/g, "\n\n").trimEnd();
+}
+
 function appendTableIfMissing(body = "", table = "") {
   const b = String(body || "");
   const t = String(table || "").trim();
   if (!t || b.includes(t.trim())) return b;
-  if (b.includes("| Quantity | Unit price |") && t.includes("| Quantity | Unit price |")) return b;
+  if (/\|\s*Quantity\s*\|[^\n]*\bUnit\s+[Pp]rice/i.test(b) && t.includes("| Quantity |")) return b;
   return `${b.trimEnd()}${t.startsWith("\n") ? "" : "\n"}${t}`.trimEnd();
 }
 
@@ -122,12 +155,12 @@ export function transformInlinePriceTierContent(text = "") {
     }
   }
 
-  if (!/\|\s*Quantity\s*\|\s*Unit price/i.test(out)) {
+  if (!/\|\s*Quantity\s*\|\s*Unit\s+[Pp]rice/i.test(out)) {
     const blobTiers = parsePublishedPriceTiers(out);
     if (blobTiers.length >= 3 && /\d+\s*[-–]\s*\d+\s*@/.test(out)) {
       out = appendTableIfMissing(out, formatPriceTiersMarkdownTable(blobTiers));
     }
   }
 
-  return out;
+  return dedupeVolumePricingMarkdown(out);
 }

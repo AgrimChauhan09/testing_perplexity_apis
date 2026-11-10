@@ -1769,7 +1769,8 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log(`[Backend] Sir HTML (SEI)     → http://localhost:${PORT}/company-sites/sei.html`);
   console.log(`[Backend] Sir HTML (Rochester) → http://localhost:${PORT}/company-sites/rocelec.html`);
   logProcessMemory("listen");
-  startPeriodicMemoryLogs(60000);
+  const memPeriodicMs = Number(process.env.MEM_DIAG_PERIODIC_MS || 0);
+  if (memPeriodicMs > 0) startPeriodicMemoryLogs(memPeriodicMs);
 
   if (process.env.SKIP_EMBEDDING_WARMUP !== "true") {
     getEmbeddingPipeline()

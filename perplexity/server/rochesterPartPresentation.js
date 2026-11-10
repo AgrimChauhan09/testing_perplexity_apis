@@ -100,7 +100,9 @@ export function repairRochesterPartAnswerProse(text = "", options = {}) {
     })
   ) {
     out = stripDatasheetSections(out);
-  } else {
+  } else if (
+    !(/^#{1,3}\s*Datasheet\b/im.test(out) && /\[[^\]]*(?:datasheet|PDF)[^\]]*\]\(https?:\/\/[^)]+\)/i.test(out))
+  ) {
     const parts = datasheetPartsForTurn(userQuery, {
       topicHint: options.topicHint || part,
       conversationState: options.conversationState,

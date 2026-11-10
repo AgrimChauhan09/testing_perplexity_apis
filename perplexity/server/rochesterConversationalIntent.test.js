@@ -238,6 +238,40 @@ test("comparison of two named MPNs still retrieves", () => {
   assert.equal(out.skipRetrieval, false);
 });
 
+test("pricing table on this part does not ask which MPN when assistant named the part", () => {
+  const messages = [
+    {
+      role: "assistant",
+      content:
+        "**PSMN4R3-40MLHX** — N-channel logic-level MOSFET, 24 V, LFPAK33.",
+    },
+    { role: "user", content: "give me its datasheet" },
+    {
+      role: "assistant",
+      content:
+        "## Datasheet\n\n[PSMN4R3-40MLHX datasheet (PDF)](https://example.com/opa.pdf)",
+    },
+    { role: "user", content: "give me pricing table of this part" },
+  ];
+  const out = classifyRochesterUserTurn("give me pricing table of this part", messages);
+  assert.notEqual(out.intent, ROCHESTER_CONVERSATIONAL_INTENT.QUANTITY_CLARIFY);
+  assert.equal(out.skipRetrieval, false);
+});
+
+test("stock price table after datasheet thread is not an orphan commerce turn", () => {
+  const messages = [
+    { role: "user", content: "can you give me datasheet??" },
+    {
+      role: "assistant",
+      content:
+        "Nearest match **29F400-WAF/DIE(SPANSION)**. [29F400 datasheet](https://example.com/ds.pdf)",
+    },
+    { role: "user", content: "give its stock price table" },
+  ];
+  const out = classifyRochesterUserTurn("give its stock price table", messages);
+  assert.notEqual(out.intent, ROCHESTER_CONVERSATIONAL_INTENT.QUANTITY_CLARIFY);
+});
+
 test("topic switch avoids repeating the same line as last assistant", () => {
   const last =
     "Sure — happy to switch gears. What would you like to talk about next? For order-specific confirmation, contact Rochester.";

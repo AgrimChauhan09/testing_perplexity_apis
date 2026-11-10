@@ -19,7 +19,11 @@ import {
 } from "./rochesterProductMemory.js";
 import { resolveOrdinalProductIndex } from "./conversationEntities.js";
 import { extractPartCandidates } from "./partNumbers.js";
-import { isRochesterCatalogLookupQuery, isBarePartNumberTurn } from "./rochesterDeterministicAnswers.js";
+import {
+  isRochesterCatalogLookupQuery,
+  isBarePartNumberTurn,
+  isPartIdentificationQuery,
+} from "./rochesterDeterministicAnswers.js";
 import { ROCHESTER_TECHNICAL_ASSISTANT_RULES } from "./rochesterTechnicalAssistantRules.js";
 
 const POLICY_SOURCING_QUESTION_RE =
@@ -135,6 +139,21 @@ BARE PART NUMBER / MPN CLARIFICATION TURN:
 - Do NOT use ## Part details, Field | Value tables, Attribute | Value tables, or markdown tables unless the user explicitly asked for a table in this message.
 - Do not paste raw catalogue key:value lines; synthesize readable prose and bullets.
 - Mention stock or unit price only in one short clause if listed — not as the main body.
+`;
+
+const ROCHESTER_PART_PROFILE_ANSWER_RULES = `
+PART PROFILE (first identification / "tell me about {MPN}"):
+- Structure in this order:
+  1) Introduction — 3–5 sentences (device class, core function, typical design role). Use catalogue Description + datasheet evidence; do not lead with stock/price.
+  2) ## Description — one short paragraph restating the verified Rochester catalogue Description (and series/function context from datasheet when present).
+  3) ## Technical overview — {MPN} — **12–18** bullets as \`- **Label:** value\`. Include every verified catalogue identity field from CONVERSATION PRODUCT MEMORY and EXTRACTED_PRODUCT_DATA:
+     Manufacturer OPN, Rochester SKU, Manufacturer, Generic PN (when listed), Manufacturer life cycle, Technology Category, Technology Subcategory, Technology Group, Package / package type & pin count, Packaging type & quantity, RoHS, Lead-free, ECCN, HTS, TLS360, Moisture sensitivity (MSL).
+     Then add datasheet electrical/architecture bullets (core, memory, voltage, frequency, peripherals, temperature) when PDF evidence exists.
+  4) Optional ## Design note — only when datasheet evidence supports a real engineering caution.
+  5) Rochester product-page markdown link, then ## Datasheet with one verified PDF link when present.
+- Never output **Last Time Buy**, **Last Time Ship**, or obsolete lifecycle schedule dates — even if they appear in evidence.
+- Do not use Attribute | Value or Field | Value markdown tables.
+- Omit stock count, unit price, MOQ, and price tiers unless the user asked for commerce in this message.
 `;
 
 /** User wants researcher-depth specs on the active MPN (not commerce-only, not PDF-only). */
@@ -697,15 +716,18 @@ export function buildRochesterTurnInstructions({
     ].join("\n\n");
   }
 
-  // 1b. Bare MPN only (user pastes part after "which part number?" etc.) — researcher prose, not tables.
-  if (!wantsCommerce && isBarePartNumberTurn(q)) {
+  // 1b. Part identification — bare MPN or "tell me about {MPN}".
+  if (!wantsCommerce && (isBarePartNumberTurn(q) || isPartIdentificationQuery(q))) {
     const [part] = extractPartCandidates(q, { max: 1 });
     const mpn = topicHint || part || "";
+    const profileTurn = isPartIdentificationQuery(q);
     return [
       mpn
-        ? `BARE PART NUMBER TURN for **${mpn}**. User supplied the MPN; identify and explain this part for an engineer.`
-        : "BARE PART NUMBER TURN: user supplied an MPN — identify and explain it for an engineer.",
-      ROCHESTER_BARE_PART_NARRATIVE_RULES.trim(),
+        ? profileTurn
+          ? `PART PROFILE for **${mpn}**. User asked for a full part introduction and catalogue-backed technical overview.`
+          : `BARE PART NUMBER TURN for **${mpn}**. User supplied the MPN; identify and explain this part for an engineer.`
+        : "PART IDENTIFICATION: explain the named MPN for an engineer.",
+      (profileTurn ? ROCHESTER_PART_PROFILE_ANSWER_RULES : ROCHESTER_BARE_PART_NARRATIVE_RULES).trim(),
     ].join("\n\n");
   }
 
@@ -931,7 +953,7 @@ export function buildRochesterTurnInstructions({
 
     lines.push(
       n
-        ? `PRODUCT_SEARCH: return exactly ${n} distinct parts. Use one Perplexity-style ## section per MPN with an introduction and verified bullet specifications. Do not use spec tables.`
+        ? `PRODUCT_SEARCH: return exactly ${n} distinct parts that each have a live Rochester catalogue row in EXTRACTED_PRODUCT_DATA. Use one Perplexity-style ## section per MPN with an introduction and verified bullet specifications. Do not use spec tables. Never pad the list with PDF-index-only parts that lack catalogue stock/price/SKU evidence.`
         : "PRODUCT_SEARCH: return verified technical matches with a short ## Technical overview for each. Do not show stock or price tables on this turn."
     );
   }
@@ -1100,9 +1122,9 @@ export function buildRochesterTurnInstructions({
     if (listCount) {
       lines.push(
         `PRODUCT LIST: user requested ${listCount} distinct Rochester parts.`,
-        `The numbered PDF rows represent ${listCount} different MPNs. Cover all ${listCount}.`,
+        `Use only numbered (ROCHESTER CATALOGUE) rows — not generic datasheet-index hits. Cover exactly the catalogue MPNs provided (up to ${listCount}); if fewer than ${listCount} catalogue rows exist, say how many matched and do not invent extra MPNs.`,
         "Open with a paragraph naming every MPN and its role.",
-        `Then write exactly ${listCount} sections titled ## {MPN}. Each section needs a 2-3 sentence introduction, verified \`- **Label:** value\` bullets, and an optional one-sentence application note.`,
+        `Then write exactly one section per listed MPN titled ## {MPN}. Each section needs a 2-3 sentence introduction, verified \`- **Label:** value\` bullets (stock, price, package, category from catalogue; electrical specs from datasheet excerpts when present), and an optional one-sentence application note.`,
         "Do not use Parameter | Value tables.",
         "End with one closing question about availability, pricing, or narrowing the list."
       );

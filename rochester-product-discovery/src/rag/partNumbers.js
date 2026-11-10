@@ -73,7 +73,51 @@ export function extractPartCandidates(text = "", { max = 6 } = {}) {
       if (found.length >= max) break;
     }
   }
-  return found.slice(0, max);
+  return dropPartCandidatesContainedInLongerMpns(found).slice(0, max);
+}
+
+export function dropPartCandidatesContainedInLongerMpns(candidates = []) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  const keyed = list.map((part) => ({ part, key: normalizePartKey(part) }));
+  return keyed
+    .filter((item, i) => {
+      for (let j = 0; j < keyed.length; j++) {
+        if (i === j) continue;
+        const other = keyed[j];
+        if (
+          other.key.length > item.key.length &&
+          item.key.length >= 4 &&
+          other.key.includes(item.key)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .map((x) => x.part);
+}
+
+const NON_MPN_CAPTURE_WORDS = new Set([
+  "this",
+  "that",
+  "it",
+  "its",
+  "the",
+  "same",
+  "part",
+  "product",
+  "device",
+  "chip",
+  "one",
+]);
+
+function catalogPartFromCapture(raw = "") {
+  const candidate = String(raw || "")
+    .replace(/[?.!,]+$/, "")
+    .trim();
+  if (candidate.length < 4) return "";
+  if (NON_MPN_CAPTURE_WORDS.has(candidate.toLowerCase())) return "";
+  return isPartLikeToken(candidate) ? candidate : "";
 }
 
 export function extractRequestedCatalogPart(query = "") {
@@ -85,8 +129,8 @@ export function extractRequestedCatalogPart(query = "") {
     /\b(?:spec(?:ification)?s?|details?|info(?:rmation)?|data)\s+(?:of|for|on)\s+([A-Za-z0-9][A-Za-z0-9\-/]+)/i
   );
   if (specOf?.[1]) {
-    const candidate = specOf[1].replace(/[?.!,]+$/, "").trim();
-    if (candidate.length >= 4) return candidate;
+    const candidate = catalogPartFromCapture(specOf[1]);
+    if (candidate) return candidate;
   }
   return "";
 }

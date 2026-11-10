@@ -28,6 +28,7 @@ import {
   isCompareClosestMatchesQuery,
 } from "./conversationEntities.js";
 import { isRochesterPolicyOnlyTurn } from "./rochesterPolicyEvidence.js";
+import { productListCountFromQuery } from "./rochesterCommerceIntent.js";
 import { isSourcingDocumentationFollowUp } from "./rochesterClaimContext.js";
 import {
   classifyRochesterEvidenceNeed,
@@ -59,7 +60,8 @@ function retrievalMode() {
 
 /** POC: evidence from ingested REI datasheet RAG only (Groq prompt unchanged). */
 export function isRochesterDatasheetRagMode() {
-  return retrievalMode() === "datasheet_rag";
+  const mode = retrievalMode();
+  return mode === "datasheet_rag" || mode === "vectorless_rag" || mode === "vectorless";
 }
 
 function tavilyOnlyMode() {
@@ -335,7 +337,14 @@ export function isWeakRochesterDatasheetRagEvidence({
   const catalogRows = rows.filter((r) => r.officialCatalogRecord || r.sourceType === "catalog");
   if (!datasheetRows.length && !catalogRows.length) return true;
 
-  if (scopeValidation && scopeValidation.pass === false) return true;
+  if (scopeValidation && scopeValidation.pass === false) {
+    const conflicts = Number(scopeValidation.conflictCount) || 0;
+    const dsCount = datasheetRows.length;
+    if (dsCount >= 1 && conflicts <= Math.max(1, Math.floor(dsCount / 2))) {
+      return false;
+    }
+    return true;
+  }
 
   if (
     isRochesterParametricEngineeringQuery(userQuery) &&
@@ -486,6 +495,14 @@ export function interpretRochesterRetrievalStrategy(userQuery = "", messages = [
         strategy: ROCHESTER_RETRIEVAL.DATASHEET_RAG,
         reason: "parametric_datasheet_rag",
         commerceSupplement: false,
+        queryRoute,
+      };
+    }
+    if (productListCountFromQuery(userQuery)?.count) {
+      return {
+        strategy: ROCHESTER_RETRIEVAL.DATASHEET_RAG,
+        reason: "datasheet_rag_product_list",
+        commerceSupplement: true,
         queryRoute,
       };
     }
