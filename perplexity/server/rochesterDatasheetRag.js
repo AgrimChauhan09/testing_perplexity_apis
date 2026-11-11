@@ -65,6 +65,10 @@ const RAG_PROFILES_URL = new URL(
   "../../rochester-product-discovery/src/rag/manufacturerProfiles.js",
   import.meta.url
 ).href;
+const RAG_DOCUMENT_LOADER_URL = new URL(
+  "../../rochester-product-discovery/src/rag/retrieval/documentStoreLoader.js",
+  import.meta.url
+).href;
 const RAG_DOCUMENT_SCOPE_URL = new URL(
   "../../rochester-product-discovery/src/rag/retrieval/documentScopedSearch.js",
   import.meta.url
@@ -79,17 +83,22 @@ async function withPartDocumentEvidence(out, query, topK, options = {}) {
   const requestedPart = out?.requestedPart || options.requestedPart || "";
   if (!requestedPart || options.comparisonParts?.length || out?.comparisonParts?.length >= 2) return out;
   try {
-    const [{ ensurePartDocumentEvidence }, { listDatasheetRagProfiles, profileChunksPath }] = await Promise.all([
-      import(RAG_DOCUMENT_SCOPE_URL),
-      import(RAG_PROFILES_URL),
-    ]);
-    const chunksPaths = listDatasheetRagProfiles().map((p) => profileChunksPath(p));
+    const [
+      { ensurePartDocumentEvidence },
+      { listDatasheetRagProfiles, profileChunksPath },
+      { loadDocumentRowsFromStores, findDocumentIdsMentioningInStores },
+    ] = await Promise.all([import(RAG_DOCUMENT_SCOPE_URL), import(RAG_PROFILES_URL), import(RAG_DOCUMENT_LOADER_URL)]);
+    const profiles = listDatasheetRagProfiles();
+    const chunksPaths = profiles.map((p) => profileChunksPath(p));
     const ensured = await ensurePartDocumentEvidence({
       hits: out.results || [],
       query,
       requestedPart,
       chunksPaths,
       docTopK: Math.min(4, Math.max(2, Math.ceil(topK / 2))),
+      // No chunks.jsonl on the deployed server → read the document from Chroma/OpenSearch.
+      loadRows: (ids) => loadDocumentRowsFromStores(ids, profiles),
+      findDocumentsMentioning: (token) => findDocumentIdsMentioningInStores(token, profiles),
     });
     if (ensured.documentScoped.triggered) {
       console.info(
@@ -450,8 +459,21 @@ export async function searchDatasheetRagForProductList(
 }
 
 export async function searchDatasheetRag(query, topK = 5, options = {}) {
-  const out = await searchDatasheetRagCore(query, topK, options);
-  return withPartDocumentEvidence(out, String(query || "").trim(), topK, options);
+  // A family designation ("STM32L152xC") is not part metadata, so the exact-MPN
+  // scope filter would drop every chunk. Retrieve unscoped; the whole-datasheet
+  // pass then keeps only datasheets whose text documents the family.
+  const designation = isFamilyDesignationToken(options.requestedPart) ? String(options.requestedPart).trim() : "";
+  const coreOptions = designation ? { ...options, requestedPart: undefined, forceRag: true } : options;
+  const out = await searchDatasheetRagCore(query, topK, coreOptions);
+  const withPart = designation ? { ...out, requestedPart: designation } : out;
+  return withPartDocumentEvidence(withPart, String(query || "").trim(), topK, options);
+}
+
+function isFamilyDesignationToken(token = "") {
+  const t = String(token || "").trim();
+  // Intel-style digit placeholder (8XC196KB) — keep in sync with rochesterDeterministicAnswers.js.
+  if (/^\d{1,2}X[A-Z]{1,2}\d{2,}[A-Z0-9]*$/.test(t)) return true;
+  return t.length >= 5 && /[A-Z]/.test(t) && /\d/.test(t) && /x/.test(t) && /^[A-Za-z0-9-]+$/.test(t);
 }
 
 async function searchDatasheetRagCore(query, topK = 5, options = {}) {

@@ -6,6 +6,22 @@
 
 /** D — documented base / orderable relationship (never a typo, never a silent substitution). */
 export function buildMpnRelationshipNote(familyMatch = null) {
+  if (familyMatch?.kind === "family" && familyMatch.requestedPart) {
+    const listed = (familyMatch.catalogMatches || []).slice(0, 8);
+    return [
+      "MPN RELATIONSHIP (family designation):",
+      `- **${familyMatch.requestedPart}** is a manufacturer family designation ("x" = variant placeholder such as package or pin count), not a single orderable part. It is NOT a typo.`,
+      familyMatch.documentedInDatasheet
+        ? "- The retrieved datasheet documents this family — answer the user's question (features, specs) directly from it."
+        : "",
+      listed.length
+        ? `- Rochester catalogue lines in this family: ${listed.map((p) => `**${p}**`).join(", ")}. Name them after answering; do not pick one as "the" match.`
+        : "",
+      "- Where specs differ by variant (package, pins, memory, temperature grade), say which variants the value applies to.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
   if (!familyMatch?.requestedPart || !familyMatch?.listedPart) return "";
   const { requestedPart, listedPart, documentParts = [], kind } = familyMatch;
   const variants = documentParts.filter((p) => p !== requestedPart).slice(0, 8);

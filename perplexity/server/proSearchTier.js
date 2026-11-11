@@ -116,6 +116,7 @@ import {
 import { tryBuildDeterministicParametricAnswer } from "./parametricPresentation.js";
 import { tryAnswerEngineeringConstraintFollowUp } from "./rochesterEngineeringConstraintAnswer.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
+import { presentRochesterAnswer } from "./rochesterAnswerPresentation.js";
 import {
   collectUserIntroducedParts,
   isCompareClosestMatchesQuery,
@@ -218,6 +219,13 @@ import {
 } from "./rochesterOrchestrator.js";
 
 export { extractLastUserQuery };
+
+/** Follow-up that points back at an earlier subject without naming a part. */
+export function isUnresolvedReferenceFollowUp(text = "") {
+  const q = String(text || "").trim();
+  if (!q || q.length > 160 || extractPartCandidates(q, { max: 1 }).length) return false;
+  return /\b(it|its|it's|this|that|these|those|them|they|the same|the above|that one|this one)\b/i.test(q);
+}
 
 /** Resolve an ambiguous follow-up against the full recent conversation before searching. */
 async function contextualizeFollowUpSearchQuery({
@@ -966,6 +974,36 @@ export async function streamProSearchOnlyAnswer({
  * Standard tier — Groq synthesis after Search API (legacy helper; Standard uses Groq-only in middleware).
  * @param {"groq"|"perplexity"} synthesisKind — use groq only in production
  */
+/** Split a finalized answer into display lines; long paragraphs break at sentence ends. */
+function answerLines(text = "") {
+  const out = [];
+  for (const line of String(text).split(/(?<=\n)/)) {
+    if (line.length <= 160) {
+      out.push(line);
+      continue;
+    }
+    const sentences = line.match(/[^.!?]+(?:[.!?]+(?:\s+|$)|$)/g) || [line];
+    out.push(...sentences.filter(Boolean));
+  }
+  return out.filter((l) => l.length);
+}
+
+/**
+ * Stream a finalized answer to the UI line by line so the user sees it flow.
+ * The text is final (validated, links fixed), so nothing changes afterwards.
+ * Pace: ~120 ms per line (blank lines are instant), total capped near 6 s.
+ */
+async function writeProgressiveDeltas(res, text = "") {
+  const lines = answerLines(text);
+  const visible = lines.filter((l) => l.trim()).length || 1;
+  const delayMs = Math.max(40, Math.min(120, Math.floor(6000 / visible)));
+  for (const line of lines) {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`data: ${JSON.stringify(toSonarDeltaFrame(line))}\n\n`);
+    if (line.trim()) await new Promise((r) => setTimeout(r, delayMs));
+  }
+}
+
 export async function streamProTierAnswer({
   res,
   requestPayload,
@@ -1074,6 +1112,21 @@ export async function streamProTierAnswer({
       synthesisModel,
     });
     const contextualPart = extractPartCandidates(searchQuery, { max: 1 })[0];
+    if (
+      clientConfig.clientId === "rochester-electronics" &&
+      !contextualPart &&
+      !topicHint &&
+      isUnresolvedReferenceFollowUp(userQuery)
+    ) {
+      // "give me its datasheet" after an answer with no orderable MPN: the
+      // rewrite may only carry a generic name ("Intel 8096"). Keep the user's own
+      // earlier wording so retrieval finds the same documents as that turn.
+      const priorUser = [...messages.slice(0, -1)].reverse().find((m) => m?.role === "user");
+      const anchor = String(priorUser?.content || "").trim().slice(0, 220);
+      if (anchor && !searchQuery.toLowerCase().includes(anchor.toLowerCase())) {
+        searchQuery = `${searchQuery} ${anchor}`.replace(/\s+/g, " ").trim();
+      }
+    }
     const userPartKeys = new Set(threadUserParts.map((p) => normalizePartKey(p)));
     if (contextualPart && userPartKeys.size && !userPartKeys.has(normalizePartKey(contextualPart))) {
       const anchor =
@@ -2587,13 +2640,11 @@ export async function streamProTierAnswer({
   let lastParsedPayload = null;
   let relatedQuestionsFromStream = [];
   let isStream = false;
-  const holdClientStreamUntilFinalize =
-    isRochester &&
-    Boolean(
-      rochesterDeterministicAnswer ||
-        isComparisonSummaryRequest(userQuery) ||
-        requestedComparison.summaryOnly
-    );
+  // Rochester answers are always rewritten after synthesis (validation, near-miss
+  // handling, verified datasheet links, sanitizing). Streaming the raw draft and
+  // then swapping in display_text made every answer visibly "jump". Hold the
+  // draft and replay the FINAL text progressively instead (see below).
+  const holdClientStreamUntilFinalize = isRochester;
 
   if (rochesterDeterministicAnswer) {
     stopHeartbeat();
@@ -2856,7 +2907,7 @@ export async function streamProTierAnswer({
       userQuery,
       topicHint: topicHint || null,
       answerChars: accumulatedText.length,
-      answerPreview: accumulatedText.slice(0, 600),
+      answerPreview: accumulatedText.slice(0, process.env.ROCHESTER_PIPELINE_FULL_TEXT ? 20_000 : 600),
     });
   }
 
@@ -3001,6 +3052,15 @@ export async function streamProTierAnswer({
       enforceVerifiedPdfLinks: isRochester,
     });
   }
+  if (isRochester && !rochesterConversationalAnswer && accumulatedText.trim()) {
+    // Last step on every Rochester answer: no "not verified" rows in the UI,
+    // mandatory datasheet evidence on technical turns, light bold emphasis.
+    accumulatedText = presentRochesterAnswer(accumulatedText, searchResults, {
+      topicHint: ragPolicyTurn ? "" : topicHint,
+      attachDatasheetEvidence:
+        !ragPolicyTurn && !rochesterCommerceSynthesisTurn && !rochesterProductListCount,
+    });
+  }
 
   const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
   const wantOfficialSources =
@@ -3053,7 +3113,10 @@ export async function streamProTierAnswer({
   }
   if (useGroqSynthesis && accumulatedText.trim()) {
     metaPayload.display_text = accumulatedText;
-    if (!isStream || holdClientStreamUntilFinalize) {
+    if (holdClientStreamUntilFinalize) {
+      // Typing effect from the final text: what is shown never changes afterwards.
+      await writeProgressiveDeltas(res, accumulatedText);
+    } else if (!isStream) {
       res.write(`data: ${JSON.stringify(toSonarDeltaFrame(accumulatedText))}\n\n`);
     }
   }

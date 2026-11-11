@@ -733,6 +733,9 @@ export function resolveAuthoritativeListedMpnFromThread(messages = [], userQuery
       if (p) return p;
     }
 
+    const family = familySubjectOfAnswer(body);
+    if (family) return family;
+
     const parts = extractPartCandidates(body, { max: 8 });
     if (parts.length) {
       return preferPartCandidate(parts, userParts);
@@ -947,6 +950,28 @@ export function resolveActiveTopicPart(messages = [], userQuery = "") {
 }
 
 /** Most recent part / program named in the scoped conversation before this turn. */
+/** Family designation with x/X placeholders (8XC196KB, STM32L152xC, 74HCxx). */
+export function isFamilyDesignationToken(token = "") {
+  const t = String(token || "").trim();
+  if (/^\d{1,2}X[A-Z]{1,2}\d{2,}[A-Z0-9]*$/.test(t)) return true;
+  return t.length >= 5 && /[A-Z]/.test(t) && /\d/.test(t) && /x/.test(t) && /^[A-Za-z0-9-]+$/.test(t);
+}
+
+/**
+ * An answer that OPENS on a family ("**8XC196KB** is a family designation…",
+ * "The STM32L152xC devices…") is about that family — not about the longest
+ * orderable variant it lists further down. Returns that family or "".
+ */
+export function familySubjectOfAnswer(body = "") {
+  const text = String(body || "");
+  const opening = text.slice(0, 240);
+  return (
+    extractPartCandidates(text, { max: 8 }).find(
+      (c) => isFamilyDesignationToken(c) && opening.includes(c)
+    ) || ""
+  );
+}
+
 export function resolveCompanyTopicFromMessages(messages = []) {
   const scoped = sliceMessagesForActiveTopic(messages);
   const history = scoped
@@ -965,6 +990,8 @@ export function resolveCompanyTopicFromMessages(messages = []) {
   for (let i = history.length - 1; i >= 0; i--) {
     if (history[i].role !== "assistant") continue;
     const body = stripRelatedQuestionsSection(history[i].content || "");
+    const family = familySubjectOfAnswer(body);
+    if (family) return family;
     const [part] = extractPartCandidates(body.slice(0, 600), { max: 1 });
     if (part) return part;
   }

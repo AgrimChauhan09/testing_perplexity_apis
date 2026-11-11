@@ -22,19 +22,19 @@ const REPLACEMENTS = [
     "I couldn't find a datasheet for this part.",
   ],
   [
-    /\bI couldn't find further specifications([\s\S]*?)\s+on [^.]+\./gi,
+    /\bI couldn't find further specifications([^\n]*?)\s+on [^.\n]+\./gi,
     "I couldn't find further specifications$1.",
   ],
   [
-    /\bI could not find further specifications([\s\S]*?)\s+on [^.]+\./gi,
+    /\bI could not find further specifications([^\n]*?)\s+on [^.\n]+\./gi,
     "I could not find further specifications$1.",
   ],
   [
-    /\bNo additional ([^.]+?) (?:are |is )?provided on (?:the )?[^.]+\./gi,
+    /\bNo additional ([^.\n]+?) (?:are |is )?provided on (?:the )?[^.\n]+\./gi,
     "I could not find additional $1.",
   ],
   [
-    /\bNot specified in available [^.]+\.?/gi,
+    /\bNot specified in available [^.\n]+\.?/gi,
     `${NOT_VERIFIED_IN_SOURCES}.`,
   ],
   [
@@ -46,7 +46,7 @@ const REPLACEMENTS = [
     `${NOT_VERIFIED_IN_SOURCES}.`,
   ],
   [
-    /\bnot (?:stated|specified|published|listed) in (?:the )?(?:retrieved |available )?(?:snippets?|search results?|catalogue|documentation|excerpts?|datasheet)[^.]*\.?/gi,
+    /\bnot (?:stated|specified|published|listed) in (?:the )?(?:retrieved |available )?(?:snippets?|search results?|catalogue|documentation|excerpts?|datasheet)[^.\n]*\.?/gi,
     `${NOT_VERIFIED_IN_SOURCES}.`,
   ],
   [
@@ -70,11 +70,11 @@ const REPLACEMENTS = [
     "",
   ],
   [
-    /\bis listed in Rochester Electronics'?s? [^.]+\.\s*(?=The part|It is|It'?s|[A-Z]{2,}\d)/gi,
+    /\bis listed in Rochester Electronics'?s? [^.\n]+\.\s*(?=The part|It is|It'?s|[A-Z]{2,}\d)/gi,
     "",
   ],
   [
-    /\blisted in (?:the )?[^.]+\s+catalog[,.]?\s*/gi,
+    /\blisted in (?:the )?[^.\n]+\s+catalog[,.]?\s*/gi,
     "",
   ],
   [/\bThe part is\b/gi, "is"],
