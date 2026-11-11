@@ -133,3 +133,29 @@ test("datasheet links to the same PDF (Widen view vs download URL) are shown onc
   assert.equal(links.length, 2, out);
   assert.ok(links.some((l) => l.includes("#page=1")), "page anchor kept as a separate link");
 });
+
+test("family designation (STM32L152xC) is a family match, never a typo", async () => {
+  const { isFamilyDesignation, familyDesignationPattern } = await import("./rochesterDeterministicAnswers.js");
+  assert.equal(isFamilyDesignation("STM32L152xC"), true);
+  assert.equal(isFamilyDesignation("74HCxx"), true);
+  assert.equal(isFamilyDesignation("MAX232"), false);
+  assert.equal(isFamilyDesignation("MC14528BCPG"), false);
+  const re = familyDesignationPattern("STM32L152xC");
+  assert.ok(re.test("stm32l152vch6") && re.test("stm32l152rct6"));
+  assert.ok(!re.test("stm32l151vct6") && !re.test("stm32l152vbt6"));
+
+  const catalog = [
+    { title: "STM32L152VCH6 | STM", url: "https://www.rocelec.com/part/x-STM32L152VCH6", snippet: "Manufacturer OPN: STM32L152VCH6", sourceType: "catalog", officialCatalogRecord: true },
+    { title: "STM32L152RCT6 | STM", url: "https://www.rocelec.com/part/x-STM32L152RCT6", snippet: "Manufacturer OPN: STM32L152RCT6", sourceType: "catalog", officialCatalogRecord: true },
+  ];
+  const datasheet = { title: "STM32L151VCT6TR — Features (p.1)", sourceType: "datasheet", listProductMpn: "STM32L151VCT6TR", snippet: "STM32L151xC and STM32L152xC devices… Features" };
+  const m = resolveEvidencePartMatch([...catalog, datasheet], "STM32L152xC");
+  assert.equal(m.exact, true, "no near-miss for a family designation");
+  assert.equal(m.familyMatch.kind, "family");
+  assert.deepEqual(m.familyMatch.catalogMatches, ["STM32L152VCH6", "STM32L152RCT6"]);
+  assert.equal(m.familyMatch.documentedInDatasheet, true);
+  const note = buildMpnRelationshipNote(m.familyMatch);
+  assert.match(note, /family designation/);
+  assert.match(note, /NOT a typo/);
+  assert.match(note, /\*\*STM32L152VCH6\*\*, \*\*STM32L152RCT6\*\*/);
+});

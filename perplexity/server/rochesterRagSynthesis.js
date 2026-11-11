@@ -21,7 +21,11 @@ export function ragGroqBudget(baseBudget = {}) {
     maxSearchBlockChars: Math.min(10_000, Math.max(baseBudget.maxSearchBlockChars ?? 5_500, 7_500)),
     snippetChars: Math.min(1_800, Math.max(baseBudget.snippetChars ?? 320, ragSnippetChars())),
     maxAssistantChars: Math.min(2_400, Math.max(baseBudget.maxAssistantChars ?? 1_200, 1_600)),
-    maxInputChars: Math.min(20_000, Math.max(baseBudget.maxInputChars ?? 12_000, 14_000)),
+    // The Rochester system prompt alone is ~20k chars. A 20k cap made
+    // fitGroqSynthesisPayload drop EVERY prior turn on datasheet-RAG turns, so
+    // the model never saw the conversation ("give me its datasheet" lost "it").
+    // gpt-4.1-mini has ample context; ~48k chars ≈ 12k tokens.
+    maxInputChars: Math.min(80_000, Math.max(baseBudget.maxInputChars ?? 26_000, 48_000)),
     maxHistoryMessages: Math.min(10, Math.max(baseBudget.maxHistoryMessages ?? 6, 8)),
   };
 }

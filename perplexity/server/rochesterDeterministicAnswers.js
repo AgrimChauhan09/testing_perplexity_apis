@@ -739,8 +739,77 @@ function documentPartsOfRow(row = {}) {
  *
  * @returns {null | { kind: "base"|"variant", requestedPart, listedPart, documentParts: string[] }}
  */
+/**
+ * Manufacturer family designation with lowercase "x" placeholders
+ * (STM32L152xC, LM317x, 74HCxx) — not an orderable MPN and never a typo.
+ */
+export function isFamilyDesignation(token = "") {
+  const t = String(token || "").trim();
+  if (isDigitPlaceholderDesignation(t)) return true;
+  return t.length >= 5 && /[A-Z]/.test(t) && /\d/.test(t) && /x/.test(t) && /^[A-Za-z0-9-]+$/.test(t);
+}
+
+/**
+ * Intel-style designation with an uppercase "X" digit placeholder right after
+ * the leading digits: 8XC196KB = 80C196KB / 83C196KB / 87C196KB, 8XC51FX.
+ * (XC9572XL etc. do not match — they don't start with digits.)
+ */
+export function isDigitPlaceholderDesignation(token = "") {
+  return /^\d{1,2}X[A-Z]{1,2}\d{2,}[A-Z0-9]*$/.test(String(token || "").trim());
+}
+
+/** Pattern over normalized part keys: each placeholder "x" = one alphanumeric. */
+export function familyDesignationPattern(token = "") {
+  const raw = String(token || "").trim();
+  if (isDigitPlaceholderDesignation(raw)) {
+    // Orderable lines carry package/grade prefixes: AN80C196KB, EE80C196KB-16.
+    const [, lead, rest] = raw.match(/^(\d{1,2})X(.+)$/);
+    const esc = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+    return new RegExp(`^[a-z]{0,3}${esc(lead)}[0-9]${esc(rest)}`);
+  }
+  const body = [...raw]
+    .filter((c) => !/[-\s/]/.test(c))
+    .map((c) => (c === "x" ? "[a-z0-9]" : c.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+    .join("");
+  return new RegExp(`^${body}`);
+}
+
+function resolveFamilyDesignationMatch(results = [], designation = "") {
+  const pattern = familyDesignationPattern(designation);
+  const literal = normalizePartKey(designation);
+  const rows = Array.isArray(results) ? results : [];
+  const catalogMatches = [];
+  let documented = false;
+  for (const row of rows) {
+    const listed = String(
+      (row.officialCatalogRecord || row.sourceType === "catalog" ? listedPartFromCatalogItem(row, "") : "") ||
+        row.listProductMpn ||
+        ""
+    )
+      .trim()
+      .split(/\s+/)[0];
+    if (listed && pattern.test(normalizePartKey(listed)) && !catalogMatches.includes(listed)) {
+      if (row.officialCatalogRecord || row.sourceType === "catalog") catalogMatches.push(listed);
+    }
+    const blob = normalizePartKey(`${row.snippet || ""} ${row.text || ""} ${row.documentParts || ""}`);
+    if (row.sourceType === "datasheet" && (blob.includes(literal) || documentPartsOfRow(row).some((p) => pattern.test(normalizePartKey(p))))) {
+      documented = true;
+    }
+  }
+  if (!catalogMatches.length && !documented) return null;
+  return {
+    kind: "family",
+    requestedPart: designation,
+    listedPart: catalogMatches[0] || "",
+    catalogMatches,
+    documentParts: catalogMatches,
+    documentedInDatasheet: documented,
+  };
+}
+
 export function resolveDocumentedFamilyMatch(results = [], requestedPart = "") {
   const req = String(requestedPart || "").trim();
+  if (isFamilyDesignation(req)) return resolveFamilyDesignationMatch(results, req);
   const reqKey = normalizePartKey(req);
   if (!reqKey || reqKey.length < 4) return null;
   for (const row of Array.isArray(results) ? results : []) {
@@ -798,7 +867,7 @@ export function resolveEvidencePartMatch(results = [], requestedPart = "") {
     // verified match for technical purposes — never a "did you mean" typo.
     const family = resolveDocumentedFamilyMatch(results, req);
     if (family) {
-      const pdf = pickBestDatasheetUrl(results, family.listedPart);
+      const pdf = pickBestDatasheetUrl(results, family.listedPart || req);
       return {
         exact: true,
         familyMatch: family,
@@ -1034,9 +1103,54 @@ export async function ensureDatasheetEvidence(results = [], part = "", clientCon
   return merged;
 }
 
+/**
+ * "Datasheet for 8XC196KB / STM32L152xC": a family designation has no single
+ * catalogue line, so link the retrieved datasheet(s) that document the family
+ * plus the PDFs of matching catalogue lines — never a "did you mean" typo reply.
+ */
+function buildFamilyDatasheetAnswer(results = [], designation = "") {
+  const family = resolveDocumentedFamilyMatch(results, designation);
+  if (!family) return "";
+  const pattern = familyDesignationPattern(designation);
+  const literal = normalizePartKey(designation);
+  const links = [];
+  const seen = new Set();
+  const add = (label, url) => {
+    const u = String(url || "").trim();
+    if (!u || !/^https?:\/\//i.test(u)) return;
+    const key = u.split("#")[0].toLowerCase();
+    if (seen.has(key) || links.length >= 4) return;
+    seen.add(key);
+    links.push(`[${label} datasheet (PDF)](${u})`);
+  };
+  for (const row of Array.isArray(results) ? results : []) {
+    if (row.sourceType !== "datasheet") continue;
+    const blob = normalizePartKey(`${row.snippet || ""} ${row.text || ""}`);
+    const documents =
+      blob.includes(literal) || documentPartsOfRow(row).some((p) => pattern.test(normalizePartKey(p)));
+    if (documents) add(String(row.listProductMpn || designation).trim(), datasheetUrlFromResult(row));
+  }
+  for (const listed of family.catalogMatches || []) {
+    add(listed, pickBestDatasheetUrl(results, listed)?.url);
+  }
+  if (!links.length) return "";
+  const listed = (family.catalogMatches || []).slice(0, 8);
+  const intro =
+    `**${designation}** is a manufacturer family designation (the "x"/"X" stands for a variant digit or letter), ` +
+    `not a single orderable part, so the datasheet${links.length > 1 ? "s" : ""} below cover${links.length > 1 ? "" : "s"} the family.` +
+    (listed.length
+      ? ` Rochester catalogue lines in this family: ${listed.map((p) => `**${p}**`).join(", ")} — check the variant's speed grade, package, and temperature range against the datasheet before ordering.`
+      : "");
+  return [intro, "", "## Datasheet", "", links.join("\n\n")].join("\n");
+}
+
 /** Datasheet turn: PDF section only when verified; otherwise short prose — no empty ## Datasheet. */
 export function buildRochesterDatasheetAnswer(results = [], part = "") {
   const mpn = String(part || "").trim();
+  if (isFamilyDesignation(mpn)) {
+    const familyAnswer = buildFamilyDatasheetAnswer(results, mpn);
+    if (familyAnswer) return familyAnswer;
+  }
   const pdf = pickBestDatasheetUrl(results, mpn);
   const ds = formatDatasheetMarkdownSection(mpn, pdf?.url);
   if (ds) return consolidateDatasheetMarkdown(ds);

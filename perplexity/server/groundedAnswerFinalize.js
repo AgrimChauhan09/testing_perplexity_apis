@@ -585,6 +585,15 @@ function pdfUrlForPart(searchResults = [], part = "") {
   return pickBestDatasheetUrl(searchResults, part)?.url || lookupTestpackDatasheetUrl(part) || "";
 }
 
+/** Short reply whose purpose is to ask the user which part number they mean. */
+export function isPartClarificationReply(text = "") {
+  const t = String(text || "").replace(/\n#{1,3}\s*Datasheet\b[\s\S]*$/i, "").trim();
+  if (!t || t.length > 600) return false;
+  return /\b(please\s+(?:provide|share|specify|confirm|tell me)|could you (?:provide|share|specify|confirm)|which (?:exact )?(?:part|mpn|device|model))\b[^.?\n]*\b(part(?:\s+number)?|mpn|opn|model|device)\b/i.test(
+    t
+  );
+}
+
 function injectVerifiedDatasheetLinks(body = "", searchResults = [], options = {}) {
   let out = String(body || "");
   const userQuery = options.query || options.userQuery || "";
@@ -605,7 +614,23 @@ function injectVerifiedDatasheetLinks(body = "", searchResults = [], options = {
     searchResults,
     messages: options.messages || [],
   });
+  // A reply that asks the user which part they mean must not carry a PDF for
+  // some other part (the "STM32L496 datasheet under 'which MPN?'" bug).
+  if (isPartClarificationReply(out)) return stripDatasheetSections(out);
+  // Only link a datasheet for a part this turn is actually about: the active
+  // topic, a part the user named, or a part the answer itself discusses. The
+  // most-frequent MPN in retrieval hits alone is NOT evidence of relevance.
+  const bodyKey = normalizePartKey(out);
+  const groundedKeys = new Set(
+    [options.topicHint, ...extractPartCandidates(userQuery, { max: 4 })]
+      .filter(Boolean)
+      .map((p) => normalizePartKey(p))
+  );
   const entries = parts
+    .filter((part) => {
+      const key = normalizePartKey(part);
+      return key && (groundedKeys.has(key) || bodyKey.includes(key));
+    })
     .map((part) => ({ part, url: pdfUrlForPart(searchResults, part) }))
     .filter((row) => row.url);
   if (!entries.length) return out;
@@ -690,6 +715,8 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
       conversationState: options.conversationState || null,
     });
   }
+  // The model may also write a PDF link itself; never under a "which part?" reply.
+  if (isPartClarificationReply(body)) body = stripDatasheetSections(body);
   body = body.replace(/\[([^\]]+)\]\(\s*\)/g, "$1");
 
   if (datasheetOnly) {
@@ -724,6 +751,9 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     parametricResearch: Boolean(options.parametricResearch),
     omitOfficialSources: Boolean(options.omitOfficialSources),
   });
+  // "Which part do you mean?" has no subject yet — any source list (shown as
+  // Datasheet chips in the widget) would be an unrelated retrieval hit.
+  if (official && isPartClarificationReply(body)) official = "";
   // The answer body already exposes the single canonical PDF. Do not print
   // the same datasheet a second time under Official sources.
   if (/^#{1,3}\s*Datasheet\b/im.test(body) && official) {

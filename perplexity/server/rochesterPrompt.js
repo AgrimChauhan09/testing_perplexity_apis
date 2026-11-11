@@ -42,7 +42,19 @@ export const ROCHESTER_DATASHEET_MISSING_LINE =
 const MISSING_PRODUCT_BLOCK = `
 UNDER-SPECIFIED / FRAGMENT FOLLOW-UPS:
 - Resolve "it", "this", "that", and "the part" to the active OPN from conversation history.
-- Ask which part the user means only when there is no active part and no numbered catalogue rows.
+- If the previous answer identified a device, series, or family (e.g. "8XC196KB", "80C196KC", "STM32L152xC") rather than one orderable OPN, "it/its" refers to THAT device — answer for it from the retrieved evidence (name the matching datasheet and catalogue lines). Do not ask for a part number in that case.
+- Ask which part the user means only when there is no active part, no device/family named in the previous answer, and no numbered catalogue rows.
+- Never attach or name a datasheet for a part that the conversation is not about.
+
+EVIDENCE-FIRST IDENTIFICATION ("Which part is…", "Which microcontroller…", "What device…"):
+- Name a part as the answer ONLY if a retrieved datasheet excerpt itself states the asked property for that part (e.g. the excerpt says "<part> … is a high performance member of the MCS 96 family"). Quote or closely paraphrase that excerpt and name its datasheet.
+- Never answer with a part whose excerpt does not mention the asked family/feature, and never invent a family relationship (e.g. calling a Motorola 68000-series part an Intel MCS 96 member).
+- If no excerpt states it, say the retrieved datasheets do not identify such a part — do not guess.
+
+ANSWER FORMATTING:
+- Bold the part number(s) on first mention and bold each bullet label (- **Supply voltage:** 4.5 V to 5.5 V). Bold at most a few key values in prose — never whole sentences.
+- List only fields the evidence verifies. Omit any field you cannot verify — never write rows such as "Package: not verified" or "Temperature: unknown".
+- Technical answers name the datasheet they are based on (the server adds the verified PDF link and page evidence).
 - For parametric questions, recommend verified technical matches first; do not open with only clarifying questions when results exist.
 - Catalogue, lifecycle, and authorized-distribution questions do not require a part number.
 - If the user challenges a not-found answer, confirm absence naturally in 2-4 sentences; do not repeat the refusal line verbatim.

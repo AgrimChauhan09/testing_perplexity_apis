@@ -113,6 +113,9 @@ export function pruneHollowDatasheetSections(text = "") {
   return out.replace(/\n{3,}/g, "\n\n").trim();
 }
 
+const COMMERCIAL_GUARANTEE_RE =
+  /\b(stock|inventory|availab|deliver|ship|lead[- ]time|price|pricing|cost|quote|allocation|supply|order|in time|on time|warrant)/i;
+
 function mentionsUnsupportedGuarantee(text = "") {
   return (
     /\bguarantee(?:d|s)?\b/i.test(text) &&
@@ -328,8 +331,19 @@ export function validateRochesterAnswer(text = "", options = {}) {
   }
 
   if (mentionsUnsupportedGuarantee(out)) {
-    out = out.replace(/\bguarantee(?:d|s)?\b/gi, "must be confirmed with Rochester for your specific order");
-    issues.push("unsupported_guarantee");
+    // Only commercial promises are unsupported. Datasheet language such as
+    // "guaranteed maximum operating frequency" / "guaranteed by design" is a
+    // technical fact and rewriting it produced broken sentences.
+    let rewrote = false;
+    out = out.replace(/[^.!?\n]*\bguarantee(?:d|s)?\b[^.!?\n]*[.!?]?/gi, (sentence) => {
+      if (!COMMERCIAL_GUARANTEE_RE.test(sentence) || /\b(do not|cannot|can't|not|no) guarantee/i.test(sentence)) {
+        return sentence;
+      }
+      rewrote = true;
+      const lead = sentence.match(/^\s*/)[0];
+      return `${lead}Availability, pricing, and delivery must be confirmed with Rochester for your specific order.`;
+    });
+    if (rewrote) issues.push("unsupported_guarantee");
   }
 
   if (/\bI couldn't find this information\b/i.test(out) && /\bCONFIRM_ABSENCE\b/i.test(options.turnHint || "")) {
