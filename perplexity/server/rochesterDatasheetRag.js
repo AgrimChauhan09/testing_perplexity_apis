@@ -65,6 +65,75 @@ const RAG_PROFILES_URL = new URL(
   "../../rochester-product-discovery/src/rag/manufacturerProfiles.js",
   import.meta.url
 ).href;
+const RAG_DOCUMENT_SCOPE_URL = new URL(
+  "../../rochester-product-discovery/src/rag/retrieval/documentScopedSearch.js",
+  import.meta.url
+).href;
+
+/**
+ * Named-part turns: if the retrieved chunks do not contain what was asked,
+ * search the part's whole datasheet (bounded to that document) before any
+ * web fallback, and report evidence coverage for the answer prompt.
+ */
+async function withPartDocumentEvidence(out, query, topK, options = {}) {
+  const requestedPart = out?.requestedPart || options.requestedPart || "";
+  if (!requestedPart || options.comparisonParts?.length || out?.comparisonParts?.length >= 2) return out;
+  try {
+    const [{ ensurePartDocumentEvidence }, { listDatasheetRagProfiles, profileChunksPath }] = await Promise.all([
+      import(RAG_DOCUMENT_SCOPE_URL),
+      import(RAG_PROFILES_URL),
+    ]);
+    const chunksPaths = listDatasheetRagProfiles().map((p) => profileChunksPath(p));
+    const ensured = await ensurePartDocumentEvidence({
+      hits: out.results || [],
+      query,
+      requestedPart,
+      chunksPaths,
+      docTopK: Math.min(4, Math.max(2, Math.ceil(topK / 2))),
+    });
+    if (ensured.documentScoped.triggered) {
+      console.info(
+        "[Rochester RAG] whole-datasheet pass",
+        JSON.stringify({
+          requestedPart,
+          documents: ensured.documentScoped.documentIds.length,
+          added: ensured.documentScoped.added,
+          coverageBefore: Number(ensured.documentScoped.coverageBefore.ratio.toFixed(2)),
+          coverageAfter: Number(ensured.coverage.ratio.toFixed(2)),
+          missing: ensured.coverage.missing,
+        })
+      );
+    }
+    // A general part-profile query lists many section names; "missing" terms
+    // there are not unanswered questions, so only specific asks report gaps.
+    const { PART_PROFILE_RAG_TERMS } = await import("./rochesterInformationNeed.js");
+    const coverage = query.includes(PART_PROFILE_RAG_TERMS)
+      ? { ...ensured.coverage, covered: true, missing: [], profileQuery: true }
+      : ensured.coverage;
+    return {
+      ...out,
+      results: ensured.hits.map((h) => ({
+        chunkId: h.chunkId,
+        text: h.text,
+        similarity: h.similarity ?? h.hybridScore ?? null,
+        distance: h.distance ?? null,
+        product: h.product,
+        series: h.series,
+        section: h.section,
+        page: h.page,
+        datasheet: h.datasheet,
+        documentId: h.documentId,
+        metadata: h.metadata,
+      })),
+      topK: ensured.hits.length,
+      evidenceCoverage: coverage,
+      documentScopedSearch: ensured.documentScoped,
+    };
+  } catch (err) {
+    console.warn("[Rochester RAG] whole-datasheet pass skipped:", err?.message || err);
+    return out;
+  }
+}
 
 /** Reuse the server Transformers.js pipeline (Xenova/all-MiniLM-L6-v2) — same runtime as BGE reranker. */
 async function createPerplexityRagEmbedder() {
@@ -180,6 +249,15 @@ export function ragHitsToSearchResults(hits = []) {
       sourceType: "datasheet",
       officialTechnicalPdf: Boolean(verified),
       listProductMpn: part,
+      // Kept so the answer can link the exact page/section that was used.
+      pdfPage: h.page != null && Number.isFinite(Number(h.page)) ? Number(h.page) : null,
+      pdfSection: h.section || null,
+      // Verified part identity of the datasheet (base/generic + orderable
+      // variants from its ordering table) — used to tell a documented base
+      // MPN (MC14528B) from a typo of the catalogue line (MC14528BCPG).
+      listProductGeneric: h.metadata?.productGeneric || h.series || null,
+      documentParts: h.metadata?.documentParts || null,
+      documentId: h.documentId || h.metadata?.documentId || null,
     };
   });
 }
@@ -372,6 +450,11 @@ export async function searchDatasheetRagForProductList(
 }
 
 export async function searchDatasheetRag(query, topK = 5, options = {}) {
+  const out = await searchDatasheetRagCore(query, topK, options);
+  return withPartDocumentEvidence(out, String(query || "").trim(), topK, options);
+}
+
+async function searchDatasheetRagCore(query, topK = 5, options = {}) {
   const q = String(query || "").trim();
   if (!q) throw new Error("query is required");
 

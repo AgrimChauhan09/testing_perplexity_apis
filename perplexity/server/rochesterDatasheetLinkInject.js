@@ -197,7 +197,12 @@ export function consolidateDatasheetMarkdown(text = "") {
   let match;
   while ((match = linkRe.exec(raw))) {
     const full = match[0];
-    const url = match[1];
+    // Compare the normalized document URL (Widen view vs download forms of the
+    // same PDF are one document); keep #page anchors distinct.
+    const hashAt = match[1].indexOf("#");
+    const base = hashAt >= 0 ? match[1].slice(0, hashAt) : match[1];
+    const fragment = hashAt >= 0 ? match[1].slice(hashAt) : "";
+    const url = `${sanitizeCitationUrl(base) || base}${fragment}`;
     const key = url.toLowerCase();
     if (seenUrl.has(key)) continue;
     seenUrl.add(key);

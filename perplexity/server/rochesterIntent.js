@@ -3,6 +3,9 @@
  * Drives turn instructions and validation — not tied to specific test cases or MPNs.
  */
 
+import { isEngineeringHowManyQuestion, isEngineeringSpecNumericTurn } from "./rochesterEngineeringSignals.js";
+import { isDocumentCitedAsEvidence } from "./rochesterInformationNeed.js";
+
 const INTENTS = {
   SOURCING_DOCUMENTATION_FOLLOWUP: "SOURCING_DOCUMENTATION_FOLLOWUP",
   EXACT_PART_LOOKUP: "EXACT_PART_LOOKUP",
@@ -73,14 +76,21 @@ export function classifyRochesterIntent(question = "", conversationState = null)
     );
   }
 
-  if (hasAny(lower, [/\bdatasheet\b/, /\bpdf\b/, /\bcompliance\b/, /\bcertificate\b/, /\brohs\b/, /\breach\b/, /\beccn\b/, /\bitar\b/, /\bear\b/])) {
+  if (isDocumentCitedAsEvidence(q)) {
+    // Datasheet named only as the evidence source — this is a part technical question.
+    promptHints.push(
+      "Intent: PART_TECHNICAL_QUESTION (datasheet-cited). Answer the technical question directly from datasheet evidence, then cite the verified PDF. Never reply with only a datasheet link."
+    );
+  } else if (hasAny(lower, [/\bdatasheet\b/, /\bpdf\b/, /\bcompliance\b/, /\bcertificate\b/, /\brohs\b/, /\breach\b/, /\beccn\b/, /\bitar\b/, /\bear\b/])) {
     secondary.push(INTENTS.DATASHEET_DOCS);
     promptHints.push(
       "Intent: DATASHEET_DOCS / COMPLIANCE. Prefer OFFICIAL DATASHEET PDF and product-page fields; mark unknown specs explicitly."
     );
   }
 
+  const engineeringNumeric = isEngineeringSpecNumericTurn(q) || isEngineeringHowManyQuestion(q);
   if (
+    !engineeringNumeric &&
     hasAny(lower, [
       /\b(stock|in stock|availability|price|pricing|moq|quote|rfq|cost|quantity|qty|units?)\b/,
     ])

@@ -72,3 +72,30 @@ export function logRochesterPipeline(stage = "", data = {}) {
     data && typeof data === "object" ? JSON.stringify(data) : String(data);
   console.info(`${PREFIX} ${stage} ${payload}`);
 }
+
+/** Compact routing snapshot for one Rochester request (no secrets or full prompts). */
+export function summarizeRochesterRequestRouting(meta = {}) {
+  return {
+    correlationId: meta.correlationId || undefined,
+    conversationId: meta.conversationId || undefined,
+    userIntent: meta.userIntent || meta.turnId || undefined,
+    intentReason: meta.intentReason || undefined,
+    activeMpn: meta.activeMpn || undefined,
+    followUp: meta.isFollowUp,
+    narrowFollowUp: meta.isNarrowFollowUp,
+    commerceClass: meta.commerceClass,
+    responseMode: meta.turnId || meta.responseMode,
+    tools: meta.tools,
+    instructionBlocks: meta.instructionBlocks,
+    constraintsIncluded: meta.includesConversationConstraints,
+    promptBlockIncluded: meta.includesPromptBlock,
+    historyMessages: meta.historyMessageCount,
+    ragMode: meta.datasheetRagMode,
+    ragFallback: meta.ragPerplexityFallbackTurn,
+    retrievalCounts: meta.retrievalCounts,
+    evidenceMpns: meta.evidenceMpns,
+    model: meta.model,
+    status: meta.status,
+    error: meta.error,
+  };
+}

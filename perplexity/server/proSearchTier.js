@@ -93,6 +93,7 @@ import {
   isRochesterSpecAndDatasheetQuery,
   ensureDatasheetEvidence,
   isRochesterCatalogLookupQuery,
+  isRochesterAvailabilityOrPriceAsk,
   isRochesterDatasheetTurn,
   isRochesterSpecLookupQuery,
   isRochesterProductListTurn,
@@ -106,6 +107,7 @@ import {
   isPartIdentificationQuery,
   rochesterUserRequestedOfficialSources,
   resolveEvidencePartMatch,
+  resolveDocumentedFamilyMatch,
   buildRochesterNearMissEvidenceAnswer,
   isRochesterTechnicalAndCommerceQuery,
   shouldReplaceWithNearMissEvidenceAnswer,
@@ -128,6 +130,9 @@ import {
   normalizePartKey,
   sanitizeDisplayMpn,
 } from "./partNumbers.js";
+import { buildPartScopedRagQuery } from "./rochesterInformationNeed.js";
+import { ensureReachableDatasheetUrls } from "./rochesterDatasheetLinks.js";
+import { composeEvidenceNotes } from "./rochesterEvidenceNotes.js";
 import {
   buildRochesterProductMemory,
   formatProductMemoryForSynthesis,
@@ -648,6 +653,7 @@ export function buildProSynthesisPayload(
   const topicLabel = formatTopicLabel(topicHint);
   let bodyInstructions;
   if (clientConfig.clientId === "rochester-electronics") {
+    const turnComposeMeta = isRochesterPipelineDebug() ? {} : null;
     bodyInstructions = buildRochesterTurnInstructions({
       messages: incoming,
       question,
@@ -663,7 +669,23 @@ export function buildProSynthesisPayload(
       parametricContext: options.parametricContext || null,
       policyInformationalTurn: Boolean(options.ragPolicyTurn),
       ragPerplexityFallbackTurn: Boolean(options.ragPerplexityFallbackTurn),
+      _composeMeta: turnComposeMeta,
     });
+    if (turnComposeMeta && Object.keys(turnComposeMeta).length) {
+      logRochesterPipeline("TURN_INSTRUCTIONS", {
+        turnId: turnComposeMeta.turnId,
+        routing: turnComposeMeta.routing || undefined,
+        instructionBlocks: turnComposeMeta.instructionBlocks,
+        includesConversationConstraints: turnComposeMeta.includesConversationConstraints,
+        includesPromptBlock: turnComposeMeta.includesPromptBlock,
+        activeMpn: topicLabel || options.conversationState?.partNumbers?.slice(-1)[0] || null,
+        questionPreview: question.slice(0, 160),
+        bodyInstructionChars: bodyInstructions.length,
+        historyMessageCount: history.length + 1,
+        datasheetRagMode: Boolean(options.datasheetRagMode),
+        ragPerplexityFallbackTurn: Boolean(options.ragPerplexityFallbackTurn),
+      });
+    }
   } else if (isNarrowFollowUp) {
     bodyInstructions =
       (topicLabel
@@ -1002,7 +1024,7 @@ export async function streamProTierAnswer({
       searchQuery = userQuery;
     } else if (convEarly.confirmedMpn) {
       topicHint = convEarly.confirmedMpn;
-      searchQuery = `${convEarly.confirmedMpn} recommended operating conditions supply voltage package absolute maximum ratings datasheet`;
+      searchQuery = buildPartScopedRagQuery(convEarly.confirmedMpn, userQuery);
       isFollowUp = false;
       isNarrowFollowUp = false;
     }
@@ -1554,6 +1576,8 @@ export async function streamProTierAnswer({
   let lastRagRoute = "";
   let lastScopeValidation = null;
   let parametricExactMatches = null;
+  // Evidence coverage of the asked terms in the final datasheet hits (fix F).
+  let ragEvidenceCoverage = null;
   const requestedComparison = isRochesterClient
     ? resolveComparisonPairFromThread(messages, userQuery)
     : { pair: [], needsClarification: false };
@@ -1697,9 +1721,11 @@ export async function streamProTierAnswer({
           requestedComparison.pair.length >= 2
             ? `${requestedComparison.pair[0]} ${requestedComparison.pair[1]} compare technical specifications package electrical characteristics datasheet ${userQuery}`
             : namedPart && isEngineeringSpecNumericTurn(userQuery)
-            ? `${namedPart} operating junction temperature range recommended operating conditions absolute maximum ratings datasheet`
+            ? `${buildPartScopedRagQuery(namedPart, userQuery, { partHints: [topicHint] })} recommended operating conditions absolute maximum ratings`
             : namedPart
-              ? `${namedPart} recommended operating conditions supply voltage package absolute maximum ratings datasheet`
+              ? // Retrieve the sections that answer THIS question (timers, pinout, RDS(on)…);
+                // bare-part / "tell me more" turns fall back to the general part profile.
+                buildPartScopedRagQuery(namedPart, userQuery, { partHints: [topicHint] })
               : searchQuery || userQuery;
         const ragOut = await searchDatasheetRag(ragQuery, topK, {
           ...ragCallOpts,
@@ -1711,6 +1737,7 @@ export async function streamProTierAnswer({
               : namedPart || topicHint || undefined,
         });
         ragNumericClock = ragOut.numericClock ?? null;
+        ragEvidenceCoverage = ragOut.evidenceCoverage || null;
         lastRagRoute = ragOut.route || "";
         lastScopeValidation = ragOut.scopeValidation || null;
         if (isRochesterPipelineDebug()) {
@@ -1742,6 +1769,7 @@ export async function streamProTierAnswer({
             requestedPart: namedPart || topicHint,
           });
           ragNumericClock = forced.numericClock ?? ragNumericClock;
+          ragEvidenceCoverage = forced.evidenceCoverage || ragEvidenceCoverage;
           searchResults = ragHitsToSearchResults(forced.results);
           console.info(
             "[Rochester retrieval] " +
@@ -1755,7 +1783,7 @@ export async function streamProTierAnswer({
         } else if (ragOut.route === "mixed") {
           ragMixedTurn = true;
           const mixedQuery = ragOut.requestedPart
-            ? `${ragOut.requestedPart} Rochester datasheet specifications`
+            ? buildPartScopedRagQuery(ragOut.requestedPart, userQuery, { partHints: [topicHint] })
             : `${userQuery} Rochester parts datasheet`;
           const mixedOut = await searchDatasheetRag(mixedQuery, topK, {
             ...ragCallOpts,
@@ -1763,6 +1791,7 @@ export async function streamProTierAnswer({
             requestedPart: ragOut.requestedPart || topicHint || undefined,
           });
           ragNumericClock = mixedOut.numericClock ?? ragNumericClock;
+          ragEvidenceCoverage = mixedOut.evidenceCoverage || ragEvidenceCoverage;
           searchResults = ragHitsToSearchResults(mixedOut.results);
           console.info(
             "[Rochester retrieval] " +
@@ -1798,7 +1827,14 @@ export async function streamProTierAnswer({
             )
           ).flat();
           if (catalog.length) {
-            searchResults = dedupeCatalogSearchResults([...catalog, ...searchResults]);
+            // dedupeCatalogSearchResults keeps ONLY catalogue rows. Passing the
+            // merged list here silently discarded every retrieved datasheet
+            // chunk whenever the part had a catalogue record, so the model
+            // answered specs from catalogue fields (or invented them).
+            const datasheetRows = (searchResults || []).filter(
+              (r) => r?.sourceType !== "catalog" && !r?.officialCatalogRecord
+            );
+            searchResults = [...dedupeCatalogSearchResults([...catalog, ...searchResults]), ...datasheetRows];
             catalogResults = dedupeCatalogSearchResults(catalog, 24);
           }
         }
@@ -2167,7 +2203,8 @@ export async function streamProTierAnswer({
         (r) => r.sourceType === "datasheet" || r.officialTechnicalPdf
       );
       if (isRochester && datasheetRows.length) {
-        searchResults = dedupeCatalogSearchResults([...catalogResults, ...datasheetRows], 24);
+        // Catalogue rows deduped, datasheet rows kept (the dedupe drops non-catalogue rows).
+        searchResults = [...dedupeCatalogSearchResults(catalogResults, 24), ...datasheetRows];
       } else {
         searchResults = [];
       }
@@ -2215,6 +2252,18 @@ export async function streamProTierAnswer({
   }
 
   const isRochester = clientConfig.clientId === "rochester-electronics";
+  // Never hand the model or the user a datasheet URL the viewer cannot open:
+  // probe each distinct PDF (cached), swap broken ones for a reachable
+  // alternative for the same part, or drop them from evidence.
+  if (isRochester && Array.isArray(searchResults) && searchResults.length) {
+    try {
+      searchResults = await ensureReachableDatasheetUrls(searchResults, {
+        parts: [topicHint, ...extractPartCandidates(userQuery, { max: 2 })].filter(Boolean),
+      });
+    } catch (err) {
+      console.warn("[Rochester datasheet] reachability check skipped:", err?.message || err);
+    }
+  }
   const datasheetTurn = isRochester && isRochesterDatasheetTurn(userQuery, topicHint);
   const catalogUserPart =
     extractRequestedCatalogPart(userQuery) || extractPartCandidates(userQuery, { max: 1 })[0];
@@ -2340,7 +2389,11 @@ export async function streamProTierAnswer({
     catalogLookupTurn &&
     !specLookupTurn &&
     commerceSupplement &&
-    !isRochesterTechnicalAndCommerceQuery(userQuery)
+    !isRochesterTechnicalAndCommerceQuery(userQuery) &&
+    // The stock/price template answers ONLY stock/availability/price asks.
+    // "What package and shipping options does X come in?" is a datasheet
+    // question and must be synthesized from catalogue + datasheet evidence.
+    isRochesterAvailabilityOrPriceAsk(userQuery)
   ) {
     rochesterDeterministicAnswer = buildRochesterPartAvailabilityAnswer(
       searchResults,
@@ -2595,9 +2648,23 @@ export async function streamProTierAnswer({
     ragMixedTurn: ragMixedTurn,
     ragPerplexityFallbackTurn,
     productListCount: rochesterProductListCount,
-    conversationConstraintsText: rochesterActiveConstraints
-      ? formatConstraintsForSynthesis(rochesterActiveConstraints)
-      : "",
+    conversationConstraintsText: [
+      rochesterActiveConstraints ? formatConstraintsForSynthesis(rochesterActiveConstraints) : "",
+      // D + F: verified MPN relationship and datasheet evidence coverage.
+      clientConfig.clientId === "rochester-electronics"
+        ? composeEvidenceNotes({
+            familyMatch: resolveDocumentedFamilyMatch(
+              searchResults,
+              extractRequestedCatalogPart(userQuery) ||
+                extractPartCandidates(userQuery, { max: 1 })[0] ||
+                topicHint
+            ),
+            coverage: ragEvidenceCoverage,
+          })
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
     parametricContext,
     ragPolicyTurn,
   });
@@ -2931,6 +2998,7 @@ export async function streamProTierAnswer({
       parametricResearch: isRochesterParametricEngineeringQuery(userQuery),
       omitOfficialSources: isRochester && !wantOfficialSources,
       partIdentityConfirmTurn,
+      enforceVerifiedPdfLinks: isRochester,
     });
   }
 
