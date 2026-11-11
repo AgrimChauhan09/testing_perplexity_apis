@@ -1,11 +1,11 @@
 import crypto from "node:crypto";
 
-import { chunkCharTargets, tokenEstimate } from "./config.js";
+import { tokenEstimate } from "./config.js";
 import { extractPartCandidates } from "./partNumbers.js";
-import { enrichChunkMetadata } from "./ragChunkMetadata.js";
+import { applyChunkContextHeader, deriveDocumentParts, enrichChunkMetadata } from "./ragChunkMetadata.js";
 
-const MAX_CHUNKS_PER_DOC = 120;
-const MIN_CHUNK_CHARS = 400;
+// Was 120: silently truncated 50/89 REI and 13/13 testpack datasheets.
+const MAX_CHUNKS_PER_DOC = Number(process.env.RAG_MAX_CHUNKS_PER_DOC) || 2000;
 
 const TABLE_PREAMBLE_CUE =
   /\b(?:speed grades?|timing parameters?|clock signals?|instruction cycle|applies to|adsp-|mc\d|table\s+[ivx\d]+)/i;
@@ -32,152 +32,203 @@ function scopePartsFromText(text = "") {
   return [...parts].slice(0, 24);
 }
 
-function isTableLikeLine(line = "") {
-  const t = line.trim();
-  if (!t || t.length < 8) return false;
-  if (/\t/.test(line)) return true;
-  const cols = line.split(/\s{2,}/).filter(Boolean);
-  if (cols.length >= 3 && /\d/.test(t)) return true;
-  return false;
+/* ------------------------------------------------------------------ */
+/* Section chunker                                                     */
+/*                                                                     */
+/* Root-cause fix: the previous splitter flushed a block at every      */
+/* blank line and then silently dropped any piece < 40 chars. With the */
+/* old extractor's blank line after every line that turned each visual */
+/* line into a chunk and deleted every short line (ordering rows, pin  */
+/* names, table cells), and the 120-chunk cap truncated longer PDFs.   */
+/*                                                                     */
+/* Now: lines (with their page) are grouped into blocks; blocks are    */
+/* packed up to a target size sized for the MiniLM embedder (~256      */
+/* tokens); oversized blocks split on line boundaries (tables repeat   */
+/* their header row); NOTHING is dropped; tiny remnants are merged.    */
+/* ------------------------------------------------------------------ */
+
+const DEFAULT_CHUNK_TARGET_CHARS = 900;
+const DEFAULT_CHUNK_MAX_CHARS = 1400;
+const DEFAULT_CHUNK_MERGE_BELOW = 280;
+
+export function sectionChunkTargets(env = process.env) {
+  const target = Number(env.RAG_CHUNK_TARGET_CHARS) || DEFAULT_CHUNK_TARGET_CHARS;
+  const max = Math.max(target, Number(env.RAG_CHUNK_MAX_CHARS) || DEFAULT_CHUNK_MAX_CHARS);
+  const mergeBelow = Number(env.RAG_CHUNK_MERGE_BELOW) || DEFAULT_CHUNK_MERGE_BELOW;
+  return { target, max, mergeBelow };
 }
 
-/** Group consecutive table-like lines; attach device/speed heading lines as table preamble. */
-function splitIntoBlocks(text) {
-  const lines = text.split("\n");
+function isTableRow(line = "") {
+  const t = String(line || "").trim();
+  if (!t) return false;
+  if (/\t/.test(line) || / \| /.test(t)) return true;
+  const cols = line.split(/\s{2,}/).filter(Boolean);
+  return cols.length >= 3 && /\d/.test(t);
+}
+
+/** Section lines -> blocks split on blank lines; each line keeps its page. */
+function sectionLinesToBlocks(sec) {
+  const lines =
+    Array.isArray(sec.lines) && sec.lines.length
+      ? sec.lines
+      : String(sec.text || "")
+          .split("\n")
+          .map((text) => ({ text, page: sec.startPage }));
   const blocks = [];
   let buf = [];
-  let tableRun = 0;
-  let proseLines = [];
-
-  const flush = (type) => {
-    if (!buf.length) return;
-    let body = buf.join("\n").trim();
-    let preambleText = "";
-    let scopeParts = [];
-    if (type === "table") {
-      const pre = linesForPreamble(proseLines);
-      if (pre.length) {
-        preambleText = pre.join("\n");
-        body = `${preambleText}\n${body}`;
-        scopeParts = scopePartsFromText(preambleText);
-      }
+  const flush = () => {
+    if (buf.some((l) => l.text.trim())) {
+      const tableRows = buf.filter((l) => isTableRow(l.text)).length;
+      blocks.push({ lines: buf, isTable: tableRows >= 2 && tableRows / buf.length >= 0.3 });
     }
-    blocks.push({ type, text: body, preambleText, scopeParts });
     buf = [];
-    tableRun = 0;
   };
-
-  for (const line of lines) {
-    const t = line.trim();
-    if (!t) {
-      if (tableRun >= 2) flush("table");
-      else if (buf.length) flush("prose");
-      proseLines = [];
+  for (const l of lines) {
+    const text = String(l.text ?? "").replace(/\s+$/, "");
+    if (!text.trim()) {
+      flush();
       continue;
     }
-    const tableLine = isTableLikeLine(line);
-    if (tableLine) {
-      if (tableRun === 0 && buf.length) {
-        proseLines = [...proseLines, ...buf];
-        flush("prose");
-      }
-      buf.push(line);
-      tableRun += 1;
-    } else {
-      if (tableRun >= 2) flush("table");
-      else if (tableRun === 1) {
-        buf.push(line);
-        tableRun = 0;
-        flush("prose");
-        proseLines = [];
-        continue;
-      }
-      tableRun = 0;
-      buf.push(line);
-      proseLines.push(line);
-      if (proseLines.length > 14) proseLines.shift();
-    }
+    buf.push({ text, page: l.page ?? sec.startPage });
   }
-  if (tableRun >= 2) flush("table");
-  else flush("prose");
-  return blocks.filter((b) => b.text.length >= 20);
+  flush();
+  return blocks;
 }
 
-function slidingWindows(text, targets) {
-  const { target, max, overlap } = targets;
-  const step = Math.max(200, target - overlap);
+function linesLength(lines) {
+  return lines.reduce((n, l) => n + l.text.length + 1, 0);
+}
+
+/** Split one oversized block on line boundaries; tables repeat their header row. */
+function splitOversizedBlock(block, targets) {
   const out = [];
-  if (text.length <= max) return [text];
-  for (let i = 0; i < text.length; i += step) {
-    out.push(text.slice(i, i + max));
-    if (i + max >= text.length) break;
+  const header = block.isTable ? block.lines[0] : null;
+  let cur = [];
+  for (const line of block.lines) {
+    // A single enormous line (rare: unbroken text) is window-split.
+    if (line.text.length > targets.max) {
+      if (cur.length) out.push({ lines: cur, isTable: block.isTable });
+      cur = [];
+      for (let i = 0; i < line.text.length; i += targets.target) {
+        out.push({ lines: [{ text: line.text.slice(i, i + targets.max), page: line.page }], isTable: false });
+      }
+      continue;
+    }
+    if (cur.length && linesLength(cur) + line.text.length + 1 > targets.max) {
+      out.push({ lines: cur, isTable: block.isTable });
+      cur = header && line !== header ? [header] : [];
+    }
+    cur.push(line);
+  }
+  if (cur.length) out.push({ lines: cur, isTable: block.isTable });
+  return out;
+}
+
+/** Device/series header lines just above a table (multi-device datasheets). */
+function tablePreambleScope(prevLines = []) {
+  const pre = linesForPreamble(prevLines.map((l) => l.text));
+  if (!pre.length) return { preambleText: "", scopeParts: [] };
+  const preambleText = pre.join("\n");
+  return { preambleText, scopeParts: scopePartsFromText(preambleText) };
+}
+
+/** Pack blocks of one section into chunk drafts {lines, isTable, scope}. */
+function packSection(sec, targets) {
+  const drafts = [];
+  let cur = { lines: [], tableLines: 0, preambleText: "", scopeParts: [] };
+  let history = [];
+
+  const flush = () => {
+    if (!cur.lines.length) return;
+    drafts.push({
+      section: sec.section,
+      lines: cur.lines,
+      isTable: cur.tableLines >= 2 && cur.tableLines / cur.lines.length >= 0.3,
+      preambleText: cur.preambleText,
+      scopeParts: cur.scopeParts,
+    });
+    cur = { lines: [], tableLines: 0, preambleText: "", scopeParts: [] };
+  };
+
+  for (const block of sectionLinesToBlocks(sec)) {
+    const pieces = linesLength(block.lines) > targets.max ? splitOversizedBlock(block, targets) : [block];
+    for (const piece of pieces) {
+      const size = linesLength(piece.lines);
+      if (cur.lines.length && linesLength(cur.lines) + size > targets.target) flush();
+      if (piece.isTable && !cur.preambleText) {
+        const pre = tablePreambleScope(history.slice(-10));
+        if (pre.scopeParts.length) {
+          cur.preambleText = pre.preambleText;
+          cur.scopeParts = pre.scopeParts;
+        }
+      }
+      if (cur.lines.length) cur.lines.push({ text: "", page: piece.lines[0].page });
+      cur.lines.push(...piece.lines);
+      cur.tableLines += piece.lines.filter((l) => isTableRow(l.text)).length;
+      history = [...history, ...piece.lines].slice(-14);
+      if (linesLength(cur.lines) >= targets.target) flush();
+    }
+  }
+  flush();
+  return drafts;
+}
+
+/** Merge tiny drafts (headings, single rows) into a neighbour instead of dropping them. */
+function mergeSmallDrafts(drafts, targets) {
+  const out = [];
+  for (const d of drafts) {
+    const prev = out[out.length - 1];
+    const dLen = linesLength(d.lines);
+    if (prev) {
+      const prevLen = linesLength(prev.lines);
+      const fits = prevLen + dLen <= targets.max;
+      if (fits && (dLen < targets.mergeBelow || prevLen < targets.mergeBelow)) {
+        prev.lines = [...prev.lines, { text: "", page: d.lines[0].page }, ...d.lines];
+        if (prev.section !== d.section) {
+          prev.sections = [...new Set([...(prev.sections || [prev.section]), d.section])];
+          prev.section = prevLen >= dLen ? prev.section : d.section;
+        }
+        prev.isTable = prev.isTable || d.isTable;
+        if (!prev.preambleText && d.preambleText) {
+          prev.preambleText = d.preambleText;
+          prev.scopeParts = d.scopeParts;
+        }
+        continue;
+      }
+    }
+    out.push({ ...d, sections: d.sections || [d.section] });
   }
   return out;
 }
 
-function chunkBlockText(text, type, section, startPage, targets, blockMeta = {}) {
-  if (type === "table" || text.length <= targets.max) {
-    return [
-      {
-        text,
-        section,
-        startPage,
-        isTable: type === "table",
-        scopeParts: blockMeta.scopeParts || [],
-        sectionDeviceHeader: blockMeta.preambleText || null,
-      },
-    ];
-  }
+const NOISE_ONLY = /^[\s|·•.\-–—_=*~#]*$/;
 
-  const paras = text.split(/\n\n+/);
-  const chunks = [];
-  let current = "";
-
-  for (const para of paras) {
-    const candidate = current ? `${current}\n\n${para}` : para;
-    if (candidate.length <= targets.target) {
-      current = candidate;
-      continue;
-    }
-    if (current.length >= MIN_CHUNK_CHARS) {
-      chunks.push({ text: current, section, startPage, isTable: false });
-      current = "";
-    }
-    if (para.length > targets.max) {
-      for (const part of slidingWindows(para, targets)) {
-        if (part.length >= MIN_CHUNK_CHARS) {
-          chunks.push({ text: part, section, startPage, isTable: false });
-        }
-      }
-    } else {
-      current = para;
-    }
-  }
-  if (current.length >= MIN_CHUNK_CHARS) {
-    chunks.push({ text: current, section, startPage, isTable: false });
-  } else if (current && chunks.length) {
-    chunks[chunks.length - 1].text += `\n\n${current}`;
-  } else if (current) {
-    chunks.push({ text: current, section, startPage, isTable: false });
-  }
-  return chunks;
-}
-
-const MIN_CHUNK_CHARS_SPARSE = 20;
-
-function pushChunk(out, documentMeta, chunkIndex, { text, section, startPage, isTable, extractionMode, scopeParts, sectionDeviceHeader }) {
+function pushChunk(
+  out,
+  documentMeta,
+  chunkIndex,
+  { text, section, sections, startPage, endPage, isTable, extractionMode, scopeParts, sectionDeviceHeader }
+) {
   const trimmed = String(text || "").trim();
-  if (trimmed.length < MIN_CHUNK_CHARS_SPARSE) return chunkIndex;
+  if (!trimmed || NOISE_ONLY.test(trimmed)) return chunkIndex;
   const chunkId = makeChunkId(documentMeta.documentId, chunkIndex);
-  const scope =
-    scopeParts?.length ? scopeParts : scopePartsFromText(sectionDeviceHeader || section || trimmed.slice(0, 400));
+  // Scope only from an explicit device header above a table — never from
+  // incidental cross-references in prose ("see MC14538"), which would exclude
+  // the document's own part from retrieval.
+  const scope = scopeParts?.length
+    ? scopeParts
+    : sectionDeviceHeader
+      ? scopePartsFromText(sectionDeviceHeader)
+      : [];
   out.push({
     chunk_id: chunkId,
     text: trimmed,
     metadata: {
       ...documentMeta,
       section,
+      sections: sections && sections.length > 1 ? sections.join(" / ") : null,
       page: startPage,
+      pageEnd: endPage ?? startPage,
       chunkIndex,
       chunkId,
       isTable: Boolean(isTable),
@@ -190,158 +241,66 @@ function pushChunk(out, documentMeta, chunkIndex, { text, section, startPage, is
   return chunkIndex + 1;
 }
 
-/** When line breaks flush tiny blocks, slide over full section text. */
-function chunkSectionSlidingFallbackFixed(sec, documentMeta, out, chunkIndex, targets, extractionMode) {
-  const text = String(sec.text || "").trim();
-  if (!text) return chunkIndex;
-  for (const part of slidingWindows(text, targets)) {
-    if (chunkIndex >= MAX_CHUNKS_PER_DOC) break;
-    chunkIndex = pushChunk(out, documentMeta, chunkIndex, {
-      text: part,
-      section: sec.section,
-      startPage: sec.startPage,
-      isTable: false,
-      extractionMode,
-    });
-  }
-  return chunkIndex;
-}
-
 export function chunkSections(sections, documentMeta, options = {}) {
-  const targets = chunkCharTargets();
-  const minChars = options.sparse ? MIN_CHUNK_CHARS_SPARSE : 40;
-  const extractionMode = options.sparse ? "sparse_text" : "full";
+  const targets = sectionChunkTargets();
+  const extractionMode = options.extractionMode || (options.sparse ? "sparse_text" : "full");
   const docMeta = { ...documentMeta, extractionMode };
   const out = [];
   let chunkIndex = 0;
-  let capApplied = false;
 
-  for (const sec of sections) {
-    if (chunkIndex >= MAX_CHUNKS_PER_DOC) {
-      capApplied = true;
-      break;
-    }
-    const blocks = splitIntoBlocks(sec.text);
-    for (const block of blocks) {
-      if (chunkIndex >= MAX_CHUNKS_PER_DOC) {
-        capApplied = true;
-        break;
-      }
-      const parts = chunkBlockText(
-        block.text,
-        block.type,
-        sec.section,
-        sec.startPage,
-        targets,
-        { scopeParts: block.scopeParts, preambleText: block.preambleText }
-      );
-      for (const part of parts) {
-        if (chunkIndex >= MAX_CHUNKS_PER_DOC) {
-          capApplied = true;
-          break;
-        }
-        if (part.text.length < minChars) continue;
-        chunkIndex = pushChunk(out, docMeta, chunkIndex, {
-          text: part.text,
-          section: part.section,
-          startPage: part.startPage,
-          isTable: part.isTable,
-          extractionMode,
-          scopeParts: part.scopeParts,
-          sectionDeviceHeader: part.sectionDeviceHeader,
-        });
-      }
-    }
+  const drafts = mergeSmallDrafts(
+    sections.flatMap((sec) => packSection(sec, targets)),
+    targets
+  );
+
+  for (const d of drafts) {
+    const pages = d.lines.map((l) => l.page).filter((p) => Number.isFinite(p));
+    const text = d.lines
+      .map((l) => l.text)
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n");
+    chunkIndex = pushChunk(out, docMeta, chunkIndex, {
+      text,
+      section: d.section,
+      sections: d.sections,
+      startPage: pages.length ? Math.min(...pages) : null,
+      endPage: pages.length ? Math.max(...pages) : null,
+      isTable: d.isTable,
+      extractionMode,
+      scopeParts: d.scopeParts,
+      sectionDeviceHeader: d.preambleText || null,
+    });
   }
 
-  if (!out.length && sections.some((s) => String(s.text || "").trim().length >= minChars)) {
-    for (const sec of sections) {
-      if (chunkIndex >= MAX_CHUNKS_PER_DOC) {
-        capApplied = true;
-        break;
-      }
-      chunkIndex = chunkSectionSlidingFallbackFixed(sec, docMeta, out, chunkIndex, targets, "sliding_fallback");
-    }
+  // Safety net only: log loudly instead of silently truncating a datasheet.
+  const capApplied = out.length > MAX_CHUNKS_PER_DOC;
+  if (capApplied) {
+    console.warn(
+      `[rag:chunk] ${documentMeta.documentId}: ${out.length} chunks exceeds MAX_CHUNKS_PER_DOC=${MAX_CHUNKS_PER_DOC}; keeping all`
+    );
   }
-
   return { chunks: out, chunkCapApplied: capApplied };
 }
 
 /**
- * Batch consecutive pages until char budget (scanned / fragmented PDFs).
+ * Scanned / fragmented PDFs: one pseudo-section per page, packed with the same
+ * size-bounded packer as text PDFs (a whole page is never appended past max).
  */
 export function chunkPagesByCharBudget(pages = [], documentMeta, options = {}) {
-  const targets = chunkCharTargets();
-  const out = [];
-  let chunkIndex = 0;
-  let capApplied = false;
-  let buf = "";
-  let startPage = pages[0]?.page || 1;
-  let endPage = startPage;
-
-  const flush = () => {
-    const text = buf.trim();
-    if (text.length < MIN_CHUNK_CHARS_SPARSE) {
-      buf = "";
-      return;
-    }
-    if (chunkIndex >= MAX_CHUNKS_PER_DOC) {
-      capApplied = true;
-      buf = "";
-      return;
-    }
-    const pageLabel = startPage === endPage ? startPage : `${startPage}-${endPage}`;
-    chunkIndex = pushChunk(out, { ...documentMeta, extractionMode: "page_batch" }, chunkIndex, {
-      text,
-      section: `Pages ${pageLabel}`,
-      startPage,
-      isTable: false,
-      extractionMode: "page_batch",
-    });
-    buf = "";
-  };
-
-  for (const page of pages) {
-    const t = String(page.text || "").trim();
-    if (!t) continue;
-    if (!buf) startPage = page.page;
-    endPage = page.page;
-    const candidate = buf ? `${buf}\n\n${t}` : t;
-    if (candidate.length >= targets.target && buf.length >= MIN_CHUNK_CHARS) {
-      flush();
-      buf = t;
-      startPage = page.page;
-      endPage = page.page;
-    } else {
-      buf = candidate;
-    }
-    if (buf.length >= targets.max) flush();
-  }
-  flush();
-
-  if (!out.length && pages.length) {
-    const joined = pages
-      .map((p) => String(p.text || "").trim())
-      .filter(Boolean)
-      .join("\n\n");
-    if (joined.length >= MIN_CHUNK_CHARS_SPARSE) {
-      for (const part of slidingWindows(joined, targets)) {
-        if (chunkIndex >= MAX_CHUNKS_PER_DOC) {
-          capApplied = true;
-          break;
-        }
-        chunkIndex = pushChunk(out, { ...documentMeta, extractionMode: "page_sliding" }, chunkIndex, {
-          text: part,
-          section: "Document",
-          startPage: pages[0].page,
-          isTable: false,
-          extractionMode: "page_sliding",
-        });
-      }
-    }
-  }
-
-  return { chunks: out, chunkCapApplied: capApplied };
+  const sections = pages
+    .filter((p) => String(p.text || "").trim())
+    .map((p) => ({
+      section: `Page ${p.page}`,
+      startPage: p.page,
+      lines: String(p.text || "")
+        .split("\n")
+        .map((text) => ({ text, page: p.page })),
+      text: String(p.text || ""),
+    }));
+  return chunkSections(sections, { ...documentMeta, extractionMode: "page_batch" }, {
+    ...options,
+    extractionMode: "page_batch",
+  });
 }
 
 export function buildMetadataFallbackChunks(documentMeta, products = [], reason = "no_extractable_text") {
@@ -388,5 +347,13 @@ function makeChunkId(documentId, index) {
 }
 
 export function attachProductMetadata(chunks, products = [], documentMeta = {}) {
-  return chunks.map((c) => enrichChunkMetadata(c, products, documentMeta));
+  // Document-level part identity: catalogue base/generic + orderable variants
+  // printed in the datasheet (ordering tables). Chunks now cover the full text.
+  const fullText = chunks.map((c) => String(c.text || "").replace(/^\[Datasheet: [^\]\n]*\]\n/, "")).join("\n");
+  const parts = deriveDocumentParts(fullText, products, documentMeta);
+  const docMeta = {
+    ...documentMeta,
+    documentParts: parts.all.length ? parts.all.join(", ") : null,
+  };
+  return chunks.map((c) => applyChunkContextHeader(enrichChunkMetadata(c, products, docMeta)));
 }

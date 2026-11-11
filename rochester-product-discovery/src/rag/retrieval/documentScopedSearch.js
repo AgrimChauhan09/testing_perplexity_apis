@@ -1,0 +1,252 @@
+/**
+ * Whole-datasheet second pass + evidence coverage.
+ *
+ * When the global top-K for a named part does not contain what the user asked
+ * (e.g. "supply voltage range"), search ONLY inside that part's datasheet(s)
+ * instead of giving up or jumping to web search. Bounded by one document, so
+ * global top-K never grows.
+ */
+import { normalizePartKey, metadataMatchesPart } from "../partNumbers.js";
+import { loadChunkCorpus, rowToHit, isChunkCorpusAvailable } from "./chunkCorpus.js";
+import { tokenizeForSearch } from "./tokenize.js";
+
+const K1 = 1.2;
+const B = 0.75;
+
+/** Tokens that carry no information about WHAT was asked. */
+const NON_NEED_TOKENS = new Set(
+  (
+    "datasheet datasheets data sheet pdf the a an of for to in on and or is are what which how does do it its " +
+    "this that with from by per about tell me give show please part device chip mpn rochester " +
+    "come comes options available have has get use used cite official many much total number exact names"
+  ).split(" ")
+);
+
+function documentPartsOf(md = {}) {
+  return String(md.documentParts || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * A part belongs to a document when catalogue metadata matches it, or it is a
+ * documented base/orderable part number of that datasheet.
+ */
+export function documentCoversPart(md = {}, part = "") {
+  const req = normalizePartKey(part);
+  if (!req || req.length < 4) return false;
+  if (metadataMatchesPart(md, part)) return true;
+  return documentPartsOf(md).some((p) => normalizePartKey(p) === req);
+}
+
+/** Need terms = query tokens minus the part number and meta words. */
+export function needTermsFromQuery(query = "", part = "") {
+  const partKey = normalizePartKey(part);
+  return [
+    ...new Set(
+      tokenizeForSearch(query).filter((t) => {
+        if (NON_NEED_TOKENS.has(t)) return false;
+        const k = normalizePartKey(t);
+        if (partKey && (k === partKey || (k.length >= 5 && (partKey.startsWith(k) || k.startsWith(partKey))))) {
+          return false;
+        }
+        // Fragments of the part number ("14528" from MC14528B) are not information needs.
+        if (partKey && k.length >= 3 && /\d/.test(k) && partKey.includes(k)) return false;
+        return t.length >= 2;
+      })
+    ),
+  ];
+}
+
+function stem(t) {
+  return t.replace(/(ies|es|s)$/i, "");
+}
+
+const CONTEXT_HEADER_RE = /^\[Datasheet: [^\]\n]*\]\n/;
+
+function termIn(body, t) {
+  const lower = t.toLowerCase();
+  return body.includes(lower) || body.includes(stem(lower));
+}
+
+/**
+ * Which need terms the evidence supports. Measured per chunk BODY (the identity
+ * header is excluded) and requires the terms to co-occur in one chunk: a
+ * pointer sentence on page 1 ("ordering and shipping information in the package
+ * section") must not count as having retrieved the ordering table itself.
+ */
+export function evidenceCoverage(hits = [], needTerms = []) {
+  const terms = [...new Set(needTerms)].filter(Boolean);
+  if (!terms.length) return { needTerms: [], matched: [], missing: [], ratio: 1, covered: true };
+  let best = [];
+  for (const h of hits) {
+    const body = String(h.text || "").replace(CONTEXT_HEADER_RE, "").toLowerCase();
+    const inChunk = terms.filter((t) => termIn(body, t));
+    if (inChunk.length > best.length) best = inChunk;
+  }
+  const missing = terms.filter((t) => !best.includes(t));
+  const ratio = best.length / terms.length;
+  const needed = terms.length <= 2 ? terms.length : Math.ceil(terms.length * 0.6);
+  return { needTerms: terms, matched: best, missing, ratio, covered: best.length >= needed };
+}
+
+/**
+ * Per-corpus document index, built once per chunks.jsonl (corpora can hold
+ * 200k+ rows, e.g. TI — never spread or rescan them per query).
+ * @type {Map<string, Promise<{ byDoc: Map<string, object[]>, docMeta: Map<string, object> }>>}
+ */
+const docIndexByPath = new Map();
+
+function documentIndex(chunksPath) {
+  if (!docIndexByPath.has(chunksPath)) {
+    docIndexByPath.set(
+      chunksPath,
+      (async () => {
+        const byDoc = new Map();
+        const docMeta = new Map();
+        const { rows } = await loadChunkCorpus(chunksPath);
+        for (const row of rows) {
+          const id = row.metadata?.documentId;
+          if (!id) continue;
+          let list = byDoc.get(id);
+          if (!list) {
+            list = [];
+            byDoc.set(id, list);
+            docMeta.set(id, row.metadata);
+          }
+          list.push(row);
+        }
+        return { byDoc, docMeta };
+      })()
+    );
+  }
+  return docIndexByPath.get(chunksPath);
+}
+
+async function availableIndexes(chunksPaths = []) {
+  const out = [];
+  for (const p of chunksPaths) {
+    if (p && (await isChunkCorpusAvailable(p))) out.push(await documentIndex(p));
+  }
+  return out;
+}
+
+/** documentIds whose chunks belong to the requested part. */
+export async function findDocumentsForPart(part = "", chunksPaths = []) {
+  const ids = new Set();
+  for (const idx of await availableIndexes(chunksPaths)) {
+    for (const [id, md] of idx.docMeta) {
+      if (!ids.has(id) && documentCoversPart(md, part)) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
+async function rowsForDocuments(documentIds = [], chunksPaths = []) {
+  const rows = [];
+  for (const idx of await availableIndexes(chunksPaths)) {
+    for (const id of documentIds) {
+      for (const row of idx.byDoc.get(id) || []) rows.push(row);
+    }
+  }
+  return rows;
+}
+
+/**
+ * BM25 over the chunks of the given documents only (IDF computed within them,
+ * so section-specific words rank the right page of THIS datasheet).
+ */
+export async function searchWithinDocuments({ documentIds = [], query = "", needTerms = [], topK = 4, chunksPaths = [] } = {}) {
+  if (!documentIds.length) return [];
+  const rows = await rowsForDocuments([...new Set(documentIds)], chunksPaths);
+  if (!rows.length) return [];
+  const qTokens = [...new Set([...needTerms, ...tokenizeForSearch(query)].map((t) => t.toLowerCase()))].filter(
+    (t) => !NON_NEED_TOKENS.has(t)
+  );
+  if (!qTokens.length) return [];
+
+  const docs = rows.map((r) => {
+    // Score the body only: every chunk's identity header repeats the part
+    // numbers, which would flatten ranking inside a single datasheet.
+    const body = String(r.text || "").replace(CONTEXT_HEADER_RE, "");
+    const toks = tokenizeForSearch(body);
+    const tf = new Map();
+    for (const t of toks) tf.set(t, (tf.get(t) || 0) + 1);
+    return { row: r, tf, len: toks.length, lower: body.toLowerCase() };
+  });
+  const avgLen = docs.reduce((n, d) => n + d.len, 0) / docs.length || 1;
+  const df = new Map();
+  for (const t of qTokens) df.set(t, docs.filter((d) => d.tf.has(t)).length);
+
+  const needLower = needTerms.map((t) => t.toLowerCase());
+  const phrase = needLower.length >= 2 ? needLower.join(" ") : "";
+  const scored = docs.map((d) => {
+    let score = 0;
+    for (const t of qTokens) {
+      const f = d.tf.get(t) || 0;
+      if (!f) continue;
+      const n = df.get(t) || 0;
+      const idf = Math.log(1 + (docs.length - n + 0.5) / (n + 0.5));
+      score += idf * ((f * (K1 + 1)) / (f + K1 * (1 - B + (B * d.len) / avgLen)));
+    }
+    // Reward chunks that contain the asked terms together (e.g. "supply voltage range").
+    if (phrase && d.lower.includes(phrase)) score *= 1.6;
+    const coveredTerms = needLower.filter((t) => d.lower.includes(t)).length;
+    if (needLower.length) score *= 0.6 + 0.4 * (coveredTerms / needLower.length);
+    return { d, score };
+  });
+
+  return scored
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, topK)
+    .map((s) => rowToHit(s.d.row, { similarity: null, retrievalStage: "document_scoped", documentScore: s.score }));
+}
+
+/**
+ * Ensure a named-part retrieval contains evidence for the question by also
+ * searching inside the part's own datasheet(s). Cheap (cached, one document):
+ * adds 2 chunks when global hits already look sufficient, up to `docTopK`
+ * when the asked terms are missing.
+ */
+export async function ensurePartDocumentEvidence({
+  hits = [],
+  query = "",
+  requestedPart = "",
+  chunksPaths = [],
+  docTopK = 4,
+} = {}) {
+  const part = String(requestedPart || "").trim();
+  const needTerms = needTermsFromQuery(query, part);
+  const before = evidenceCoverage(hits, needTerms);
+  const report = { triggered: false, reason: "", documentIds: [], added: 0, coverageBefore: before };
+  if (!part) {
+    return { hits, coverage: before, documentScoped: report };
+  }
+
+  let documentIds = [
+    ...new Set(
+      hits.filter((h) => documentCoversPart(h.metadata || {}, part) || metadataMatchesPart(h.metadata || {}, part)).map((h) => h.documentId || h.metadata?.documentId)
+    ),
+  ].filter(Boolean);
+  if (!documentIds.length) documentIds = await findDocumentsForPart(part, chunksPaths);
+  report.triggered = true;
+  report.reason = before.covered ? "supplement" : "coverage_gap";
+  report.documentIds = documentIds;
+  if (!documentIds.length) return { hits, coverage: before, documentScoped: report };
+
+  const docHits = await searchWithinDocuments({
+    documentIds,
+    query,
+    needTerms,
+    topK: before.covered ? Math.min(2, docTopK) : docTopK,
+    chunksPaths,
+  });
+  const seen = new Set(hits.map((h) => h.chunkId));
+  const fresh = docHits.filter((h) => !seen.has(h.chunkId));
+  report.added = fresh.length;
+  // Answering chunks first; keep the original hits after them.
+  const merged = [...fresh, ...hits];
+  return { hits: merged, coverage: evidenceCoverage(merged, needTerms), documentScoped: report };
+}

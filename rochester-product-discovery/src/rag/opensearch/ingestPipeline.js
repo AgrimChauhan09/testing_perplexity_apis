@@ -5,7 +5,8 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { chunkCharTargets, RAG_ROOT } from "../config.js";
+import { RAG_ROOT } from "../config.js";
+import { sectionChunkTargets } from "../chunkDocument.js";
 import {
   listDatasheetRagProfiles,
   profileChunksPath,
@@ -36,6 +37,14 @@ function chunkRowToOpenSearchDoc(row, profileId, ingestedAt) {
       if (t) mpns.push(t);
     }
   }
+  // Base + orderable part numbers of the datasheet (MC14528B, MC14528BCPG, …)
+  // so an exact-MPN filter matches every documented variant.
+  if (!md.scopeParts && md.documentParts) {
+    for (const p of String(md.documentParts).split(/[,;]/)) {
+      const t = normalizeMpn(p);
+      if (t) mpns.push(t);
+    }
+  }
   const uniqueMpns = [...new Set(mpns.filter(Boolean))];
   const primaryMpn = uniqueMpns[0] || null;
   const searchable = [
@@ -43,6 +52,7 @@ function chunkRowToOpenSearchDoc(row, profileId, ingestedAt) {
     md.productName,
     md.productGeneric,
     md.series,
+    md.documentParts,
     md.manufacturer,
     md.section,
     md.scopeParts,
@@ -125,6 +135,37 @@ async function saveIngestionState(statePath, state) {
   await fs.writeFile(statePath, JSON.stringify(state, null, 2), "utf8");
 }
 
+/** Delete chunks of a profile that are not in its current chunk files. */
+async function deleteStaleChunks(client, profileId, currentByDoc) {
+  let deleted = 0;
+  const run = async (query) => {
+    const res = await client.deleteByQuery({
+      index: INDEX_CHUNKS,
+      refresh: true,
+      conflicts: "proceed",
+      body: { query },
+    });
+    deleted += Number(res.body?.deleted || 0);
+  };
+  // Documents no longer in the profile (excluded / removed PDFs).
+  await run({
+    bool: {
+      filter: [{ term: { rag_profile: profileId } }],
+      must_not: [{ terms: { document_id: [...currentByDoc.keys()] } }],
+    },
+  });
+  // Old chunk ids of documents that are still present (re-chunked).
+  for (const [docId, ids] of currentByDoc) {
+    await run({
+      bool: {
+        filter: [{ term: { rag_profile: profileId } }, { term: { document_id: docId } }],
+        must_not: [{ terms: { chunk_id: [...ids] } }],
+      },
+    });
+  }
+  return deleted;
+}
+
 async function bulkIndex(client, index, docs, idField) {
   let indexed = 0;
   let errors = 0;
@@ -202,6 +243,8 @@ export async function runVectorlessIngest(opts = {}) {
   const failures = [];
   const skippedDocs = [];
   const duplicateChunks = new Set();
+  /** profileId → (documentId → Set(chunk_id)) of the CURRENT chunk files. */
+  const currentChunksByProfile = new Map();
 
   for (const profile of profiles) {
     const chunksPath = profileChunksPath(profile);
@@ -213,6 +256,8 @@ export async function runVectorlessIngest(opts = {}) {
 
     const seenChunkIds = new Set();
     const docHashes = new Map();
+    const currentByDoc = new Map();
+    currentChunksByProfile.set(profile.id, currentByDoc);
 
     for (const row of rows) {
       const md = row.metadata || {};
@@ -224,6 +269,8 @@ export async function runVectorlessIngest(opts = {}) {
         continue;
       }
       seenChunkIds.add(row.chunk_id);
+      if (!currentByDoc.has(docId)) currentByDoc.set(docId, new Set());
+      currentByDoc.get(docId).add(row.chunk_id);
 
       if (!docHashes.has(docId)) {
         docHashes.set(docId, sha256(`${docId}|${md.fileName}|${rows.length}`));
@@ -262,7 +309,7 @@ export async function runVectorlessIngest(opts = {}) {
     duplicatesInSource: duplicateChunks.size,
     skippedDocuments: skippedDocs.length,
     failures,
-    chunkCharConfig: chunkCharTargets(),
+    chunkCharConfig: sectionChunkTargets(),
     dryRun: Boolean(opts.dryRun),
   };
 
@@ -275,6 +322,19 @@ export async function runVectorlessIngest(opts = {}) {
       : { indexed: 0, errors: 0 };
     summary.indexedChunks = chunkRes.indexed;
     summary.chunkIndexErrors = chunkRes.errors;
+    // Re-chunked documents get fewer/different chunk ids; upsert alone would
+    // leave the old chunks searchable forever. Remove everything for these
+    // profiles that is not in the current chunk files.
+    summary.staleChunksDeleted = 0;
+    if (!opts.reset) {
+      for (const [profileId, currentByDoc] of currentChunksByProfile) {
+        summary.staleChunksDeleted += await deleteStaleChunks(client, profileId, currentByDoc);
+        for (const [chunkId, entry] of Object.entries(state.chunks)) {
+          if (entry.profile !== profileId) continue;
+          if (!currentByDoc.get(entry.document_id)?.has(chunkId)) delete state.chunks[chunkId];
+        }
+      }
+    }
     summary.indexedProducts = productRes.indexed;
     summary.productIndexErrors = productRes.errors;
     state.lastRun = ingestedAt;
