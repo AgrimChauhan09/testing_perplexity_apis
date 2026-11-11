@@ -9,6 +9,7 @@ import {
   normalizePartKey,
   partPrefixKey,
 } from "./partNumbers.js";
+import { hasSpecificInformationNeed, isDocumentCitedAsEvidence } from "./rochesterInformationNeed.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import { catalogDatasheetUrlFromSnippet, datasheetUrlMatchesPart } from "./rochesterDatasheetUrl.js";
 import {
@@ -246,14 +247,19 @@ const CLOSEST_MATCH_DETERMINISTIC_OPENERS = [
   (entered, listed) =>
     `I could not find **${entered}** verbatim on Rochester Electronics. A missing character at the end is common; the closest listed part is **${listed}**.`,
   (entered, listed) =>
-    `There is no exact hit for **${entered}** in our catalogue. The best suffix match we list is **${listed}**.`,
+    `There is no exact hit for **${entered}** in our catalogue. The closest suffix match we list is **${listed}**.`,
   (entered, listed) =>
     `Your entry **${entered}** does not match a Rochester line exactly — double-check spelling and suffix. The closest match is **${listed}**.`,
 ];
 
 function pickClosestMatchOpener(entered = "", listed = "") {
   const list = CLOSEST_MATCH_DETERMINISTIC_OPENERS;
-  const fn = list[Math.floor(Math.random() * list.length)];
+  // Deterministic per (entered, listed): varied wording across parts, but the
+  // same input always yields the same answer (Math.random made tests flaky).
+  const key = `${String(entered).trim()}|${String(listed).trim()}`;
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  const fn = list[h % list.length];
   return fn(String(entered).trim(), String(listed).trim());
 }
 
@@ -398,6 +404,8 @@ export function rochesterUserRequestedOfficialSources(userQuery = "", topicHint 
 export function isRochesterDatasheetTurn(userQuery = "", topicHint = "") {
   const q = String(userQuery || "").trim();
   if (isRochesterSpecAndDatasheetQuery(q)) return false;
+  // Datasheet named only as the evidence source for a real question → not a PDF-link-only turn.
+  if (isDocumentCitedAsEvidence(q, { partHints: [topicHint] })) return false;
   const part = String(topicHint || "").trim();
   if (!part) return false;
   if (/\b(datasheet|data\s*sheet|pdf)\b/i.test(q) && /\b(show|get|send|give|link|download|open|view)\b/i.test(q)) {
@@ -544,6 +552,8 @@ export function isPartIdentificationQuery(userQuery = "") {
   if (!q || rochesterQueryRequestsCommerce(q)) return false;
   const part = extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0];
   if (!part) return false;
+  // "What is the dropout of X?" asks a specific question, not for a part profile.
+  if (hasSpecificInformationNeed(q, { partHints: [part] })) return false;
   return /\b(tell\s+me\s+about|what\s+is|what's|explain|describe)\b/i.test(q);
 }
 
@@ -551,6 +561,8 @@ export function isBarePartNumberTurn(userQuery = "") {
   const q = String(userQuery || "").trim();
   const part = extractRequestedCatalogPart(q) || extractPartCandidates(q, { max: 1 })[0];
   if (!part || q.length > 120) return false;
+  // A short message can still carry a real question ("pinout for X", "X dropout?").
+  if (hasSpecificInformationNeed(q, { partHints: [part] })) return false;
   if (/\b(table|tabular|as a table|in a table|attribute\s*\|\s*value|spreadsheet)\b/i.test(q)) {
     return false;
   }
@@ -569,6 +581,18 @@ export function isBarePartNumberTurn(userQuery = "") {
     .trim();
   const words = remainder.split(/\s+/).filter(Boolean);
   return words.length <= 4;
+}
+
+/** The user asked whether Rochester has the part, how many, or what it costs. */
+export function isRochesterAvailabilityOrPriceAsk(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  if (!q) return false;
+  return (
+    /\b(do you (have|stock|carry|list)|have you got|in stock|stock|available|availability|inventory|on hand|units?|pieces?|pcs|qty|quantity)\b/i.test(q) ||
+    /\b(price|pricing|cost|quote|how much)\b/i.test(q) ||
+    // Bare "Have STM806SM6F?" / "Got LM317T?" lookups.
+    /^\s*(have|got)\s+/i.test(q)
+  );
 }
 
 export function isRochesterCatalogLookupQuery(userQuery = "") {
@@ -699,6 +723,45 @@ function mpnFromEvidenceRow(row = {}) {
   );
 }
 
+function documentPartsOfRow(row = {}) {
+  return String(row.documentParts || row.metadata?.documentParts || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * The requested MPN is a VERIFIED member of a retrieved datasheet: its base /
+ * generic part number (MC14528B for catalogue line MC14528BCPG) or an orderable
+ * variant printed in that datasheet's ordering information. That is a documented
+ * relationship, not a typo — the technical question must be answered from the
+ * datasheet, and the catalogue line named without claiming substitution.
+ *
+ * @returns {null | { kind: "base"|"variant", requestedPart, listedPart, documentParts: string[] }}
+ */
+export function resolveDocumentedFamilyMatch(results = [], requestedPart = "") {
+  const req = String(requestedPart || "").trim();
+  const reqKey = normalizePartKey(req);
+  if (!reqKey || reqKey.length < 4) return null;
+  for (const row of Array.isArray(results) ? results : []) {
+    const listed = String(row.listProductMpn || row.metadata?.productName || "").trim();
+    const listedKey = normalizePartKey(listed);
+    if (!listedKey || listedKey === reqKey) continue;
+    const generic = String(row.listProductGeneric || row.metadata?.productGeneric || "").trim();
+    const parts = documentPartsOfRow(row);
+    const isBase = normalizePartKey(generic) === reqKey && listedKey.startsWith(reqKey);
+    const isListedVariant = parts.some((p) => normalizePartKey(p) === reqKey);
+    if (!isBase && !isListedVariant) continue;
+    return {
+      kind: isBase || listedKey.startsWith(reqKey) ? "base" : "variant",
+      requestedPart: req,
+      listedPart: listed,
+      documentParts: parts,
+    };
+  }
+  return null;
+}
+
 function isNearMissPartKey(enteredKey = "", listedKey = "") {
   if (!enteredKey || !listedKey || enteredKey === listedKey) return false;
   if (isRochesterHouseSkuAlias(enteredKey, listedKey)) return false;
@@ -730,6 +793,22 @@ export function resolveEvidencePartMatch(results = [], requestedPart = "") {
   }
 
   const catalog = resolveCatalogMatchForRequest(results, req);
+  if (!catalog.exact) {
+    // Documented base/orderable relationship (from datasheet metadata) is a
+    // verified match for technical purposes — never a "did you mean" typo.
+    const family = resolveDocumentedFamilyMatch(results, req);
+    if (family) {
+      const pdf = pickBestDatasheetUrl(results, family.listedPart);
+      return {
+        exact: true,
+        familyMatch: family,
+        enteredPart: req,
+        listedPart: family.listedPart,
+        pageUrl: catalog.pageUrl || "",
+        pdfUrl: pdf?.url || catalog.pdfUrl || "",
+      };
+    }
+  }
   if (catalog.listedPart) {
     return { ...catalog, enteredPart: req };
   }

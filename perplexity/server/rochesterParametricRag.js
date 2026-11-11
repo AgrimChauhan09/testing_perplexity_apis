@@ -14,7 +14,11 @@ import {
   requirementsToValidationPayload,
 } from "../../rochester-product-discovery/src/rag/retrieval/requirementExtraction.js";
 import { buildMergedParametricUserQuery, mergeConversationConstraints } from "./rochesterQueryConstraints.js";
-import { lookupTestpackPartByDocumentId, lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
+import {
+  listTestpackDatasheetEntries,
+  lookupTestpackPartByDocumentId,
+  lookupTestpackDatasheetUrl,
+} from "./testpackDatasheetRegistry.js";
 import {
   formatValidationForSnippet,
   qualificationTier,
@@ -61,14 +65,18 @@ function promoteMicrocontrollerCandidates(discovered, structured, seen, candidat
   if (structured.product_category !== "microcontroller") return;
 
   const seedMpns = new Set();
-  const fromRegistry = lookupTestpackPartByDocumentId("en.DM00284211");
+  // Resolve the seed's datasheet document from the registry (it was pinned to
+  // en.DM00284211, which is actually the STM32L496xx datasheet).
+  const seedDocId =
+    listTestpackDatasheetEntries().find((e) => partKey(e.part) === partKey("STM32L151VCT6TR"))?.documentId || "";
+  const fromRegistry = seedDocId ? lookupTestpackPartByDocumentId(seedDocId) : "";
   if (fromRegistry) seedMpns.add(fromRegistry);
   seedMpns.add("STM32L151VCT6TR");
 
   const allHits = discovered.flatMap((e) => e.hits || []);
   const stm32Hits = allHits.filter((h) => {
     const blob = `${h.text || ""} ${h.documentId || ""} ${h.metadata?.productName || ""}`;
-    return /\bstm32l151\b/i.test(blob) || /en\.dm00284211/i.test(String(h.documentId || ""));
+    return /\bstm32l151/i.test(blob) || (seedDocId && String(h.documentId || "") === seedDocId);
   });
 
   for (const mpn of seedMpns) {

@@ -33,6 +33,19 @@ import {
   isBetterCatalogRowForOpn,
   partFromCatalogRow,
 } from "./rochesterCatalogExtract.js";
+import {
+  isEngineeringHowManyQuestion,
+  isEngineeringSpecNumericTurn,
+  isProcurementKeywordInTechnicalContext,
+  hasLooseProcurementKeyword,
+} from "./rochesterEngineeringSignals.js";
+
+export {
+  isEngineeringHowManyQuestion,
+  isEngineeringSpecNumericTurn,
+  isProcurementKeywordInTechnicalContext,
+  hasLooseProcurementKeyword,
+};
 
 function extractLastUserQuery(messages = []) {
   const lastUser = [...messages].reverse().find((m) => m?.role === "user");
@@ -513,33 +526,10 @@ export function isFacetAttributeFollowUp(text = "") {
   );
 }
 
-/** Temperature/voltage/current/etc. — not a procurement quantity. */
-export function isEngineeringSpecNumericTurn(text = "") {
-  const q = String(text || "").trim();
-  if (!q) return false;
-  if (/[°º]\s*[cf]\b|[°º][cf]\b/i.test(q)) return true;
-  if (/\b(?:celsius|fahrenheit|kelvin)\b/i.test(q)) return true;
-  if (
-    /\b(?:operat(?:e|ing|ion)|storage|ambient|junction|extended|industrial|military)\b/i.test(q) &&
-    /\b(?:temp|temperature)\b/i.test(q)
-  ) {
-    return true;
-  }
-  if (/\b(?:must|should|needs?\s+to|has\s+to)\s+(?:operate|work|run|function|survive)\s+(?:at|down\s+to|from|over|up\s+to|between)\b/i.test(q)) {
-    return true;
-  }
-  if (/\b(?:operate|operating)\s+at\b/i.test(q)) return true;
-  if (
-    /\b[-−]?\d+(?:\.\d+)?\s*(?:mv|v|kv|ma|ua|µa|a|hz|khz|mhz|ghz|pf|nf|uf|µf|mf|uh|mh|ppm|db|ohm|Ω|kohm|mohm|bits?|kb|mb)\b/i.test(q)
-  ) {
-    return true;
-  }
-  return false;
-}
-
 export function isStockOrPriceFollowUp(text = "") {
   const q = String(text || "").trim().toLowerCase();
   if (!q || q.length > 160) return false;
+  if (isEngineeringHowManyQuestion(text)) return false;
   if (isCommerceConfirmationFollowUp(text)) return true;
   if (isCommercePricingTableFollowUp(text)) return true;
   if (isStockPriceTableRequest(text)) return true;
@@ -547,7 +537,8 @@ export function isStockOrPriceFollowUp(text = "") {
     /\b(stock|availability|price|pricing|inventory|in stock|how many|units available|cost)\b/.test(q) ||
     /\bhow much\b/.test(q) ||
     /\bwhat would (?:be )?(?:the )?(?:that|it|this )?cost\b/.test(q) ||
-    /\bwhat(?:'s| is) the (cost|price)\b/.test(q)
+    /\bwhat(?:'s| is) the (cost|price)\b/.test(q) ||
+    /\bwhat(?:'s| is) (?:its?|their) (?:the )?(cost|price)\b/.test(q)
   );
 }
 

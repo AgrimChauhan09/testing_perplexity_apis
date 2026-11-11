@@ -23,6 +23,12 @@ import {
 } from "./rochesterDatasheetLinkInject.js";
 import { buildParametricDatasheetSourcesMarkdown } from "./parametricPresentation.js";
 import { rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
+import {
+  appendDatasheetSectionLinks,
+  buildDatasheetSectionLinks,
+  collectVerifiedDatasheetUrls,
+  enforceVerifiedDatasheetLinks,
+} from "./rochesterDatasheetLinks.js";
 import { pickBestDatasheetUrl } from "./rochesterDeterministicAnswers.js";
 import {
   formatCommerceNumberRuns,
@@ -428,6 +434,10 @@ export function buildOfficialSourcesMarkdown(results = [], options = {}) {
     }
     const title = humanizeSourceTitle(item, url, options.companyName);
     if (isLowValueSourceUrl(url, title) || isGenericRochesterSourceUrl(url, title)) return null;
+    // Datasheet chunk rows open on the page the evidence came from.
+    if (item.sourceType === "datasheet" && Number(item.pdfPage) > 1 && isDirectDatasheetPdfUrl(url)) {
+      url = `${url}#page=${Number(item.pdfPage)}`;
+    }
     if (seenUrl.has(normalizeSourceUrlKey(url))) return null;
     if (seenTitle.has(title.toLowerCase())) return null;
     return { url, title };
@@ -615,11 +625,19 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     companyName,
   } = options;
 
-  if (narrowFollowUp && !options.commerceProseTurn) {
-    return rewriteMarkdownDatasheetLinksForBrowser(
-      condenseNarrowFollowUpAnswer(rawText),
+  // Only PDFs that evidence vouches for may be links (model-written URLs 404).
+  const linkParts = [topicHint, ...extractPartCandidates(query, { max: 4 })].filter(Boolean);
+  const verifiedPdfUrls = options.enforceVerifiedPdfLinks
+    ? collectVerifiedDatasheetUrls(searchResults, linkParts)
+    : null;
+  const toBrowser = (text) =>
+    rewriteMarkdownDatasheetLinksForBrowser(
+      verifiedPdfUrls ? enforceVerifiedDatasheetLinks(text, verifiedPdfUrls) : text,
       "rochester-electronics"
     );
+
+  if (narrowFollowUp && !options.commerceProseTurn) {
+    return toBrowser(condenseNarrowFollowUpAnswer(rawText));
   }
 
   if (
@@ -643,7 +661,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     if (options.partIdentityConfirmTurn) {
       body = body.replace(/\n##\s*Part details[\s\S]*$/i, "").trim();
     }
-    return rewriteMarkdownDatasheetLinksForBrowser(body, "rochester-electronics");
+    return toBrowser(body);
   }
 
   const split = splitEmbeddedRelatedQuestions(String(rawText));
@@ -676,7 +694,21 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
 
   if (datasheetOnly) {
     body = consolidateDatasheetMarkdown(body);
-    return rewriteMarkdownDatasheetLinksForBrowser(body.trim(), "rochester-electronics");
+    return toBrowser(body.trim());
+  }
+
+  // Drop unverified model-written PDF links BEFORE consolidation keeps them,
+  // then link the exact page(s) of the verified datasheet that answered the turn.
+  if (verifiedPdfUrls) {
+    body = enforceVerifiedDatasheetLinks(body, verifiedPdfUrls);
+    const sectionPart = topicHint || linkParts[0] || "";
+    const partPdf = sectionPart ? pdfUrlForPart(searchResults, sectionPart) : "";
+    if (partPdf && body.includes(partPdf)) {
+      body = appendDatasheetSectionLinks(
+        body,
+        buildDatasheetSectionLinks(searchResults, sectionPart, partPdf)
+      );
+    }
   }
 
   if (options.pruneHollowDatasheet) {
@@ -709,5 +741,5 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   const relatedBlock = formatRelatedQuestionsBlock(related);
   if (relatedBlock) parts.push(relatedBlock.trimStart());
 
-  return rewriteMarkdownDatasheetLinksForBrowser(parts.join("\n").trim(), "rochester-electronics");
+  return toBrowser(parts.join("\n").trim());
 }

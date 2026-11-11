@@ -35,6 +35,81 @@ function summarizePages(pages) {
   return { totalChars, pageCount, avgCharsPerPage: avgChars };
 }
 
+/**
+ * Rebuild visual lines from pdf.js text items.
+ *
+ * Previously every Y change AND every `hasEOL` emitted "\n", so each visual line
+ * was followed by a blank line ("A\n\nB\n\nC"). The chunker treats blank lines as
+ * block boundaries, so every line became its own chunk and short lines (table
+ * rows, ordering codes) were dropped. Here:
+ *   - items on the same baseline (content-stream order, so columns stay separate)
+ *     join into one line; a wide horizontal gap becomes " | " (table column);
+ *   - consecutive lines are separated by a single "\n";
+ *   - a blank line is emitted only for a real paragraph gap (vertical gap well
+ *     above the line height) or a column/flow jump upward.
+ */
+export function pdfjsItemsToText(items = []) {
+  const lines = [];
+  let cur = null;
+
+  const finishLine = () => {
+    if (cur && cur.text.trim()) lines.push(cur);
+    cur = null;
+  };
+
+  for (const item of items) {
+    if (!item || !("str" in item)) continue;
+    const str = String(item.str ?? "");
+    const tr = item.transform || [1, 0, 0, 1, 0, 0];
+    const x = tr[4];
+    const y = tr[5];
+    const h = Math.abs(item.height || tr[3] || 0) || 8;
+    const w = Number(item.width) || 0;
+
+    if (!str.trim()) {
+      // Whitespace items only matter as separators inside a line.
+      if (cur && !/\s$/.test(cur.text)) cur.text += " ";
+      if (cur) cur.endX = Math.max(cur.endX, x + w);
+      if (item.hasEOL) cur && (cur.eol = true);
+      continue;
+    }
+
+    const sameLine =
+      cur && !cur.eol && Math.abs(y - cur.y) <= Math.max(2, Math.min(h, cur.h) * 0.5);
+    if (sameLine) {
+      const gap = x - cur.endX;
+      const charW = Math.max(1, Math.min(h, cur.h) * 0.5);
+      if (gap > charW * 2.5) {
+        cur.text = `${cur.text.trimEnd()} | `;
+      } else if (gap > charW * 0.15 && !/\s$/.test(cur.text) && !/^\s/.test(str)) {
+        cur.text += " ";
+      }
+      cur.text += str;
+      cur.endX = Math.max(cur.endX, x + w);
+      cur.h = Math.max(cur.h, h);
+    } else {
+      finishLine();
+      cur = { text: str, y, h, endX: x + w, eol: false };
+    }
+    if (item.hasEOL) cur.eol = true;
+  }
+  finishLine();
+
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (i > 0) {
+      const prev = lines[i - 1];
+      const dy = prev.y - line.y; // PDF y grows upward; normal reading flow is dy > 0
+      const lineH = Math.max(prev.h, line.h, 1);
+      const paragraphGap = dy > lineH * 1.9 || dy < -lineH * 0.5;
+      out.push(paragraphGap ? "\n\n" : "\n");
+    }
+    out.push(line.text.replace(/[ \t]+/g, " ").trim());
+  }
+  return out.join("").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export async function extractPdfPages(pdfPath) {
   const buffer = await fs.readFile(pdfPath);
   const data = new Uint8Array(buffer);
@@ -49,19 +124,7 @@ export async function extractPdfPages(pdfPath) {
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);
     const content = await page.getTextContent();
-    const parts = [];
-    let lastY = null;
-    for (const item of content.items) {
-      if (!("str" in item)) continue;
-      const str = item.str;
-      if (lastY != null && Math.abs(item.transform[5] - lastY) > 4) {
-        parts.push("\n");
-      }
-      parts.push(str);
-      if (item.hasEOL) parts.push("\n");
-      lastY = item.transform[5];
-    }
-    const text = parts.join("").replace(/\n{3,}/g, "\n\n");
+    const text = pdfjsItemsToText(content.items);
     pages.push({ page: p, text, charCount: text.length });
   }
 

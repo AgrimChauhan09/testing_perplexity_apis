@@ -70,7 +70,10 @@ export const MANUFACTURER_PROFILES = {
     defaultManufacturer: "MIXED",
     chromaCollection: "testpack_datasheets_poc",
     materializeLegacyOcrSources: false,
-    excludedDocumentIds: new Set(),
+    // en.DM00284211.pdf is a byte-identical duplicate of the STM32L496xx datasheet
+    // (DS11585, indexed as a80f94b9…). It was wrongly mapped to STM32L151VCT6TR,
+    // whose real datasheet (DocID022799, stm32l151vc.pdf) is 20a905d0….
+    excludedDocumentIds: new Set(["en.DM00284211"]),
   },
   onsemi: {
     id: "onsemi",

@@ -140,7 +140,15 @@ export function textMentionsPart(text = "", token = "") {
   if (!blob) return false;
   const key = normalizePartKey(token);
   if (!key) return false;
-  return blob.includes(key) || blob.includes(partPrefixKey(key));
+  if (blob.includes(key)) return true;
+  // Prefix fallback (suffix variants) must keep the core part number: a 6-char
+  // prefix alone made MC14538B match MC14536B ("mc1453").
+  return blob.includes(partPrefixKey(key)) && blob.includes(corePartKey(key));
+}
+
+/** Same base device: equal suffix-trimmed prefix AND equal core part number. */
+function samePartPrefix(a = "", b = "") {
+  return partPrefixKey(a) === partPrefixKey(b) && corePartKey(a) === corePartKey(b);
 }
 
 /** True when catalogue token matches primary MPN, series, or generic family field. */
@@ -157,7 +165,7 @@ export function metadataMatchesPart(meta = {}, requested = "") {
   ].filter(Boolean);
   for (const f of fields) {
     if (textMentionsPart(f, requested) || textMentionsPart(requested, f)) return true;
-    if (partPrefixKey(f) === partPrefixKey(requested)) return true;
+    if (samePartPrefix(f, requested)) return true;
   }
   if (meta.relatedProducts) {
     try {

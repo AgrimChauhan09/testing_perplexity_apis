@@ -387,9 +387,10 @@ test("STM32L151 beats P1010 for low-power MCU parametric scoring", async () => {
   assert.ok(stm > p1010, `expected STM32 score ${stm} > P1010 ${p1010}`);
 });
 
-test("document id en.DM00284211 resolves to STM32L151VCT6TR", async () => {
+test("STM32L151VCT6TR registry document is the STM32L15xxC datasheet (not DM00284211 = STM32L496)", async () => {
   const { lookupTestpackPartByDocumentId } = await import("./testpackDatasheetRegistry.js");
-  assert.equal(lookupTestpackPartByDocumentId("en.DM00284211"), "STM32L151VCT6TR");
+  assert.equal(lookupTestpackPartByDocumentId("20a905d0e6b26a8ed013906e707a8dc222f29cab0ae6ea2d3b71b17b9d4cd54b"), "STM32L151VCT6TR");
+  assert.equal(lookupTestpackPartByDocumentId("en.DM00284211"), "");
 });
 
 const STM32_COMMERCE_SNIPPET = `Manufacturer OPN: STM32L151VCT6TR
@@ -509,7 +510,7 @@ test("parametric MCU query seeds STM32L151VCT6TR for validation", async () => {
   const { lookupTestpackPartByDocumentId } = await import("./testpackDatasheetRegistry.js");
   const promote = (discovered, st, s, c) => {
     if (st.product_category !== "microcontroller") return;
-    const mpn = lookupTestpackPartByDocumentId("en.DM00284211") || "STM32L151VCT6TR";
+    const mpn = lookupTestpackPartByDocumentId("20a905d0e6b26a8ed013906e707a8dc222f29cab0ae6ea2d3b71b17b9d4cd54b") || "STM32L151VCT6TR";
     const key = mpn.replace(/[^a-z0-9]/gi, "").toUpperCase();
     if (s.has(key)) return;
     s.add(key);

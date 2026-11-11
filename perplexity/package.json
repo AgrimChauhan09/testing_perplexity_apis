@@ -17,6 +17,8 @@
     "test:rochester-crawler": "node --test server/rochesterDynamicCrawler.test.js",
     "test:rochester-smoke": "node scripts/test-parametric-queries.mjs",
     "test:rochester-context": "node --test server/conversationContext.test.js",
+    "test:rochester-turn-instructions": "node --test server/rochesterTurnInstructionsRegression.test.js",
+    "test:rochester-pipeline-routing": "node --test server/rochesterPipelineRoutingRegression.test.js",
     "test:rochester-memory": "node --test server/rochesterProductMemory.test.js",
     "test:rochester-retrieval": "node --test server/rochesterQueryInterpretation.test.js",
     "test:rochester-policy": "node --test server/rochesterCrawlPolicy.test.js",

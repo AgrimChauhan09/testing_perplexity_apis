@@ -125,11 +125,86 @@ function decodeTargetUrl(raw = "") {
 export function toBrowserViewDatasheetUrl(url = "", clientId = "rochester-electronics") {
   const raw = String(url || "").trim();
   if (raw.startsWith("/api/datasheet/view")) return raw;
-  const target = sanitizeCitationUrl(raw);
+  // `#page=N` is a browser PDF-viewer fragment: never sent upstream, re-attached
+  // to the proxy URL so the viewer opens on the cited page.
+  const hashAt = raw.indexOf("#");
+  const base = hashAt >= 0 ? raw.slice(0, hashAt) : raw;
+  const fragment = hashAt >= 0 ? raw.slice(hashAt) : "";
+  const target = sanitizeCitationUrl(base);
   if (!target || !isDirectDatasheetPdfUrl(target)) return raw;
   const cfg = getClientConfig(clientId);
   if (!isAllowedDomain(target, citationDomains(cfg))) return raw;
-  return `/api/datasheet/view?url=${encodeURIComponent(target)}`;
+  return `/api/datasheet/view?url=${encodeURIComponent(target)}${fragment}`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Reachability: probe exactly what the viewer route will fetch.       */
+/* ------------------------------------------------------------------ */
+
+const PROBE_OK_TTL_MS = 6 * 60 * 60 * 1000;
+const PROBE_FAIL_TTL_MS = 30 * 60 * 1000;
+const probeCache = new Map();
+
+/**
+ * @returns {Promise<{ status: "ok"|"broken"|"unknown", url: string, reason?: string }>}
+ *   ok      — PDF bytes available; `url` is the candidate that worked
+ *   broken  — every candidate answered 4xx/HTML (definitively not viewable)
+ *   unknown — timeout / network error (do not hide the link for this)
+ */
+export async function probeDatasheetUrl(target = "", { timeoutMs = 7000 } = {}) {
+  const primary = sanitizeCitationUrl(target);
+  if (!primary || !isDirectDatasheetPdfUrl(primary)) {
+    return { status: "broken", url: primary, reason: "not a PDF url" };
+  }
+  const cached = probeCache.get(primary);
+  if (cached && cached.expiresAt > Date.now()) return cached.result;
+
+  const candidates = [primary];
+  if (/widen\.net|widencdn\.net/i.test(primary)) candidates.unshift(...widenDatasheetFetchCandidates(primary));
+  if (/st\.com/i.test(primary)) {
+    const direct = resolveStComDirectPdfUrl(primary);
+    if (direct && direct !== primary) candidates.unshift(direct);
+  }
+
+  let sawDefinitiveFailure = false;
+  let reason = "";
+  for (const url of [...new Set(candidates)]) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        headers: { ...fetchHeadersForUrl(url), Range: "bytes=0-1023" },
+        redirect: "follow",
+        signal: ctrl.signal,
+      });
+      const ct = String(res.headers.get("content-type") || "").toLowerCase();
+      if (!res.ok) {
+        sawDefinitiveFailure = sawDefinitiveFailure || (res.status >= 400 && res.status < 500);
+        reason = `HTTP ${res.status}`;
+        try { await res.body?.cancel(); } catch { /* ignore */ }
+        continue;
+      }
+      const chunk = Buffer.from(await res.arrayBuffer()).subarray(0, 8);
+      const looksPdf = ct.includes("pdf") || chunk.toString("latin1").startsWith("%PDF");
+      if (!looksPdf) {
+        sawDefinitiveFailure = true;
+        reason = "HTML instead of PDF";
+        continue;
+      }
+      const result = { status: "ok", url };
+      probeCache.set(primary, { result, expiresAt: Date.now() + PROBE_OK_TTL_MS });
+      return result;
+    } catch (err) {
+      reason = err?.name === "AbortError" ? "timeout" : String(err?.message || err);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const result = { status: sawDefinitiveFailure ? "broken" : "unknown", url: primary, reason };
+  if (result.status === "broken") {
+    probeCache.set(primary, { result, expiresAt: Date.now() + PROBE_FAIL_TTL_MS });
+  }
+  return result;
 }
 
 /** Citations panel + SSE: open PDFs inline via our proxy instead of upstream attachment. */
@@ -187,7 +262,20 @@ export function registerDatasheetViewRoute(app) {
       res.setHeader("Cache-Control", "public, max-age=1800");
       res.send(body);
     } catch (err) {
-      res.status(504).send(err?.message || "Failed to fetch datasheet.");
+      const reason = String(err?.message || "Failed to fetch datasheet.");
+      const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+      res.status(/\b404\b/.test(reason) ? 404 : 502);
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.send(
+        `<!doctype html><meta charset="utf-8"><title>Datasheet unavailable</title>` +
+          `<body style="font:15px/1.5 system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 16px">` +
+          `<h1 style="font-size:20px">This datasheet could not be loaded</h1>` +
+          `<p>The manufacturer's server did not return the PDF (${esc(reason)}).</p>` +
+          `<p><a href="${esc(target)}" rel="noopener noreferrer">Try opening it directly on the manufacturer's site</a> ` +
+          `or <a href="https://www.rocelec.com/contact-us" rel="noopener noreferrer">contact Rochester</a> for documentation.</p>` +
+          `</body>`
+      );
     }
   });
 }

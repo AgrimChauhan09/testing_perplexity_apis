@@ -55,15 +55,18 @@ export function detectSectionsFromPages(pages = []) {
     for (const line of lines) {
       const heading = isHeadingLine(line);
       if (heading && line.trim().length < 100) {
-        if (current.lines.length || current.section !== "Document") {
+        if (current.lines.some((l) => l.text.trim()) || current.section !== "Document") {
           sections.push(finishSection(current));
         }
         current = { section: heading, startPage: page.page, lines: [] };
+        // Keep the heading text itself — it is context for the chunk ("ORDERING INFORMATION").
+        current.lines.push({ text: line, page: page.page });
         continue;
       }
-      current.lines.push(line);
+      current.lines.push({ text: line, page: page.page });
     }
-    current.lines.push("");
+    // Page break = soft paragraph boundary.
+    current.lines.push({ text: "", page: page.page });
   }
   sections.push(finishSection(current));
   return sections.filter((s) => s.text.trim().length > 0);
@@ -73,6 +76,12 @@ function finishSection(block) {
   return {
     section: block.section,
     startPage: block.startPage,
-    text: block.lines.join("\n").replace(/\n{3,}/g, "\n\n").trim(),
+    /** Per-line page numbers so chunks spanning pages report their real page. */
+    lines: block.lines,
+    text: block.lines
+      .map((l) => l.text)
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim(),
   };
 }
