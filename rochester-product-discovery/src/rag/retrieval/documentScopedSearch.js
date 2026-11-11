@@ -52,11 +52,16 @@ export function needTermsFromQuery(query = "", part = "") {
           return false;
         }
         // Fragments of the part number ("14528" from MC14528B) are not information needs.
-        if (partKey && k.length >= 3 && /\d/.test(k) && partKey.includes(k)) return false;
+        if (partKey && k.length >= 2 && /\d/.test(k) && partKey.includes(k)) return false;
         return t.length >= 2;
       })
     ),
   ];
+}
+
+/** "features" -> "feature", "timers" -> "timer" (BM25 tokens must agree). */
+function singular(t = "") {
+  return t.length > 3 && /[a-z]s$/.test(t) && !/ss$/.test(t) ? t.slice(0, -1) : t;
 }
 
 function stem(t) {
@@ -157,11 +162,21 @@ async function rowsForDocuments(documentIds = [], chunksPaths = []) {
  * BM25 over the chunks of the given documents only (IDF computed within them,
  * so section-specific words rank the right page of THIS datasheet).
  */
-export async function searchWithinDocuments({ documentIds = [], query = "", needTerms = [], topK = 4, chunksPaths = [] } = {}) {
+export async function searchWithinDocuments({
+  documentIds = [],
+  query = "",
+  needTerms = [],
+  topK = 4,
+  chunksPaths = [],
+  loadRows = null,
+} = {}) {
   if (!documentIds.length) return [];
-  const rows = await rowsForDocuments([...new Set(documentIds)], chunksPaths);
+  const ids = [...new Set(documentIds)];
+  let rows = await rowsForDocuments(ids, chunksPaths);
+  // Deployed servers do not ship chunks.jsonl — load the document from the store.
+  if (!rows.length && typeof loadRows === "function") rows = await loadRows(ids);
   if (!rows.length) return [];
-  const qTokens = [...new Set([...needTerms, ...tokenizeForSearch(query)].map((t) => t.toLowerCase()))].filter(
+  const qTokens = [...new Set([...needTerms, ...tokenizeForSearch(query)].map((t) => singular(t.toLowerCase())))].filter(
     (t) => !NON_NEED_TOKENS.has(t)
   );
   if (!qTokens.length) return [];
@@ -170,7 +185,7 @@ export async function searchWithinDocuments({ documentIds = [], query = "", need
     // Score the body only: every chunk's identity header repeats the part
     // numbers, which would flatten ranking inside a single datasheet.
     const body = String(r.text || "").replace(CONTEXT_HEADER_RE, "");
-    const toks = tokenizeForSearch(body);
+    const toks = tokenizeForSearch(body).map(singular);
     const tf = new Map();
     for (const t of toks) tf.set(t, (tf.get(t) || 0) + 1);
     return { row: r, tf, len: toks.length, lower: body.toLowerCase() };
@@ -216,9 +231,23 @@ export async function ensurePartDocumentEvidence({
   requestedPart = "",
   chunksPaths = [],
   docTopK = 4,
+  loadRows = null,
+  findDocumentsMentioning = null,
 } = {}) {
   const part = String(requestedPart || "").trim();
   const needTerms = needTermsFromQuery(query, part);
+  if (part && isFamilyDesignation(part)) {
+    return ensureFamilyDesignationEvidence({
+      hits,
+      query,
+      designation: part,
+      needTerms,
+      chunksPaths,
+      docTopK,
+      loadRows,
+      findDocumentsMentioning,
+    });
+  }
   const before = evidenceCoverage(hits, needTerms);
   const report = { triggered: false, reason: "", documentIds: [], added: 0, coverageBefore: before };
   if (!part) {
@@ -227,7 +256,15 @@ export async function ensurePartDocumentEvidence({
 
   let documentIds = [
     ...new Set(
-      hits.filter((h) => documentCoversPart(h.metadata || {}, part) || metadataMatchesPart(h.metadata || {}, part)).map((h) => h.documentId || h.metadata?.documentId)
+      hits
+        .filter(
+          (h) =>
+            documentCoversPart(h.metadata || {}, part) ||
+            metadataMatchesPart(h.metadata || {}, part) ||
+            // Family designations ("STM32L152xC") are documented in text, not catalogue metadata.
+            normalizePartKey(String(h.text || "")).includes(normalizePartKey(part))
+        )
+        .map((h) => h.documentId || h.metadata?.documentId)
     ),
   ].filter(Boolean);
   if (!documentIds.length) documentIds = await findDocumentsForPart(part, chunksPaths);
@@ -242,11 +279,79 @@ export async function ensurePartDocumentEvidence({
     needTerms,
     topK: before.covered ? Math.min(2, docTopK) : docTopK,
     chunksPaths,
+    // Remote (store) loading costs seconds on a cold cache: only when the
+    // retrieved hits actually miss the asked information.
+    loadRows: before.covered ? null : loadRows,
   });
   const seen = new Set(hits.map((h) => h.chunkId));
   const fresh = docHits.filter((h) => !seen.has(h.chunkId));
   report.added = fresh.length;
   // Answering chunks first; keep the original hits after them.
   const merged = [...fresh, ...hits];
+  return { hits: merged, coverage: evidenceCoverage(merged, needTerms), documentScoped: report };
+}
+
+/**
+ * Manufacturer family designation with lowercase "x" placeholders
+ * (STM32L152xC, 74HCxx). Not catalogue metadata — documented in datasheet text.
+ */
+export function isFamilyDesignation(token = "") {
+  const t = String(token || "").trim();
+  return t.length >= 5 && /[A-Z]/.test(t) && /\d/.test(t) && /x/.test(t) && /^[A-Za-z0-9-]+$/.test(t);
+}
+
+/** Local corpus: documents whose chunk text mentions the token, most mentions first. */
+async function findDocumentsMentioningLocally(token, chunksPaths, maxDocs = 2) {
+  const needle = String(token || "").toLowerCase();
+  const counts = new Map();
+  for (const idx of await availableIndexes(chunksPaths)) {
+    for (const [id, rows] of idx.byDoc) {
+      let n = 0;
+      for (const r of rows) if (String(r.text || "").toLowerCase().includes(needle)) n++;
+      if (n) counts.set(id, (counts.get(id) || 0) + n);
+    }
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxDocs).map(([id]) => id);
+}
+
+async function ensureFamilyDesignationEvidence({
+  hits,
+  query,
+  designation,
+  needTerms,
+  chunksPaths,
+  docTopK,
+  loadRows,
+  findDocumentsMentioning,
+}) {
+  const needle = designation.toLowerCase();
+  const report = { triggered: true, reason: "family_designation", documentIds: [], added: 0, coverageBefore: evidenceCoverage(hits, needTerms) };
+  let documentIds = [
+    ...new Set(
+      hits.filter((h) => String(h.text || "").toLowerCase().includes(needle)).map((h) => h.documentId || h.metadata?.documentId)
+    ),
+  ].filter(Boolean);
+  if (!documentIds.length) documentIds = await findDocumentsMentioningLocally(designation, chunksPaths);
+  if (!documentIds.length && typeof findDocumentsMentioning === "function") {
+    documentIds = await findDocumentsMentioning(designation);
+  }
+  report.documentIds = documentIds;
+  // Only evidence from datasheets that document this family is in scope.
+  const scoped = hits.filter((h) => documentIds.includes(h.documentId || h.metadata?.documentId));
+  if (!documentIds.length) {
+    return { hits: scoped, coverage: evidenceCoverage(scoped, needTerms), documentScoped: report };
+  }
+  const docHits = await searchWithinDocuments({
+    documentIds,
+    query,
+    needTerms,
+    topK: docTopK,
+    chunksPaths,
+    loadRows,
+  });
+  const seen = new Set(scoped.map((h) => h.chunkId));
+  const fresh = docHits.filter((h) => !seen.has(h.chunkId));
+  report.added = fresh.length;
+  const merged = [...fresh, ...scoped];
   return { hits: merged, coverage: evidenceCoverage(merged, needTerms), documentScoped: report };
 }
