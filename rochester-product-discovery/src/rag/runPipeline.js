@@ -158,6 +158,9 @@ async function main() {
   let { documents, scanned, extractErrors, pdfCount } = await extractAllPdfs(opts.pdfDir, {
     limit: opts.limitDocs,
   });
+  console.log(
+    `[rag] extracted docs=${documents.length} errors=${extractErrors.length} scanned=${scanned.length} pdfs=${pdfCount}`
+  );
   if (Number.isFinite(opts.limitDocs) && opts.limitDocs < Infinity) {
     console.log("[rag] limit-docs:", opts.limitDocs);
   }

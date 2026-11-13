@@ -174,6 +174,9 @@ export function datasheetUrlFromResult(item = {}) {
   if (!url || !/^https?:\/\//i.test(url) || isUnusableSourceUrl(url)) return "";
   if (!isDirectDatasheetPdfUrl(url)) return "";
   if (item.sourceType === "datasheet" || item.officialTechnicalPdf) {
+    // Rows from OUR index carry the datasheet URL from ingest metadata — that
+    // URL is authoritative for the document (no filename-vs-MPN heuristic).
+    if (item.documentId || item.metadata?.documentId) return url;
     if (mpn) {
       const refined = refineDatasheetUrlForPart(mpn, url);
       if (refined) return refined;

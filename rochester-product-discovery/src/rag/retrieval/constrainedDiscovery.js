@@ -1,6 +1,7 @@
 /**
  * Parametric discovery: decompose query → retrieve candidates → gather evidence (bounded retries).
  */
+import { categoryEvidence, isMeasurementOrDocToken } from "./categoryEvidence.js";
 import {
   inferRatedOutputCurrentMa,
   isAmbiguousFamilyToken,
@@ -71,7 +72,9 @@ export async function discoverCandidatesFromRag(query, options = {}) {
   // twice before validation could even begin.
   const packs = await Promise.all(
     searches.map((sq) =>
-      multiManufacturerRetrieveFormatted(sq, {
+      // options.retrieve: pluggable retrieval backend (Milvus in milvus_rag
+      // mode); defaults to the v1 multi-profile Chroma/BM25 retrieval.
+      (options.retrieve || multiManufacturerRetrieveFormatted)(sq, {
         ...options,
         profiles,
         topK: discoveryTopK,
@@ -97,116 +100,98 @@ export async function discoverCandidatesFromRag(query, options = {}) {
   return [...byKey.values()].sort((a, b) => b.hits.length - a.hits.length);
 }
 
-/** Rank discovery candidates for regulator/LDO parametric queries (generic heuristics). */
+/**
+ * Rank a discovery candidate from EVIDENCE (generic across manufacturers):
+ *  - device class stated in the datasheet text (categoryEvidence), not MPN prefixes
+ *  - requested numbers present in the text (output voltage, current, flash)
+ *  - output-current inference from the orderable MPN where it is printed
+ * The previous version boosted / penalised hard-coded prefix lists
+ * (TPS|TLV|LP|MIC → LDO, OPA → op amp, STM32 → MCU, ADS|BQ|AMC → never LDO,
+ * "TPS775 +35"), tuned to a 13-PDF test pack.
+ */
 export function scoreParametricCandidate(part, requirements = {}, hitPreview = "") {
   let score = 0;
   const p = normalizePartKey(part);
-  const blob = `${part} ${hitPreview}`.toLowerCase();
-  const req = {
-    require_ldo: requirements.require_ldo ?? requirements.requireLdo,
-    output_voltage_v: requirements.output_voltage_v ?? requirements.outputVoltageV,
-    minimum_output_current_ma:
-      requirements.minimum_output_current_ma ?? requirements.minOutputCurrentMa,
-    manufacturer_hint: requirements.manufacturer_hint ?? requirements.manufacturerHint,
-  };
+  const blob = `${part} ${hitPreview}`;
+  const lower = blob.toLowerCase();
+  const outV = requirements.output_voltage_v ?? requirements.outputVoltageV;
+  const needMa = requirements.minimum_output_current_ma ?? requirements.minOutputCurrentMa;
+  const minFlash = requirements.flash_kb ?? requirements.minFlashKb;
 
-  if (req.require_ldo) {
-    if (/^(TPS|TLV|LP\d|LM1117|UA78|MIC52|MIC29|TPS7)/i.test(p)) score += 45;
-    if (/\b(ldo|low dropout|linear regulator)\b/i.test(blob)) score += 12;
-    if (/^BQ/i.test(p)) score -= 35;
-    if (/^(AMC|OPA|ISO|ADS|DAC|HMC|MSP|TMS|STM32|INA|PCM|LTC|LTM|MAX\d{4}|2177|5962)/i.test(p)) {
-      score -= 150;
-    }
+  const ev = categoryEvidence(blob, requirements);
+  if (ev.category) {
+    score += Math.min(ev.own, 6) * 12;
+    score -= Math.min(ev.other, 6) * 8;
+    if (ev.own === 0) score -= ev.other >= 2 ? 120 : 40;
   }
 
-  const cat = requirements.product_category;
-  if (cat === "discrete_mosfet") {
-    if (/^(PSMN|BSC|IRF|SI|NDS|DMN|2N7002)/i.test(p)) score += 40;
-    if (/\b(mosfet|n-channel|logic level|rds|vds)\b/i.test(blob)) score += 15;
-    if (/^LFPAK|^DPAK|^SOT/i.test(p) && !/\b(mosfet|psmn|irf)\b/i.test(blob)) score -= 25;
+  if (outV != null) {
+    const v = String(outV).replace(".", "\\.");
+    if (new RegExp(`\\b${v}\\s*v\\b`, "i").test(blob)) score += 18;
+    // Fixed-voltage orderables usually encode the voltage (…-3.3, …33…).
+    if (p.includes(String(outV).replace(".", ""))) score += 8;
   }
 
-  if (cat === "op_amp") {
-    // Prefer application-relevant operational amplifiers over documents that
-    // merely mention a precision parameter.  This keeps zero-drift parts such
-    // as OPA333 ahead of regulators, PWM controllers, and comparators.
-    if (/^(OPA|AD\d|LM\d|TLC|TLV|LMP|MAX\d|LT\d)/i.test(p)) score += 28;
-    if (/\b(?:operational amplifier|op[- ]?amp|zero[- ]?drift|auto[- ]?zero)\b/i.test(blob)) {
-      score += 48;
-    }
-    if (/\b(?:precision|low[- ]?offset|rail[- ]?to[- ]?rail|sensor interface)\b/i.test(blob)) {
-      score += 28;
-    }
-    if (/\b(?:ldo|linear regulator|voltage regulator|pwm comparator|battery charger)\b/i.test(blob)) {
-      score -= 160;
-    }
-    if (/^(TPS|UC\d{3}|MC145|BQ\d|ADS\d|DAC\d|STM32|MSP|TMS|5962)/i.test(p)) score -= 220;
-  }
-
-  if (req.output_voltage_v != null) {
-    const v = String(req.output_voltage_v);
-    if (new RegExp(`\\b${v.replace(".", "\\.")}\\s*v`, "i").test(blob)) score += 18;
-    if (p.includes(v.replace(".", "")) || /77533|1117|33/i.test(p)) score += 8;
-  }
-
-  if (req.minimum_output_current_ma != null && req.minimum_output_current_ma >= 400) {
-    const need = req.minimum_output_current_ma;
-    if (partNumberFailsMinOutputCurrent(part, need)) score -= 100;
-    if (isAmbiguousFamilyToken(part)) score -= 70;
+  if (needMa != null) {
+    if (partNumberFailsMinOutputCurrent(part, needMa)) score -= 100;
+    if (needMa >= 400 && isAmbiguousFamilyToken(part)) score -= 70;
     const rated = inferRatedOutputCurrentMa(part);
-    if (rated != null && rated >= need) score += 40;
-    if (/^TPS775|^TPS776/.test(p)) score += 35;
-    if (/^TLV775/.test(p)) score += 38;
-    if (/^TPS773|^TPS774/.test(p)) score -= 50;
-    if (/\b500\s*ma\b|\b0\.5\s*a\b/i.test(blob)) score += 12;
-  } else if (req.minimum_output_current_ma != null) {
-    if (/\b500\s*ma\b/i.test(blob)) score += 8;
+    if (rated != null && rated >= needMa) score += 40;
+    // Any printed current rating at or above the requirement.
+    for (const m of lower.matchAll(/\b(\d+(?:\.\d+)?)\s*(ma|a)\b/g)) {
+      const ma = m[2] === "a" ? Number(m[1]) * 1000 : Number(m[1]);
+      if (ma >= needMa && ma <= needMa * 20) {
+        score += 12;
+        break;
+      }
+    }
   }
 
-  if (req.manufacturer_hint === "ti") {
-    if (/^(TPS|TLV|TMS)/i.test(p)) score += 22;
-    if (/^BQ/i.test(p)) score -= 20;
-  }
-
-  if (cat === "microcontroller") {
-    if (/^STM32L/i.test(p)) score += 55;
-    if (/^STM32/i.test(p)) score += 40;
-    if (/\b(cortex-m0|cortex-m3|cortex-m4|stm32|microcontroller|mcu)\b/i.test(blob)) score += 18;
-    if (req.manufacturer_hint === "st" && /^STM/i.test(p)) score += 25;
-    if (/^P1010|^MPC85|^QorIQ|^LS10/i.test(p)) score -= 130;
-    if (/\b(communications processor|cortex-a5|gigabit ethernet|sata)\b/i.test(blob)) score -= 90;
-    if (/^BQ|^TPS7|^TPS77|^LF\d{3}/i.test(p)) score -= 70;
-    const minFlash = requirements.flash_kb ?? requirements.minFlashKb;
-    if (minFlash != null && minFlash >= 128) {
-      if (/\b256\s*k(?:b|bytes?)?\b/i.test(blob) || /256/.test(p)) score += 20;
-      if (/\b128\s*k(?:b|bytes?)?\b/i.test(blob)) score += 12;
+  if (minFlash != null) {
+    for (const m of lower.matchAll(/\b(\d+)\s*k(?:b|bytes?)\b[^.\n]{0,30}flash|flash[^.\n]{0,30}?\b(\d+)\s*k(?:b|bytes?)\b/g)) {
+      const kb = Number(m[1] || m[2]);
+      if (kb >= minFlash) {
+        score += 20;
+        break;
+      }
     }
   }
 
   return score;
 }
 
+/** Part numbers that are the datasheet's own identity (catalogue line / documented parts). */
+function identityKeysOfHits(hits = []) {
+  const keys = new Set();
+  for (const h of hits) {
+    const md = h.metadata || {};
+    for (const v of [md.productName, md.productGeneric, md.series, h.product]) if (v) keys.add(normalizePartKey(v));
+    for (const v of String(md.documentParts || "").split(",")) if (v.trim()) keys.add(normalizePartKey(v.trim()));
+  }
+  return keys;
+}
+
 export function rankDiscoveredCandidates(discovered = [], requirements = {}) {
   const needMa =
     requirements.minimum_output_current_ma ?? requirements.minOutputCurrentMa ?? null;
-  const cat = requirements.product_category;
   return [...discovered]
     .filter((entry) => {
-      if (cat === "microcontroller") {
-        const pk = normalizePartKey(entry.part);
-        if (/^P1010|^MPC85|^QorIQ|^LS10|^TPS7|^BQ/i.test(pk)) return false;
-      }
+      // Measurements / literature numbers that merely look like MPNs ("M400ns", "SLVS123").
+      if (isMeasurementOrDocToken(entry.part)) return false;
       if (needMa == null) return true;
       if (partNumberFailsMinOutputCurrent(entry.part, needMa)) return false;
       if (needMa >= 400 && isAmbiguousFamilyToken(entry.part)) return false;
       return true;
     })
     .map((entry) => {
-      const preview = (entry.hits || []).map((h) => h.text || "").join(" ").slice(0, 4000);
-      return {
-        ...entry,
-        parametricScore: scoreParametricCandidate(entry.part, requirements, preview),
-      };
+      const hits = entry.hits || [];
+      const preview = hits.map((h) => h.text || "").join(" ").slice(0, 4000);
+      let parametricScore = scoreParametricCandidate(entry.part, requirements, preview);
+      // A datasheet's own part (catalogue line / documented orderable) beats a
+      // token that merely appears in some text.
+      parametricScore += identityKeysOfHits(hits).has(normalizePartKey(entry.part)) ? 25 : -15;
+      parametricScore += Math.min(hits.length, 5) * 3;
+      return { ...entry, parametricScore };
     })
     .filter((entry) => (entry.parametricScore ?? 0) > -40)
     .sort((a, b) => (b.parametricScore ?? 0) - (a.parametricScore ?? 0));
@@ -234,7 +219,7 @@ export async function gatherValidatedEvidenceForPart(part, query, options = {}) 
   let validation = validateRequirementsAgainstEvidence(payload, "", part);
 
   const runRetrieve = async (q) => {
-    const pack = await multiManufacturerRetrieveFormatted(q, {
+    const pack = await (options.retrieve || multiManufacturerRetrieveFormatted)(q, {
       ...options,
       profiles,
       topK: 8,

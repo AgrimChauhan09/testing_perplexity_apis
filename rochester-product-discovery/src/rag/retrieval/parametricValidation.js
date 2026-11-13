@@ -1,6 +1,7 @@
 /**
  * Parametric requirement checks — PASS / FAIL / UNKNOWN (unknown ≠ pass, unknown ≠ fail).
  */
+import { CATEGORY_LABEL, categoryEvidence, evidenceIsOtherCategory, requestedCategory } from "./categoryEvidence.js";
 import {
   inferRatedOutputCurrentMa,
   isAmbiguousFamilyToken,
@@ -26,10 +27,12 @@ function parseOutputCurrentMa(blob = "", part = "", needMa = null) {
   const prioritized = [];
   for (const line of text.split("\n")) {
     if (!/\b(output|io|iout|current|rated)\b/i.test(line)) continue;
-    if (pk.length >= 6 && !line.toUpperCase().includes(pk.slice(0, 5)) && mpnRated != null) {
-      // Skip lines clearly about a different sibling (773 vs 775).
-      if (/773|774/.test(line) && /^TPS775|^TPS776/.test(pk)) continue;
-      if (/775|776/.test(line) && /^TPS773|^TPS774/.test(pk)) continue;
+    // Skip lines about a different sibling of the same family (generic: a part
+    // token sharing the 5-char family stem but not this part's own key).
+    if (pk.length >= 6) {
+      const stem = pk.slice(0, 5);
+      const siblings = (line.toUpperCase().match(/\b[A-Z]{2,}\d{2,}[A-Z0-9]*\b/g) || []).map((t) => t.replace(/[^A-Z0-9]/g, ""));
+      if (siblings.some((t) => t.startsWith(stem) && !pk.startsWith(t) && !t.startsWith(pk))) continue;
     }
     const ma = [...line.matchAll(/\b(\d+(?:\.\d+)?)\s*ma\b/gi)].map((m) => Number(m[1]));
     const a = [...line.matchAll(/\b(\d+(?:\.\d+)?)\s*a\b/gi)]
@@ -88,74 +91,30 @@ export function validateRequirementsAgainstEvidence(requirements = {}, evidenceT
   const pk = normalizePartKey(part);
   const cat = requirements.product_category;
 
-  if (requirements.require_ldo || cat === "linear_ldo") {
-    if (
-      /^(AMC|OPA|ISO|ADS|DAC|HMC|MSP|TMS|STM32|ATT|ATMEGA|BQ25|INA\d|PCM\d|LTC\d|LTM|MAX\d{4}|2177|5962)/i.test(
-        pk
-      ) &&
-      !/\b(ldo|linear regulator|low dropout)\b/i.test(blob)
-    ) {
-      failures.push(`MPN ${part} is not in a linear-regulator / LDO part class`);
-      rows.push({ requirement: "require_ldo", expected: true, status: "FAIL" });
+  // Device class from the DATASHEET TEXT (generic) — not MPN prefix lists
+  // ("OPA → op amp", "only STM32/MSP are MCUs", "TPS7 is never a MOSFET").
+  const catKey = requestedCategory(requirements);
+  if (catKey) {
+    const ev = categoryEvidence(blob, requirements);
+    if (evidenceIsOtherCategory(blob, requirements)) {
+      failures.push(`Evidence for ${part} describes a different device class (${ev.otherCategory}), not ${catKey}`);
+      rows.push({ requirement: "product_category", expected: catKey, status: "FAIL" });
       return { part, match: false, passes, failures, unknowns, rows };
+    }
+    if (ev.own > 0) {
+      rows.push({ requirement: "product_category", expected: catKey, status: "PASS" });
+      passes.push(`${CATEGORY_LABEL[catKey] || catKey} evidence`);
+    } else if (blob.length > 300) {
+      rows.push({ requirement: "product_category", expected: catKey, status: "UNKNOWN" });
+      unknowns.push(`device class (${catKey.replace(/_/g, " ")}) not stated in the excerpt`);
     }
   }
-
-  if (cat === "discrete_mosfet") {
-    if (/^(TPS7|TLV7|LM1117|AMS1117|UA78|MIC52|LP59)/i.test(pk)) {
-      failures.push(`MPN ${part} is a regulator, not a discrete MOSFET`);
-      rows.push({ requirement: "product_category", expected: "discrete_mosfet", status: "FAIL" });
-      return { part, match: false, passes, failures, unknowns, rows };
-    }
+  if (cat === "microcontroller" && /\b(ultra.?low.?power|stop mode|standby|µa\/mhz|ua\/mhz)\b/i.test(blob)) {
+    passes.push("low-power MCU characteristics");
   }
-
-  if (cat === "microcontroller") {
-    if (/^(P1010|MPC85|QorIQ|LS10|TPS7|BQ25|BQ20)/i.test(pk)) {
-      failures.push(`MPN ${part} is not a microcontroller class device for this selection`);
-      rows.push({ requirement: "product_category", expected: "microcontroller", status: "FAIL" });
-      return { part, match: false, passes, failures, unknowns, rows };
-    }
-    if (
-      /\b(communications processor|cortex-a5|powerquicc)\b/i.test(blob) &&
-      !/\b(cortex-m0|cortex-m3|cortex-m4|stm32|microcontroller)\b/i.test(blob)
-    ) {
-      failures.push(`Evidence describes a communications processor, not an MCU`);
-      rows.push({ requirement: "product_category", expected: "microcontroller", status: "FAIL" });
-      return { part, match: false, passes, failures, unknowns, rows };
-    }
-    if (/^STM32|^MSP430|^ATMEGA|^EFM32|^PIC32|^SAM\d/i.test(pk)) {
-      rows.push({ requirement: "product_category", expected: "microcontroller", status: "PASS" });
-      passes.push("microcontroller MPN class");
-    }
-    if (/\b(ultra.?low.?power|stop mode|standby|µa\/mhz|ua\/mhz|326\s*na)\b/i.test(blob)) {
-      passes.push("low-power MCU characteristics");
-    }
-    if (/\b-40\s*°?\s*c\b/i.test(blob) || /\bindustrial\b/i.test(blob)) {
-      rows.push({ requirement: "temperature_min_c", expected: -40, status: "PASS" });
-      passes.push("Tmin -40°C");
-    }
-  }
-
-  if (cat === "op_amp") {
-    const hasOpAmpEvidence =
-      /\b(?:operational amplifier|op[- ]?amp|zero[- ]?drift|auto[- ]?zero|rail[- ]?to[- ]?rail amplifier)\b/i.test(blob) ||
-      /^(OPA|AD\d|LM\d|TLC|TLV|LMP|MAX\d|LT\d)/i.test(pk);
-    const clearlyNotOpAmp =
-      /\b(?:low[- ]?dropout|linear regulator|voltage regulator|pwm controller|battery charger)\b/i.test(blob) ||
-      /^(TPS|UC\d{3}|MC145|BQ\d|ADS\d|DAC\d|STM32|MSP|TMS|5962)/i.test(pk);
-
-    if (!hasOpAmpEvidence || clearlyNotOpAmp) {
-      failures.push(`MPN ${part} is not supported by operational-amplifier evidence`);
-      rows.push({ requirement: "product_category", expected: "op_amp", status: "FAIL" });
-      return { part, match: false, passes, failures, unknowns, rows };
-    }
-
-    rows.push({ requirement: "product_category", expected: "op_amp", status: "PASS" });
-    passes.push("operational-amplifier evidence");
-    if (/\b(?:precision|zero[- ]?drift|auto[- ]?zero|low[- ]?offset)\b/i.test(blob)) {
-      rows.push({ requirement: "precision_interface", expected: true, status: "PASS" });
-      passes.push("precision / low-offset evidence");
-    }
+  if (cat === "op_amp" && /\b(?:precision|zero[- ]?drift|auto[- ]?zero|low[- ]?offset)\b/i.test(blob)) {
+    rows.push({ requirement: "precision_interface", expected: true, status: "PASS" });
+    passes.push("precision / low-offset evidence");
   }
 
   if (isAmbiguousFamilyToken(part) && needMa != null && needMa >= 400) {

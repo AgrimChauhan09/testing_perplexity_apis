@@ -69,15 +69,19 @@ const REPLACEMENTS = [
     /\b(?:on|from) the (?:Rochester )?(?:product|source) page[,.]?\s*/gi,
     "",
   ],
+  // "X is listed in Rochester Electronics's catalogue. The part is a …" → "X is a …"
   [
-    /\bis listed in Rochester Electronics'?s? [^.\n]+\.\s*(?=The part|It is|It'?s|[A-Z]{2,}\d)/gi,
+    /\bis listed in Rochester Electronics'?s? [^.\n]+\.\s*The part is\b/gi,
+    "is",
+  ],
+  [
+    /\bis listed in Rochester Electronics'?s? [^.\n]+\.\s*(?=It is|It'?s|[A-Z]{2,}\d)/gi,
     "",
   ],
   [
     /\blisted in (?:the )?[^.\n]+\s+catalog[,.]?\s*/gi,
     "",
   ],
-  [/\bThe part is\b/gi, "is"],
   [
     /\band the listed price is\b/gi,
     "and is listed at",

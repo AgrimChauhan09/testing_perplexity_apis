@@ -147,16 +147,14 @@ export function isDirectDatasheetPdfUrl(url = "") {
   const u = sanitizeCitationUrl(String(url || "").trim());
   if (!u || !/^https?:\/\//i.test(u)) return false;
   if (isRochesterProductPageUrl(u)) return false;
-  if (/\.pdf(\?|$)/i.test(u)) return true;
-  if (/widen\.net/i.test(u) && (/\/view\/pdf\//i.test(u) || /\.pdf/i.test(u))) return true;
-  if (/st\.com/i.test(u) && /\/files\/[^/?\s]+\.pdf/i.test(u)) return true;
-  if (/st\.com/i.test(u) && /\/resource\/[^/?\s]+\/[^/?\s]+\.pdf/i.test(u)) return true;
-  if (/ti\.com/i.test(u) && /\/lit\/(ds|pdf)\//i.test(u)) return true;
-  if (/analog\.com/i.test(u) && /\.pdf/i.test(u)) return true;
-  if (/onsemi\.com/i.test(u) && /\.pdf/i.test(u)) return true;
-  if (/nxp\.com/i.test(u) && /\.pdf/i.test(u)) return true;
-  if (/microchip\.com/i.test(u) && /\.pdf/i.test(u)) return true;
-  if (/nexperia\.com/i.test(u) && /\.pdf/i.test(u)) return true;
+  // Generic document patterns (no manufacturer host list — 19k datasheets span
+  // many more vendors than st/ti/analog/onsemi/nxp/microchip/nexperia):
+  //   …/file.pdf, …/file.pdf?x, …/file.pdf#page — any host
+  if (/\.pdf(?:$|[?#/])/i.test(u)) return true;
+  //   Widen (Rochester REI datasheets): share links /s/<id>/<name> and /view/pdf/
+  if (/widen\.net\/(?:s|view|content)\//i.test(u)) return true;
+  //   TI literature paths without a .pdf suffix (/lit/ds/symlink/opa333)
+  if (/\/lit\/(?:ds|pdf|gpn)\//i.test(u)) return true;
   return false;
 }
 
@@ -174,6 +172,12 @@ function partHintInUrlBlob(url = "", part = "") {
   if (blob.includes(req)) return true;
   const prefix = partPrefixKey(hint);
   if (prefix.length >= 6 && blob.includes(prefix)) return true;
+  // Family-named datasheet file (generic, any vendor): "adm7171.pdf" documents
+  // ADM7171ACPZ-3.3-R7, "opa333.pdf" documents OPA333AID.
+  const slugKey = normalizePartKey(
+    (decoded.split(/[?#]/)[0].split("/").pop() || "").replace(/\.pdf$/i, "").replace(/[-_](?:datasheet|ds|en)$/i, "")
+  );
+  if (slugKey.length >= 5 && /\d/.test(slugKey) && req.startsWith(slugKey)) return true;
 
   const file = decoded.split("?")[0].split("/").pop() || "";
   const widen = /^RE_DSHEET_(.+?)\.pdf$/i.exec(file);

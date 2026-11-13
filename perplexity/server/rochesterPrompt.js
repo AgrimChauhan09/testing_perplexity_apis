@@ -86,12 +86,12 @@ export function isRochesterParametricEngineeringQuery(question = "") {
   if (/\b(compare|versus|vs\.?)\b/i.test(q)) return false;
 
   const discovery =
-    /\b(find|recommend|suggest|needs?|looking for|search for)\b/i.test(q) ||
+    /\b(find|recommend|suggest|needs?|looking for|search for|show(?: me)?|give me|list|any|which)\b/i.test(q) ||
     /\b(at least|minimum|≥|>=)\s*\d+/i.test(q);
   if (!discovery) return false;
 
   return (
-    /\b(ldo|linear regulator|low[- ]?dropout|regulator|mosfet|fet|mcu|microcontroller|op[- ]?amp|amplifier|sensor|driver|converter|igbt|gan|sic|memory|sram|flash|supervisor|battery management|bmc)\b/i.test(q) ||
+    /\b(ldos?|linear regulators?|low[- ]?dropout|regulators?|mosfets?|fets?|mcus?|microcontrollers?|op[- ]?amps?|amplifiers?|sensors?|drivers?|converters?|igbts?|gan|sic|memory|memories|srams?|flash|supervisors?|battery management|bmc)\b/i.test(q) ||
     (/\b\d+(?:\.\d+)?\s*v\b/i.test(q) && /\b\d+\s*mA\b/i.test(q))
   );
 }
@@ -607,6 +607,7 @@ ${ROCHESTER_CLOSEST_MATCH_TYPO_RULES}
 - Use markdown only for the final sentence; do not add tables.
 - Use comma thousands separators, e.g. 9,999.
 - Never estimate delivery dates or invent price breaks.
+- Delivery / arrival timing is not in the catalogue: keep listed stock separate from shipment timing, which Rochester confirms per order. When Rochester website results (rocelec.com / knowledge.rocelec.com) are in the evidence, answer delivery, shipping, lead-time and ordering-process questions from them and include a markdown link to the page used; never state a policy those pages do not contain.
 - Do not guarantee fulfillment; direct order-specific confirmation to Rochester Contact Us when needed.
 
 ### Datasheet requests
@@ -849,6 +850,18 @@ export function buildRochesterTurnInstructions({
     return finish(
       buildRochesterPolicyInformationalTurnDirective(q, named || topicHint || ""),
       "policy_informational"
+    );
+  }
+
+  // A requirement search ran this turn (first question OR a refinement /
+  // "compare the closest matches" follow-up): its verified candidates are the
+  // evidence. Previously the addendum was only attached when the CURRENT
+  // message matched the "find / recommend …" regex, so every follow-up lost it
+  // and the model kept discussing the earlier part.
+  if (parametricContext?.addendum) {
+    return finish(
+      [PARAMETRIC_RESEARCH_REPORT_RULES, parametricContext.addendum].join("\n\n"),
+      "parametric"
     );
   }
 

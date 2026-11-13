@@ -31,7 +31,9 @@ import {
   resolveEvidencePartMatch,
   shouldReplaceWithNearMissEvidenceAnswer,
   isNearMissPartEvidenceTurn,
+  partTokensFromText,
 } from "./rochesterDeterministicAnswers.js";
+import { extractPinRowsFromText } from "./rochesterPinLookup.js";
 import {
   sanitizeCitationUrl,
   pickVerifiedDatasheetUrl,
@@ -89,7 +91,10 @@ async function withPartDocumentEvidence(out, query, topK, options = {}) {
       { loadDocumentRowsFromStores, findDocumentIdsMentioningInStores },
     ] = await Promise.all([import(RAG_DOCUMENT_SCOPE_URL), import(RAG_PROFILES_URL), import(RAG_DOCUMENT_LOADER_URL)]);
     const profiles = listDatasheetRagProfiles();
-    const chunksPaths = profiles.map((p) => profileChunksPath(p));
+    // Milvus mode: the whole-datasheet pass reads the SAME store (no v1 chunks.jsonl / Chroma).
+    const milvus = out?.retrievalBackend === "milvus";
+    const milvusHooks = milvus ? await (await import("./rochesterMilvusRag.js")).milvusDocumentStoreHooks() : null;
+    const chunksPaths = milvus ? [] : profiles.map((p) => profileChunksPath(p));
     const ensured = await ensurePartDocumentEvidence({
       hits: out.results || [],
       query,
@@ -97,8 +102,10 @@ async function withPartDocumentEvidence(out, query, topK, options = {}) {
       chunksPaths,
       docTopK: Math.min(4, Math.max(2, Math.ceil(topK / 2))),
       // No chunks.jsonl on the deployed server → read the document from Chroma/OpenSearch.
-      loadRows: (ids) => loadDocumentRowsFromStores(ids, profiles),
-      findDocumentsMentioning: (token) => findDocumentIdsMentioningInStores(token, profiles),
+      loadRows: milvusHooks ? milvusHooks.loadRows : (ids) => loadDocumentRowsFromStores(ids, profiles),
+      findDocumentsMentioning: milvusHooks
+        ? milvusHooks.findDocumentsMentioning
+        : (token) => findDocumentIdsMentioningInStores(token, profiles),
     });
     if (ensured.documentScoped.triggered) {
       console.info(
@@ -267,6 +274,13 @@ export function ragHitsToSearchResults(hits = []) {
       listProductGeneric: h.metadata?.productGeneric || h.series || null,
       documentParts: h.metadata?.documentParts || null,
       documentId: h.documentId || h.metadata?.documentId || null,
+      // Every part number printed in the FULL chunk (the snippet may be trimmed):
+      // lets the answer layer see that the datasheet documents the requested MPN
+      // even when Rochester's catalogue lists only another suffix of it.
+      partTokens: partTokensFromText(h.text || ""),
+      // Pin-function rows of the FULL chunk ("42 | D8_D9_P | O | ..."), so a
+      // "what does pin 42 do" turn can be grounded on the exact row.
+      pinRows: extractPinRowsFromText(h.text || ""),
     };
   });
 }
@@ -480,9 +494,12 @@ async function searchDatasheetRagCore(query, topK = 5, options = {}) {
   const q = String(query || "").trim();
   if (!q) throw new Error("query is required");
 
-  const { isRochesterVectorlessRagMode, searchDatasheetRag: vectorlessSearch } = await import(
-    "./rochesterVectorlessRag.js"
-  );
+  const { isRochesterVectorlessRagMode, searchDatasheetRag: vectorlessSearch, effectiveRochesterRetrievalMode } =
+    await import("./rochesterVectorlessRag.js");
+  if (effectiveRochesterRetrievalMode(options) === "milvus_rag") {
+    const { searchDatasheetRagMilvus } = await import("./rochesterMilvusRag.js");
+    return searchDatasheetRagMilvus(query, topK, options);
+  }
   if (isRochesterVectorlessRagMode(options)) {
     return vectorlessSearch(query, topK, options);
   }

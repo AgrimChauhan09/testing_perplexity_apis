@@ -24,9 +24,12 @@ const NON_PART_TOKENS = new Set([
   "ipv6",
 ]);
 
-const TOKEN_PATTERN = /\b[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+)*\b/g;
+// A "." joins a token only BETWEEN TWO DIGITS (ADM7171ACPZ-3.3-R7, LP2985-1.8):
+// voltage-variant MPNs were truncated at the dot ("ADM7171ACPZ-3"), while
+// "Fig.10" or a sentence-final "LM317." must not become part numbers.
+const TOKEN_PATTERN = /\b[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+|(?<=\d)\.\d+)*\b/g;
 /** Analog Devices–style OPNs: 3B47-B-11, 5962-1222402V9A */
-const DIGIT_LED_TOKEN_PATTERN = /\b\d+[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+)*\b/g;
+const DIGIT_LED_TOKEN_PATTERN = /\b\d+[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+|(?<=\d)\.\d+)*\b/g;
 /** Full MIL-style catalogue numbers (must run before digit-led suffix tokens like 8757102XA). */
 const PREFIXED_CATALOG_PART =
   /\b(5962-\d[A-Za-z0-9-]+|3B47-[A-Za-z0-9-]+|5962-\d{7}[A-Za-z0-9]+)\b/gi;

@@ -4,25 +4,24 @@
 
 export function detectProductCategory(query = "") {
   const q = String(query || "").trim();
-  if (/\b(mosfet|nfet|pfet|n[- ]?channel|p[- ]?channel|igbt)\b/i.test(q)) {
+  // Plural forms count ("MOSFETs", "op amps", "microcontrollers"); naming the
+  // class is enough — no extra qualifier word required.
+  if (/\b(mosfets?|nfets?|pfets?|n[- ]?channel|p[- ]?channel|igbts?)\b/i.test(q)) {
     return "discrete_mosfet";
   }
-  if (/\b(op[- ]?amp|operational amplifier|instrumentation amplifier)\b/i.test(q)) {
+  if (/\b(op[- ]?amps?|operational amplifiers?|instrumentation amplifiers?)\b/i.test(q)) {
     return "op_amp";
   }
-  if (
-    /\b(microcontroller|mcu)\b/i.test(q) &&
-    /\b(low[- ]?power|flash|sensor|industrial|battery|kb|mb)\b/i.test(q)
-  ) {
+  if (/\b(microcontrollers?|mcus?)\b/i.test(q)) {
     return "microcontroller";
   }
-  if (/\b(ldo|low[- ]?dropout|linear regulator)\b/i.test(q)) {
+  if (/\b(ldos?|low[- ]?dropout|linear regulators?)\b/i.test(q)) {
     return "linear_ldo";
   }
-  if (/\b(switching regulator|dc[- ]?dc|buck converter|boost converter)\b/i.test(q)) {
+  if (/\b(switching regulators?|dc[- ]?dc|buck converters?|boost converters?)\b/i.test(q)) {
     return "switching_regulator";
   }
-  if (/\bregulator\b/i.test(q) && !/\b(mosfet|fet)\b/i.test(q)) {
+  if (/\bregulators?\b/i.test(q) && !/\b(mosfets?|fets?)\b/i.test(q)) {
     return "linear_ldo";
   }
   return "general";
@@ -189,9 +188,6 @@ export function buildParametricSearchQueries(query = "", requirements = {}) {
       `precision operational amplifier low offset ${requirements.input_voltage_v ?? ""} V supply rail-to-rail`
     );
   } else if (cat === "microcontroller") {
-    base.push(
-      `STM32L151 ultra-low-power microcontroller flash KB industrial temperature battery sensor`
-    );
     base.push(`low power microcontroller flash ${requirements.flash_kb ?? ""} KB industrial temperature`);
   } else if (requirements.require_ldo || cat === "linear_ldo") {
     base.push(
@@ -251,9 +247,6 @@ export function evidenceBaseQuery(part, requirements = {}) {
   }
   if (cat === "microcontroller") {
     return `${p} microcontroller flash ${requirements.flash_kb ?? ""} KB industrial temperature low power electrical characteristics`;
-  }
-  if (cat === "microcontroller") {
-    return `${p} STM32 ultra-low-power microcontroller flash program memory industrial temperature electrical characteristics`;
   }
   if (requirements.require_ldo || cat === "linear_ldo") {
     return `${p} output voltage ${requirements.output_voltage_v ?? ""} V output current mA linear LDO recommended operating input voltage`;

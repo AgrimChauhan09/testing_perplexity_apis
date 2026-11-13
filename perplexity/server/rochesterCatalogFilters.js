@@ -21,8 +21,8 @@ export function parseStockStatus(fields = {}) {
   const inv = Number(readCatalogField(fields, "TotalInventory__c") || "0");
   const hasInv = Number.isFinite(inv) && inv > 0;
   if (/in stock/i.test(stocking)) return "In Stock";
-  if (hasInv) return "In Stock";
   if (/out of stock/i.test(stocking)) return "Out of Stock";
+  if (hasInv) return "In Stock";
   return stocking ? stocking : "Unknown";
 }
 
@@ -36,12 +36,10 @@ export function formatCatalogStockStatus(fields = {}, options = {}) {
   const inv = Number(readCatalogField(fields, "TotalInventory__c") || "0");
   const stocking = readCatalogField(fields, "StockingOptions__c");
   const hasInv = Number.isFinite(inv) && inv > 0;
-  if (hasInv) {
-    if (/out of stock/i.test(stocking)) {
-      return `In Stock (${inv.toLocaleString("en-US")}) — StockingOptions shows Out of Stock; confirm orderability with Rochester`;
-    }
-    return `In Stock (${inv.toLocaleString("en-US")})`;
-  }
+  // TotalInventory__c is raw on-hand (incl. reserved units); the site shows the
+  // StockingOptions status, so that wins when no live sellable count is known.
+  if (/out of stock/i.test(stocking)) return "Out of Stock";
+  if (hasInv) return `In Stock (${inv.toLocaleString("en-US")})`;
   const status = parseStockStatus(fields);
   if (/in stock/i.test(status)) return status;
   return status;
@@ -49,6 +47,9 @@ export function formatCatalogStockStatus(fields = {}, options = {}) {
 
 export function isCatalogProductInStock(product) {
   const fields = product?.fields || {};
+  const sellable = product?._sellableStockUnits;
+  if (sellable != null && Number.isFinite(Number(sellable))) return Number(sellable) > 0;
+  if (/out of stock/i.test(readCatalogField(fields, "StockingOptions__c"))) return false;
   const status = parseStockStatus(fields);
   if (status === "In Stock") return true;
   const inv = Number(readCatalogField(fields, "TotalInventory__c") || "0");

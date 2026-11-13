@@ -18,6 +18,15 @@ export function isMemoryClarifyOnlyAnswer(text = "") {
   );
 }
 
+/** "mV/1000", "100-QFP", "3.3V", "25A" — values / packages, not orderable MPNs. */
+function looksLikeMeasurement(token = "") {
+  const t = String(token || "").trim();
+  if (/^[munpµk]?(?:v|a|w|hz|ohm|Ω)\s*\/\s*\d/i.test(t)) return true;
+  if (/^\d+(?:\.\d+)?\s*(?:[munpµk]?(?:v|a|w|hz|f|h|s|b)|kb|mb|°c|c|ppm)$/i.test(t)) return true;
+  if (/^\d{1,3}-?(?:qfp|lqfp|tqfp|soic|ssop|tssop|qfn|dfn|bga|fbga|dip|pdip|sot|son|lcc|plcc)$/i.test(t)) return true;
+  return false;
+}
+
 /** MPNs the assistant recommended (**bold** or list/table), in thread order. */
 export function collectRecommendedMpnsFromThread(messages = [], max = 8) {
   const list = Array.isArray(messages) ? messages : [];
@@ -34,7 +43,7 @@ export function collectRecommendedMpnsFromThread(messages = [], max = 8) {
     const body = stripRelatedQuestionsSection(String(msg.content || ""));
     for (const m of body.matchAll(/\*\*([A-Z0-9][A-Z0-9._\-/]{4,})\*\*/g)) {
       const [part] = extractPartCandidates(m[1], { max: 1 });
-      if (part) pushPart(part);
+      if (part && !looksLikeMeasurement(part)) pushPart(part);
     }
     for (const part of parseOrderedProductsFromAssistantBody(body)) {
       pushPart(part);
@@ -92,12 +101,18 @@ export function parseOrderedProductsFromAssistantBody(text = "") {
     const segment = numbered ? numbered[2] : bullet ? bullet[1] : "";
 
     if (segment) {
+      // "- **Offset drift:** 1.5 mV/1000 h" is a spec bullet, not a product row.
+      // (Label must contain lowercase — "- MIC5310-OFYML: dual LDO" is a product row.)
+      const label = /^\*\*([^*]{1,60}):\*\*/.exec(segment)?.[1] || /^([A-Za-z][\w ()/-]{1,40}):\s/.exec(segment)?.[1] || "";
+      if (label && /[a-z]/.test(label)) continue;
       const [part] = extractPartCandidates(segment, { max: 1 });
-      if (part) pushPart(part);
+      if (part && !looksLikeMeasurement(part)) pushPart(part);
       continue;
     }
 
-    const mpnLead = /^#{1,3}\s+([A-Z0-9][A-Z0-9._\-/]{4,})\s*$/.exec(trimmed);
+    // "### MIC5330-OFYML TR" / "**LM317T** (TI)" — heading led by an MPN,
+    // optionally followed by a short packaging suffix or note.
+    const mpnLead = /^#{1,4}\s+\**([A-Z0-9][A-Z0-9._\-/]{4,})\**(?:\s+[A-Z]{1,4})?(?:\s*[(—–-].*)?\s*$/.exec(trimmed);
     if (mpnLead) {
       const [part] = extractPartCandidates(mpnLead[1], { max: 1 });
       if (part) pushPart(part);
@@ -111,7 +126,7 @@ export function parseOrderedProductsFromAssistantBody(text = "") {
       continue;
     }
 
-    if (/^[A-Z0-9][A-Z0-9._\-/]{5,}\s*$/.test(trimmed)) {
+    if (/^[A-Z0-9][A-Z0-9._\-/]{5,}(?:\s+[A-Z]{1,4})?\s*$/.test(trimmed)) {
       const [part] = extractPartCandidates(trimmed, { max: 1 });
       if (part) pushPart(part);
       continue;
@@ -444,11 +459,27 @@ export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
   }
 
   if (isComparisonOrPluralReferenceQuery(q) || /\bcompare\b/i.test(q)) {
-    if (isCompareClosestMatchesQuery(q)) {
-      const recommended = collectRecommendedMpnsFromThread(messages, 6);
-      if (recommended.length >= 2) {
-        return { pair: recommended.slice(0, 2), needsClarification: false, clarifyPrompt: "" };
-      }
+    // "compare the both parts you recommended" / "compare them" / "compare the
+    // closest matches": the parts the assistant itself put forward in this
+    // thread are the referent when the user named none of their own.
+    // "Compare the closest matches" is a fresh requirement search (parametric
+    // route), not a pair taken from earlier answers.
+    if (isCompareClosestMatchesQuery(q) && namedInQuestion.length < 2) {
+      return { pair: [], needsClarification: false, clarifyPrompt: "" };
+    }
+    const recommended = collectRecommendedMpnsFromThread(messages, 6);
+    const refersToPriorAnswer =
+      /\b(both|them|they|these|those|the\s+two|you\s+(?:recommended|suggested|listed|mentioned|gave|showed)|above|previous|earlier)\b/i.test(q);
+    if (namedInQuestion.length < 2 && recommended.length >= 2 && (refersToPriorAnswer || userParts.length < 2)) {
+      const extra = namedInQuestion.filter(
+        (p) => !recommended.some((r) => normalizePartKey(r) === normalizePartKey(p))
+      );
+      const pair = [...extra, ...recommended].slice(0, 2);
+      return {
+        pair,
+        needsClarification: false,
+        clarifyPrompt: `Compare **${pair[0]}** and **${pair[1]}** — the parts recommended earlier in this conversation.`,
+      };
     }
     const known =
       namedInQuestion[0] || userParts[userParts.length - 1] || "";

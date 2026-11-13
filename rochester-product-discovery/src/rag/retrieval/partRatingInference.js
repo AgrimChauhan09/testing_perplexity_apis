@@ -1,6 +1,11 @@
 /**
- * Infer continuous output-current class from part numbers (generic patterns, no hardcoded answers).
- * Used to reject wrong family members before weak text matching passes.
+ * Part-number helpers for parametric discovery — GENERIC (no vendor tables).
+ *
+ * The previous version hard-coded TI families ("TPS775 = 500 mA",
+ * "TPS775 + 3.3 V → TPS77533", "TPS77 is ambiguous"). Ratings are now taken
+ * from the datasheet text by requirement validation; these helpers only use
+ * what a part number itself encodes generically, and the datasheet's own list
+ * of documented orderables.
  */
 
 export function normalizePartKey(part = "") {
@@ -11,26 +16,16 @@ export function normalizePartKey(part = "") {
 }
 
 /**
- * @returns {number|null} Typical max continuous Iout in mA when inferable from the MPN alone.
+ * Output-current class cannot be inferred from an arbitrary vendor's MPN, so
+ * this returns null; the requirement validator reads the current rating from
+ * the datasheet evidence instead. Kept for API compatibility.
+ * @returns {number|null}
  */
-export function inferRatedOutputCurrentMa(partNumber = "") {
-  const p = normalizePartKey(partNumber);
-  if (!p) return null;
-
-  // TI TPS77x — digit after TPS77 encodes current class in many legacy datasheets.
-  if (/^TPS775/.test(p) || /^TPS776/.test(p)) return 500;
-  if (/^TPS773/.test(p) || /^TPS774/.test(p)) return 250;
-
-  // TLV775xx — modern 500 mA LDO line (e.g. TLV77533).
-  if (/^TLV775/.test(p)) return 500;
-
-  // Wildcard / family tokens (datasheet covers multiple current classes).
-  if (/^TPS77X/.test(p) || p === "TPS77" || /XX$/.test(p)) return null;
-
+export function inferRatedOutputCurrentMa(_partNumber = "") {
   return null;
 }
 
-/** True when MPN-implied rating is below the user's minimum (hard reject). */
+/** True when an MPN-implied rating is below the user's minimum (never inferred → false). */
 export function partNumberFailsMinOutputCurrent(partNumber = "", needMa = null) {
   if (needMa == null || !Number.isFinite(Number(needMa))) return false;
   const rated = inferRatedOutputCurrentMa(partNumber);
@@ -38,31 +33,47 @@ export function partNumberFailsMinOutputCurrent(partNumber = "", needMa = null) 
   return rated < Number(needMa);
 }
 
-/** Prefer exact orderable suffix for fixed output voltage when inferable. */
-export function resolveFixedVoltageSku(basePart = "", outputVoltageV = null) {
-  const p = String(basePart || "").trim();
-  if (outputVoltageV == null || !Number.isFinite(outputVoltageV)) return p;
-  const pk = normalizePartKey(p);
-  if (outputVoltageV === 3.3) {
-    if (/^TPS775$/.test(pk) || /^TPS775XX$/.test(pk)) return "TPS77533";
-    if (/^TPS776$/.test(pk) || /^TPS776XX$/.test(pk)) return "TPS77633";
-    if (/^TLV775$/.test(pk)) return "TLV77533";
+/** Voltage encodings an orderable may carry for V volts: 3.3 → "33", "3.3", "3V3", "330". */
+function voltageCodes(v) {
+  const s = String(v);
+  const digits = s.replace(".", "");
+  const codes = new Set([digits, s.replace(".", "V")]);
+  if (/^\d\.\d$/.test(s)) codes.add(`${digits}0`);
+  if (/^\d+$/.test(s)) {
+    codes.add(`${s}0`);
+    codes.add(`${s}V`);
   }
-  if (outputVoltageV === 5) {
-    if (/^TPS775$/.test(pk)) return "TPS77550";
-    if (/^TPS776$/.test(pk)) return "TPS77650";
-  }
-  if (/^TPS77533$/.test(pk) || /^TPS77633$/.test(pk) || /^TLV77533/.test(pk)) return p;
-  return p;
+  return [...codes].map((c) => c.toUpperCase());
 }
 
+/**
+ * Fixed-voltage orderable for a family / base part, chosen from the datasheet's
+ * documented part list: the orderable that starts with the base part and
+ * encodes the requested voltage. Without such a list (or no match) the base
+ * part is returned unchanged.
+ *
+ * @param {string} basePart
+ * @param {number|null} outputVoltageV
+ * @param {string[]} [documentedParts] orderables printed in / catalogued for the datasheet
+ */
+export function resolveFixedVoltageSku(basePart = "", outputVoltageV = null, documentedParts = []) {
+  const p = String(basePart || "").trim();
+  if (outputVoltageV == null || !Number.isFinite(outputVoltageV) || !documentedParts?.length) return p;
+  const base = normalizePartKey(p).replace(/X+$/, "");
+  if (!base) return p;
+  const codes = voltageCodes(outputVoltageV);
+  const match = documentedParts.find((dp) => {
+    const k = normalizePartKey(dp);
+    if (!k.startsWith(base) || k === base) return false;
+    const suffix = k.slice(base.length);
+    return codes.some((c) => suffix.startsWith(c) || suffix.includes(c));
+  });
+  return match || p;
+}
+
+/** Family designation with placeholder letters (TPS775xx, LM317X, 74HCxx). */
 export function isAmbiguousFamilyToken(partNumber = "") {
-  const p = normalizePartKey(partNumber);
-  return (
-    /X{2,}/.test(p) ||
-    /XX$/.test(p) ||
-    /^TPS77X/.test(p) ||
-    p === "TPS77" ||
-    /\dX{2,}/.test(p)
-  );
+  const raw = String(partNumber || "").trim();
+  const p = normalizePartKey(raw);
+  return /\dX{2,}/.test(p) || /X{2,}$/.test(p) || /\dx+\b/.test(raw);
 }

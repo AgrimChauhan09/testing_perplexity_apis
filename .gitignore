@@ -47,3 +47,13 @@ Thumbs.db
 
 # Git backup
 .git_backup*/
+
+# Local-only test files added with the Milvus / intent-routing work (not needed for deployment)
+perplexity/server/**/*.test.js
+rochester-product-discovery/src/rag/tableRowExtraction.test.js
+rochester-product-discovery/src/rag/v2/v2.test.js
+
+# Screenshots / Windows folder metadata
+**/Screenshot *.png
+desktop.ini
+**/desktop.ini

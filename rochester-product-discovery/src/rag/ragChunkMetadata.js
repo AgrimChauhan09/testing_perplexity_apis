@@ -33,7 +33,7 @@ export function deriveDocumentParts(fullText = "", products = [], documentMeta =
     if (!orderable.includes(name)) orderable.push(name);
   }
   if (baseKeys.length) {
-    for (const token of extractPartCandidates(String(fullText || ""), { max: 600 })) {
+    for (const token of extractPartCandidates(String(fullText || ""), { max: 600, keepContained: true })) {
       const t = String(token).replace(/[*†‡]+$/g, "").trim();
       if (!t || PUBLICATION_NUMBER.test(t) || t.includes("/")) continue;
       const key = normalizePartKey(t);

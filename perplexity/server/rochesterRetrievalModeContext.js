@@ -5,11 +5,14 @@
 
 export const ROCHESTER_RETRIEVAL_VECTOR = "datasheet_rag";
 export const ROCHESTER_RETRIEVAL_VECTORLESS = "vectorless_rag";
+/** Milvus / Zilliz v2 collection: dense (bge) + BM25 hybrid, typed MPN filters. */
+export const ROCHESTER_RETRIEVAL_MILVUS = "milvus_rag";
 
 /** @param {unknown} mode */
 export function normalizeRochesterRetrievalMode(mode) {
   const m = String(mode ?? "").trim().toLowerCase();
   if (!m) return "";
+  if (m === "milvus" || m === "milvus_rag" || m === "zilliz") return ROCHESTER_RETRIEVAL_MILVUS;
   if (m === "vectorless" || m === "vectorless_rag" || m === "bm25" || m === "opensearch") {
     return ROCHESTER_RETRIEVAL_VECTORLESS;
   }
@@ -28,6 +31,7 @@ export function normalizeRochesterRetrievalMode(mode) {
 
 function envRochesterRetrievalMode() {
   const mode = String(process.env.ROCHESTER_RETRIEVAL_MODE || "").trim().toLowerCase();
+  if (mode === "milvus_rag" || mode === "milvus" || mode === "zilliz") return ROCHESTER_RETRIEVAL_MILVUS;
   if (mode === "vectorless_rag" || mode === "vectorless") return ROCHESTER_RETRIEVAL_VECTORLESS;
   if (mode === "datasheet_rag") return ROCHESTER_RETRIEVAL_VECTOR;
   if (String(process.env.ROCHESTER_VECTORLESS_RAG || "").trim() === "1") {
@@ -62,6 +66,10 @@ export function resolveRochesterRetrievalModeFromRequest(requestPayload = {}) {
 
 export function isVectorlessRochesterRetrievalMode(mode) {
   return resolveRochesterRetrievalMode(mode) === ROCHESTER_RETRIEVAL_VECTORLESS;
+}
+
+export function isMilvusRochesterRetrievalMode(mode) {
+  return resolveRochesterRetrievalMode(mode) === ROCHESTER_RETRIEVAL_MILVUS;
 }
 
 /** @param {{ userQuery?: string, sessionId?: string, clientId?: string, requestPayload?: Record<string, unknown> }} ctx */

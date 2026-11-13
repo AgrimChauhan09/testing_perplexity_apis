@@ -1,6 +1,8 @@
 const UNICODE_DASH_RE = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g;
-const TOKEN_PATTERN = /\b[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+)*\b/g;
-const DIGIT_LED_TOKEN_PATTERN = /\b\d+[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+)*\b/g;
+// A "." joins a token only BETWEEN TWO DIGITS (ADM7171ACPZ-3.3-R7, LP2985-1.8):
+// voltage-variant MPNs were truncated at the dot; "Fig.10" / "LM317." are not parts.
+const TOKEN_PATTERN = /\b[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+|(?<=\d)\.\d+)*\b/g;
+const DIGIT_LED_TOKEN_PATTERN = /\b\d+[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+|(?<=\d)\.\d+)*\b/g;
 const PREFIXED_CATALOG_PART =
   /\b(5962-\d[A-Za-z0-9-]+|3B47-[A-Za-z0-9-]+|5962-\d{7}[A-Za-z0-9]+)\b/gi;
 
@@ -55,7 +57,13 @@ function pushPartToken(found, seen, token) {
   found.push(token);
 }
 
-export function extractPartCandidates(text = "", { max = 6 } = {}) {
+/**
+ * @param {{ max?: number, keepContained?: boolean }} [opts]
+ *   keepContained: keep a token even when a longer token contains it. Needed for
+ *   datasheet part lists — "STM32L151VC" (reference) and "STM32L151VCT6"
+ *   (orderable) are BOTH documented parts; folding dropped the reference.
+ */
+export function extractPartCandidates(text = "", { max = 6, keepContained = false } = {}) {
   const source = sanitizePartTypography(text);
   const found = [];
   const seen = new Set();
@@ -73,7 +81,7 @@ export function extractPartCandidates(text = "", { max = 6 } = {}) {
       if (found.length >= max) break;
     }
   }
-  return dropPartCandidatesContainedInLongerMpns(found).slice(0, max);
+  return (keepContained ? found : dropPartCandidatesContainedInLongerMpns(found)).slice(0, max);
 }
 
 export function dropPartCandidatesContainedInLongerMpns(candidates = []) {

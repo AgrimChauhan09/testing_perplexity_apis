@@ -1493,7 +1493,8 @@ export function tryMemoryDeterministicAnswer(userQuery = "", activePart = "", me
     return `Which product do you mean? Please name one of: ${knownOrder.join(", ")}.`;
   }
   const comp = tryBuildComparisonAnswerFromMemory(userQuery, messages, memory);
-  if (comp?.clarify) return comp.clarify;
+  // An unresolved comparison is answered by retrieval + the LLM (which sees the
+  // thread and the clarify instruction), never by a canned memory reply.
   if (comp?.answer) return comp.answer;
   const semantic = trySemanticComparisonAnswer(userQuery, messages, memory);
   if (semantic) return semantic;
