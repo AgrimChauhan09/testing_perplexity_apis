@@ -1,0 +1,299 @@
+/**
+ * v2: one canonical PDF → cleaned, sectioned, token-budgeted chunks with typed
+ * metadata. Pure per-document work (no global state) so it runs in workers and
+ * resumes per document.
+ */
+import crypto from "node:crypto";
+
+import { autoOcrEnabled, ensureAutoOcrSidecar } from "../autoOcr.js";
+import { chunkSections, buildMetadataFallbackChunks } from "../chunkDocument.js";
+import { cleanDocumentPages } from "../cleanText.js";
+import { SCANNED_CHARS_PER_PAGE } from "../config.js";
+import { extractPdfPages } from "../extractPdf.js";
+import { loadOcrSidecarIfPresent } from "../ocrSidecars.js";
+import { extractPartCandidates, normalizePartKey } from "../partNumbers.js";
+import { deriveDocumentParts, normalizeManufacturerKey } from "../ragChunkMetadata.js";
+import { classifyChunkContent, removeRunningHeadersFooters } from "./documentCleanup.js";
+import { PIPELINE_VERSION } from "./config.js";
+import { sectionsFromOutline } from "./outlineSections.js";
+
+const sha256 = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
+
+/** Memoised token counter for one tokenizer (no special tokens; lines are summed). */
+export function createTokenMeasure(tokenizer) {
+  const cache = new Map();
+  return (text) => {
+    const t = String(text || "");
+    if (!t) return 0;
+    let n = cache.get(t);
+    if (n == null) {
+      n = tokenizer.encode(t, { add_special_tokens: false }).length;
+      if (cache.size > 200000) cache.clear();
+      cache.set(t, n);
+    }
+    return n;
+  };
+}
+
+function shortSectionPath(path = "", max = 90) {
+  const parts = String(path || "")
+    .split(" > ")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let out = parts.slice(-2).join(" > ");
+  if (out.length > max) out = `${out.slice(0, max - 1)}…`;
+  return out;
+}
+
+/**
+ * Short identity header that is EMBEDDED with the chunk. The full MPN list is
+ * NOT in it (it used 50–100 of the 256/512 tokens and made every chunk of a
+ * document embed alike); MPNs live in the `mpns` / `chunk_mpns` array fields
+ * and in the BM25 text via the chunk body.
+ */
+export function buildV2Header({ generic, manufacturer, sectionPath, section, page, pageEnd }) {
+  const where = shortSectionPath(sectionPath || section || "");
+  const pages = page != null ? (pageEnd != null && pageEnd !== page ? `pp. ${page}-${pageEnd}` : `p. ${page}`) : "";
+  return `[${[generic ? `${generic} datasheet` : "Datasheet", manufacturer, where, pages].filter(Boolean).join(" | ")}]`;
+}
+
+/**
+ * Parts printed in a chunk that belong to this datasheet (family-prefixed or
+ * listed in the document's parts), so stray tokens ("DocID022799", "SOD-523")
+ * do not become MPNs.
+ */
+function chunkPartsFor(body, docPartKeys, baseKeys) {
+  const out = [];
+  const seen = new Set();
+  for (const t of extractPartCandidates(body, { max: 200, keepContained: true })) {
+    const k = normalizePartKey(t);
+    if (seen.has(k)) continue;
+    const family = docPartKeys.has(k) || baseKeys.some((b) => k.startsWith(b) && k.length <= b.length + 10);
+    if (!family) continue;
+    seen.add(k);
+    out.push(k);
+    if (out.length >= 64) break;
+  }
+  return out;
+}
+
+/**
+ * OCR text misreads part numbers ("47038X" → "4703BX"). From OCR'd documents,
+ * keep an orderable token only when it is printed at least twice.
+ */
+function ocrSafeParts(parts, fullText) {
+  const counts = new Map();
+  for (const t of extractPartCandidates(fullText, { max: 2000, keepContained: true })) {
+    const k = normalizePartKey(t);
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  return parts.filter((p) => (counts.get(normalizePartKey(p)) || 0) >= 2);
+}
+
+/**
+ * Real text per page AFTER cleaning and running-header removal. Scanned PDFs
+ * often carry a text watermark on every page ("Freescale Semiconductor, Inc. /
+ * For More Information On This Product") — raw char counts look like a text
+ * PDF, so OCR was skipped and the 450-page document produced zero chunks.
+ */
+function substantiveCharsPerPage(pages) {
+  const { pages: clean } = removeRunningHeadersFooters(cleanDocumentPages(pages));
+  const total = clean.reduce((n, p) => n + String(p.text || "").replace(/\s+/g, "").length, 0);
+  return pages.length ? total / pages.length : 0;
+}
+
+/** Split one over-budget chunk on line, then word, boundaries (metadata copied). */
+function enforceBudget(chunk, maxTokens, measure) {
+  const body = String(chunk.text || "");
+  if (measure(body) <= maxTokens) return [chunk];
+  const pieces = [];
+  let cur = "";
+  const push = () => {
+    if (cur.trim()) pieces.push(cur.trim());
+    cur = "";
+  };
+  for (const line of body.split("\n")) {
+    const candidate = cur ? `${cur}\n${line}` : line;
+    if (measure(candidate) <= maxTokens) {
+      cur = candidate;
+      continue;
+    }
+    push();
+    if (measure(line) <= maxTokens) {
+      cur = line;
+      continue;
+    }
+    for (const word of line.split(/(\s+)/)) {
+      if (cur && measure(cur + word) > maxTokens) push();
+      cur += word;
+    }
+  }
+  push();
+  return pieces.map((text) => ({ ...chunk, text, metadata: { ...chunk.metadata } }));
+}
+
+async function extractWithOcr(doc, opts, log) {
+  const extracted = await extractPdfPages(doc.pdfPath);
+  const stem = doc.sourceFileIds[0];
+  const lowText =
+    extracted.totalChars < 80 ||
+    extracted.avgCharsPerPage < SCANNED_CHARS_PER_PAGE ||
+    substantiveCharsPerPage(extracted.pages) < SCANNED_CHARS_PER_PAGE;
+  if (!lowText) return { ...extracted, ocr: null };
+  // Existing sidecar from any copy of this document.
+  for (const id of doc.sourceFileIds) {
+    const side = await loadOcrSidecarIfPresent(doc.pdfDir, id).catch(() => null);
+    if (side?.pages?.length) return { ...extracted, pages: side.pages, extractionMethod: "ocr_sidecar", ocr: { pages: side.pages.length, truncated: side.pages.length < extracted.pageCount } };
+  }
+  if (opts.skipOcr || !autoOcrEnabled()) {
+    log(`[v2] ${doc.documentId.slice(0, 12)} low text (${extracted.totalChars} chars) — OCR skipped`);
+    return { ...extracted, ocr: null };
+  }
+  const side = await ensureAutoOcrSidecar(doc.pdfPath, doc.pdfDir, stem, { force: true }).catch(() => null);
+  if (side?.pages?.length) {
+    const truncated = side.pages.length < extracted.pageCount;
+    if (truncated) log(`[v2] ${doc.documentId.slice(0, 12)} OCR covered ${side.pages.length}/${extracted.pageCount} pages (RAG_OCR_MAX_PAGES)`);
+    return { ...extracted, pages: side.pages, extractionMethod: "ocr_auto", ocr: { pages: side.pages.length, truncated } };
+  }
+  return { ...extracted, ocr: null };
+}
+
+/**
+ * @param {object} doc inventory document (sourceInventory.js)
+ * @param {{ measure: (t:string)=>number, budget: ReturnType<import('./config.js').v2TokenBudget>, skipOcr?: boolean, log?: Function }} opts
+ */
+export async function processDocument(doc, opts) {
+  const log = opts.log || (() => {});
+  const { measure, budget } = opts;
+  let extracted;
+  try {
+    extracted = await extractWithOcr(doc, opts, log);
+  } catch (err) {
+    // Corrupt / unparseable PDF ("Invalid PDF structure", broken flate
+    // streams): index a catalogue metadata chunk so the part and its datasheet
+    // link stay findable, and report it — never fail the whole run.
+    log(`[v2] ${doc.documentId.slice(0, 12)} unreadable PDF (${err?.message || err}) → metadata-only`);
+    extracted = { pages: [], pageCount: 0, outline: [], extractionMethod: "extract_error", extractError: String(err?.message || err), ocr: null, totalChars: 0 };
+  }
+  const isOcr = /^ocr/.test(extracted.extractionMethod || "");
+
+  const cleaned = cleanDocumentPages(extracted.pages);
+  const { pages, removed } = removeRunningHeadersFooters(cleaned);
+  const sections = sectionsFromOutline(pages, isOcr ? [] : extracted.outline || []);
+
+  const products = doc.products || [];
+  const primary = products[0] || {};
+  const manufacturer = String(primary.manufacturer || doc.defaultManufacturer || "").trim() || null;
+  const generic = primary.productGeneric || primary.series || primary.productName || null;
+  const datasheetUrl = products.find((p) => p.datasheetUrl)?.datasheetUrl || null;
+
+  // Header tokens come out of the same budget as the body.
+  const headerProbe = buildV2Header({ generic, manufacturer, sectionPath: "Xxxxxxxx xxxxxxxxxx > Xxxxxxx xxxxxxxxxxxxxxx", page: 100, pageEnd: 101 });
+  const headerTokens = Math.min(budget.headerMax, measure(headerProbe));
+  const bodyMax = budget.max - headerTokens;
+  const targets = {
+    measure,
+    max: bodyMax,
+    target: Math.min(budget.target, bodyMax),
+    mergeBelow: budget.mergeBelow,
+  };
+
+  const docMeta = { documentId: doc.documentId, manufacturer, pageCount: extracted.pageCount };
+  let { chunks } = chunkSections(sections, docMeta, { targets, extractionMode: isOcr ? "ocr" : "full" });
+  // Final guarantee: no chunk body may exceed the budget, whatever the packer did.
+  chunks = chunks.flatMap((c) => enforceBudget(c, bodyMax, measure));
+  let fallback = false;
+  if (!chunks.length) {
+    chunks = buildMetadataFallbackChunks({ ...docMeta, datasheetUrl }, products, "no_extractable_text");
+    fallback = true;
+  }
+
+  const fullText = pages.map((p) => p.text).join("\n");
+  let parts = deriveDocumentParts(fullText, products, { series: primary.series }).all;
+  if (isOcr) {
+    const catalogue = new Set(products.flatMap((p) => [p.productName, p.productGeneric, p.series]).filter(Boolean));
+    parts = [...new Set([...parts.filter((p) => catalogue.has(p)), ...ocrSafeParts(parts.filter((p) => !catalogue.has(p)), fullText)])];
+  }
+  const docPartKeys = new Set(parts.map(normalizePartKey));
+  for (const p of products) if (p.productName) docPartKeys.add(normalizePartKey(p.productName));
+  const baseKeys = [...new Set(products.flatMap((p) => [p.productGeneric, p.series]).filter(Boolean).map(normalizePartKey))].filter((k) => k.length >= 4);
+  const mpns = [...docPartKeys].filter((k) => k.length >= 3).slice(0, 256);
+
+  const relatedProducts = products.map((p) => ({
+    productId: p.productId || null,
+    productName: p.productName || null,
+    series: p.series || null,
+    manufacturer: p.manufacturer || null,
+    productUrl: p.productUrl || null,
+  }));
+
+  const out = [];
+  chunks.forEach((c, i) => {
+    const md = c.metadata || {};
+    const body = String(c.text || "").trim();
+    const header = buildV2Header({
+      generic,
+      manufacturer,
+      sectionPath: md.sectionPath,
+      section: md.section,
+      page: md.page,
+      pageEnd: md.pageEnd,
+    });
+    const text = `${header}\n${body}`;
+    const contentType = fallback ? "metadata_only" : classifyChunkContent(body, md);
+    const chunkMpns = chunkPartsFor(body, docPartKeys, baseKeys);
+    out.push({
+      chunk_id: sha256(`${doc.documentId}:${PIPELINE_VERSION}:${i}`).slice(0, 32),
+      document_id: doc.documentId,
+      source_file_ids: doc.sourceFileIds,
+      profile: doc.profile,
+      manufacturer: manufacturer || "",
+      manufacturer_key: normalizeManufacturerKey(manufacturer || ""),
+      product_name: primary.productName || "",
+      product_generic: generic || "",
+      related_products: relatedProducts,
+      mpns,
+      chunk_mpns: chunkMpns,
+      document_parts: [...new Set([...parts, ...products.map((p) => p.productName).filter(Boolean)])].join(", "),
+      section: md.section || "",
+      section_path: md.sectionPath || md.section || "",
+      content_type: contentType,
+      page: Number.isFinite(md.page) ? md.page : 0,
+      page_end: Number.isFinite(md.pageEnd) ? md.pageEnd : Number.isFinite(md.page) ? md.page : 0,
+      chunk_index: i,
+      page_count: extracted.pageCount || 0,
+      is_table: Boolean(md.isTable),
+      extraction_method: extracted.extractionMethod || "pdfjs",
+      datasheet_url: datasheetUrl || "",
+      product_url: primary.productUrl || "",
+      token_count: measure(text),
+      content_hash: sha256(body),
+      pipeline_version: PIPELINE_VERSION,
+      text,
+    });
+  });
+
+  return {
+    chunks: out,
+    meta: {
+      documentId: doc.documentId,
+      profile: doc.profile,
+      fileName: doc.fileName,
+      sourceFileIds: doc.sourceFileIds,
+      duplicateCopies: doc.aliases?.length || 0,
+      pipelineVersion: PIPELINE_VERSION,
+      pageCount: extracted.pageCount,
+      extractionMethod: extracted.extractionMethod,
+      ocr: extracted.ocr,
+      outlineEntries: (extracted.outline || []).length,
+      sectionSource: sections[0]?.source || "none",
+      removedBoilerplate: removed.slice(0, 20),
+      productCount: products.length,
+      mpnCount: mpns.length,
+      chunkCount: out.length,
+      metadataOnly: fallback,
+      extractError: extracted.extractError || null,
+      totalChars: pages.reduce((n, p) => n + p.text.length, 0),
+    },
+  };
+}

@@ -1,0 +1,308 @@
+/**
+ * Hybrid retrieval over the v2 Milvus collection: dense (bge) + BM25 sparse,
+ * fused with RRF, with exact MPN filtering on the typed `mpns` array and
+ * non-evidence content (TOC / legal / revision history) excluded by default.
+ *
+ *   node src/rag/milvus/searchMilvus.js "What Flash, data EEPROM and RAM does the STM32L151VC have?"
+ *   node src/rag/milvus/searchMilvus.js --golden          (src/rag/milvus/goldenQueries.json)
+ */
+import "../loadEnv.js";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createEmbedder } from "../embeddings/createEmbedder.js";
+import { extractPartCandidates, normalizePartKey } from "../partNumbers.js";
+import { NON_EVIDENCE_CONTENT_TYPES, v2EmbedderEnv } from "../v2/config.js";
+import { exprString } from "./schema.js";
+import { loadMilvusConfig, ZillizClient } from "./zillizClient.js";
+
+const OUTPUT_FIELDS = [
+  "chunk_id",
+  "document_id",
+  "source_file_ids",
+  "manufacturer",
+  "product_name",
+  "product_generic",
+  "section_path",
+  "content_type",
+  "page",
+  "page_end",
+  "chunk_index",
+  "is_table",
+  "datasheet_url",
+  "chunk_mpns",
+  "document_parts",
+  "manufacturer_key",
+  "content_hash",
+  "section",
+  "text",
+];
+
+let shared = null;
+function deps() {
+  if (!shared) {
+    const cfg = loadMilvusConfig();
+    shared = {
+      cfg,
+      client: new ZillizClient(cfg),
+      // Same model + dtype as the ingest (v2EmbedderEnv) — query and document
+      // vectors must come from identical weights.
+      embedder: createEmbedder(v2EmbedderEnv()),
+    };
+  }
+  return shared;
+}
+
+async function documentsMentioning(client, collection, token, maxDocs = 2) {
+  const t = String(token || "").trim();
+  if (t.length < 4 || /["\\]/.test(t)) return [];
+  try {
+    const rows = await client.query(collection, `TEXT_MATCH(text, ${exprString(t)})`, ["document_id"], 2000);
+    const counts = new Map();
+    for (const r of rows) counts.set(r.document_id, (counts.get(r.document_id) || 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxDocs).map(([id]) => id);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Sibling-part datasheets (ADS1146 / ADS1147, CC1110F16RHHR / …RSP) share many
+ * chunks word for word. Keep the best-ranked copy of each text so the top-k
+ * holds distinct evidence; the MPN filter already picked the right document.
+ */
+function collapseIdenticalText(rows = []) {
+  const seen = new Set();
+  return rows.filter((r) => {
+    const key = r.content_hash || r.text;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function rerankEnabled() {
+  return !/^(0|false|off|no)$/i.test(String(process.env.MILVUS_RERANK ?? "1").trim());
+}
+
+/**
+ * Final ordering by a cross-encoder (BGE reranker, query × chunk text) — it
+ * scores whether a chunk ANSWERS the question, independent of how many fusion
+ * lists it appeared in. Falls back to the fused order on any failure.
+ */
+async function rerankPool(query, rows = [], topK = 8) {
+  if (!rerankEnabled() || rows.length <= 1) return rows.slice(0, topK);
+  try {
+    const { rerankCandidates } = await import("../retrieval/bgeReranker.js");
+    const scored = await rerankCandidates(query, rows.map((r) => ({ ...r, text: r.text || "" })), { topK });
+    return scored.map((r) => r);
+  } catch (err) {
+    console.warn("[milvus] rerank skipped:", err?.message || err);
+    return rows.slice(0, topK);
+  }
+}
+
+function buildFilter({ mpnKey, manufacturerKey, includeNonEvidence }) {
+  const parts = [];
+  if (!includeNonEvidence) parts.push(`content_type not in [${NON_EVIDENCE_CONTENT_TYPES.map(exprString).join(", ")}]`);
+  if (manufacturerKey) parts.push(`manufacturer_key == ${exprString(manufacturerKey)}`);
+  if (mpnKey) parts.push(`array_contains(mpns, ${exprString(mpnKey)})`);
+  return parts.join(" and ");
+}
+
+/**
+ * @param {{ query: string, mpn?: string, manufacturerKey?: string, topK?: number, includeNonEvidence?: boolean, collection?: string }} args
+ * @returns {Promise<{ results: object[], mpnKey: string|null, mpnFiltered: boolean }>}
+ */
+export async function searchDatasheetChunks(args) {
+  const { client, embedder, cfg } = deps();
+  const collection = args.collection || cfg.collection;
+  const topK = args.topK || 8;
+  // Candidate pool for the cross-encoder; RRF alone could not order prose vs
+  // table chunks consistently (spec tables vs feature prose vs noisy "tables").
+  const doRerank = rerankEnabled() && args.rerank !== false;
+  const poolSize = doRerank ? Math.max(16, topK * 2) : topK;
+  const requested = args.mpn || extractPartCandidates(args.query || "", { max: 1 })[0] || "";
+  const mpnKey = requested ? normalizePartKey(requested) : null;
+  const dense = await embedder.embedQuery(args.query);
+  const run = (filter) =>
+    client.hybridSearch({
+      collectionName: collection,
+      search: [
+        { data: [dense], annsField: "dense", limit: topK * 3, ...(filter ? { filter } : {}) },
+        { data: [args.query], annsField: "sparse", limit: topK * 3, ...(filter ? { filter } : {}) },
+        // Datasheet specs live in tables: a table-only keyword list gives
+        // matching table rows a second RRF vote over prose that merely
+        // mentions the parameter ("input offset voltage" in a feature blurb).
+        {
+          data: [args.query],
+          annsField: "sparse",
+          limit: topK * 2,
+          filter: filter ? `${filter} and is_table == true` : "is_table == true",
+        },
+        // …and a table-only DENSE list, so a matching spec table gets two votes
+        // (meaning + keywords) like prose that appears in both general lists.
+        {
+          data: [dense],
+          annsField: "dense",
+          limit: topK * 2,
+          filter: filter ? `${filter} and is_table == true` : "is_table == true",
+        },
+      ],
+      rerank: { strategy: "rrf", params: { k: 60 } },
+      // Over-fetch a candidate pool (reranked below), collapse identical texts
+      // (sibling-part datasheets share chunks word for word).
+      limit: Math.min(Math.max(poolSize, topK), 60),
+      outputFields: OUTPUT_FIELDS,
+    }).then((rows) => collapseIdenticalText(rows));
+
+  let mpnFiltered = false;
+  let results = [];
+  if (mpnKey) {
+    // Exact MPN membership first (documented base / orderable / reference parts).
+    results = await run(buildFilter({ ...args, mpnKey }));
+    mpnFiltered = results.length > 0;
+    if (!results.length) {
+      // Family / short names ("OPA333" for catalogue line OPA333AID,
+      // "PSMN4R3-40MLH" sold as PSMN4R3-40MLHX) are printed in the datasheet
+      // text but are not catalogue MPNs: scope to documents whose text
+      // contains the token (BM25 analyzer token match), most mentions first.
+      const docIds = await documentsMentioning(client, collection, requested);
+      if (docIds.length) {
+        const base = buildFilter({ ...args, mpnKey: null });
+        const scope = `document_id in [${docIds.map(exprString).join(", ")}]`;
+        results = await run(base ? `${base} and ${scope}` : scope);
+        mpnFiltered = results.length > 0;
+      }
+    }
+  }
+  if (results.length < Math.min(3, topK)) {
+    // Unknown / mistyped MPN or no MPN: fall back to unfiltered hybrid search.
+    const extra = await run(buildFilter({ ...args, mpnKey: null }));
+    const seen = new Set(results.map((r) => r.chunk_id));
+    results = [...results, ...extra.filter((r) => !seen.has(r.chunk_id))].slice(0, poolSize);
+  }
+  results = doRerank ? await rerankPool(args.query, results, topK) : results.slice(0, topK);
+  return { results, mpnKey, mpnFiltered };
+}
+
+/**
+ * All chunks of the given documents (whole-datasheet evidence pass), in the
+ * row shape the retrieval layer uses ({ chunk_id, text, metadata }).
+ */
+export async function loadDocumentRowsMilvus(documentIds = [], { collection } = {}) {
+  const ids = [...new Set(documentIds.filter(Boolean))];
+  if (!ids.length) return [];
+  const { client, cfg } = deps();
+  const rows = await client.query(
+    collection || cfg.collection,
+    `document_id in [${ids.map(exprString).join(", ")}]`,
+    OUTPUT_FIELDS,
+    16384
+  );
+  return rows.map(milvusRowToChunkRow);
+}
+
+/**
+ * The opening chunks of each document (title, "Features", "Description") —
+ * where a datasheet states WHAT the device is. Used to decide device class from
+ * the document's own identity instead of term counts in whichever chunks a
+ * query happened to hit (a charger datasheet mentions "MOSFET" in every
+ * section; its first page says "battery charger").
+ * @returns {Promise<Map<string, string>>} document_id → identity text
+ */
+export async function loadDocumentIdentityTextMilvus(documentIds = [], { collection, chunks = 2 } = {}) {
+  const ids = [...new Set(documentIds.filter(Boolean))].slice(0, 100);
+  const out = new Map();
+  if (!ids.length) return out;
+  const { client, cfg } = deps();
+  const rows = await client.query(
+    collection || cfg.collection,
+    // Page 1 (Features / Applications / Description on most datasheets), plus
+    // the first chunks for documents whose page 1 is a cover or diagram.
+    `document_id in [${ids.map(exprString).join(", ")}] and (page <= 1 or chunk_index < ${Math.max(1, chunks | 0)})`,
+    ["document_id", "chunk_index", "text"],
+    16384
+  );
+  rows.sort((a, b) => (a.chunk_index | 0) - (b.chunk_index | 0));
+  for (const r of rows) out.set(r.document_id, `${out.get(r.document_id) || ""}\n${r.text || ""}`.trim());
+  return out;
+}
+
+/** Documents that list a part (normalised key) in their MPN set, most chunks first. */
+export async function findDocumentIdsByMpnMilvus(token = "", { collection, maxDocs = 2 } = {}) {
+  const key = normalizePartKey(token);
+  if (key.length < 3) return [];
+  const { client, cfg } = deps();
+  const rows = await client.query(
+    collection || cfg.collection,
+    `array_contains(mpns, ${exprString(key)}) or array_contains(chunk_mpns, ${exprString(key)})`,
+    ["document_id"],
+    2000
+  );
+  const counts = new Map();
+  for (const r of rows) counts.set(r.document_id, (counts.get(r.document_id) || 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxDocs).map(([id]) => id);
+}
+
+export function milvusRowToChunkRow(r) {
+  return {
+    chunk_id: r.chunk_id,
+    text: r.text || "",
+    metadata: {
+      documentId: r.document_id,
+      productName: r.product_name || null,
+      productGeneric: r.product_generic || null,
+      series: r.product_generic || null,
+      manufacturer: r.manufacturer || null,
+      manufacturerKey: r.manufacturer_key || null,
+      section: r.section || null,
+      sectionPath: r.section_path || null,
+      page: r.page ?? null,
+      pageEnd: r.page_end ?? null,
+      chunkIndex: r.chunk_index ?? null,
+      isTable: Boolean(r.is_table),
+      contentType: r.content_type || null,
+      datasheetUrl: r.datasheet_url || null,
+      documentParts: r.document_parts || null,
+    },
+  };
+}
+
+async function runGolden(file) {
+  const golden = JSON.parse(await fs.readFile(file, "utf8"));
+  let pass = 0;
+  for (const g of golden) {
+    const { results, mpnFiltered } = await searchDatasheetChunks({ query: g.query, mpn: g.mpn, topK: g.topK || 8 });
+    const re = new RegExp(g.mustMatch, "m");
+    const rank = results.findIndex((r) => re.test(r.text) && (!g.sourceFileId || (r.source_file_ids || []).includes(g.sourceFileId)));
+    const ok = rank >= 0 && rank < (g.maxRank || 5);
+    if (ok) pass += 1;
+    console.log(`${ok ? "PASS" : "FAIL"}  rank=${rank < 0 ? "-" : rank + 1}  mpnFilter=${mpnFiltered}  ${g.name}`);
+    if (!ok) results.slice(0, 3).forEach((r, i) => console.log(`        ${i + 1}. p${r.page} ${r.content_type} ${r.section_path?.slice(0, 70)}`));
+  }
+  console.log(`\n${pass}/${golden.length} golden queries passed`);
+  if (pass < golden.length) process.exitCode = 1;
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const args = process.argv.slice(2);
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  (async () => {
+    if (args[0] === "--golden") return runGolden(args[1] ? path.resolve(args[1]) : path.join(here, "goldenQueries.json"));
+    const mpnIdx = args.indexOf("--mpn");
+    const mpn = mpnIdx >= 0 ? args[mpnIdx + 1] : undefined;
+    const query = args.filter((a, i) => !a.startsWith("--") && !(mpnIdx >= 0 && i === mpnIdx + 1)).join(" ");
+    const { results, mpnKey, mpnFiltered } = await searchDatasheetChunks({ query, mpn });
+    console.log(`query="${query}" mpn=${mpnKey} mpnFiltered=${mpnFiltered}`);
+    results.forEach((r, i) => {
+      console.log(`\n#${i + 1} ${r.product_name || r.product_generic} p${r.page} [${r.content_type}${r.is_table ? ", table" : ""}] ${r.section_path}`);
+      console.log(r.text.slice(0, 600));
+    });
+  })().catch((err) => {
+    console.error(err.message);
+    process.exitCode = 1;
+  });
+}

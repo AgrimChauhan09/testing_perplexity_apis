@@ -209,6 +209,23 @@ export function isStandaloneTopicAnchor(text = "", messages = []) {
   }
   if (isExplicitTopicSwitchRequest(q)) return true;
   if (isCatalogListPaginationRequest(q)) return false;
+  // A part number the thread has never seen opens a new subject, whatever the
+  // phrasing ("We need 3,000 pieces of X shipped to our CM" reads like a
+  // commerce follow-up, but earlier RoHS / temperature filters were about a
+  // different part and must not carry over). Exception: the user is supplying
+  // the MPN a pending quantity question was waiting for.
+  {
+    const [named] = extractPartCandidates(q, { max: 1 });
+    const prior = list.slice(0, -1);
+    if (
+      named &&
+      prior.some((m) => m?.role === "user") &&
+      !partDiscussedEarlierInThread(list, named) &&
+      !pendingCommerceQuantityAwaitingMpn(list, q)
+    ) {
+      return true;
+    }
+  }
   // New discovery beats short spec/stock phrasing (e.g. "Find a 3.3 V LDO…" mid-thread).
   if (isNewTopicUserQuery(q)) return true;
   if (isCompanyFollowUp(q)) return false;

@@ -23,6 +23,7 @@ import { isRochesterParametricEngineeringQuery } from "./rochesterPrompt.js";
 import { buildMergedParametricUserQuery } from "./rochesterQueryConstraints.js";
 import { sliceMessagesForActiveTopicWindow } from "./conversationContext.js";
 import { pendingCommerceQuantityAwaitingMpn } from "./conversationEntities.js";
+import { getRochesterLlmIntent } from "./rochesterIntentClassifier.js";
 import {
   collectRecommendedMpnsFromThread,
   isCompareClosestMatchesQuery,
@@ -62,7 +63,7 @@ function retrievalMode(requestOverride = "") {
 /** POC: evidence from ingested REI datasheet RAG only (Groq prompt unchanged). */
 export function isRochesterDatasheetRagMode(requestOverride = "") {
   const mode = retrievalMode(requestOverride);
-  return mode === "datasheet_rag" || mode === "vectorless_rag";
+  return mode === "datasheet_rag" || mode === "vectorless_rag" || mode === "milvus_rag";
 }
 
 function tavilyOnlyMode() {
@@ -72,12 +73,23 @@ function tavilyOnlyMode() {
 const THEORY_RE =
   /\b(how does|how do|how can|what is|what are|what's|why |explain|describe|tell me about|difference between|compared to|versus)\b/i;
 const LIVE_COMMERCE_RE =
-  /\b(stock|inventory|in[- ]?stock|out of stock|availability|available now|unit price|unit cost|pricing|priced|list price|moq|quote|rfq|how much|\bcost\b|cost per|lead time|allocate|market price|market pricing|distributor price|unit pricing)\b/i;
+  /\b(stock|inventory|in[- ]?stock|out of stock|availability|available now|unit price|unit cost|pricing|priced|list price|moq|quote|rfq|how much|\bcost\b|cost per|lead[- ]?times?|allocate|market price|market pricing|distributor price|unit pricing|deliver(?:y|ed|ies)?|ship(?:s|ped|ping|ment|ments)?|dispatch(?:ed)?)\b/i;
 const PRONOUN_COMMERCE_RE =
   /\b(its|their|this part|that part|the same part|this product|that product)\b/i;
 
 const SUPPORT_INFORMATIONAL_RE =
-  /\b(help center|knowledge base|contact support|customer support|return policy|warranty|password reset|how do i (?:upload|order|register)|portal help|sales team|corporate policies)\b/i;
+  /\b(help center|knowledge base|contact support|customer support|return policy|warranty|password reset|how do i (?:upload|order|register)|portal help|sales team|corporate policies|upload (?:a |my |our )?(?:list|bom|file|spreadsheet|excel|csv)|bulk (?:upload|search|quote|order)|product list|parts? list|shortfalls?|(?:lines?|items?) (?:that )?(?:cannot|can't|could not) be (?:filled|fulfilled|supplied)|partial(?:ly)? fill\w*)\b/i;
+
+/** "What else do you need to confirm that?" — refers back, adds no new subject. */
+const BARE_REFERRING_FOLLOW_UP_RE =
+  /^(?:(?:and|so|ok(?:ay)?|then)[,\s]+)?(?:what else|anything else|what (?:other )?(?:info(?:rmation)?|details?)|what do you need|how (?:do|can) (?:i|we) (?:confirm|proceed|request|do) (?:that|this|it)|can you confirm (?:that|this|it)|is that (?:possible|confirmed|guaranteed)|how long (?:would|will) (?:that|it) take)\b[^?]{0,80}\??$/i;
+
+function priorUserTurn(messages = [], currentQuery = "") {
+  const list = Array.isArray(messages) ? messages : [];
+  const users = list.filter((m) => m?.role === "user").map((m) => String(m.content || "").trim());
+  if (users.length && users[users.length - 1] === String(currentQuery || "").trim()) users.pop();
+  return users[users.length - 1] || "";
+}
 
 const TECHNICAL_DOCUMENT_RE =
   /\b(datasheet|data sheet|\bpdf\b|pinout|package|operating voltage|supply voltage|dropout|rds\(?on\)?|electrical characteristics|timing|temperature rating|specification)\b/i;
@@ -117,6 +129,40 @@ export function classifyRochesterInformationalKind(userQuery = "", topicHint = "
   return null;
 }
 
+/** LLM intent → route object (same shape as the keyword router). */
+export function routeFromLlmIntent(llm, q = "", topicHint = "", messages = []) {
+  const base = { llmIntent: llm, reason: `llm_${llm.intent}` };
+  switch (llm.intent) {
+    case "commerce":
+      return { ...base, route: ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE, kind: "commercial" };
+    case "policy":
+      return {
+        ...base,
+        route: ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED,
+        kind: "service_policy",
+        evidenceNeed: classifyRochesterEvidenceNeed(q, topicHint, messages),
+      };
+    case "parametric":
+      return { ...base, route: ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG, kind: "parametric" };
+    case "part_technical":
+      return {
+        ...base,
+        route: ROCHESTER_QUERY_ROUTE.DATASHEET_RAG,
+        kind: "product",
+        evidenceNeed: classifyRochesterEvidenceNeed(q, topicHint, messages),
+      };
+    case "general_theory":
+      return {
+        ...base,
+        route: ROCHESTER_QUERY_ROUTE.DATASHEET_RAG,
+        kind: "general_theory",
+        evidenceNeed: classifyRochesterEvidenceNeed(q, topicHint, messages),
+      };
+    default:
+      return null;
+  }
+}
+
 /**
  * Maps a user turn to product RAG, live commerce, parametric RAG, or Perplexity Search.
  *
@@ -130,6 +176,15 @@ export function interpretRochesterQueryRoute(userQuery = "", messages = [], opts
     return { route: ROCHESTER_QUERY_ROUTE.DATASHEET_RAG, kind: null, reason: "empty_query" };
   }
 
+  // Primary router: the LLM's reading of this turn in context (set once per
+  // request by proSearchTier). Everything below is the keyword fallback used
+  // only when that call failed, timed out, or returned "other".
+  if (!opts._inherited && !opts.ignoreLlmIntent) {
+    const llm = getRochesterLlmIntent(q, messages);
+    const routed = llm ? routeFromLlmIntent(llm, q, topicHint, messages) : null;
+    if (routed) return routed;
+  }
+
   if (isRochesterCatalogLookupQuery(q)) {
     return { route: ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE, kind: "availability", reason: "catalog_part_lookup" };
   }
@@ -139,6 +194,22 @@ export function interpretRochesterQueryRoute(userQuery = "", messages = [], opts
     (topicHint || extractPartCandidates(q, { max: 1 })[0])
   ) {
     return { route: ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE, kind: "quantity_pricing", reason: "procurement_follow_up" };
+  }
+
+  // A bare referring follow-up keeps the previous turn's route (commerce stays
+  // commerce, a workflow question stays support/grounded) instead of falling
+  // through to datasheet RAG and citing unrelated datasheet pages.
+  if (BARE_REFERRING_FOLLOW_UP_RE.test(q) && !extractPartCandidates(q, { max: 1 }).length && !opts._inherited) {
+    const prev = priorUserTurn(messages, q);
+    if (prev) {
+      const prevRoute = interpretRochesterQueryRoute(prev, messages, { ...opts, _inherited: true });
+      if (
+        prevRoute.route === ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE ||
+        prevRoute.route === ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED
+      ) {
+        return { ...prevRoute, reason: `follow_up_of_${prevRoute.reason}` };
+      }
+    }
   }
 
   if (LIVE_COMMERCE_RE.test(q) && !THEORY_RE.test(q) && !isRochesterPolicyOnlyTurn(q, topicHint)) {
@@ -152,6 +223,18 @@ export function interpretRochesterQueryRoute(userQuery = "", messages = [], opts
   }
 
   const mergedParametricQ = buildMergedParametricUserQuery(messages, q);
+  // "Compare the three closest matches" after a requirements conversation:
+  // re-run the requirement search and compare its verified candidates, rather
+  // than pairing whatever MPNs happen to be in the previous answers.
+  if (
+    isCompareClosestMatchesQuery(q) &&
+    !extractPartCandidates(q, { max: 1 }).length &&
+    mergedParametricQ &&
+    mergedParametricQ !== q &&
+    isRochesterParametricEngineeringQuery(mergedParametricQ.replace(/\bcompare\b/gi, " "))
+  ) {
+    return { route: ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG, kind: "parametric", reason: "compare_closest_matches" };
+  }
   if (
     isRochesterParametricEngineeringQuery(q) ||
     (mergedParametricQ && mergedParametricQ !== q && isRochesterParametricEngineeringQuery(mergedParametricQ))
@@ -216,15 +299,18 @@ export function interpretRochesterQueryRoute(userQuery = "", messages = [], opts
 export function buildRochesterInformationalSearchQuery(userQuery = "", queryRoute = null, topicHint = "") {
   const q = String(userQuery || "").trim();
   if (!q) return q;
+  // The intent model writes a standalone site query with references resolved
+  // ("What else do you need to confirm that?" → "Rochester Electronics order
+  // delivery date confirmation shipping information required").
+  const llmQuery = String(queryRoute?.llmIntent?.siteQuery || "").trim();
+  if (llmQuery) return /rochester/i.test(llmQuery) ? llmQuery : `${llmQuery} Rochester Electronics`;
   const partInQuery = extractPartCandidates(q, { max: 1 })[0] || "";
   const part = String(partInQuery || topicHint || "").trim();
   if (queryRoute?.kind === "service_policy" || queryRoute?.kind === "sourcing_documentation") {
-    if (part) {
-      return `${part} Rochester Electronics authorized sourcing not a broker original manufacturer ${q}`
-        .replace(/\s+/g, " ")
-        .trim();
-    }
-    return `${q} Rochester Electronics authorized sourcing not a broker rocelec.com`.replace(/\s+/g, " ").trim();
+    // Fallback (no LLM query): the user's own words + company, no fixed topic.
+    return `${part && !q.toLowerCase().includes(part.toLowerCase()) ? `${part} ` : ""}${q} Rochester Electronics rocelec.com`
+      .replace(/\s+/g, " ")
+      .trim();
   }
   if (queryRoute?.kind === "product_documentation") {
     if (part && !q.toLowerCase().includes(part.toLowerCase())) {
@@ -275,8 +361,7 @@ export function buildRochesterRagPerplexityFallbackQuery(
     if (recommended.length) {
       out += ` Prior recommended parts: ${recommended.join(", ")}.`;
     }
-    out +=
-      " Compare closest matching operational amplifier / precision sensor interface parts at Rochester Electronics rocelec.com specifications.";
+    out += " Compare the closest matching parts for these requirements, with datasheet specifications.";
   } else if (part && !out.toLowerCase().includes(part.toLowerCase())) {
     out = `${part} ${out}`;
   }
@@ -455,7 +540,10 @@ export function interpretRochesterRetrievalStrategy(userQuery = "", messages = [
     };
   }
 
-  if (isRochesterCatalogLookupQuery(userQuery)) {
+  // When the LLM classified the turn, its route is final — the keyword
+  // overrides below only apply to the regex fallback.
+  const llmRouted = Boolean(queryRoute.llmIntent);
+  if (!llmRouted && isRochesterCatalogLookupQuery(userQuery)) {
     return {
       strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
       reason: "catalog_part_availability",
@@ -463,7 +551,7 @@ export function interpretRochesterRetrievalStrategy(userQuery = "", messages = [
       queryRoute,
     };
   }
-  if (isProcurementQuantityFollowUp(userQuery) && (topicHint || extractPartCandidates(userQuery, { max: 1 })[0])) {
+  if (!llmRouted && isProcurementQuantityFollowUp(userQuery) && (topicHint || extractPartCandidates(userQuery, { max: 1 })[0])) {
     return {
       strategy: ROCHESTER_RETRIEVAL.ROCHESTER_COMMERCE,
       reason: "quantity_pricing_live_catalog",
@@ -472,6 +560,7 @@ export function interpretRochesterRetrievalStrategy(userQuery = "", messages = [
     };
   }
   if (
+    !llmRouted &&
     pendingCommerceQuantityAwaitingMpn(messages, userQuery) &&
     (topicHint || extractPartCandidates(userQuery, { max: 1 })[0])
   ) {

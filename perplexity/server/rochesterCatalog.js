@@ -466,7 +466,11 @@ function catalogSnippet(fields, sellableUnits = null) {
     ["Availability", formatCatalogStockStatus(fields, { sellableUnits })],
     [
       "Total inventory on hand",
-      sellableUnits != null ? String(sellableUnits) : field(fields, "TotalInventory__c"),
+      sellableUnits != null
+        ? String(sellableUnits)
+        : /out of stock/i.test(field(fields, "StockingOptions__c"))
+          ? "0"
+          : field(fields, "TotalInventory__c"),
     ],
     [
       "Unit price",

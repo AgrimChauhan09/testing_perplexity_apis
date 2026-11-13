@@ -127,22 +127,24 @@ export async function ensureAutoOcrSidecar(pdfPath, pdfDir, documentId, options 
 
   if (!autoOcrEnabled() && !options.force) return null;
 
-  const buffer = await fs.readFile(pdfPath);
-  const doc = await getDocument({
-    data: new Uint8Array(buffer),
-    useSystemFonts: true,
-    disableFontFace: true,
-    standardFontDataUrl: STANDARD_FONT_DATA_URL,
-  }).promise;
-
-  const scale = ocrScale();
-  const pageLimit = Math.min(doc.numPages, maxPagesPerDoc());
-  const worker = await createWorker("eng", 1, {
-    logger: () => {},
-  });
-
+  let doc;
+  let worker;
   const pageTexts = [];
   try {
+    const buffer = await fs.readFile(pdfPath);
+    doc = await getDocument({
+      data: new Uint8Array(buffer),
+      useSystemFonts: true,
+      disableFontFace: true,
+      standardFontDataUrl: STANDARD_FONT_DATA_URL,
+    }).promise;
+
+    const scale = ocrScale();
+    const pageLimit = Math.min(doc.numPages, maxPagesPerDoc());
+    worker = await createWorker("eng", 1, {
+      logger: () => {},
+    });
+
     for (let p = 1; p <= pageLimit; p++) {
       const page = await doc.getPage(p);
       const png = await renderPageToPngBuffer(page, scale);
@@ -153,8 +155,16 @@ export async function ensureAutoOcrSidecar(pdfPath, pdfDir, documentId, options 
         logInfo("OCR progress", { documentId: documentId.slice(0, 12), page: p, of: pageLimit });
       }
     }
+  } catch (err) {
+    logWarn("OCR failed", { documentId, error: err?.message || String(err) });
+    return null;
   } finally {
-    await worker.terminate();
+    if (worker) {
+      await worker.terminate().catch(() => {});
+    }
+    if (doc) {
+      await doc.destroy().catch(() => {});
+    }
   }
 
   const totalChars = pageTexts.reduce((n, pg) => n + pg.text.length, 0);

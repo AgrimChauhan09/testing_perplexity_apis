@@ -58,6 +58,12 @@
     "test:rag-production": "node --test src/rag/ragProduction.test.js",
     "test:rag-bge": "node --test src/rag/retrieval/bgeReranker.test.js",
     "test:rag-multi": "node --test src/rag/multiManufacturerRetrieve.test.js",
+    "rag:v2:prepare": "node src/rag/v2/runPipelineV2.js --profiles testpack,rei",
+    "rag:v2:audit": "node src/rag/v2/auditV2.js",
+    "rag:v2:ingest": "node src/rag/milvus/ingestMilvus.js",
+    "rag:v2:search": "node src/rag/milvus/searchMilvus.js",
+    "rag:v2:golden": "node src/rag/milvus/searchMilvus.js --golden",
+    "test:rag-v2": "node --test src/rag/v2/v2.test.js src/rag/tableRowExtraction.test.js",
     "rag:bench-bge-merge": "node src/rag/scripts/benchMergedBge.mjs",
     "rag:test-bge-live": "node src/rag/scripts/testBgeReranker.mjs"
   },

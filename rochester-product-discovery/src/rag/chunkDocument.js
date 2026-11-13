@@ -95,26 +95,61 @@ function sectionLinesToBlocks(sec) {
   return blocks;
 }
 
-function linesLength(lines) {
-  return lines.reduce((n, l) => n + l.text.length + 1, 0);
+/**
+ * Size of lines in the active unit: characters by default, or REAL embedding
+ * tokens when targets.measure is set (v2 pipeline). Datasheet text is ~2.5
+ * chars/token (numbers, MPNs, units), so a char budget overflowed the
+ * embedder's window for most table chunks.
+ */
+function textSize(text, targets) {
+  return targets?.measure ? targets.measure(text) : text.length;
+}
+
+function linesLength(lines, targets) {
+  return lines.reduce((n, l) => n + textSize(l.text, targets) + 1, 0);
+}
+
+/** Split an over-budget single line into pieces of ≤ max units (word boundaries). */
+function splitLongLine(line, targets) {
+  if (!targets?.measure) {
+    const out = [];
+    for (let i = 0; i < line.text.length; i += targets.target) out.push(line.text.slice(i, i + targets.max));
+    return out;
+  }
+  const words = line.text.split(/(\s+)/);
+  const out = [];
+  let cur = "";
+  for (const w of words) {
+    if (cur && textSize(cur + w, targets) > targets.target) {
+      out.push(cur.trim());
+      cur = "";
+    }
+    cur += w;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
 }
 
 /** Split one oversized block on line boundaries; tables repeat their header row. */
 function splitOversizedBlock(block, targets) {
   const out = [];
-  const header = block.isTable ? block.lines[0] : null;
+  // Repeat the table header row in every split piece — but only a SHORT header
+  // (≤25% of the budget); a long first line (glued chart text, wrapped prose)
+  // plus the next line would overflow the embedding window.
+  const header =
+    block.isTable && textSize(block.lines[0].text, targets) <= targets.max * 0.25 ? block.lines[0] : null;
   let cur = [];
   for (const line of block.lines) {
     // A single enormous line (rare: unbroken text) is window-split.
-    if (line.text.length > targets.max) {
+    if (textSize(line.text, targets) > targets.max) {
       if (cur.length) out.push({ lines: cur, isTable: block.isTable });
       cur = [];
-      for (let i = 0; i < line.text.length; i += targets.target) {
-        out.push({ lines: [{ text: line.text.slice(i, i + targets.max), page: line.page }], isTable: false });
+      for (const piece of splitLongLine(line, targets)) {
+        out.push({ lines: [{ text: piece, page: line.page }], isTable: false });
       }
       continue;
     }
-    if (cur.length && linesLength(cur) + line.text.length + 1 > targets.max) {
+    if (cur.length && linesLength(cur, targets) + textSize(line.text, targets) + 1 > targets.max) {
       out.push({ lines: cur, isTable: block.isTable });
       cur = header && line !== header ? [header] : [];
     }
@@ -132,6 +167,24 @@ function tablePreambleScope(prevLines = []) {
   return { preambleText, scopeParts: scopePartsFromText(preambleText) };
 }
 
+const TABLE_CAPTION = /^(?:table|tab\.)\s*[ivx\d]+[a-z]?\s*[.:\-–—]/i;
+
+/**
+ * Remove and return the trailing table caption (caption line + up to 2 wrapped
+ * continuation lines) from a draft's lines, if the draft ends with one.
+ */
+function takeTrailingCaption(lines) {
+  const nonEmpty = [];
+  for (let i = lines.length - 1; i >= 0 && nonEmpty.length < 3; i--) {
+    if (lines[i].text.trim()) nonEmpty.push(i);
+  }
+  const capIdx = nonEmpty.find((i) => TABLE_CAPTION.test(lines[i].text.trim()));
+  if (capIdx == null) return [];
+  // Keep at least one line in the previous draft.
+  if (!lines.slice(0, capIdx).some((l) => l.text.trim())) return [];
+  return lines.splice(capIdx).filter((l) => l.text.trim());
+}
+
 /** Pack blocks of one section into chunk drafts {lines, isTable, scope}. */
 function packSection(sec, targets) {
   const drafts = [];
@@ -142,6 +195,7 @@ function packSection(sec, targets) {
     if (!cur.lines.length) return;
     drafts.push({
       section: sec.section,
+      sectionPath: sec.sectionPath || null,
       lines: cur.lines,
       isTable: cur.tableLines >= 2 && cur.tableLines / cur.lines.length >= 0.3,
       preambleText: cur.preambleText,
@@ -151,10 +205,16 @@ function packSection(sec, targets) {
   };
 
   for (const block of sectionLinesToBlocks(sec)) {
-    const pieces = linesLength(block.lines) > targets.max ? splitOversizedBlock(block, targets) : [block];
+    const pieces = linesLength(block.lines, targets) > targets.max ? splitOversizedBlock(block, targets) : [block];
     for (const piece of pieces) {
-      const size = linesLength(piece.lines);
-      if (cur.lines.length && linesLength(cur.lines) + size > targets.target) flush();
+      const size = linesLength(piece.lines, targets);
+      if (cur.lines.length && linesLength(cur.lines, targets) + size > targets.target) {
+        // A table caption ("Table 2. ... device features") must travel with its
+        // rows, not stay at the tail of the previous chunk.
+        const caption = piece.isTable ? takeTrailingCaption(cur.lines) : [];
+        flush();
+        if (caption.length) cur.lines.push(...caption, { text: "", page: piece.lines[0].page });
+      }
       if (piece.isTable && !cur.preambleText) {
         const pre = tablePreambleScope(history.slice(-10));
         if (pre.scopeParts.length) {
@@ -166,7 +226,7 @@ function packSection(sec, targets) {
       cur.lines.push(...piece.lines);
       cur.tableLines += piece.lines.filter((l) => isTableRow(l.text)).length;
       history = [...history, ...piece.lines].slice(-14);
-      if (linesLength(cur.lines) >= targets.target) flush();
+      if (linesLength(cur.lines, targets) >= targets.target) flush();
     }
   }
   flush();
@@ -178,15 +238,18 @@ function mergeSmallDrafts(drafts, targets) {
   const out = [];
   for (const d of drafts) {
     const prev = out[out.length - 1];
-    const dLen = linesLength(d.lines);
+    const dLen = linesLength(d.lines, targets);
     if (prev) {
-      const prevLen = linesLength(prev.lines);
+      const prevLen = linesLength(prev.lines, targets);
       const fits = prevLen + dLen <= targets.max;
       if (fits && (dLen < targets.mergeBelow || prevLen < targets.mergeBelow)) {
         prev.lines = [...prev.lines, { text: "", page: d.lines[0].page }, ...d.lines];
         if (prev.section !== d.section) {
           prev.sections = [...new Set([...(prev.sections || [prev.section]), d.section])];
-          prev.section = prevLen >= dLen ? prev.section : d.section;
+          if (prevLen < dLen) {
+            prev.section = d.section;
+            prev.sectionPath = d.sectionPath || prev.sectionPath || null;
+          }
         }
         prev.isTable = prev.isTable || d.isTable;
         if (!prev.preambleText && d.preambleText) {
@@ -207,7 +270,7 @@ function pushChunk(
   out,
   documentMeta,
   chunkIndex,
-  { text, section, sections, startPage, endPage, isTable, extractionMode, scopeParts, sectionDeviceHeader }
+  { text, section, sectionPath, sections, startPage, endPage, isTable, extractionMode, scopeParts, sectionDeviceHeader }
 ) {
   const trimmed = String(text || "").trim();
   if (!trimmed || NOISE_ONLY.test(trimmed)) return chunkIndex;
@@ -226,6 +289,7 @@ function pushChunk(
     metadata: {
       ...documentMeta,
       section,
+      sectionPath: sectionPath || null,
       sections: sections && sections.length > 1 ? sections.join(" / ") : null,
       page: startPage,
       pageEnd: endPage ?? startPage,
@@ -242,7 +306,7 @@ function pushChunk(
 }
 
 export function chunkSections(sections, documentMeta, options = {}) {
-  const targets = sectionChunkTargets();
+  const targets = options.targets || sectionChunkTargets();
   const extractionMode = options.extractionMode || (options.sparse ? "sparse_text" : "full");
   const docMeta = { ...documentMeta, extractionMode };
   const out = [];
@@ -262,6 +326,7 @@ export function chunkSections(sections, documentMeta, options = {}) {
     chunkIndex = pushChunk(out, docMeta, chunkIndex, {
       text,
       section: d.section,
+      sectionPath: d.sectionPath || null,
       sections: d.sections,
       startPage: pages.length ? Math.min(...pages) : null,
       endPage: pages.length ? Math.max(...pages) : null,

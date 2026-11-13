@@ -123,7 +123,11 @@ async function getRerankerPipeline(modelId) {
   rerankerPromise = (async () => {
     try {
       console.log(`[rag:reranker] loading BGE cross-encoder (${id}) via Transformers.js…`);
-      const pipe = await getTransformersPipeline("text-classification", id, { quantized: true });
+      // Precision via RAG_RERANKER_DTYPE (transformers.js v3+/v4 ignore
+      // `quantized`). Default fp32: on the golden set q8 pushed spec tables
+      // from rank 2 to rank 5–6, while fp32 kept all 7/7 in the top 2.
+      const dtype = (process.env.RAG_RERANKER_DTYPE || "fp32").trim();
+      const pipe = await getTransformersPipeline("text-classification", id, { quantized: true, dtype });
       console.log("[rag:reranker] BGE model ready (singleton, reused across requests).");
       return pipe;
     } catch (err) {

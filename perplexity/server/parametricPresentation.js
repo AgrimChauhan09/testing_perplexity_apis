@@ -111,11 +111,11 @@ export function buildParametricResearchOpening(lead = {}, requiredV = null, requ
   if (cat === "microcontroller") {
     const flashKb = requirements.minFlashKb ?? requirements.flash_kb;
     const needLine = flashKb
-      ? `You need a **low-power microcontroller** with at least **${flashKb} KB** program flash for a battery-powered industrial sensor.`
-      : `You need a **low-power microcontroller** suitable for a **battery-powered industrial sensor** — long sleep intervals, modest run current, and reliable operation in industrial environments.`;
+      ? `You need a **microcontroller** with at least **${flashKb} KB** of program flash.`
+      : `You need a **microcontroller** that meets the requirements in your message.`;
     return (
       `${needLine}\n\n` +
-      `**${mpn}** is a strong verified fit from Rochester's indexed STM32 documentation: an ultra-low-power **${label}** with the flash and low-power modes called out in the datasheet excerpts below.`
+      `**${mpn}** is a verified **${label}** that meets those requirements; the key parameters from its datasheet are listed below.`
     );
   }
 
@@ -133,8 +133,10 @@ export function buildParametricResearchOpening(lead = {}, requiredV = null, requ
     : `You asked for a fixed-output linear regulator${ima}${vin}.`;
 
   return (
-    `${needLine} That is a typical post-regulation point for logic, I/O, and mixed-signal rails where low noise and a simple BOM matter.\n\n` +
-    `**${mpn}** fits that profile: a **${label}** with verified headroom on output current and input range relative to your stated limits. The bullets below capture the key parameters confirmed for this orderable part.`
+    // Fallback only; no invented application claims ("typical post-regulation
+    // point for logic…") — just the requirement and the verified part.
+    `${needLine}\n\n` +
+    `**${mpn}** is a verified **${label}** that meets those requirements; the key parameters from its datasheet are listed below.`
   );
 }
 
@@ -143,45 +145,76 @@ export function buildParametricVerifiedOpening(lead, requiredV, requirements) {
   return buildParametricResearchOpening(lead, requiredV, requirements);
 }
 
-/** Extra user-message block so Groq expands evidence into a research report. */
-export function buildParametricTurnAddendum(searchResults = [], requirements = {}) {
+/** Requirement summary from parsed + conversation constraints (generic, all categories). */
+function requirementSummary(r = {}) {
+  const cat = r.productCategory ?? r.product_category;
+  const parts = [];
+  if (r.productType) parts.push(`device: ${r.productType}`);
+  if (cat === "discrete_mosfet") {
+    if (r.loadVoltageV != null) parts.push(`load ${r.loadVoltageV} V`);
+    if (r.gateDriveV != null) parts.push(`gate drive ${r.gateDriveV} V`);
+    if (r.minLoadCurrentMa != null) parts.push(`load current ≥ ${r.minLoadCurrentMa} mA`);
+  } else {
+    if (r.outputVoltageV != null) parts.push(`output ${r.outputVoltageV} V`);
+    if (r.minOutputCurrentMa != null) parts.push(`output current ≥ ${r.minOutputCurrentMa} mA`);
+    if (r.inputVoltageV != null) parts.push(`input ${r.inputVoltageV} V`);
+    if (r.requireLdo) parts.push("linear LDO");
+  }
+  if (r.minFlashKb != null) parts.push(`flash ≥ ${r.minFlashKb} KB`);
+  if (r.tempMinC != null) parts.push(`operating temperature down to ${r.tempMinC} °C`);
+  if (r.tempMaxC != null) parts.push(`operating temperature up to ${r.tempMaxC} °C`);
+  if (r.manufacturerHint) parts.push(`manufacturer: ${r.manufacturerHint}`);
+  if (r.requireInStock) parts.push("must be in stock at Rochester (live sellable units > 0)");
+  return parts.join("; ") || "see the user's messages";
+}
+
+/**
+ * Extra user-message block for a parametric turn: accumulated requirements +
+ * verified candidate excerpts. The LLM writes the answer to the LATEST message;
+ * there is no fixed answer template (the old fast path answered every
+ * follow-up with the same canned text).
+ *
+ * @param {{ userQuery?: string, isFollowUp?: boolean }} [turn]
+ */
+export function buildParametricTurnAddendum(searchResults = [], requirements = {}, turn = {}) {
   const verified = presentableParametricHits(searchResults, requirements);
-
-  const cat = requirements.productCategory ?? requirements.product_category;
-  const reqSummary =
-    cat === "discrete_mosfet" ?
-      `load ${requirements.loadVoltageV ?? "?"} V; gate ${requirements.gateDriveV ?? "?"} V; load current ${requirements.minLoadCurrentMa ?? "?"} mA`
-    : `output ${requirements.outputVoltageV ?? "?"} V; minimum output current ${requirements.minOutputCurrentMa ?? "?"} mA; input ${requirements.inputVoltageV ?? "?"} V; LDO=${requirements.requireLdo ? "yes" : "optional"}`;
-
+  const latest = String(turn.userQuery || "").trim();
   const lines = [
-    "PARAMETRIC RESEARCH OUTLINE — expand into fluent Rochester technical-assistant prose (do not paste this block verbatim):",
-    `Parsed requirements: ${reqSummary}.`,
+    "PARAMETRIC SEARCH CONTEXT — use as evidence; do not paste this block verbatim.",
+    `Accumulated requirements: ${requirementSummary(requirements)}.`,
     "Voice: first-party Rochester Electronics technical researcher — never say \"indexed evidence\", \"third party\", \"verdict\", or \"(OFFICIAL DATASHEET PDF)\" in the user-facing answer.",
-    "Structure: (1) one paragraph restating the user's engineering goal with bold key numbers, (2) one paragraph recommending the PRIMARY VERIFIED MPN and why it fits, (3) ## Technical overview — {MPN} with `- **Label:** value` bullets only — no Attribute | Value tables.",
-    "State product category correctly (MOSFET vs LDO — never call a MOSFET an LDO).",
-    "Do NOT invent ## Good alternatives or list parts that fail validation or lack verified specs in the excerpt.",
+    "State the product category correctly (MOSFET vs LDO vs MCU vs op amp). Use only values printed in the excerpts below; when a value is not there, say the datasheet excerpts do not show it.",
+    "Do NOT invent alternatives or list parts that are not among the verified candidates below.",
   ];
-
-  if (verified[0]) {
-    const lead = verified[0];
+  if (turn.isFollowUp && latest) {
     lines.push(
       "",
-      `PRIMARY VERIFIED MPN: ${lead.title}`,
-      `Validation: ${(lead.parametricValidation?.passes || []).join("; ")}`,
-      "Use this excerpt for ## Technical overview bullet rows:",
-      stripValidationFooter(lead.snippet).slice(0, 3200)
+      `FOLLOW-UP TURN. The user's latest message is: "${latest}".`,
+      "Answer THAT message first and directly. A comparison question (e.g. lowest dropout, lowest quiescent current) → compare every verified candidate on that parameter using the values in its excerpt and name the best one. A new constraint (e.g. operating at −40 °C) → say which candidates meet it, quoting the datasheet value. Do not repeat the previous answer's wording or structure.",
+      "Context: this search was re-run with all accumulated requirements, so the verified candidates below are the current best matches and may differ from parts named in earlier answers."
     );
-    const ds = sanitizeCitationUrl(lead.url || "");
-    if (ds && isDirectDatasheetPdfUrl(ds)) {
-      lines.push(`Primary datasheet URL (for user sources — do not paste raw URL in body): ${ds}`);
-    }
+  } else {
+    lines.push(
+      "",
+      "Structure: one paragraph restating the user's engineering goal with bold key numbers; one paragraph recommending the best verified MPN and why it fits; then ## Technical overview — {MPN} with `- **Label:** value` bullets (no Attribute | Value tables). Add ## Design note (plain-English single-line power estimate, no LaTeX) only when Vin, Vout and load current are known."
+    );
   }
-
-  lines.push(
-    "",
-    "Write ## Design note in plain English with a single-line power estimate (no LaTeX) when Vin, Vout, and load current are known."
-  );
-
+  verified.slice(0, 3).forEach((hit, i) => {
+    lines.push(
+      "",
+      `${i === 0 ? "VERIFIED CANDIDATE 1 (best ranked)" : `VERIFIED CANDIDATE ${i + 1}`}: ${hit.title}`,
+      `Validation: ${(hit.parametricValidation?.passes || []).join("; ") || "meets the parsed requirements"}`,
+      "Excerpt:",
+      stripValidationFooter(hit.snippet).slice(0, i === 0 ? 2600 : 1600)
+    );
+    const ds = sanitizeCitationUrl(hit.url || "");
+    if (ds && isDirectDatasheetPdfUrl(ds)) {
+      lines.push(`Datasheet URL (for sources — do not paste the raw URL in the body): ${ds}`);
+    }
+  });
+  if (!verified.length) {
+    lines.push("", "No candidate was verified against all requirements — say so plainly and state which requirement could not be confirmed.");
+  }
   return lines.join("\n");
 }
 
@@ -433,20 +466,18 @@ export function repairParametricAnswerProse(text = "", options = {}) {
     ""
   );
 
-  const startsWithSpecBlock = /^#{1,3}\s*(?:Recommended part|Technical overview)\b/im.test(out.trim());
-  const hasQueryContext = /\bYou asked for\b/i.test(out) || /\bYou need\b/i.test(out);
-
-  if (opening) {
-    out = out.replace(/^A direct fit from indexed[\s\S]*?\n\n/i, "");
-    if (/^Based on the Rochester catalogue/i.test(out)) {
-      out = out.replace(/^Based on the Rochester catalogue[^\n]+\n?/i, "").trim();
-    }
-    if (startsWithSpecBlock || !hasQueryContext || !out.includes(lead.title)) {
-      out = `${opening}\n\n${out.replace(VERDICT_OPENER_RE, "").trim()}`;
-    }
+  // The LLM answer is NOT rewritten with a canned opening or an injected
+  // overview skeleton any more: that made every turn (including follow-ups
+  // such as "lowest dropout?") start with the same template text. Only
+  // presentation clean-up happens here; the canned skeleton is used only when
+  // the model produced no answer text at all.
+  out = out.replace(/^A direct fit from indexed[\s\S]*?\n\n/i, "");
+  if (/^Based on the Rochester catalogue/i.test(out)) {
+    out = out.replace(/^Based on the Rochester catalogue[^\n]+\n?/i, "").trim();
   }
+  void opening;
 
-  if (!/## Technical overview/i.test(out)) {
+  if (!out.trim()) {
     const skeleton = buildParametricResearchSkeleton(results, requirements);
     if (skeleton) {
       const insertAfter = out.match(/\n\n(?=## Design note\b)/i);
@@ -474,7 +505,19 @@ export function repairParametricAnswerProse(text = "", options = {}) {
   return out.trim();
 }
 
-/** Fast path: verified parametric evidence → researcher prose without LLM (Rochester MCU/LDO/MOSFET). */
+function closingQuestionFor(requirements = {}) {
+  const cat = requirements.productCategory ?? requirements.product_category;
+  if (cat === "microcontroller") return "Would you like to narrow this by package, flash size, or operating temperature grade?";
+  if (cat === "discrete_mosfet") return "Would you like to compare on-resistance, gate charge, or package options?";
+  if (cat === "op_amp") return "Would you like to compare offset voltage, noise, or supply current?";
+  return "Would you like to compare dropout voltage, quiescent current, or package options?";
+}
+
+/**
+ * FALLBACK ONLY — used when LLM synthesis returned no text. Verified
+ * parametric evidence → structured answer without the LLM. Never the normal
+ * answer path (it cannot answer follow-up questions or new constraints).
+ */
 export function tryBuildDeterministicParametricAnswer(searchResults = [], requirements = {}) {
   const verified = presentableParametricHits(searchResults, requirements);
   if (!verified[0]) return "";
@@ -484,8 +527,6 @@ export function tryBuildDeterministicParametricAnswer(searchResults = [], requir
   if (!opening) return "";
   const parts = [opening.trim()];
   if (skeleton) parts.push(skeleton.trim());
-  parts.push(
-    "Would you like to narrow this to a specific package, exact flash size, or operating temperature grade?"
-  );
+  parts.push(closingQuestionFor(requirements));
   return parts.filter(Boolean).join("\n\n");
 }

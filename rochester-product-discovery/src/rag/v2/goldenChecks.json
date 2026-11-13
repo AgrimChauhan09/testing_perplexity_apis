@@ -1,0 +1,53 @@
+[
+  {
+    "name": "STM32L151VC device-summary row intact (reference → orderables)",
+    "sourceFileId": "20a905d0e6b26a8ed013906e707a8dc222f29cab0ae6ea2d3b71b17b9d4cd54b",
+    "mustMatch": "^STM32L151VC \\(1\\) \\| STM32L151VCT6, STM32L151VCH6$"
+  },
+  {
+    "name": "STM32L151xC Table 2: Flash per device column",
+    "sourceFileId": "20a905d0e6b26a8ed013906e707a8dc222f29cab0ae6ea2d3b71b17b9d4cd54b",
+    "mustMatch": "^Flash \\(Kbytes\\) \\| \\| 256 \\| 256 \\| 256$"
+  },
+  {
+    "name": "STM32L151xC Table 2: data EEPROM and RAM rows in the same chunk",
+    "sourceFileId": "20a905d0e6b26a8ed013906e707a8dc222f29cab0ae6ea2d3b71b17b9d4cd54b",
+    "mustMatch": "^Data EEPROM \\(Kbytes\\) \\| \\| 8 \\| 8 \\| 8\\nRAM \\(Kbytes\\) \\| \\| 32 \\| 32 \\| 32$"
+  },
+  {
+    "name": "STM32L151xC Table 2: ADC channel counts per device (stacked sub-row)",
+    "sourceFileId": "20a905d0e6b26a8ed013906e707a8dc222f29cab0ae6ea2d3b71b17b9d4cd54b",
+    "mustMatch": "^Number of channels \\| \\| 14 \\| 21 \\| 25$"
+  },
+  {
+    "name": "PSMN4R3-40MLH RDSon row (wrapped parameter kept on one row)",
+    "sourceFileId": "c6d7e76cbd5f44048e5ff22ec83496469fa92cbb11d8ea134ecedd4dbdb7d281",
+    "mustMatch": "^RDSon \\| drain-source on-state resistance \\| VGS = 10 V; ID = 25 A; Tj = 25 °C; Fig\\. 10 \\| +\\| - \\| 3\\.4 \\| 4\\.3 \\| mΩ$"
+  },
+  {
+    "name": "OPA333 offset voltage: TYP and MAX in separate columns",
+    "sourceFileId": "a1bf35835dd67760f0244549273b0aeb53230286f2cd5923cec467cc69e28a3b",
+    "mustMatch": "^VOS \\| Input offset voltage \\| VS = 5 V \\| +\\| 2 \\| 10 \\| μV$"
+  },
+  {
+    "name": "MC14528B absolute maximum supply voltage row",
+    "sourceFileId": "4bf310d180ed65a254a01d22b253b2971a084bb00dd2899b1dade055d3025187",
+    "mustMatch": "^DC Supply Voltage Range \\| VDD \\| −0\\.5 to \\+18\\.0 \\| V$"
+  },
+  {
+    "name": "ICM7170 crystal frequency present",
+    "sourceFileId": "05239454f6dda14f795b6c4b90ab44b87a79ce3cd983e483e7b16bc97a3ac49b",
+    "mustMatch": "1\\.04[68]576 ?MHZ",
+    "flags": "mi"
+  },
+  {
+    "name": "ADS5560 pin 42 row intact (number, name, function)",
+    "sourceFileId": "1ce1ed5f3480ce2edb460efdad6fc7641306f7f41a77510a1655dbf93162be03",
+    "mustMatch": "^42 \\| D8_D9_P \\| O \\| Differential output data D8 and D9 multiplexed, true$"
+  },
+  {
+    "name": "ADS5560 RESET is pin 30",
+    "sourceFileId": "1ce1ed5f3480ce2edb460efdad6fc7641306f7f41a77510a1655dbf93162be03",
+    "mustMatch": "^30 \\| RESET \\| I \\| Serial interface reset input"
+  }
+]

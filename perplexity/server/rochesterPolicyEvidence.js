@@ -61,7 +61,7 @@ const POLICY_SOURCES = {
 };
 
 const POLICY_INTENT_RE =
-  /\b(obsolete|obsolescence|discontinued|eol|end[- ]of[- ]life|legacy|lifecycle|long[- ]term supply|licensed manufacturing|replicat(?:e|ion)|authorized(?:\s+source|\s+distribution|\s+sourcing)?|traceability|traceable|certificate of conformance|\bcoc\b|aerospace[- ]qualified|quality policy|bom|bill of materials|product list|upload|portal workflow|help center|knowledge base|customer support|return policy|warranty|not a broker|broker[- ]sourced|original manufacturer(?:\s+parts?)?)\b/i;
+  /\b(obsolete|obsolescence|discontinued|eol|end[- ]of[- ]life|legacy|lifecycle|long[- ]term supply|licensed manufacturing|replicat(?:e|ion)|authorized(?:\s+source|\s+distribution|\s+sourcing)?|traceability|traceable|certificate of conformance|\bcoc\b|aerospace[- ]qualified|quality policy|bom|bill of materials|product list|upload|portal workflow|help center|knowledge base|customer support|return policy|warranty|not a broker|broker[- ]sourced|original manufacturer(?:\s+parts?)?|shortfalls?|cannot be (?:filled|fulfilled)|(?:units?|pieces?|pcs)\s+(?:a|per)\s+year|annual(?:ly)?\s+(?:demand|volume|usage|requirement)|for (?:another |the next )?(?:\d+|two|three|four|five|six|seven|eight|nine|ten|several|many) years|years? of supply|supply continuity)\b/i;
 const TECHNICAL_DOCUMENT_RE =
   /\b(datasheet|data sheet|\bpdf\b|pinout|package|operating voltage|supply voltage|dropout|rds\(?on\)?|electrical characteristics|timing|temperature rating|specification)\b/i;
 
@@ -87,14 +87,14 @@ export function policyEvidenceForRochesterQuery(query = "") {
   const keys = new Set(["lifecycle"]);
   if (/manufactur|replicat|obsolete|discontinu|eol|legacy/.test(q)) keys.add("manufacturing");
   if (/replicat|drop[- ]in|pin[- ]compatible|redesign/.test(q)) keys.add("replication");
-  if (/long[- ]term|tls\s*360|program/.test(q)) keys.add("tls360");
+  if (/long[- ]term|tls\s*360|program|\byears?\b|annual/.test(q)) keys.add("tls360");
   if (/industrial/.test(q)) keys.add("industrial");
   if (/traceab|certificate|\bcoc\b|quality|aerospace|document|proof|evidence|lot code|date code|packing|reel/.test(q)) {
     keys.add("authorized");
     keys.add("quality");
   }
   if (/guarantee|ship|shipping|delivery|allocation|reservation|future supply/.test(q)) keys.add("terms");
-  if (/bom|bill of materials|product list|upload|portal/.test(q)) {
+  if (/bom|bill of materials|product list|upload|portal|shortfall|cannot be (?:filled|fulfilled)/.test(q)) {
     keys.add("support");
   }
   return [...keys].slice(0, 3).map((key) => ({

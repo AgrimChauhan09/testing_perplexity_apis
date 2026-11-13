@@ -460,32 +460,11 @@ export function classifyRochesterUserTurn(userQuery = "", messages = []) {
     };
   }
 
-  if (isOrphanCommerceQuantityTurn(q, messages)) {
-    return {
-      intent: ROCHESTER_CONVERSATIONAL_INTENT.QUANTITY_CLARIFY,
-      skipRetrieval: true,
-      clearTopicContext: true,
-      reply: buildOrphanQuantityClarifyReply(q),
-    };
-  }
-
-  if (
-    (isComparisonOrPluralReferenceQuery(q) || /\bcompare\b/i.test(q)) &&
-    !isComparisonSummaryRequest(q)
-  ) {
-    const namedNow = extractPartCandidates(q, { max: 2 });
-    const comparison = resolveComparisonPairFromThread(messages, q);
-    if (namedNow.length < 2 && comparison.pair.length < 2) {
-      const known =
-        namedNow[0] || collectUserIntroducedParts(messages).slice(-1)[0] || "";
-      return {
-        intent: ROCHESTER_CONVERSATIONAL_INTENT.COMPARISON_CLARIFY,
-        skipRetrieval: true,
-        clearTopicContext: false,
-        reply: buildUnderspecifiedComparisonReply(known),
-      };
-    }
-  }
+  // Quantity / stock / comparison turns are NOT answered with canned text here:
+  // "We need 10,000 units a year for five years", "two industrial MCUs in
+  // stock", "compare the three closest matches" all need retrieval + the LLM
+  // (with the thread) — the pipeline resolves parts from the conversation and
+  // the model asks for an MPN itself only when nothing can be resolved.
 
   if (isConversationalGreeting(q)) {
     return {

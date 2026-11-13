@@ -106,10 +106,16 @@ function removeEmptySections(text = "") {
 const PDF_LINK_RE = /\]\((?:[^)]*\.pdf[^)]*|[^)]*\/api\/datasheet\/view[^)]*)\)/i;
 
 function rowIdentityKeys(row = {}) {
+  // Parametric / non-RAG rows carry the part in `title` and the full-chunk part
+  // tokens in `partTokens`; without them the answer was never "grounded" and no
+  // datasheet evidence was attached.
+  const titlePart = String(row.title || "").split(/\s+[—–-]\s+|\s+\(/)[0].trim();
   const keys = [
     row.listProductMpn,
     row.listProductGeneric,
+    titlePart,
     ...String(row.documentParts || "").split(","),
+    ...(Array.isArray(row.partTokens) ? row.partTokens : []),
   ]
     .map((p) => normalizePartKey(String(p || "").trim()))
     .filter((k) => k && k.length >= 4);
@@ -135,7 +141,11 @@ export function groundedDatasheetDocuments(answer = "", searchResults = [], { to
       (topicKey && keys.some((k) => k.includes(topicKey) || topicKey.includes(k)));
     if (!grounded) continue;
     const docKey = url.split("#")[0].toLowerCase();
-    const entry = docs.get(docKey) || { url, part: String(row.listProductMpn || "").trim(), hits: 0 };
+    const entry = docs.get(docKey) || {
+      url,
+      part: String(row.listProductMpn || "").trim() || String(row.title || "").split(/\s+[—–-]\s+|\s+\(/)[0].trim(),
+      hits: 0,
+    };
     entry.hits += 1;
     docs.set(docKey, entry);
   }
@@ -171,8 +181,11 @@ export function ensureDatasheetEvidence(answer = "", searchResults = [], options
     const evidence = buildDatasheetSectionLinks(searchResults, doc.part, doc.url, { max: 2 });
     if (evidence.length) text = appendDatasheetSectionLinks(text, evidence);
   }
-  if (!PDF_LINK_RE.test(text)) return answer;
-  return rewriteMarkdownDatasheetLinksForBrowser(text, "rochester-electronics");
+  // Rewrite first: Widen share links (Rochester REI datasheets) have no ".pdf"
+  // in the URL, so checking before the rewrite dropped every REI evidence block.
+  const rewritten = rewriteMarkdownDatasheetLinksForBrowser(text, "rochester-electronics");
+  if (!PDF_LINK_RE.test(rewritten)) return answer;
+  return rewritten;
 }
 
 function escapeRe(s = "") {

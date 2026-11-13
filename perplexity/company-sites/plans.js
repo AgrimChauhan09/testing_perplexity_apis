@@ -10,10 +10,12 @@
   const clientId = widget.dataset.clientId || "company";
   const storageKey = `se_tier_${clientId}`;
   const DEEP_RESEARCH_KEY = `se_deep_research_${clientId}`;
-  const RAG_STORAGE_KEY = `se_rag_retrieval_${clientId}`;
+  // v2 key: everyone starts on the Milvus default once (old key stored "vector").
+  const RAG_STORAGE_KEY = `se_rag_retrieval_v2_${clientId}`;
   const showRagPicker = clientId === "rochester-electronics";
   const RAG_MODES = [
-    { id: "vector", value: "datasheet_rag", label: "RAG", short: "Mode", subtitle: "Chroma hybrid retrieval" },
+    { id: "milvus", value: "milvus_rag", label: "RAG Milvus", short: "Milvus", subtitle: "Milvus hybrid (dense + BM25)" },
+    { id: "vector", value: "datasheet_rag", label: "RAG", short: "Chroma", subtitle: "Chroma hybrid retrieval" },
     {
       id: "vectorless",
       value: "vectorless_rag",
@@ -28,10 +30,11 @@
       const v = String(localStorage.getItem(RAG_STORAGE_KEY) || "").trim().toLowerCase();
       if (v === "vectorless" || v === "vectorless_rag") return "vectorless";
       if (v === "vector" || v === "datasheet_rag" || v === "chroma") return "vector";
+      if (v === "milvus" || v === "milvus_rag") return "milvus";
     } catch {
       /* ignore */
     }
-    return "vector";
+    return "milvus";
   }
 
   function ragModeApiValue(uiMode = ragUiMode) {
@@ -498,7 +501,7 @@
     ragMenu.addEventListener("click", (event) => {
       const btn = event.target.closest("[data-rag-mode]");
       if (!btn) return;
-      ragUiMode = btn.dataset.ragMode === "vectorless" ? "vectorless" : "vector";
+      ragUiMode = RAG_MODES.some((m) => m.id === btn.dataset.ragMode) ? btn.dataset.ragMode : "milvus";
       ragMenu.hidden = true;
       try {
         localStorage.setItem(RAG_STORAGE_KEY, ragUiMode);

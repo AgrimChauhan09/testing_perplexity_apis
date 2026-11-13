@@ -737,7 +737,7 @@ function documentPartsOfRow(row = {}) {
  * relationship, not a typo — the technical question must be answered from the
  * datasheet, and the catalogue line named without claiming substitution.
  *
- * @returns {null | { kind: "base"|"variant", requestedPart, listedPart, documentParts: string[] }}
+ * @returns {null | { kind: "base"|"variant"|"documented", requestedPart, listedPart, documentParts: string[] }}
  */
 /**
  * Manufacturer family designation with lowercase "x" placeholders
@@ -812,7 +812,8 @@ export function resolveDocumentedFamilyMatch(results = [], requestedPart = "") {
   if (isFamilyDesignation(req)) return resolveFamilyDesignationMatch(results, req);
   const reqKey = normalizePartKey(req);
   if (!reqKey || reqKey.length < 4) return null;
-  for (const row of Array.isArray(results) ? results : []) {
+  const rows = Array.isArray(results) ? results : [];
+  for (const row of rows) {
     const listed = String(row.listProductMpn || row.metadata?.productName || "").trim();
     const listedKey = normalizePartKey(listed);
     if (!listedKey || listedKey === reqKey) continue;
@@ -820,7 +821,21 @@ export function resolveDocumentedFamilyMatch(results = [], requestedPart = "") {
     const parts = documentPartsOfRow(row);
     const isBase = normalizePartKey(generic) === reqKey && listedKey.startsWith(reqKey);
     const isListedVariant = parts.some((p) => normalizePartKey(p) === reqKey);
-    if (!isBase && !isListedVariant) continue;
+    // Datasheet reference / base MPN between the family generic and the
+    // catalogue orderable: generic STM32L151 ⊂ requested STM32L151VC ⊂ listed
+    // STM32L151VCT6TR, and the datasheet prints STM32L151VC (Table 1 "Reference").
+    // That is the documented device the catalogue line belongs to — not a typo
+    // of a catalogue suffix (STM32L151VCH6). Old ingests folded the reference
+    // out of documentParts, so verify against the retrieved chunk text too.
+    const genericKey = normalizePartKey(generic);
+    const isDocumentedReference =
+      isDatasheetEvidenceRow(row) &&
+      genericKey.length >= 4 &&
+      reqKey.length > genericKey.length &&
+      reqKey.startsWith(genericKey) &&
+      listedKey.startsWith(reqKey) &&
+      rowsPrintPartForDocument(rows, row, reqKey);
+    if (!isBase && !isListedVariant && !isDocumentedReference) continue;
     return {
       kind: isBase || listedKey.startsWith(reqKey) ? "base" : "variant",
       requestedPart: req,
@@ -828,7 +843,85 @@ export function resolveDocumentedFamilyMatch(results = [], requestedPart = "") {
       documentParts: parts,
     };
   }
+  // The requested MPN is printed verbatim in a retrieved datasheet chunk
+  // (PSMN4R3-40MLH in the PSMN4R3-40MLH datasheet sold as PSMN4R3-40MLHX;
+  // SN74ABT827 in the SN54ABT827 datasheet). The datasheet documents the part,
+  // so it is answered from that datasheet — never treated as a typo of the
+  // catalogue line just because Rochester lists a different suffix.
+  // A single passing mention ("see MC14538 for longer pulses") is a pointer to
+  // another part, not documentation of it — require ≥2 retrieved chunks of the
+  // same datasheet that print the MPN (page headers, tables, ordering info).
+  if (/[a-z]/.test(reqKey) && /\d/.test(reqKey) && reqKey.length >= 5) {
+    const byDoc = new Map();
+    for (const row of rows) {
+      if (!isDatasheetEvidenceRow(row)) continue;
+      if (!datasheetRowPartKeys(row).has(reqKey)) continue;
+      const listed = String(row.listProductMpn || row.metadata?.productName || "").trim();
+      if (!listed || normalizePartKey(listed) === reqKey) continue;
+      const docKey = String(row.documentId || row.metadata?.documentId || row.url || listed);
+      const entry = byDoc.get(docKey) || { row, listed, n: 0 };
+      entry.n += 1;
+      byDoc.set(docKey, entry);
+    }
+    const best = [...byDoc.values()].sort((a, b) => b.n - a.n)[0];
+    if (best && best.n >= DOCUMENTED_PART_MIN_CHUNKS) {
+      return {
+        kind: "documented",
+        requestedPart: req,
+        listedPart: best.listed,
+        documentParts: documentPartsOfRow(best.row),
+      };
+    }
+  }
   return null;
+}
+
+const DOCUMENTED_PART_MIN_CHUNKS = 2;
+
+/** Some retrieved chunk of the same datasheet as `row` prints `reqKey` as a token. */
+function rowsPrintPartForDocument(rows = [], row = {}, reqKey = "") {
+  const docKey = String(row.documentId || row.metadata?.documentId || row.url || "");
+  return rows.some((r) => {
+    if (!isDatasheetEvidenceRow(r)) return false;
+    const k = String(r.documentId || r.metadata?.documentId || r.url || "");
+    return (!docKey || k === docKey) && datasheetRowPartKeys(r).has(reqKey);
+  });
+}
+
+function isDatasheetEvidenceRow(row = {}) {
+  if (row.officialCatalogRecord || row.sourceType === "catalog") return false;
+  return row.sourceType === "datasheet" || Boolean(row.documentId || row.metadata?.documentId);
+}
+
+/**
+ * Exact part-number tokens printed in a datasheet evidence row. Uses the
+ * full-chunk tokens from ragHitsToSearchResults when present (the snippet may
+ * be trimmed), else the snippet/text. Unlike extractPartCandidates this keeps
+ * every distinct token, so PSMN4R3-40MLH is not folded into PSMN4R3-40MLHX.
+ */
+function datasheetRowPartKeys(row = {}) {
+  if (Array.isArray(row.partTokens) && row.partTokens.length) {
+    return new Set(row.partTokens.map((t) => normalizePartKey(t)));
+  }
+  return new Set(
+    partTokensFromText(`${row.snippet || ""}\n${row.text || ""}`).map((t) => normalizePartKey(t))
+  );
+}
+
+/** Alphanumeric part-like tokens (letter + digit, ≥5 chars) from text, unique, capped. */
+export function partTokensFromText(text = "", max = 200) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of String(text || "").split(/[^A-Za-z0-9-]+/)) {
+    const t = raw.replace(/^-+|-+$/g, "");
+    if (t.length < 5 || !/[A-Za-z]/.test(t) || !/\d/.test(t)) continue;
+    const key = normalizePartKey(t);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(t);
+    if (out.length >= max) break;
+  }
+  return out;
 }
 
 function isNearMissPartKey(enteredKey = "", listedKey = "") {

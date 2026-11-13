@@ -2,6 +2,7 @@
  * Parametric product discovery in datasheet RAG mode:
  * discover (indexed PDFs first) → gather evidence → validate → rank.
  */
+import { categoryEvidence, evidenceIsOtherCategory, identityIsOtherCategory as identityTextIsOtherCategory, identityIsInconclusive as identityTextIsInconclusive, isMeasurementOrDocToken } from "../../rochester-product-discovery/src/rag/retrieval/categoryEvidence.js";
 import { fetchRochesterCommerceSearchResults } from "./rochesterCatalog.js";
 import { parseQueryConstraints } from "./rochesterCatalogFilters.js";
 import { extractPartCandidates, isPartLikeToken, sanitizeDisplayMpn } from "./partNumbers.js";
@@ -15,7 +16,6 @@ import {
 } from "../../rochester-product-discovery/src/rag/retrieval/requirementExtraction.js";
 import { buildMergedParametricUserQuery, mergeConversationConstraints } from "./rochesterQueryConstraints.js";
 import {
-  listTestpackDatasheetEntries,
   lookupTestpackPartByDocumentId,
   lookupTestpackDatasheetUrl,
 } from "./testpackDatasheetRegistry.js";
@@ -31,7 +31,6 @@ import {
   scoreParametricCandidate,
 } from "../../rochester-product-discovery/src/rag/retrieval/constrainedDiscovery.js";
 import {
-  isAmbiguousFamilyToken,
   partNumberFailsMinOutputCurrent,
   resolveFixedVoltageSku,
 } from "../../rochester-product-discovery/src/rag/retrieval/partRatingInference.js";
@@ -43,67 +42,37 @@ function parametricValidationConcurrency() {
   return Number.isFinite(n) ? Math.min(4, Math.max(1, Math.floor(n))) : 2;
 }
 
-export function isParametricNoisePart(part, structured = {}) {
+/**
+ * Part-like tokens that are not parts: measurements ("M400ns", "500MA"),
+ * literature / document numbers ("SLVS123", "DocID022799"). Generic — the
+ * previous manufacturer prefix lists (and "only STM32/MSP are MCUs") are gone;
+ * device class is checked from datasheet evidence instead.
+ */
+export function isParametricNoisePart(part, _structured = {}) {
   const raw = String(part || "").trim();
   if (!raw || !isPartLikeToken(raw)) return true;
-  const key = partKey(raw);
-  if (/^(SLVS|SLUSB|SBAS|TXII|EN\.DM)/i.test(key)) return true;
-  // TPS775/TPS776 are 500 mA LDO families.  Treating every TPS77* token as
-  // noise prevented a verified TPS77533 datasheet hit from reaching the
-  // validation loop for 3.3 V / 500 mA regulator searches.
-  if (/^ADS\d|^BQ\d|^3I2C|^500MA$/i.test(key)) return true;
-  const cat = structured.product_category;
-  if (cat === "microcontroller") {
-    if (/^(P1010|MPC85|QORIQ|LS10|TPS7|BQ20|BQ25|LF\d{3})/i.test(key)) return true;
-    if (/^STM32|^MSP|^ATMEGA|^EFM32|^PIC\d/i.test(key)) return false;
-    if (!/^STM32/i.test(key) && !/^MSP/i.test(key)) return true;
-  }
-  return false;
+  return isMeasurementOrDocToken(raw);
 }
 
-function promoteMicrocontrollerCandidates(discovered, structured, seen, candidateParts) {
-  if (structured.product_category !== "microcontroller") return;
-
-  const seedMpns = new Set();
-  // Resolve the seed's datasheet document from the registry (it was pinned to
-  // en.DM00284211, which is actually the STM32L496xx datasheet).
-  const seedDocId =
-    listTestpackDatasheetEntries().find((e) => partKey(e.part) === partKey("STM32L151VCT6TR"))?.documentId || "";
-  const fromRegistry = seedDocId ? lookupTestpackPartByDocumentId(seedDocId) : "";
-  if (fromRegistry) seedMpns.add(fromRegistry);
-  seedMpns.add("STM32L151VCT6TR");
-
-  const allHits = discovered.flatMap((e) => e.hits || []);
-  const stm32Hits = allHits.filter((h) => {
-    const blob = `${h.text || ""} ${h.documentId || ""} ${h.metadata?.productName || ""}`;
-    return /\bstm32l151/i.test(blob) || (seedDocId && String(h.documentId || "") === seedDocId);
+/** The candidate's best datasheet hit: a table chunk of its own document first. */
+function bestEvidenceHit(hits = [], part = "") {
+  const key = partKey(part);
+  const own = hits.filter((h) => {
+    const md = h.metadata || {};
+    const ids = [md.productName, md.productGeneric, ...String(md.documentParts || "").split(",")].map((x) => partKey(x || ""));
+    return ids.some((k) => k && (k === key || key.startsWith(k) || k.startsWith(key)));
   });
-
-  for (const mpn of seedMpns) {
-    const key = partKey(mpn);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    candidateParts.unshift({
-      part: mpn,
-      ragHits: stm32Hits.length ? stm32Hits : allHits.slice(0, 4),
-      source: "mcu_registry_seed",
-      score: 260,
-    });
-  }
+  const pool = own.length ? own : hits;
+  return pool.find((h) => h.metadata?.isTable) || pool[0] || null;
 }
 
 function resolveParametricEntryUrl(part, ragHits = [], catalogRow = null) {
-  const mapped = lookupTestpackDatasheetUrl(part);
-  if (mapped) return sanitizeCitationUrl(mapped);
-  for (const h of ragHits || []) {
-    const metaPart = h.metadata?.productName;
-    if (metaPart && partKey(metaPart) === partKey(part) && h.datasheet) {
-      return sanitizeCitationUrl(h.datasheet);
-    }
-  }
-  return sanitizeCitationUrl(
-    catalogRow?.datasheet || catalogRow?.url || ragHits?.[0]?.datasheet || ""
-  );
+  // 1) The candidate's OWN datasheet (index metadata) — generic for any vendor.
+  const own = bestEvidenceHit(ragHits || [], part);
+  const ownUrl = own?.datasheet || own?.metadata?.datasheetUrl;
+  if (ownUrl) return sanitizeCitationUrl(ownUrl);
+  // 2) Catalogue row, 3) legacy test-pack registry. Never another part's PDF.
+  return sanitizeCitationUrl(catalogRow?.datasheet || lookupTestpackDatasheetUrl(part) || catalogRow?.url || "");
 }
 
 function filterParametricSearchResults(rows = []) {
@@ -115,33 +84,92 @@ function filterParametricSearchResults(rows = []) {
   });
 }
 
-function skipParametricCandidate(part, structured = {}) {
-  const key = partKey(part);
-  if (!key) return true;
-  const cat = structured.product_category;
-  if (cat === "microcontroller") {
-    if (/^(P1010|MPC85|QorIQ|LS10|TPS7|BQ20|BQ25|TPS77|LF\d{3})/i.test(key)) return true;
+/**
+ * Skip a discovery candidate whose retrieved datasheet text describes a
+ * different device class than the one requested (e.g. an ADC datasheet in an
+ * LDO search). Generic — replaces MPN prefix lists.
+ */
+function skipParametricCandidate(entry = {}, structured = {}) {
+  if (!partKey(entry.part)) return true;
+  const text = (entry.hits || []).map((h) => h.text || "").join("\n").slice(0, 6000);
+  return evidenceIsOtherCategory(text, structured);
+}
+/**
+ * Rochester sellable stock for each entry (live commerce API, bounded time).
+ * Sets entry.liveStockUnits (number, or null when the code is not listed /
+ * lookup failed) and appends the stock line to the snippet the LLM reads.
+ */
+async function attachLiveStock(entries = [], clientConfig = {}) {
+  const { loadRochesterCommerceRecord } = await import("./rochesterCommerceRecord.js");
+  await Promise.all(
+    entries.map(async (entry) => {
+      const part = entry.listProductMpn || entry.title;
+      let record = null;
+      try {
+        record = await Promise.race([
+          loadRochesterCommerceRecord({ partNumber: part, clientConfig }),
+          new Promise((resolve) => setTimeout(() => resolve(null), CATALOG_TIMEOUT_MS)),
+        ]);
+      } catch {
+        record = null;
+      }
+      const exact = record && partKey(record.partNumber) === partKey(part);
+      entry.liveStockUnits = exact && Number.isFinite(record.sellableUnits) ? record.sellableUnits : null;
+      const line = exact
+        ? `Rochester stock (live): ${record.availability}${record.unitPriceUsd != null ? `; unit price $${record.unitPriceUsd}` : ""}`
+        : "Rochester stock (live): this orderable code was not found in the Rochester catalogue";
+      entry.snippet = `${entry.snippet}\n${line}`;
+    })
+  );
+}
+
+function entryDocumentIds(entry = {}) {
+  return [
+    ...new Set(
+      (entry.hits || [])
+        .map((h) => h?.documentId || h?.metadata?.documentId)
+        .filter(Boolean)
+    ),
+  ];
+}
+
+async function loadCandidateIdentityText(entries = []) {
+  const ids = [...new Set(entries.flatMap(entryDocumentIds))];
+  if (!ids.length) return new Map();
+  try {
+    const { loadDocumentIdentityTextMilvus } = await import(
+      "../../rochester-product-discovery/src/rag/milvus/searchMilvus.js"
+    );
+    return await loadDocumentIdentityTextMilvus(ids);
+  } catch (err) {
+    console.warn("[parametric_rag] identity text unavailable:", err?.message || err);
+    return new Map();
   }
-  if (cat === "linear_ldo" || structured.require_ldo) {
-    if (/^(AMC|OPA|ISO|ADS|DAC|HMC|MSP|TMS|STM32|INA|PCM|LTC|LTM|MAX\d{4}|2177|5962)/i.test(key)) {
-      return true;
-    }
-  }
-  if (cat === "op_amp") {
-    // These families appeared in broad vector matches because their datasheets
-    // contain words such as "precision" or "input current", but they are not
-    // operational amplifiers.  Do this before the bounded validation loop so
-    // they cannot crowd out an OPA/AD/LM candidate with real op-amp evidence.
-    if (/^(TPS|UC\d{3}|MC145|BQ\d|ADS\d|DAC\d|STM32|MSP|TMS|5962)/i.test(key)) {
-      return true;
-    }
-  }
-  if (cat === "discrete_mosfet") {
-    if (/^(TPS7|TLV7|LM1117|AMS1117|UA78|MIC52|LP59)/i.test(key)) return true;
+}
+
+/** True when every candidate datasheet's own opening pages describe a different device class. */
+function identityIsOtherCategory(entry = {}, identityByDoc = new Map(), structured = {}) {
+  const texts = entryDocumentIds(entry)
+    .map((id) => identityByDoc.get(id))
+    .filter(Boolean);
+  const hitsNeverNameClass = () => {
+    const hitText = (entry.hits || []).map((h) => h.text || "").join(" ").slice(0, 6000);
+    return hitText.trim().length > 0 && categoryEvidence(hitText, structured).own === 0;
+  };
+  // No identity text loaded for this document: decide from the retrieved chunks.
+  if (!texts.length) return Boolean(categoryEvidence("", structured).category) && hitsNeverNameClass();
+  if (texts.every((t) => identityTextIsOtherCategory(t, structured))) return true;
+  // First page names no class at all (logic / interface device, or a manual
+  // cover page): fall back to the retrieved chunks — reject only when they
+  // never mention the requested class either.
+  if (texts.every((t) => identityTextIsInconclusive(t, structured))) {
+    const hitText = (entry.hits || []).map((h) => h.text || "").join(" ").slice(0, 6000);
+    return categoryEvidence(hitText, structured).own === 0;
   }
   return false;
 }
-const CATALOG_TIMEOUT_MS = Number(process.env.RAG_PARAMETRIC_CATALOG_MS || 8000);
+
+const CATALOG_TIMEOUT_MS =Number(process.env.RAG_PARAMETRIC_CATALOG_MS || 8000);
 
 async function createPerplexityRagEmbedder() {
   const { getEmbedding } = await import("./index.js");
@@ -266,46 +294,41 @@ function partKey(part = "") {
     .toUpperCase();
 }
 
-function expandPartVariants(part, requirements = {}) {
-  if (requirements.productCategory === "discrete_mosfet") {
-    const p = String(part || "").trim();
-    return p ? [p] : [];
-  }
-
-  const needMa = requirements.minOutputCurrentMa;
-  const outV = requirements.outputVoltageV;
-  let p = resolveFixedVoltageSku(String(part || "").trim(), outV);
-  const variants = new Set();
-
-  const add = (candidate) => {
-    const c = resolveFixedVoltageSku(candidate, outV);
-    if (!c || partNumberFailsMinOutputCurrent(c, needMa)) return;
-    variants.add(c);
-  };
-
-  add(p);
-
-  if (isAmbiguousFamilyToken(p) || /^TPS77$/i.test(partKey(p))) {
-    add("TPS775");
-    add("TPS776");
-    add("TLV775");
-  }
-
-  if (/^TPS775$/i.test(partKey(p)) && outV === 3.3) add("TPS77533");
-  if (/^TPS776$/i.test(partKey(p)) && outV === 3.3) add("TPS77633");
-
-  return [...variants];
+/**
+ * Orderable variants to validate for a candidate: the part itself, and — for a
+ * family / base token — the documented orderable that encodes the requested
+ * fixed output voltage (from the datasheet's own part list). Generic; replaces
+ * "TPS775 + 3.3 V → TPS77533" style rules.
+ */
+function expandPartVariants(part, requirements = {}, hits = []) {
+  const p = String(part || "").trim();
+  if (!p) return [];
+  if (requirements.productCategory === "discrete_mosfet") return [p];
+  const documented = [
+    ...new Set(
+      (hits || []).flatMap((h) =>
+        String(h.metadata?.documentParts || "")
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean)
+      )
+    ),
+  ];
+  const variants = new Set([resolveFixedVoltageSku(p, requirements.outputVoltageV, documented)]);
+  variants.add(p);
+  return [...variants].filter(Boolean);
 }
 
-async function validatePartWithDiscovery(part, userQuery, requirements, embedder, hint) {
+async function validatePartWithDiscovery(part, userQuery, requirements, embedder, hint, retrieve = null, hits = []) {
   const structuredReq = extractStructuredRequirements(userQuery);
   let best = null;
-  for (const variant of expandPartVariants(part, requirements)) {
+  for (const variant of expandPartVariants(part, requirements, hits)) {
     const gathered = await gatherValidatedEvidenceForPart(variant, userQuery, {
       embedder,
       requirements: structuredReq,
       manufacturerHint: hint,
       parametricDiscovery: true,
+      ...(retrieve ? { retrieve } : {}),
     });
     if (!best || tierRank(gathered.tier) > tierRank(best.check.tier)) {
       best = {
@@ -359,15 +382,43 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
   const mergedQuery = options.messages?.length
     ? buildMergedParametricUserQuery(options.messages, userQuery)
     : userQuery;
-  const ragQuery = String(mergedQuery || userQuery || "").trim();
+  let ragQuery = String(mergedQuery || userQuery || "").trim();
+  // "Now include other manufacturers, but keep the other requirements" /
+  // "remove the manufacturer restriction": drop the earlier vendor-only
+  // restriction from the accumulated query, keep every other constraint.
+  const releaseManufacturer =
+    /\b(?:include|add|allow|open (?:it )?up to|consider)\b[^.?!]{0,30}\b(?:other|all|any|more|different)\s+(?:manufacturers?|vendors?|brands?|suppliers?)\b/i.test(userQuery) ||
+    /\b(?:remove|drop|lift|ignore|no)\b[^.?!]{0,30}\b(?:manufacturer|vendor|brand)\b/i.test(userQuery) ||
+    /\bany\s+(?:manufacturer|vendor|brand)\b/i.test(userQuery);
+  if (releaseManufacturer) {
+    ragQuery = ragQuery
+      .replace(/\b(?:only|just|from)\s+(?:the\s+)?[A-Z][\w.&-]*(?:\s+[A-Z][\w.&-]*){0,2}\s*(?:parts?|devices?)?\s*[.!]?/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
   const convConstraints = mergeConversationConstraints(options.messages || [], userQuery);
   const requirements = extractParametricRequirements(ragQuery, convConstraints);
+  // Availability is a hard filter when the user asked for it anywhere in the
+  // active search ("…that are currently in stock" stays on for "Only ST").
+  requirements.requireInStock =
+    /\b(?:in[- ]stock|currently available|available (?:now|today|to ship)|on hand|ready to ship|ships? (?:now|today|immediately))\b/i.test(ragQuery) &&
+    !/\b(?:out of stock|regardless of stock|stock doesn'?t matter)\b/i.test(userQuery);
   let structured = extractStructuredRequirements(ragQuery);
   structured = applyConversationConstraintsToStructured(structured, convConstraints);
-  const hint =
-    extractManufacturerHint(ragQuery) ||
-    (requirements.manufacturerHint ? { key: requirements.manufacturerHint } : null);
-  const embedder = await createPerplexityRagEmbedder();
+  const hint = releaseManufacturer
+    ? null
+    : extractManufacturerHint(ragQuery) ||
+      (requirements.manufacturerHint ? { key: requirements.manufacturerHint } : null);
+  if (releaseManufacturer) {
+    requirements.manufacturerHint = null;
+    if (structured && typeof structured === "object") structured.manufacturer_hint = null;
+  }
+  // milvus_rag mode: discovery AND per-part evidence come from the Milvus v2
+  // collection (seconds) instead of the v1 Chroma/BM25 corpora (minutes).
+  const { effectiveRochesterRetrievalMode } = await import("./rochesterVectorlessRag.js");
+  const milvusMode = effectiveRochesterRetrievalMode(options) === "milvus_rag";
+  const retrieve = milvusMode ? (await import("./rochesterMilvusRag.js")).milvusRetrieveFormatted : null;
+  const embedder = milvusMode ? null : await createPerplexityRagEmbedder();
   const maxSnip = Math.max(ragSnippetChars(), 3200);
   const docIdResolver = (id) => lookupTestpackPartByDocumentId(id);
 
@@ -379,20 +430,38 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
       discoveryTopK: 10,
       parametricDiscovery: true,
       resolvePartFromDocumentId: docIdResolver,
+      ...(retrieve ? { retrieve } : {}),
     }),
     fetchCatalogWithTimeout(ragQuery, clientConfig),
   ]);
 
   const ragDiscovered = rankDiscoveredCandidates(ragDiscoveredRaw, structured);
 
+  // Device class from each candidate datasheet's OWN opening pages (title /
+  // features / description). Query-hit chunks alone mislead: a Li-ion charger
+  // datasheet says "integrated MOSFET" in every section, an ADC front end lists
+  // offset / bandwidth like an op amp.
+  const identityByDoc = milvusMode
+    ? await loadCandidateIdentityText(ragDiscovered.slice(0, 20))
+    : new Map();
+
   const seen = new Set();
+  // One candidate per datasheet: "5962-9453402MCA" (SMD number) and
+  // "LMC6484QML" printed in the same datasheet are one device, so comparing
+  // them is meaningless. Ranked order means the best-scored code is kept.
+  const seenDocs = new Set();
   const candidateParts = [];
 
   for (const entry of ragDiscovered.slice(0, 20)) {
     const key = partKey(entry.part);
     if (!key || seen.has(key)) continue;
-    if (skipParametricCandidate(entry.part, structured)) continue;
+    if (skipParametricCandidate(entry, structured)) continue;
+    if (identityIsOtherCategory(entry, identityByDoc, structured)) continue;
     if (isParametricNoisePart(entry.part, structured)) continue;
+    const ownHit = bestEvidenceHit(entry.hits || [], entry.part);
+    const ownDoc = ownHit?.documentId || ownHit?.metadata?.documentId || "";
+    if (ownDoc && seenDocs.has(ownDoc)) continue;
+    if (ownDoc) seenDocs.add(ownDoc);
     seen.add(key);
     candidateParts.push({
       part: entry.part,
@@ -409,6 +478,12 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
     const key = partKey(part);
     if (!key || seen.has(key)) continue;
     if (isParametricNoisePart(part, structured)) continue;
+    // Catalogue rows carry the store's own category / description, so when a
+    // device class was requested the row must actually state it.
+    const rowText = `${row.title || ""}\n${row.snippet || ""}`;
+    if (evidenceIsOtherCategory(rowText, structured)) continue;
+    const rowEv = categoryEvidence(rowText, structured);
+    if (rowEv.category && rowEv.own === 0) continue;
     seen.add(key);
     candidateParts.push({
       part,
@@ -418,7 +493,6 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
     });
   }
 
-  promoteMicrocontrollerCandidates(ragDiscovered, structured, seen, candidateParts);
 
   candidateParts.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
   console.log(
@@ -428,6 +502,10 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
   const verified = [];
   const partial = [];
   const rejected = [];
+  const wantVerified =
+    requirements.requireInStock || /\b(compare|options|alternatives|matches|closest|several|two|three|\d+\s+(?:parts|options|candidates))\b/i.test(userQuery)
+      ? 3
+      : 1;
 
   const validationQueue = candidateParts.slice(0, MAX_VALIDATE_PARTS);
   const validationConcurrency = parametricValidationConcurrency();
@@ -444,7 +522,9 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
           ragQuery,
           requirements,
           embedder,
-          hint
+          hint,
+          retrieve,
+          cand.ragHits || []
         );
         console.log(
           `[parametric_rag] validate ${cand.part} ${Date.now() - tValidate}ms tier=${validated.check?.tier}`
@@ -457,8 +537,16 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
       const row = cand.catalogRow;
       const snippet = buildSpecRichSnippet(validated.snippet || row?.snippet || "", maxSnip);
       const check = validated.check;
+      // Page-level provenance from the candidate's own datasheet hits, so the
+      // answer can cite "<MPN> datasheet — <section>, page N".
+      const evidenceHit = bestEvidenceHit(cand.ragHits || [], validated.part || cand.part);
       const entry = {
         title: sanitizeDisplayMpn(validated.part || cand.part) || validated.part || cand.part,
+        listProductMpn: sanitizeDisplayMpn(validated.part || cand.part) || validated.part || cand.part,
+        documentParts: evidenceHit?.metadata?.documentParts || null,
+        documentId: evidenceHit?.documentId || evidenceHit?.metadata?.documentId || null,
+        pdfPage: Number.isFinite(Number(evidenceHit?.page)) && evidenceHit?.page ? Number(evidenceHit.page) : null,
+        pdfSection: evidenceHit?.section || evidenceHit?.metadata?.section || null,
         url: resolveParametricEntryUrl(validated.part || cand.part, cand.ragHits, row),
         snippet: `${snippet}\n\n${formatValidationForSnippet(check)}`,
         sourceType: "datasheet",
@@ -473,9 +561,43 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
       else if (check.tier === "rejected") rejected.push(entry);
       else partial.push(entry);
     }
-    // Preserve the original early-exit behavior after the current parallel
-    // batch completes; a verified candidate is enough for this answer.
-    if (verified.length) break;
+    // Stop once enough candidates are verified: one for a plain "find me X",
+    // several when the user wants options compared or a stock filter may still
+    // remove some of them.
+    if (verified.length >= wantVerified) break;
+  }
+
+  // Live stock for verified candidates (Rochester sellable units). With an
+  // "in stock" requirement, out-of-stock parts are not presented as matches.
+  // Partial candidates are presented too, so they need real stock as well —
+  // otherwise the model fills the gap ("is in stock") with no evidence.
+  if (requirements.requireInStock && partial.length) {
+    await attachLiveStock(partial.slice(0, 6), clientConfig);
+  }
+  if (verified.length) {
+    await attachLiveStock(verified, clientConfig);
+    if (requirements.requireInStock) {
+      for (let i = verified.length - 1; i >= 0; i--) {
+        const units = verified[i].liveStockUnits;
+        if (units === 0) {
+          const [out] = verified.splice(i, 1);
+          out.parametricValidation = {
+            ...out.parametricValidation,
+            tier: "rejected",
+            failures: [...(out.parametricValidation?.failures || []), "out of stock at Rochester (0 sellable units)"],
+          };
+          rejected.push(out);
+        } else if (units == null) {
+          const [unk] = verified.splice(i, 1);
+          unk.parametricValidation = {
+            ...unk.parametricValidation,
+            tier: "partial",
+            unknowns: [...(unk.parametricValidation?.unknowns || []), "Rochester stock not confirmed for this orderable code"],
+          };
+          partial.push(unk);
+        }
+      }
+    }
   }
 
   verified.sort(
@@ -501,27 +623,20 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
   if (verified.length) {
     const lead = verified.find((v) => v.title && !/note/i.test(v.title)) || verified[0];
     const mpn = lead.title;
-    const reqLine =
-      requirements.productCategory === "discrete_mosfet"
-        ? `${requirements.loadVoltageV ?? "?"} V load, ${requirements.gateDriveV ?? "?"} V gate, ` +
-          `≥${requirements.minLoadCurrentMa ?? "?"} mA load current`
-        : requirements.productCategory === "microcontroller"
-          ? `low-power MCU, ≥${requirements.minFlashKb ?? "?"} KB flash` +
-            `${requirements.tempMinC != null ? `, ${requirements.tempMinC}°C min operating` : ""}`
-          : `${requirements.outputVoltageV ?? "?"} V fixed output, ≥${requirements.minOutputCurrentMa ?? "?"} mA, ` +
-            `${requirements.inputVoltageV != null ? `${requirements.inputVoltageV} V input.` : ""}`;
+    // Only the requirements the user actually gave (no "? V fixed output" for
+    // an op-amp search, no LDO-specific advice for an MCU).
+    const reqLine = Object.entries(requirements)
+      .filter(([, v]) => v != null && v !== false && v !== "")
+      .map(([k, v]) => `${k}=${v}`)
+      .join(", ");
     searchResults.unshift({
       title: "Parametric datasheet match (verified)",
       url: lead.url || "",
       snippet:
         `Recommended orderable MPN from indexed datasheet evidence: **${mpn}**. ` +
-        `Parsed requirements: ${reqLine} ` +
+        `Parsed requirements: ${reqLine}. ` +
         `Validation: ${(lead.parametricValidation?.passes || []).join("; ")}. ` +
-        (requirements.productCategory === "discrete_mosfet"
-          ? `Confirm Vds, logic-level gate, and continuous current in the full datasheet before final BOM lock.`
-          : requirements.productCategory === "microcontroller"
-            ? `Confirm sleep/stop current and package pinout in the full STM32 datasheet before final BOM lock.`
-            : `Do not substitute a lower current-class sibling (e.g. 250 mA vs 500 mA) from the same family.`),
+        `Verified candidates in rank order: ${verified.map((v) => v.title).join(", ")}.`,
       sourceType: "datasheet",
       officialTechnicalPdf: Boolean(lead.url),
       parametricValidation: lead.parametricValidation,

@@ -35,7 +35,7 @@ export async function loadTransformersJs(env = process.env) {
 }
 
 function pipelineCacheKey(task, modelId, options = {}) {
-  const opt = options.quantized ? ":q" : "";
+  const opt = `${options.quantized ? ":q" : ""}${options.dtype ? `:${options.dtype}` : ""}`;
   return `${task}::${modelId}${opt}`;
 }
 

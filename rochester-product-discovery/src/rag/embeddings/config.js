@@ -20,6 +20,8 @@ export function loadEmbeddingConfig(env = process.env) {
   const apiKey = (env.RAG_EMBEDDING_API_KEY || env.OPENAI_API_KEY || "").trim();
   const baseUrl = (env.RAG_EMBEDDING_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
   const batchSize = Math.max(1, Number(env.RAG_EMBEDDING_BATCH_SIZE || 32));
+  // ONNX weight precision for xenova models ("fp32" | "q8" | …); unset = library default.
+  const dtype = (env.RAG_EMBEDDING_DTYPE || "").trim().toLowerCase() || null;
   const dimension = env.RAG_EMBEDDING_DIMENSION ?
     Number(env.RAG_EMBEDDING_DIMENSION)
   : provider === "xenova" ?
@@ -36,6 +38,7 @@ export function loadEmbeddingConfig(env = process.env) {
     apiKey,
     baseUrl,
     batchSize,
+    dtype,
     dimension,
     hfCacheDir,
   };

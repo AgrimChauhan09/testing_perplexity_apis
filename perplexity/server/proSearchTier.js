@@ -127,6 +127,7 @@ import {
 } from "./conversationEntities.js";
 import {
   extractPartCandidates,
+  isPartLikeToken,
   extractRequestedCatalogPart,
   normalizePartKey,
   sanitizeDisplayMpn,
@@ -225,6 +226,80 @@ export function isUnresolvedReferenceFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 160 || extractPartCandidates(q, { max: 1 }).length) return false;
   return /\b(it|its|it's|this|that|these|those|them|they|the same|the above|that one|this one)\b/i.test(q);
+}
+
+/** Tag Rochester-site (policy / process) rows so part-scoping filters keep them. */
+function markRochesterSiteEvidence(row = {}) {
+  return { ...row, rochesterSiteEvidence: true, sourceType: row.sourceType || "site_search" };
+}
+
+const SOURCE_STOP_WORDS = new Set(
+  "the and for with that this from your you are can will have has not but all any its our their they them what when which who how into about rochester electronics".split(" ")
+);
+function contentWords(text = "") {
+  return new Set(
+    String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length > 3 && !SOURCE_STOP_WORDS.has(w))
+  );
+}
+
+/**
+ * Append "## Sources" with the Rochester-site pages the answer actually draws
+ * on (word overlap between answer and page snippet), at most two. No-op when
+ * the answer already links a rocelec.com page or no site rows were retrieved.
+ */
+export function appendRochesterSiteSources(answer = "", results = [], question = "") {
+  const text = String(answer || "");
+  const siteRows = (results || []).filter((r) => r?.rochesterSiteEvidence && /^https?:\/\//i.test(String(r.url || "")));
+  if (!text.trim() || !siteRows.length) return text;
+  if (/\]\(https?:\/\/[^)]*rocelec\.com/i.test(text)) return text;
+  const answerWords = contentWords(text);
+  // Privacy / cookie notices mention addresses, contacts and orders, so they
+  // match almost any answer; they only source privacy / personal-data questions.
+  const privacyQuestion = /\b(privacy|personal data|gdpr|cookies?|data protection)\b/i.test(String(question || ""));
+  const scored = siteRows
+    .filter((r) => privacyQuestion || !/\b(privacy|cookie)/i.test(`${r.title || ""} ${r.url || ""}`))
+    .map((r) => {
+      const words = contentWords(`${r.title || ""} ${r.snippet || ""}`);
+      let hits = 0;
+      for (const w of words) if (answerWords.has(w)) hits += 1;
+      return { r, hits, score: hits / Math.sqrt(Math.max(words.size, 1)) };
+    })
+    .filter((s) => s.hits >= 3)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 2);
+  if (!scored.length) return text;
+  const seen = new Set();
+  const lines = [];
+  for (const { r } of scored) {
+    const url = String(r.url).trim();
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const title = String(r.title || url).replace(/[[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 90);
+    lines.push(`- [${title}](${url})`);
+  }
+  return `${text.trim()}\n\n## Sources\n\n${lines.join("\n")}`;
+}
+
+/** One short non-streaming call to the synthesis model; resolves to the reply text. */
+async function callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs = 4_000 }) {
+  if (!synthesisUrl || !synthesisApiKey) throw new Error("synthesis model not configured");
+  const body = normalizeOpenAiChatCompletionsPayload(
+    { model: synthesisModel, ...payload },
+    { chatUrl: synthesisUrl, model: synthesisModel }
+  );
+  const response = await fetch(synthesisUrl, {
+    method: "POST",
+    headers: buildSynthesisRequestHeaders(synthesisApiKey, synthesisUrl),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new Error(`intent call HTTP ${response.status}`);
+  const data = await response.json();
+  return String(data?.choices?.[0]?.message?.content || "");
 }
 
 /** Resolve an ambiguous follow-up against the full recent conversation before searching. */
@@ -679,6 +754,16 @@ export function buildProSynthesisPayload(
       ragPerplexityFallbackTurn: Boolean(options.ragPerplexityFallbackTurn),
       _composeMeta: turnComposeMeta,
     });
+    // What the latest message means once references are resolved against the
+    // thread ("What else do you need to confirm that?" → confirming delivery
+    // timing). A fact for the writer, not a style rule.
+    const interp = options.turnInterpretation;
+    if (interp?.reason) {
+      bodyInstructions +=
+        `\n\nLATEST MESSAGE, RESOLVED AGAINST THE CONVERSATION: "${interp.reason}"` +
+        (interp.part ? ` (part: ${interp.part})` : "") +
+        ". Answer exactly that.";
+    }
     if (turnComposeMeta && Object.keys(turnComposeMeta).length) {
       logRochesterPipeline("TURN_INSTRUCTIONS", {
         turnId: turnComposeMeta.turnId,
@@ -982,11 +1067,18 @@ function answerLines(text = "") {
       out.push(line);
       continue;
     }
-    const sentences = line.match(/[^.!?]+(?:[.!?]+(?:\s+|$)|$)/g) || [line];
+    // Split only AFTER sentence punctuation + whitespace. The previous
+    // match()-based regex required whitespace after every "." and silently
+    // DROPPED text before decimals and URLs ("…operates at 1.65 V to 3." →
+    // "6 V**.", "[datasheet — p.21](https://…opa333.pdf#page=21)" → "pdf#page=21)").
+    // split() with a lookbehind keeps every character: pieces join back to the line.
+    const sentences = line.split(/(?<=[.!?]\s+)/);
     out.push(...sentences.filter(Boolean));
   }
   return out.filter((l) => l.length);
 }
+
+export { answerLines as splitAnswerLinesForStream };
 
 /**
  * Stream a finalized answer to the UI line by line so the user sees it flow.
@@ -1409,6 +1501,50 @@ export async function streamProTierAnswer({
     }
   }
 
+  // Rochester-site search (Perplexity, rocelec.com domains) for policy /
+  // delivery / sourcing turns. Standard mode may run a different web-search
+  // provider, so fall back to PERPLEXITY_API_KEY from the environment.
+  const envPerplexityKey = String(
+    (readEnvVar && readEnvVar("PERPLEXITY_API_KEY")) || process.env.PERPLEXITY_API_KEY || ""
+  ).trim();
+  const tierKeyIsPerplexity =
+    isUsablePerplexitySearchApiKey(perplexityApiKey) && /perplexity/i.test(String(searchUrl || ""));
+  const rochesterSiteSearchKey = tierKeyIsPerplexity ? perplexityApiKey : envPerplexityKey;
+  const rochesterSiteSearchUrl = tierKeyIsPerplexity ? searchUrl : "https://api.perplexity.ai/search";
+
+  // Rochester-site rows fetched this turn (kept for the Sources block even if
+  // later evidence selection replaces searchResults).
+  let rochesterSiteRowsForSources = [];
+
+  // LLM intent for this turn (cached for every routing call in this request).
+  // Keyword routing is only the fallback when this returns null.
+  let rochesterLlmIntent = null;
+  if (isRochesterClient && !rochesterConversationalAnswer) {
+    const { classifyRochesterTurnWithLlm } = await import("./rochesterIntentClassifier.js");
+    const t0 = Date.now();
+    rochesterLlmIntent = await classifyRochesterTurnWithLlm({
+      userQuery,
+      messages,
+      callChat: (payload) =>
+        callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs: 4_000 }),
+    });
+    console.info(
+      "[Rochester intent] " +
+        JSON.stringify({ query: String(userQuery).slice(0, 120), intent: rochesterLlmIntent, ms: Date.now() - t0 })
+    );
+    const llmPart = rochesterLlmIntent?.part || "";
+    // A part only anchors part-specific turns; a requirement search must not
+    // be pinned to whichever part an earlier answer happened to name.
+    if (
+      llmPart &&
+      !topicHint &&
+      isPartLikeToken(llmPart) &&
+      (rochesterLlmIntent.intent === "commerce" || rochesterLlmIntent.intent === "part_technical")
+    ) {
+      topicHint = llmPart;
+    }
+  }
+
   const rochesterRetrieval = isRochesterClient
     ? interpretRochesterRetrievalStrategy(userQuery, messages, {
         catalogListContinuation,
@@ -1642,17 +1778,19 @@ export async function streamProTierAnswer({
       const listPlan = productListCountFromQuery(userQuery);
       if (listPlan?.count) rochesterProductListCount = listPlan.count;
       const topK = ragTopK();
-      const parametricTurn =
-        rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG ||
-        isRochesterParametricEngineeringQuery(userQuery) ||
-        isRochesterParametricEngineeringQuery(
-          buildMergedParametricUserQuery(messages, userQuery)
-        );
+      const parametricTurn = rochesterQueryRoute?.llmIntent
+        ? rochesterQueryRoute.route === ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG
+        : rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG ||
+          isRochesterParametricEngineeringQuery(userQuery) ||
+          isRochesterParametricEngineeringQuery(
+            buildMergedParametricUserQuery(messages, userQuery)
+          );
       const informationalTurn =
         rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED;
       const commercePrimaryTurn =
         rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE &&
-        (rochesterUseOrchestrator ||
+        (Boolean(rochesterQueryRoute?.llmIntent) ||
+          rochesterUseOrchestrator ||
           isCompletePricingBreakRequest(userQuery) ||
           isCommercePricingTableFollowUp(userQuery) ||
           isStockPriceTableRequest(userQuery) ||
@@ -1676,6 +1814,25 @@ export async function streamProTierAnswer({
           : [];
         catalogResults = dedupeCatalogSearchResults(catalog, 24);
         searchResults = catalogResults;
+        // Delivery / lead time / order-process questions: the catalogue has the
+        // stock number, but the answer itself lives on Rochester's own site.
+        if (rochesterQueryRoute?.llmIntent?.needsSiteInfo) {
+          const siteRows = await fetchRochesterInformationalEvidence({
+            userQuery,
+            topicHint,
+            queryRoute: { ...rochesterQueryRoute, kind: "service_policy" },
+            perplexityApiKey: rochesterSiteSearchKey,
+            searchUrl: rochesterSiteSearchUrl,
+            clientConfig,
+            maxSearchResults,
+          }).catch(() => []);
+          rochesterSiteRowsForSources = siteRows.map(markRochesterSiteEvidence);
+          searchResults = [...catalogResults, ...rochesterSiteRowsForSources];
+          console.info(
+            "[Rochester retrieval] " +
+              JSON.stringify({ strategy: "commerce+site_search", siteQuery: rochesterQueryRoute.llmIntent.siteQuery, siteHits: siteRows.length })
+          );
+        }
         if (isRochesterPipelineDebug()) {
           logRochesterPipeline("COMMERCE_PRIMARY_TURN", {
             userQuery,
@@ -1685,15 +1842,18 @@ export async function streamProTierAnswer({
           });
         }
       } else if (informationalTurn) {
-        searchResults = await fetchRochesterInformationalEvidence({
-          userQuery,
-          topicHint,
-          queryRoute: rochesterQueryRoute,
-          perplexityApiKey,
-          searchUrl,
-          clientConfig,
-          maxSearchResults,
-        });
+        searchResults = (
+          await fetchRochesterInformationalEvidence({
+            userQuery,
+            topicHint,
+            queryRoute: rochesterQueryRoute,
+            perplexityApiKey: rochesterSiteSearchKey,
+            searchUrl: rochesterSiteSearchUrl,
+            clientConfig,
+            maxSearchResults,
+          })
+        ).map(markRochesterSiteEvidence);
+        rochesterSiteRowsForSources = searchResults;
         ragPolicyTurn = rochesterQueryRoute?.kind === "service_policy";
         ragTheoryOnlyTurn = rochesterQueryRoute?.kind === "general_theory";
         if (isRochesterPipelineDebug()) {
@@ -1720,15 +1880,22 @@ export async function streamProTierAnswer({
       } else if (parametricTurn) {
         const { searchParametricDatasheetRag } = await import("./rochesterParametricRag.js");
         const { buildParametricTurnAddendum } = await import("./parametricPresentation.js");
-        const parametricOut = await searchParametricDatasheetRag(userQuery, clientConfig, { messages });
+        const parametricOut = await searchParametricDatasheetRag(userQuery, clientConfig, {
+          messages,
+          ...(rochesterRagRequestOpts || {}),
+        });
         searchResults = parametricOut.searchResults;
         parametricContext = {
           requirements: parametricOut.requirements,
           validationSummary: parametricOut.validationSummary,
-          addendum: buildParametricTurnAddendum(
-            parametricOut.searchResults,
-            parametricOut.requirements
-          ),
+          addendum: buildParametricTurnAddendum(parametricOut.searchResults, parametricOut.requirements, {
+            userQuery,
+            // Follow-up = the thread already has an assistant answer and this
+            // message only refines / asks about the ongoing parametric search.
+            isFollowUp:
+              messages.some((m) => m?.role === "assistant") &&
+              !isRochesterParametricEngineeringQuery(userQuery),
+          }),
         };
         parametricExactMatches = parametricOut.validationSummary?.exactMatches ?? null;
         console.info(
@@ -2208,7 +2375,16 @@ export async function streamProTierAnswer({
     }
   }
 
-  if (clientConfig.clientId !== "advanced-energy" && topicHint && !catalogDiscoveryTurn) {
+  // Rochester-site policy / process pages never mention the part number, so
+  // the part-scoping below would drop them; they are re-added afterwards.
+  const preservedSiteRows = Array.isArray(searchResults)
+    ? searchResults.filter((r) => r?.rochesterSiteEvidence)
+    : [];
+
+  // A requirement search (parametric turn) is not about the part an earlier
+  // answer named: scoping its candidates to that part threw away every new
+  // verified match (OPA333 / OPA350 filtered out for "5962-9453402MCA").
+  if (clientConfig.clientId !== "advanced-energy" && topicHint && !catalogDiscoveryTurn && !parametricContext) {
     const comparisonParts = requestedComparison.pair || [];
     if (comparisonParts.length >= 2) {
       // topicHint is the first comparison MPN. Do not use the regular
@@ -2275,6 +2451,10 @@ export async function streamProTierAnswer({
   } else {
     searchResults = [...catalogResults, ...searchResults];
   }
+  if (preservedSiteRows.length) {
+    const have = new Set((searchResults || []).map((r) => r?.url).filter(Boolean));
+    searchResults = [...(searchResults || []), ...preservedSiteRows.filter((r) => !have.has(r.url))];
+  }
 
   if (!rochesterDatasheetRagMode) {
     searchResults = await enrichWithDatasheets({
@@ -2326,6 +2506,7 @@ export async function streamProTierAnswer({
     Boolean(catalogUserPart || extractRequestedCatalogPart(userQuery)) &&
     (isRochesterCatalogLookupQuery(userQuery) || specLookupTurn);
   let rochesterDeterministicAnswer = "";
+  let engineeringCheckNote = "";
   let rochesterNearMissDeterministic = false;
   let rochesterListDeterministic = false;
   if (rochesterConversationalAnswer) {
@@ -2535,27 +2716,26 @@ export async function streamProTierAnswer({
     topicHint &&
     rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG
   ) {
-    const engineeringAnswer = tryAnswerEngineeringConstraintFollowUp(
+    // The temperature check is computed from the datasheet evidence, but the
+    // ANSWER is written by the model (a canned "Yes — X meets …" reply ignored
+    // everything else the user asked in the same message).
+    const engineeringCheck = tryAnswerEngineeringConstraintFollowUp(
       userQuery,
       topicHint,
       messages,
       searchResults
     );
-    if (engineeringAnswer) rochesterDeterministicAnswer = engineeringAnswer;
+    if (engineeringCheck) {
+      engineeringCheckNote =
+        `VERIFIED OPERATING-RANGE CHECK for **${topicHint}** (computed from the retrieved datasheet evidence — state this result accurately in your own words, then answer the rest of the user's message):\n` +
+        engineeringCheck;
+    }
   }
 
-  if (
-    isRochesterClient &&
-    !rochesterDeterministicAnswer &&
-    parametricContext?.requirements &&
-    rochesterQueryRoute?.route === ROCHESTER_QUERY_ROUTE.PARAMETRIC_RAG
-  ) {
-    const parametricAnswer = tryBuildDeterministicParametricAnswer(
-      searchResults,
-      parametricContext.requirements
-    );
-    if (parametricAnswer) rochesterDeterministicAnswer = parametricAnswer;
-  }
+  // Parametric turns (incl. follow-ups such as "It needs to operate at −40 °C"
+  // or "Which options have the lowest dropout?") are written by the model from
+  // the parametric context; the canned template is only a fallback when the
+  // model returns nothing (see after validation below).
 
   if (isRochesterPipelineDebug() && isRochesterClient) {
     logRochesterPipeline("ANSWER_PATH", {
@@ -2614,6 +2794,15 @@ export async function streamProTierAnswer({
   let evidence = clientConfig.clientId === "advanced-energy"
     ? searchResults
     : rankSearchResultsForQuery(searchResults, searchQuery || userQuery);
+  // The ranker drops rows that do not mention the active part; Rochester
+  // policy / process pages never do, but they are this turn's answer.
+  {
+    const siteRows = (searchResults || []).filter((r) => r?.rochesterSiteEvidence);
+    if (siteRows.length) {
+      const kept = new Set(evidence);
+      evidence = [...evidence, ...siteRows.filter((r) => !kept.has(r))];
+    }
+  }
   if (isRochester && rochesterProductListCount) {
     const cataloguePool = dedupeCatalogSearchResults(
       [...catalogResults, ...rochesterCatalogRowsFromResults(searchResults)],
@@ -2681,7 +2870,7 @@ export async function streamProTierAnswer({
     synthesizer: "groq",
     topicHint:
       clientConfig.clientId === "rochester-electronics"
-        ? ragPolicyTurn ? "" : topicHint
+        ? ragPolicyTurn || parametricContext ? "" : topicHint
         : catalogDiscoveryTurn ? "" : topicHint,
     isFollowUp: synthesisFollowUp,
     isNarrowFollowUp:
@@ -2701,6 +2890,7 @@ export async function streamProTierAnswer({
     productListCount: rochesterProductListCount,
     conversationConstraintsText: [
       rochesterActiveConstraints ? formatConstraintsForSynthesis(rochesterActiveConstraints) : "",
+      engineeringCheckNote,
       // D + F: verified MPN relationship and datasheet evidence coverage.
       clientConfig.clientId === "rochester-electronics"
         ? composeEvidenceNotes({
@@ -2711,6 +2901,8 @@ export async function streamProTierAnswer({
                 topicHint
             ),
             coverage: ragEvidenceCoverage,
+            userQuery,
+            searchResults,
           })
         : "",
     ]
@@ -2718,6 +2910,7 @@ export async function streamProTierAnswer({
       .join("\n\n"),
     parametricContext,
     ragPolicyTurn,
+    turnInterpretation: rochesterLlmIntent,
   });
   if (useGroqSynthesis) {
     synthPayload = fitGroqSynthesisPayload(synthPayload, budget);
@@ -2981,6 +3174,14 @@ export async function streamProTierAnswer({
       policyInformationalTurn: ragPolicyTurn,
     });
     accumulatedText = validated.text;
+    // Policy / delivery / sourcing answers grounded on Rochester's site: show
+    // which pages they came from (the model does not reliably link them).
+    accumulatedText = appendRochesterSiteSources(accumulatedText, rochesterSiteRowsForSources, userQuery);
+    if (validated.issues?.includes("empty") && parametricContext?.requirements) {
+      // Synthesis produced nothing: fall back to the evidence-built parametric summary.
+      const fallback = tryBuildDeterministicParametricAnswer(searchResults, parametricContext.requirements);
+      if (fallback) accumulatedText = fallback;
+    }
     if (isRochesterPipelineDebug()) {
       logRochesterPipeline("FINAL_ANSWER", {
         userQuery,

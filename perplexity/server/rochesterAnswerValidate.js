@@ -179,13 +179,15 @@ function buildMatchingPartsFallback(results = [], query = "", requiredV = null) 
   const lines = [
     `These Rochester-listed parts match the **${volt}** requirement from your question. I am not recommending fixed-output parts at a different voltage.`,
     "",
-    "| # | Part | Rochester link |",
+    "| # | Part | Link |",
     "|---|---|---|",
   ];
   rows.forEach((item, idx) => {
     const title = partLabelFromHit(item);
     const url = String(item.url || item.link || "").trim();
-    lines.push(`| ${idx + 1} | ${title} | ${url ? `[View](${url})` : "—"} |`);
+    // Label by destination: a manufacturer PDF is not a Rochester page.
+    const label = /rocelec\.com/i.test(url) ? "Rochester page" : /\.pdf(?:$|[?#])/i.test(url) ? "Datasheet (PDF)" : "View";
+    lines.push(`| ${idx + 1} | ${title} | ${url ? `[${label}](${url})` : "—"} |`);
   });
   if (/\bmosfet\b/i.test(query) && /\b3\.3\s*v\b/i.test(query)) {
     lines.push(

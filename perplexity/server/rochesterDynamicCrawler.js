@@ -175,8 +175,28 @@ export async function fetchSellableStockUnits(cfg, productId, fetchImpl, timeout
   });
   if (!response.ok) return null;
   const data = await response.json();
-  const n = Number(data?.returnValue?.stockResponse?.totalInventoryToFulFill);
-  return Number.isFinite(n) && n >= 0 ? n : null;
+  return sellableUnitsFromInventoryResponse(data?.returnValue);
+}
+
+/**
+ * Units the buy box can fulfil. The API omits `totalInventoryToFulFill` when
+ * nothing is sellable (it then sends hasInventory:false / totalInventory:0 and
+ * per-location availableToFulfill:0 while onHand is fully reserved) — that is
+ * 0, not "unknown", or callers fall back to the stale TotalInventory__c field.
+ */
+export function sellableUnitsFromInventoryResponse(returnValue) {
+  const stock = returnValue?.stockResponse;
+  if (!stock || typeof stock !== "object") return null;
+  const num = (v) => (v == null || v === "" ? NaN : Number(v));
+  const direct = num(stock.totalInventoryToFulFill);
+  if (Number.isFinite(direct) && direct >= 0) return direct;
+  const locations = Object.values(stock.availabilityByLocation || {});
+  const perLocation = locations.map((l) => num(l?.availableToFulfill)).filter((n) => Number.isFinite(n) && n >= 0);
+  if (perLocation.length) return perLocation.reduce((a, b) => a + b, 0);
+  const total = num(stock.totalInventory);
+  if (Number.isFinite(total) && total >= 0) return total;
+  if (stock.hasInventory === false) return 0;
+  return null;
 }
 
 export async function enrichProductsWithSellableStock(
