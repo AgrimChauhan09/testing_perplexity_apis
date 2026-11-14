@@ -58,7 +58,10 @@ test("page-1 chunks without a section are not linked (fallback extractor artefac
 
 test("proxy viewer URL keeps the #page fragment outside the encoded upstream URL", () => {
   const view = toBrowserViewDatasheetUrl(`${PDF}#page=25`);
-  assert.equal(view, `/api/datasheet/view?url=${encodeURIComponent(PDF)}#page=25`);
+  // Signed viewer link (&sig=…) — the fragment stays outside the encoded upstream URL.
+  const prefix = `/api/datasheet/view?url=${encodeURIComponent(PDF)}&sig=`;
+  assert.ok(view.startsWith(prefix), view);
+  assert.match(view.slice(prefix.length), /^[0-9a-f]{20}#page=25$/);
   const md = rewriteMarkdownDatasheetLinksForBrowser(`[p25](${PDF}#page=25)`);
   assert.match(md, /\/api\/datasheet\/view\?url=[^)#]+#page=25\)/);
 });
@@ -76,8 +79,8 @@ test("finalize: verified datasheet + page link survive, fabricated link is remov
     enforceVerifiedPdfLinks: true,
   });
   assert.doesNotMatch(out, /stm32l151x6\.pdf/);
-  assert.match(out, /\/api\/datasheet\/view\?url=[^)#]*stm32l151vc\.pdf\)/);
-  assert.match(out, /\/api\/datasheet\/view\?url=[^)#]*stm32l151vc\.pdf#page=25\)/);
+  assert.match(out, /\/api\/datasheet\/view\?url=[^)#]*stm32l151vc\.pdf&sig=[0-9a-f]{20}\)/);
+  assert.match(out, /\/api\/datasheet\/view\?url=[^)#]*stm32l151vc\.pdf&sig=[0-9a-f]{20}#page=25\)/);
 });
 
 test("reachability: broken URL swapped for a reachable alternative, else cleared", async (t) => {
@@ -101,4 +104,17 @@ test("reachability: broken URL swapped for a reachable alternative, else cleared
   assert.equal(out[0].url, PDF, "swapped to the reachable ST resource PDF for the part");
   assert.equal(out[1].url, "");
   assert.equal(out[1].datasheetUnreachable, true);
+});
+
+test("signed viewer links work for any manufacturer host; tampered links are rejected", async () => {
+  const route = await import("./datasheetViewRoute.js");
+  const renesas = "https://www.renesas.com/us/en/document/dst/isl80101-datasheet.pdf";
+  const view = route.toBrowserViewDatasheetUrl(`${renesas}#page=3`);
+  assert.match(view, /^\/api\/datasheet\/view\?url=.+&sig=[0-9a-f]{20}#page=3$/);
+  const sig = new URLSearchParams(view.split("?")[1].split("#")[0]).get("sig");
+  assert.equal(sig, route.signDatasheetViewUrl(renesas));
+  assert.notEqual(sig, route.signDatasheetViewUrl(`${renesas}?x=1`));
+  // Rochester REI Widen share links are datasheet documents too.
+  assert.equal(route.isDatasheetDocumentUrl("https://rocelec.widen.net/s/xzqqx9bhnm/re_dsheet_100324qi"), true);
+  assert.equal(route.isDatasheetDocumentUrl("https://www.rocelec.com/part/01tRl0000083JPoIAM-100324QI"), false);
 });
