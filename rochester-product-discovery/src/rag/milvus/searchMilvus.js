@@ -54,6 +54,35 @@ function deps() {
   return shared;
 }
 
+/** Collections to read: an explicit `collection` arg wins, else every search collection. */
+function targetCollections(collection, cfg) {
+  if (collection) return [collection];
+  return cfg.collections?.length ? cfg.collections : [cfg.collection];
+}
+
+/** Query every collection in parallel; a missing / failing collection is skipped. */
+async function queryAll(client, collections, filter, fields, limit) {
+  const parts = await Promise.all(
+    collections.map((c) =>
+      client.query(c, filter, fields, limit).then(
+        (rows) => rows.map((r) => ({ ...r, collection: c })),
+        (err) => {
+          console.warn(`[milvus] query on ${c} failed:`, err?.message || err);
+          return [];
+        }
+      )
+    )
+  );
+  // The same datasheet can sit in two collections (same chunk_id) — keep one copy.
+  const seen = new Set();
+  return parts.flat().filter((r) => {
+    if (!r.chunk_id) return true;
+    if (seen.has(r.chunk_id)) return false;
+    seen.add(r.chunk_id);
+    return true;
+  });
+}
+
 async function documentsMentioning(client, collection, token, maxDocs = 2) {
   const t = String(token || "").trim();
   if (t.length < 4 || /["\\]/.test(t)) return [];
@@ -117,7 +146,7 @@ function buildFilter({ mpnKey, manufacturerKey, includeNonEvidence }) {
  */
 export async function searchDatasheetChunks(args) {
   const { client, embedder, cfg } = deps();
-  const collection = args.collection || cfg.collection;
+  const collections = targetCollections(args.collection, cfg);
   const topK = args.topK || 8;
   // Candidate pool for the cross-encoder; RRF alone could not order prose vs
   // table chunks consistently (spec tables vs feature prose vs noisy "tables").
@@ -126,7 +155,7 @@ export async function searchDatasheetChunks(args) {
   const requested = args.mpn || extractPartCandidates(args.query || "", { max: 1 })[0] || "";
   const mpnKey = requested ? normalizePartKey(requested) : null;
   const dense = await embedder.embedQuery(args.query);
-  const run = (filter) =>
+  const runOne = (collection, filter) =>
     client.hybridSearch({
       collectionName: collection,
       search: [
@@ -155,34 +184,57 @@ export async function searchDatasheetChunks(args) {
       // (sibling-part datasheets share chunks word for word).
       limit: Math.min(Math.max(poolSize, topK), 60),
       outputFields: OUTPUT_FIELDS,
-    }).then((rows) => collapseIdenticalText(rows));
+    }).then(
+      (rows) => rows.map((r) => ({ ...r, collection })),
+      (err) => {
+        console.warn(`[milvus] search on ${collection} failed:`, err?.message || err);
+        return [];
+      }
+    );
+  // Same search on every collection (filterFor(c) → filter, or null to skip
+  // that collection), merged by RRF score — identical RRF setup everywhere, so
+  // scores share one scale — then identical texts collapsed (sibling-part
+  // datasheets, or one datasheet present in both collections).
+  const run = async (filterFor) => {
+    const lists = await Promise.all(
+      collections.map(async (c) => {
+        const filter = await filterFor(c);
+        return filter === null ? [] : runOne(c, filter);
+      })
+    );
+    const merged = lists.flat().sort((a, b) => (Number(b.distance) || 0) - (Number(a.distance) || 0));
+    return collapseIdenticalText(merged);
+  };
 
   let mpnFiltered = false;
   let results = [];
   if (mpnKey) {
     // Exact MPN membership first (documented base / orderable / reference parts).
-    results = await run(buildFilter({ ...args, mpnKey }));
+    results = await run(async () => buildFilter({ ...args, mpnKey }));
     mpnFiltered = results.length > 0;
     if (!results.length) {
       // Family / short names ("OPA333" for catalogue line OPA333AID,
       // "PSMN4R3-40MLH" sold as PSMN4R3-40MLHX) are printed in the datasheet
       // text but are not catalogue MPNs: scope to documents whose text
       // contains the token (BM25 analyzer token match), most mentions first.
-      const docIds = await documentsMentioning(client, collection, requested);
-      if (docIds.length) {
-        const base = buildFilter({ ...args, mpnKey: null });
+      const base = buildFilter({ ...args, mpnKey: null });
+      results = await run(async (c) => {
+        const docIds = await documentsMentioning(client, c, requested);
+        if (!docIds.length) return null;
         const scope = `document_id in [${docIds.map(exprString).join(", ")}]`;
-        results = await run(base ? `${base} and ${scope}` : scope);
-        mpnFiltered = results.length > 0;
-      }
+        return base ? `${base} and ${scope}` : scope;
+      });
+      mpnFiltered = results.length > 0;
     }
   }
   if (results.length < Math.min(3, topK)) {
     // Unknown / mistyped MPN or no MPN: fall back to unfiltered hybrid search.
-    const extra = await run(buildFilter({ ...args, mpnKey: null }));
+    const extra = await run(async () => buildFilter({ ...args, mpnKey: null }));
     const seen = new Set(results.map((r) => r.chunk_id));
     results = [...results, ...extra.filter((r) => !seen.has(r.chunk_id))].slice(0, poolSize);
   }
+  // Two collections double the merged list — cap it to the usual rerank pool.
+  results = results.slice(0, Math.max(poolSize, topK));
   results = doRerank ? await rerankPool(args.query, results, topK) : results.slice(0, topK);
   return { results, mpnKey, mpnFiltered };
 }
@@ -195,8 +247,9 @@ export async function loadDocumentRowsMilvus(documentIds = [], { collection } = 
   const ids = [...new Set(documentIds.filter(Boolean))];
   if (!ids.length) return [];
   const { client, cfg } = deps();
-  const rows = await client.query(
-    collection || cfg.collection,
+  const rows = await queryAll(
+    client,
+    targetCollections(collection, cfg),
     `document_id in [${ids.map(exprString).join(", ")}]`,
     OUTPUT_FIELDS,
     16384
@@ -217,12 +270,13 @@ export async function loadDocumentIdentityTextMilvus(documentIds = [], { collect
   const out = new Map();
   if (!ids.length) return out;
   const { client, cfg } = deps();
-  const rows = await client.query(
-    collection || cfg.collection,
+  const rows = await queryAll(
+    client,
+    targetCollections(collection, cfg),
     // Page 1 (Features / Applications / Description on most datasheets), plus
     // the first chunks for documents whose page 1 is a cover or diagram.
     `document_id in [${ids.map(exprString).join(", ")}] and (page <= 1 or chunk_index < ${Math.max(1, chunks | 0)})`,
-    ["document_id", "chunk_index", "text"],
+    ["chunk_id", "document_id", "chunk_index", "text"],
     16384
   );
   rows.sort((a, b) => (a.chunk_index | 0) - (b.chunk_index | 0));
@@ -235,10 +289,11 @@ export async function findDocumentIdsByMpnMilvus(token = "", { collection, maxDo
   const key = normalizePartKey(token);
   if (key.length < 3) return [];
   const { client, cfg } = deps();
-  const rows = await client.query(
-    collection || cfg.collection,
+  const rows = await queryAll(
+    client,
+    targetCollections(collection, cfg),
     `array_contains(mpns, ${exprString(key)}) or array_contains(chunk_mpns, ${exprString(key)})`,
-    ["document_id"],
+    ["chunk_id", "document_id"],
     2000
   );
   const counts = new Map();

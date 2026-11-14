@@ -75,6 +75,20 @@ export const MANUFACTURER_PROFILES = {
     // whose real datasheet (DocID022799, stm32l151vc.pdf) is 20a905d0….
     excludedDocumentIds: new Set(["en.DM00284211"]),
   },
+  // Full Rochester catalogue download (~17.4k unique PDFs, 115 manufacturers):
+  // files are named sha256(datasheetUrl), mapped back to every catalogue
+  // product via the full-catalog product → datasheet URL mapping.
+  all: {
+    id: "all",
+    label: "All manufacturers (full catalogue datasheets)",
+    pdfDir: path.join(RAG_ROOT, "datasheets"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "all"),
+    mappingPath: path.join(RAG_ROOT, "output", "full-catalog", "product_datasheet_mapping.json"),
+    defaultManufacturer: "MIXED",
+    chromaCollection: "all_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
   onsemi: {
     id: "onsemi",
     label: "onsemi",

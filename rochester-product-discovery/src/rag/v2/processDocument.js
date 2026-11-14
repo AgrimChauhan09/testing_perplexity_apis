@@ -102,6 +102,21 @@ function substantiveCharsPerPage(pages) {
   return pages.length ? total / pages.length : 0;
 }
 
+/**
+ * Share of pages that are effectively image-only. An old scanned datasheet with
+ * a text layer only for a header line averages ~150 chars/page — above the
+ * average threshold — yet 20 of its 23 pages carry no readable text. A text
+ * datasheet has 1000+ chars on most pages (diagram pages are the minority).
+ */
+const IMAGE_PAGE_MAX_CHARS = Number(process.env.RAG_V2_IMAGE_PAGE_MAX_CHARS || 200);
+const IMAGE_PAGE_SHARE_FOR_OCR = Number(process.env.RAG_V2_IMAGE_PAGE_SHARE_FOR_OCR || 0.6);
+function imageOnlyPageShare(pages) {
+  if (!pages.length) return 0;
+  const { pages: clean } = removeRunningHeadersFooters(cleanDocumentPages(pages));
+  const low = clean.filter((p) => String(p.text || "").replace(/\s+/g, "").length < IMAGE_PAGE_MAX_CHARS).length;
+  return low / pages.length;
+}
+
 /** Split one over-budget chunk on line, then word, boundaries (metadata copied). */
 function enforceBudget(chunk, maxTokens, measure) {
   const body = String(chunk.text || "");
@@ -138,7 +153,8 @@ async function extractWithOcr(doc, opts, log) {
   const lowText =
     extracted.totalChars < 80 ||
     extracted.avgCharsPerPage < SCANNED_CHARS_PER_PAGE ||
-    substantiveCharsPerPage(extracted.pages) < SCANNED_CHARS_PER_PAGE;
+    substantiveCharsPerPage(extracted.pages) < SCANNED_CHARS_PER_PAGE ||
+    imageOnlyPageShare(extracted.pages) >= IMAGE_PAGE_SHARE_FOR_OCR;
   if (!lowText) return { ...extracted, ocr: null };
   // Existing sidecar from any copy of this document.
   for (const id of doc.sourceFileIds) {
@@ -153,7 +169,21 @@ async function extractWithOcr(doc, opts, log) {
   if (side?.pages?.length) {
     const truncated = side.pages.length < extracted.pageCount;
     if (truncated) log(`[v2] ${doc.documentId.slice(0, 12)} OCR covered ${side.pages.length}/${extracted.pageCount} pages (RAG_OCR_MAX_PAGES)`);
-    return { ...extracted, pages: side.pages, extractionMethod: "ocr_auto", ocr: { pages: side.pages.length, truncated } };
+    // Page-level merge: a page whose own text layer is substantial keeps it
+    // (exact, with table structure); OCR text fills only the image-only pages.
+    const ocrByPage = new Map(side.pages.map((p) => [Number(p.page), p]));
+    const textLen = (p) => String(p?.text || "").replace(/\s+/g, "").length;
+    let ocrPages = 0;
+    const merged = (extracted.pages.length ? extracted.pages : side.pages).map((p) => {
+      const o = ocrByPage.get(Number(p.page));
+      if (o && textLen(p) < IMAGE_PAGE_MAX_CHARS && textLen(o) > textLen(p)) {
+        ocrPages += 1;
+        return { ...p, text: o.text, charCount: String(o.text || "").length };
+      }
+      return p;
+    });
+    log(`[v2] ${doc.documentId.slice(0, 12)} OCR filled ${ocrPages}/${merged.length} image-only pages`);
+    return { ...extracted, pages: merged, extractionMethod: "ocr_auto", ocr: { pages: ocrPages, truncated } };
   }
   return { ...extracted, ocr: null };
 }

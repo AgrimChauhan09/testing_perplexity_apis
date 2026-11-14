@@ -65,8 +65,9 @@ test("5 i want 300 units after switch asks which part", () => {
     { role: "user", content: q },
   ];
   const out = classifyRochesterUserTurn(q, messages);
-  assert.equal(out.intent, ROCHESTER_CONVERSATIONAL_INTENT.QUANTITY_CLARIFY);
-  assert.doesNotMatch(out.reply, new RegExp(TMS));
+  // No canned "which part?" template — retrieval + LLM handle it with the thread.
+  assert.equal(out.skipRetrieval, false);
+  assert.equal(out.reply, "");
 });
 
 test("6 naming the MPN after 300-unit clarify is commerce", () => {
@@ -103,9 +104,8 @@ test("8 i want to do the comparison asks for the second MPN", () => {
     { role: "user", content: q },
   ];
   const out = classifyRochesterUserTurn(q, messages);
-  assert.equal(out.intent, ROCHESTER_CONVERSATIONAL_INTENT.COMPARISON_CLARIFY);
-  assert.match(out.reply, /second MPN|two orderable/i);
-  assert.doesNotMatch(out.reply, /PQFP132/i);
+  assert.equal(out.skipRetrieval, false);
+  assert.equal(out.reply, "");
 });
 
 test("9 compare it with a second MPN resolves both parts", () => {
@@ -207,10 +207,8 @@ test("15 quantity after a later topic switch still asks which part", () => {
     { role: "user", content: q },
   ];
   const out = classifyRochesterUserTurn(q, messages);
-  assert.equal(out.intent, ROCHESTER_CONVERSATIONAL_INTENT.QUANTITY_CLARIFY);
-  assert.match(out.reply, /500/i);
-  assert.doesNotMatch(out.reply, new RegExp(NB6));
-  assert.doesNotMatch(out.reply, new RegExp(STM));
+  assert.equal(out.skipRetrieval, false);
+  assert.equal(out.reply, "");
 });
 
 test("incomplete memory comparison is not used", () => {
