@@ -11,11 +11,22 @@ import "../loadEnv.js";
 export function loadMilvusConfig(env = process.env) {
   const endpoint = String(env.MILVUS_URI || env.Public_Endpoint || "").trim().replace(/\/$/, "");
   const token = String(env.MILVUS_TOKEN || env.Token || "").trim();
+  // Single collection: ingest target and default for one-collection tools.
   const collection = String(env.MILVUS_COLLECTION || "datasheet_chunks_v2").trim();
+  // Search reads ALL of these (comma list) and merges the results. Every
+  // collection must use the same embedding model as MILVUS_EMBEDDING_MODEL.
+  const collections = [
+    ...new Set(
+      String(env.MILVUS_SEARCH_COLLECTIONS || `${collection},datasheet_chunks_all_v2`)
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    ),
+  ];
   if (!endpoint || !token) {
     throw new Error("Milvus credentials missing: set Public_Endpoint and Token (or MILVUS_URI / MILVUS_TOKEN).");
   }
-  return { endpoint, token, collection, clusterId: env.Cluster_ID || null, region: env.Region_ID || null };
+  return { endpoint, token, collection, collections, clusterId: env.Cluster_ID || null, region: env.Region_ID || null };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

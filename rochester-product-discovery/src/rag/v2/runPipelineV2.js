@@ -94,9 +94,37 @@ async function main() {
   todo.sort((a, b) => (b.size || 0) - (a.size || 0));
   console.log(`[v2] to process: ${todo.length} (already done: ${skipped})`);
 
+  // Resume bookkeeping: the inventory takes PDFs in sorted file-name order and
+  // stops at --limit unique documents, so "--limit 4000" later covers the same
+  // first 2000 (skipped: shards exist) plus the next 2000.
+  const lastInventoryDoc = inv.documents[inv.documents.length - 1] || null;
+  const progressPath = path.join(opts.out, "progress.json");
+  const writeProgress = async (extra = {}) => {
+    const body = {
+      stage: "prepare",
+      pipelineVersion: PIPELINE_VERSION,
+      profiles: opts.profiles,
+      limit: opts.limit || null,
+      inventoryUniqueDocuments: inv.documents.length,
+      inventoryPdfFilesScanned: inv.stats.pdfFilesScanned,
+      lastPdfInInventory: lastInventoryDoc ? lastInventoryDoc.fileName : null,
+      alreadyDoneBeforeThisRun: skipped,
+      processedThisRun: done,
+      remainingThisRun: Math.max(0, todo.length - done),
+      failuresThisRun: failures.length,
+      updatedAt: new Date().toISOString(),
+      howToContinue:
+        `node src/rag/v2/runPipelineV2.js --profiles ${opts.profiles.join(",")} --out ${path.relative(process.cwd(), opts.out) || "."} --limit ${(opts.limit || inv.documents.length) + 2000}` +
+        "  (raise --limit; finished documents are skipped)",
+      ...extra,
+    };
+    await fs.writeFile(progressPath, JSON.stringify(body, null, 1), "utf8").catch(() => {});
+  };
+
   const failures = [];
   let done = 0;
   let nextIdx = 0;
+  await writeProgress({ status: "running" });
   const workers = Array.from({ length: Math.min(opts.concurrency, todo.length || 1) }, () =>
     new Worker(path.join(__dirname, "worker.js"), { workerData: { outDir: opts.out, model, budget, skipOcr: opts.skipOcr } })
   );
@@ -122,6 +150,7 @@ async function main() {
           failures.push({ documentId: msg.documentId, error: String(msg.error).slice(0, 2000) });
           console.error(`[v2] FAILED ${msg.documentId.slice(0, 12)}: ${String(msg.error).split("\n")[0]}`);
         }
+        if (done % 25 === 0) writeProgress({ status: "running" });
         feed(w);
       });
       w.on("error", (err) => {
@@ -154,6 +183,7 @@ async function main() {
     finishedAt: new Date().toISOString(),
   };
   await fs.writeFile(path.join(opts.out, "run_summary.json"), JSON.stringify(summary, null, 1), "utf8");
+  await writeProgress({ status: failures.length ? "finished_with_failures" : "finished", failures: failures.slice(0, 50) });
   console.log("[v2] done", { processed: done, skipped, failures: failures.length, seconds: summary.seconds });
   console.log("[v2] next: node src/rag/v2/auditV2.js --out", opts.out);
   if (failures.length) process.exitCode = 1;

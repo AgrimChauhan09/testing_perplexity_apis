@@ -401,7 +401,7 @@ function slotOf(x, bounds) {
  * rules crossing this band (a cell spanning merged columns has no rule inside
  * it), else by x-gaps; a cell covers every slot its extent overlaps.
  */
-function bandCells(items, grid, band, bounds) {
+function bandCells(items, grid, band, bounds, limitSlots = new Map()) {
   const mid = (band.lo + band.hi) / 2;
   const crossing = uniqueSorted(
     grid.v.filter((r) => r.y1 - 1 <= mid && r.y2 + 1 >= mid).map((r) => r.x)
@@ -415,12 +415,45 @@ function bandCells(items, grid, band, bounds) {
       buckets[Math.min(buckets.length - 1, slotOf(cx, crossing))].items.push(it);
     }
     groups = [];
+    const ruledX = uniqueSorted(grid.v.map((r) => r.x));
     for (const b of buckets.filter((x) => x.items.length)) {
       // A ruled column holding unruled sub-columns (MIN/TYP/MAX): split its
       // values by x so "2" lands under TYP and "10" under MAX.
       const sub = bounds.filter((x) => x > b.x1 + 2 && x < b.x2 - 2);
       const cl = sub.length ? xClusters(b.items) : [];
-      if (cl.length >= 2) groups.push(...cl);
+      // Sub-columns that exist only as header labels (no rule anywhere in the
+      // table) are never merged cells: a lone value ("2.5" under TYP only)
+      // belongs to the sub-column under its own x, not to all of them —
+      // spanning it made "MIN 2.5 | TYP 2.5 | MAX 2.5". A cell between RULED
+      // columns with the rule missing in this row is a real merged cell.
+      const labelOnly = sub.length > 0 && sub.every((x) => !ruledX.some((r) => Math.abs(r - x) <= MERGE_TOL));
+      // MIN / TYP / MAX cells merged in this row (TI draws no rule between
+      // empty limit cells): one value is ONE limit, aligned under its column
+      // (right = MAX, centre = TYP) — never all three. Device / variant
+      // columns ("Flash (Kbytes) 256" across STM32 parts) still repeat.
+      const bs0 = slotOf(b.x1 + 1.5, bounds);
+      const bs1 = slotOf(b.x2 - 1.5, bounds);
+      let limits = 0;
+      let typSlot = -1;
+      for (let s = bs0; s <= bs1; s++) {
+        if (!limitSlots.has(s)) continue;
+        limits += 1;
+        if (limitSlots.get(s) === "typ") typSlot = s;
+      }
+      if (cl.length === 1 && limits >= 2 && !labelOnly && typSlot >= 0) {
+        // A value CENTRED in a merged cell spanning the limit columns is the
+        // typical value (TI "Resolution 16 Bits" centred over COND..MAX);
+        // off-centre it is the limit it is aligned under (right = MAX).
+        const c = cl[0];
+        const centre = (c.x1 + c.x2) / 2;
+        if (Math.abs(centre - (b.x1 + b.x2) / 2) <= (b.x2 - b.x1) * 0.12) {
+          const lo = typSlot > 0 ? bounds[typSlot - 1] : b.x1;
+          const hi = typSlot < bounds.length ? bounds[typSlot] : b.x2;
+          groups.push({ ...c, x1: lo + 2, x2: hi - 2 });
+          continue;
+        }
+      }
+      if (cl.length >= 2 || (cl.length === 1 && (labelOnly || limits >= 2))) groups.push(...cl);
       else groups.push(b);
     }
   } else {
@@ -560,11 +593,19 @@ export function renderTableGrid(items, grid) {
   const filled = bands.filter((b) => b.items.length);
   const bounds = gridColumnBounds(grid, filled);
   const nSlots = bounds.length + 1;
+  // Slots headed MIN / TYP / MAX (limit columns) in the header bands → kind.
+  const limitSlots = new Map();
+  for (const b of filled.slice(0, 3)) {
+    for (const it of b.items) {
+      const m = /^(min|typ|max|nom)(?:imum|ical|inal)?\.?$/i.exec(String(it.item.str || "").trim());
+      if (m) limitSlots.set(slotOf(it.g.x + it.g.w / 2, bounds), m[1].toLowerCase());
+    }
+  }
   const rows = [];
   let multiCellRows = 0;
   const slotRows = [];
   for (const b of filled) {
-    for (const r of bandRows(bandCells(b.items, grid, b, bounds), nSlots)) {
+    for (const r of bandRows(bandCells(b.items, grid, b, bounds, limitSlots), nSlots)) {
       if (r.filter((c) => cellText(c)).length >= 2) multiCellRows += 1;
       slotRows.push(r);
     }

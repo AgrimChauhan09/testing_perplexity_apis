@@ -65,7 +65,10 @@
     "rag:v2:golden": "node src/rag/milvus/searchMilvus.js --golden",
     "test:rag-v2": "node --test src/rag/v2/v2.test.js src/rag/tableRowExtraction.test.js",
     "rag:bench-bge-merge": "node src/rag/scripts/benchMergedBge.mjs",
-    "rag:test-bge-live": "node src/rag/scripts/testBgeReranker.mjs"
+    "rag:test-bge-live": "node src/rag/scripts/testBgeReranker.mjs",
+    "rag:all:prepare": "node src/rag/v2/runPipelineV2.js --profiles all --out output/rag_v2_all --limit",
+    "rag:all:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_all --golden src/rag/v2/goldenChecks_none.json",
+    "rag:all:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_all --collection datasheet_chunks_all_v2"
   },
   "dependencies": {
     "@chroma-core/default-embed": "^0.1.9",

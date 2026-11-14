@@ -1,7 +1,7 @@
 /**
  * Ingest worker thread: owns one embedding session (bounded ONNX threads) and
  * one Zilliz client; per message it re-writes ONE document in Milvus
- * (delete by document_id → embed → insert in batches).
+ * (embed all chunks → delete by document_id → insert in batches).
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -30,15 +30,20 @@ parentPort.on("message", async ({ metaFile, documentId }) => {
       .filter(Boolean)
       .map((l) => JSON.parse(l))
       .filter((c) => c.content_type !== "boilerplate");
-    await client.deleteWhere(collection, `document_id == ${exprString(documentId)}`);
+    // Embed EVERYTHING first, then delete + insert back to back: the live
+    // server keeps reading the old rows while embedding runs (minutes for big
+    // datasheets), so a re-ingested document is missing only for the inserts.
     let embedMs = 0;
+    const batches = [];
     for (let i = 0; i < chunks.length; i += insertBatch) {
       const slice = chunks.slice(i, i + insertBatch);
       const te = Date.now();
       const vectors = await embedder.embedDocuments(slice.map((c) => c.text));
       embedMs += Date.now() - te;
-      await client.insert(collection, slice.map((c, k) => chunkToRow(c, vectors[k], model)));
+      batches.push(slice.map((c, k) => chunkToRow(c, vectors[k], model)));
     }
+    await client.deleteWhere(collection, `document_id == ${exprString(documentId)}`);
+    for (const rows of batches) await client.insert(collection, rows);
     parentPort.postMessage({ ok: true, documentId, rows: chunks.length, ms: Date.now() - t0, embedMs });
   } catch (err) {
     parentPort.postMessage({ ok: false, documentId, error: err?.message || String(err), ms: Date.now() - t0 });

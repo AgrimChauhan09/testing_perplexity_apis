@@ -181,6 +181,31 @@ async function main() {
           inserted += msg.rows;
           state[msg.documentId] = d.hash;
           await saveState();
+          // Human-readable resume marker (the state file above is what the
+          // next run actually uses to skip finished documents).
+          await fs
+            .writeFile(
+              path.join(opts.out, `ingest_progress_${collection}.json`),
+              JSON.stringify(
+                {
+                  stage: "ingest",
+                  collection,
+                  documentsDoneThisRun: done,
+                  documentsTodoThisRun: todo.length,
+                  rowsInsertedThisRun: inserted,
+                  rowsTotalThisRun: totalRows,
+                  documentsInCollectionState: Object.keys(state).length,
+                  lastDocument: { documentId: msg.documentId, fileName: d.fileName, rows: msg.rows },
+                  failuresThisRun: failures.length,
+                  updatedAt: new Date().toISOString(),
+                  howToContinue: `node src/rag/milvus/ingestMilvus.js --out ${path.relative(process.cwd(), opts.out) || "."} --collection ${collection}  (finished documents are skipped)`,
+                },
+                null,
+                1
+              ),
+              "utf8"
+            )
+            .catch(() => {});
           const elapsed = (Date.now() - t0) / 1000;
           const rate = inserted / Math.max(1, elapsed);
           const remaining = totalRows - inserted;
