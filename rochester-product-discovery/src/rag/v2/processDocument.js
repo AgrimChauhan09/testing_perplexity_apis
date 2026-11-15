@@ -117,6 +117,28 @@ function imageOnlyPageShare(pages) {
   return low / pages.length;
 }
 
+/**
+ * A page whose text layer is GARBLED: fonts without a ToUnicode map decode to
+ * symbol soup ("$% $&' &() & &) ($&$ * $ +,-./0123…") in pdf.js and poppler
+ * alike — enough characters to look like a text page, none of them readable
+ * (Advanced Energy DT72B AC ratio transformer datasheet). Such pages are OCR'd.
+ * "|" is ignored: it is our own table-cell separator (drawings / spec tables).
+ */
+const GARBLED_ODD_SHARE = Number(process.env.RAG_V2_GARBLED_ODD_SHARE || 0.2);
+const GARBLED_MAX_WORD_SHARE = Number(process.env.RAG_V2_GARBLED_MAX_WORD_SHARE || 0.15);
+export function garbledTextScore(text = "") {
+  const s = String(text || "").replace(/\|/g, " ");
+  const n = s.replace(/\s+/g, "").length;
+  const odd = n ? (s.match(/[$%&'*;?@!<>"#\^`{}~=]/g) || []).length / n : 0;
+  const toks = s.split(/\s+/).filter((x) => x.length >= 3 && /[A-Za-z]/.test(x));
+  const wordy = toks.filter((x) => /^[(["']?[A-Za-z][a-z]{2,}[)\].,:;'"]*$/.test(x) && /[aeiouy]/i.test(x)).length;
+  return { chars: n, odd, wordShare: toks.length ? wordy / toks.length : 0 };
+}
+export function isGarbledTextPage(text = "") {
+  const g = garbledTextScore(text);
+  return g.chars >= 150 && g.odd > GARBLED_ODD_SHARE && g.wordShare < GARBLED_MAX_WORD_SHARE;
+}
+
 /** Split one over-budget chunk on line, then word, boundaries (metadata copied). */
 function enforceBudget(chunk, maxTokens, measure) {
   const body = String(chunk.text || "");
@@ -155,11 +177,13 @@ async function extractWithOcr(doc, opts, log) {
     extracted.avgCharsPerPage < SCANNED_CHARS_PER_PAGE ||
     substantiveCharsPerPage(extracted.pages) < SCANNED_CHARS_PER_PAGE ||
     imageOnlyPageShare(extracted.pages) >= IMAGE_PAGE_SHARE_FOR_OCR;
-  if (!lowText) return { ...extracted, ocr: null };
+  const garbledPages = new Set(extracted.pages.filter((p) => isGarbledTextPage(p.text)).map((p) => Number(p.page)));
+  if (!lowText && !garbledPages.size) return { ...extracted, ocr: null };
+  if (garbledPages.size) log(`[v2] ${doc.documentId.slice(0, 12)} garbled text layer on page(s) ${[...garbledPages].join(",")} → OCR`);
   // Existing sidecar from any copy of this document.
   for (const id of doc.sourceFileIds) {
     const side = await loadOcrSidecarIfPresent(doc.pdfDir, id).catch(() => null);
-    if (side?.pages?.length) return { ...extracted, pages: side.pages, extractionMethod: "ocr_sidecar", ocr: { pages: side.pages.length, truncated: side.pages.length < extracted.pageCount } };
+    if (side?.pages?.length && !garbledPages.size) return { ...extracted, pages: side.pages, extractionMethod: "ocr_sidecar", ocr: { pages: side.pages.length, truncated: side.pages.length < extracted.pageCount } };
   }
   if (opts.skipOcr || !autoOcrEnabled()) {
     log(`[v2] ${doc.documentId.slice(0, 12)} low text (${extracted.totalChars} chars) — OCR skipped`);
@@ -176,13 +200,14 @@ async function extractWithOcr(doc, opts, log) {
     let ocrPages = 0;
     const merged = (extracted.pages.length ? extracted.pages : side.pages).map((p) => {
       const o = ocrByPage.get(Number(p.page));
-      if (o && textLen(p) < IMAGE_PAGE_MAX_CHARS && textLen(o) > textLen(p)) {
+      const garbled = garbledPages.has(Number(p.page));
+      if (o && ((textLen(p) < IMAGE_PAGE_MAX_CHARS && textLen(o) > textLen(p)) || (garbled && !isGarbledTextPage(o.text) && textLen(o) >= 40))) {
         ocrPages += 1;
         return { ...p, text: o.text, charCount: String(o.text || "").length };
       }
       return p;
     });
-    log(`[v2] ${doc.documentId.slice(0, 12)} OCR filled ${ocrPages}/${merged.length} image-only pages`);
+    log(`[v2] ${doc.documentId.slice(0, 12)} OCR filled ${ocrPages}/${merged.length} image-only / garbled pages`);
     return { ...extracted, pages: merged, extractionMethod: "ocr_auto", ocr: { pages: ocrPages, truncated } };
   }
   return { ...extracted, ocr: null };

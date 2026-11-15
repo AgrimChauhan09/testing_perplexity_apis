@@ -8,7 +8,50 @@
  */
 import "../loadEnv.js";
 
-export function loadMilvusConfig(env = process.env) {
+/** Default Milvus collection for Advanced Energy datasheets (AE cluster). */
+export const AE_DEFAULT_COLLECTION = "ae_datasheet_chunks_v2";
+
+/**
+ * Advanced Energy has its OWN Zilliz cluster (perplexity/.env
+ * Public_Endpoint_Adavanced_Energy / Token_Adavanced_Energy — spelling as in
+ * .env). Nothing of Rochester is read or written there, and vice versa.
+ */
+export function loadAeMilvusConfig(env = process.env) {
+  // Endpoint: AE_MILVUS_URI, else .env Public_Endpoint_Adavanced_Energy, else
+  // the serverless host built from Cluster_ID + Region_ID (fallback).
+  const clusterId = String(env.Cluster_ID_Adavanced_Energy || "").trim();
+  const region = String(env.Region_ID_Adavanced_Energy || "").trim();
+  const fromCluster = clusterId && region ? `https://${clusterId}.serverless.${region}.cloud.zilliz.com` : "";
+  const endpoint = String(env.AE_MILVUS_URI || env.Public_Endpoint_Adavanced_Energy || env.Public_Endpoint_Advanced_Energy || fromCluster || "")
+    .trim()
+    .replace(/\/$/, "");
+  const token = String(env.AE_MILVUS_TOKEN || env.Token_Adavanced_Energy || env.Token_Advanced_Energy || "").trim();
+  const collection = String(env.AE_MILVUS_COLLECTION || AE_DEFAULT_COLLECTION).trim();
+  const collections = [
+    ...new Set(
+      String(env.AE_MILVUS_SEARCH_COLLECTIONS || collection)
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    ),
+  ];
+  if (!endpoint || !token) {
+    throw new Error("Advanced Energy Milvus credentials missing: set Public_Endpoint_Adavanced_Energy and Token_Adavanced_Energy (or AE_MILVUS_URI / AE_MILVUS_TOKEN).");
+  }
+  return {
+    target: "ae",
+    endpoint,
+    token,
+    collection,
+    collections,
+    clusterId: env.Cluster_ID_Adavanced_Energy || null,
+    region: env.Region_ID_Adavanced_Energy || null,
+  };
+}
+
+/** target "ae" → Advanced Energy cluster; anything else → Rochester cluster. */
+export function loadMilvusConfig(env = process.env, { target } = {}) {
+  if (String(target || "").toLowerCase() === "ae") return loadAeMilvusConfig(env);
   const endpoint = String(env.MILVUS_URI || env.Public_Endpoint || "").trim().replace(/\/$/, "");
   const token = String(env.MILVUS_TOKEN || env.Token || "").trim();
   // Single collection: ingest target and default for one-collection tools.
@@ -26,7 +69,7 @@ export function loadMilvusConfig(env = process.env) {
   if (!endpoint || !token) {
     throw new Error("Milvus credentials missing: set Public_Endpoint and Token (or MILVUS_URI / MILVUS_TOKEN).");
   }
-  return { endpoint, token, collection, collections, clusterId: env.Cluster_ID || null, region: env.Region_ID || null };
+  return { target: "rochester", endpoint, token, collection, collections, clusterId: env.Cluster_ID || null, region: env.Region_ID || null };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

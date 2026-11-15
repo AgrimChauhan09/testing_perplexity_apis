@@ -68,7 +68,13 @@
     "rag:test-bge-live": "node src/rag/scripts/testBgeReranker.mjs",
     "rag:all:prepare": "node src/rag/v2/runPipelineV2.js --profiles all --out output/rag_v2_all --limit",
     "rag:all:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_all --golden src/rag/v2/goldenChecks_none.json",
-    "rag:all:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_all --collection datasheet_chunks_all_v2"
+    "rag:all:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_all --collection datasheet_chunks_all_v2",
+    "ae:crawl": "node src/advancedEnergy/crawlAeDatasheets.js --limit 100",
+    "ae:prepare": "node src/rag/v2/runPipelineV2.js --profiles ae --out output/rag_v2_ae",
+    "ae:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_ae --golden src/rag/v2/goldenChecks_ae.json",
+    "ae:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_ae --collection ae_datasheet_chunks_v2 --target ae",
+    "ae:golden": "node src/rag/milvus/searchMilvus.js --target ae --golden src/rag/milvus/goldenQueries_ae.json",
+    "ae:search": "node src/rag/milvus/searchMilvus.js --target ae"
   },
   "dependencies": {
     "@chroma-core/default-embed": "^0.1.9",

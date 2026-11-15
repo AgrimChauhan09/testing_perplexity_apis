@@ -13,3 +13,7 @@ data/
 backup
 texus_datasheets_duplicates
 docs/
+# Advanced Energy local test / verification files (not needed in production)
+src/rag/milvus/goldenQueries_ae.json
+src/rag/v2/goldenChecks_ae.json
+src/advancedEnergy/verifyAeExtraction.js

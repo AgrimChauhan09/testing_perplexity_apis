@@ -52,6 +52,7 @@ import {
   ragTopK,
 } from "./rochesterRagSynthesis.js";
 import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
+import { resolveAeRetrievalMode, searchAeDatasheetsMilvus } from "./aeMilvusRag.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
 import { queryWantsParametricCatalogFallback } from "./rochesterCatalogFilters.js";
 import { createTtlCache, isApiCacheDisabled } from "./ttlCache.js";
@@ -1670,6 +1671,11 @@ export async function streamProTierAnswer({
   */
 
   let siteSearchFetch = fetchSearchResults;
+  if (advancedEnergy && resolveAeRetrievalMode(requestPayload) === "milvus_rag") {
+    // AE "RAG Milvus" (like Rochester): answers come only from the AE datasheet
+    // RAG in Milvus — no web search provider / API key involved.
+    siteSearchFetch = async () => [];
+  }
   if (isRochesterClient) {
     // Rochester product facts come only from the commerce crawler. Policy
     // turns use Perplexity explicitly below; no Tavily request is permitted.
@@ -1712,6 +1718,15 @@ export async function streamProTierAnswer({
       exec
     );
   };
+
+  // Advanced Energy: datasheet chunks from the AE Milvus collection, fetched in
+  // parallel with the web search and placed FIRST in the evidence list.
+  const aeRetrievalMode = advancedEnergy ? resolveAeRetrievalMode(requestPayload) : null;
+  const aeMilvusLookup =
+    aeRetrievalMode === "milvus_rag"
+      ? searchAeDatasheetsMilvus(searchQuery || userQuery)
+      : Promise.resolve(null);
+  let aeMilvusOut = null;
 
   const documentSearch = keywordSearch || {
     fetchSearchResults: siteSearchFetch,
@@ -2450,6 +2465,10 @@ export async function streamProTierAnswer({
     catalogResults = dedupeCatalogSearchResults(catalogResults, 24);
   } else {
     searchResults = [...catalogResults, ...searchResults];
+    if (advancedEnergy) {
+      aeMilvusOut = await aeMilvusLookup;
+      if (aeMilvusOut?.rows?.length) searchResults = [...aeMilvusOut.rows, ...(searchResults || [])];
+    }
   }
   if (preservedSiteRows.length) {
     const have = new Set((searchResults || []).map((r) => r?.url).filter(Boolean));
@@ -2776,6 +2795,15 @@ export async function streamProTierAnswer({
               ? Math.max(configuredBudget.maxOutputTokens ?? 4096, 4096)
               : Math.min(configuredBudget.maxOutputTokens ?? 4096, 2048),
         };
+  if (aeMilvusOut?.rows?.length) {
+    // Datasheet chunks are ~1.5-2k chars each; the default 5.5k search block
+    // would keep only the first two or three.
+    budget = {
+      ...budget,
+      maxInputChars: Math.max(budget.maxInputChars ?? 26_000, 34_000),
+      maxSearchBlockChars: Math.max(budget.maxSearchBlockChars ?? 5_500, 16_000),
+    };
+  }
   if (rochesterDatasheetRagMode) {
     budget = ragGroqBudget(budget);
     if (rochesterProductListCount) {
@@ -3309,6 +3337,13 @@ export async function streamProTierAnswer({
     search_mode: searchMode,
     citations: cites.length ? cites : undefined,
   };
+  if (advancedEnergy && aeRetrievalMode) {
+    metaPayload.retrieval = {
+      backend: aeRetrievalMode === "milvus_rag" ? "milvus" : "web",
+      datasheet_chunks: aeMilvusOut?.rows?.length || 0,
+      ...(aeMilvusOut?.error ? { error: aeMilvusOut.error } : {}),
+    };
+  }
   if (related.length && !narrowFollowUp && !datasheetTurn && !catalogLookupTurn) {
     metaPayload.related_questions = related;
   }

@@ -39,19 +39,20 @@ const OUTPUT_FIELDS = [
   "text",
 ];
 
-let shared = null;
-function deps() {
-  if (!shared) {
-    const cfg = loadMilvusConfig();
-    shared = {
-      cfg,
-      client: new ZillizClient(cfg),
-      // Same model + dtype as the ingest (v2EmbedderEnv) — query and document
-      // vectors must come from identical weights.
-      embedder: createEmbedder(v2EmbedderEnv()),
-    };
+// One client per Milvus target ("rochester" cluster, "ae" Advanced Energy
+// cluster); the embedder is shared — both use the same model + dtype.
+const shared = new Map();
+let sharedEmbedder = null;
+function deps(target) {
+  const key = String(target || "").toLowerCase() === "ae" ? "ae" : "rochester";
+  if (!shared.has(key)) {
+    const cfg = loadMilvusConfig(process.env, { target: key });
+    // Same model + dtype as the ingest (v2EmbedderEnv) — query and document
+    // vectors must come from identical weights.
+    if (!sharedEmbedder) sharedEmbedder = createEmbedder(v2EmbedderEnv());
+    shared.set(key, { cfg, client: new ZillizClient(cfg), embedder: sharedEmbedder });
   }
-  return shared;
+  return shared.get(key);
 }
 
 /** Collections to read: an explicit `collection` arg wins, else every search collection. */
@@ -145,14 +146,16 @@ function buildFilter({ mpnKey, manufacturerKey, includeNonEvidence }) {
  * @returns {Promise<{ results: object[], mpnKey: string|null, mpnFiltered: boolean }>}
  */
 export async function searchDatasheetChunks(args) {
-  const { client, embedder, cfg } = deps();
+  const { client, embedder, cfg } = deps(args.target);
   const collections = targetCollections(args.collection, cfg);
   const topK = args.topK || 8;
   // Candidate pool for the cross-encoder; RRF alone could not order prose vs
   // table chunks consistently (spec tables vs feature prose vs noisy "tables").
   const doRerank = rerankEnabled() && args.rerank !== false;
   const poolSize = doRerank ? Math.max(16, topK * 2) : topK;
-  const requested = args.mpn || extractPartCandidates(args.query || "", { max: 1 })[0] || "";
+  // mpn: null = caller decided there is no part in the query (Advanced Energy
+  // standards questions like "MIL-STD-461") — do not guess one from the text.
+  const requested = args.mpn === null ? "" : args.mpn || extractPartCandidates(args.query || "", { max: 1 })[0] || "";
   const mpnKey = requested ? normalizePartKey(requested) : null;
   const dense = await embedder.embedQuery(args.query);
   const runOne = (collection, filter) =>
@@ -243,10 +246,10 @@ export async function searchDatasheetChunks(args) {
  * All chunks of the given documents (whole-datasheet evidence pass), in the
  * row shape the retrieval layer uses ({ chunk_id, text, metadata }).
  */
-export async function loadDocumentRowsMilvus(documentIds = [], { collection } = {}) {
+export async function loadDocumentRowsMilvus(documentIds = [], { collection, target } = {}) {
   const ids = [...new Set(documentIds.filter(Boolean))];
   if (!ids.length) return [];
-  const { client, cfg } = deps();
+  const { client, cfg } = deps(target);
   const rows = await queryAll(
     client,
     targetCollections(collection, cfg),
@@ -265,11 +268,11 @@ export async function loadDocumentRowsMilvus(documentIds = [], { collection } = 
  * section; its first page says "battery charger").
  * @returns {Promise<Map<string, string>>} document_id → identity text
  */
-export async function loadDocumentIdentityTextMilvus(documentIds = [], { collection, chunks = 2 } = {}) {
+export async function loadDocumentIdentityTextMilvus(documentIds = [], { collection, chunks = 2, target } = {}) {
   const ids = [...new Set(documentIds.filter(Boolean))].slice(0, 100);
   const out = new Map();
   if (!ids.length) return out;
-  const { client, cfg } = deps();
+  const { client, cfg } = deps(target);
   const rows = await queryAll(
     client,
     targetCollections(collection, cfg),
@@ -285,10 +288,10 @@ export async function loadDocumentIdentityTextMilvus(documentIds = [], { collect
 }
 
 /** Documents that list a part (normalised key) in their MPN set, most chunks first. */
-export async function findDocumentIdsByMpnMilvus(token = "", { collection, maxDocs = 2 } = {}) {
+export async function findDocumentIdsByMpnMilvus(token = "", { collection, maxDocs = 2, target } = {}) {
   const key = normalizePartKey(token);
   if (key.length < 3) return [];
-  const { client, cfg } = deps();
+  const { client, cfg } = deps(target);
   const rows = await queryAll(
     client,
     targetCollections(collection, cfg),
@@ -325,11 +328,11 @@ export function milvusRowToChunkRow(r) {
   };
 }
 
-async function runGolden(file) {
+async function runGolden(file, target) {
   const golden = JSON.parse(await fs.readFile(file, "utf8"));
   let pass = 0;
   for (const g of golden) {
-    const { results, mpnFiltered } = await searchDatasheetChunks({ query: g.query, mpn: g.mpn, topK: g.topK || 8 });
+    const { results, mpnFiltered } = await searchDatasheetChunks({ query: g.query, mpn: g.mpn, topK: g.topK || 8, target });
     const re = new RegExp(g.mustMatch, "m");
     const rank = results.findIndex((r) => re.test(r.text) && (!g.sourceFileId || (r.source_file_ids || []).includes(g.sourceFileId)));
     const ok = rank >= 0 && rank < (g.maxRank || 5);
@@ -345,12 +348,14 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const args = process.argv.slice(2);
   const here = path.dirname(fileURLToPath(import.meta.url));
+  const tIdx = args.indexOf("--target");
+  const target = tIdx >= 0 ? args.splice(tIdx, 2)[1] : undefined;
   (async () => {
-    if (args[0] === "--golden") return runGolden(args[1] ? path.resolve(args[1]) : path.join(here, "goldenQueries.json"));
+    if (args[0] === "--golden") return runGolden(args[1] ? path.resolve(args[1]) : path.join(here, "goldenQueries.json"), target);
     const mpnIdx = args.indexOf("--mpn");
     const mpn = mpnIdx >= 0 ? args[mpnIdx + 1] : undefined;
     const query = args.filter((a, i) => !a.startsWith("--") && !(mpnIdx >= 0 && i === mpnIdx + 1)).join(" ");
-    const { results, mpnKey, mpnFiltered } = await searchDatasheetChunks({ query, mpn });
+    const { results, mpnKey, mpnFiltered } = await searchDatasheetChunks({ query, mpn, target });
     console.log(`query="${query}" mpn=${mpnKey} mpnFiltered=${mpnFiltered}`);
     results.forEach((r, i) => {
       console.log(`\n#${i + 1} ${r.product_name || r.product_generic} p${r.page} [${r.content_type}${r.is_table ? ", table" : ""}] ${r.section_path}`);

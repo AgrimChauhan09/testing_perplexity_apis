@@ -80,6 +80,7 @@ export function resolveV2Profiles(ids = []) {
       id,
       label: p.label,
       pdfDir: p.pdfDir,
+      pdfDirRecursive: Boolean(p.pdfDirRecursive),
       mappingPath: p.mappingPath,
       defaultManufacturer: p.defaultManufacturer,
       excludedStems: wrongDocExclusions,

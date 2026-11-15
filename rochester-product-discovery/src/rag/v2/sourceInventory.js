@@ -46,14 +46,20 @@ export async function buildSourceInventory(profiles, opts = {}) {
       log(`[inventory] ${profile.id}: mapping not readable (${err.message}) — documents get no catalogue products`);
     }
     const index = buildDocumentProductIndex(mappingRows);
-    const files = (await fsp.readdir(profile.pdfDir)).filter((f) => f.toLowerCase().endsWith(".pdf")).sort();
-    for (const file of files) {
+    // Recursive profiles (Advanced Energy: pdfs/<category>/<file>.pdf) list
+    // relative paths; the mapping stem is always the bare file name.
+    const files = (await fsp.readdir(profile.pdfDir, profile.pdfDirRecursive ? { recursive: true } : undefined))
+      .map((f) => String(f))
+      .filter((f) => f.toLowerCase().endsWith(".pdf"))
+      .sort();
+    for (const rel of files) {
+      const file = path.basename(rel);
       const stem = file.replace(/\.pdf$/i, "");
       if (profile.excludedStems.has(stem)) {
         excluded += 1;
         continue;
       }
-      const full = path.join(profile.pdfDir, file);
+      const full = path.join(profile.pdfDir, rel);
       const hash = await sha256File(full);
       scanned += 1;
       const products = productsForDocument(stem, index);
@@ -62,7 +68,7 @@ export async function buildSourceInventory(profiles, opts = {}) {
         profile: profile.id,
         defaultManufacturer: profile.defaultManufacturer,
         pdfPath: full,
-        pdfDir: profile.pdfDir,
+        pdfDir: path.dirname(full),
         fileName: file,
         size: (await fsp.stat(full)).size,
         sourceFileIds: [],
@@ -84,7 +90,7 @@ export async function buildSourceInventory(profiles, opts = {}) {
       if (isCopy && !hadProducts && products.length) {
         entry.profile = profile.id;
         entry.pdfPath = full;
-        entry.pdfDir = profile.pdfDir;
+        entry.pdfDir = path.dirname(full);
         entry.fileName = file;
         entry.defaultManufacturer = profile.defaultManufacturer;
       }
