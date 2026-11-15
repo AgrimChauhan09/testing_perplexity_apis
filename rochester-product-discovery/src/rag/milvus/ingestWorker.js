@@ -11,14 +11,14 @@ import "../loadEnv.js";
 import { createEmbedder } from "../embeddings/createEmbedder.js";
 import { v2EmbedderEnv } from "../v2/config.js";
 import { chunkToRow, exprString } from "./schema.js";
-import { ZillizClient } from "./zillizClient.js";
+import { loadMilvusConfig, ZillizClient } from "./zillizClient.js";
 
-const { model, dim, collection, insertBatch, onnxThreads, docsDir } = workerData;
+const { model, dim, collection, insertBatch, onnxThreads, docsDir, target } = workerData;
 const embedder = createEmbedder(v2EmbedderEnv());
 if (embedder.model !== model.split(":")[0]) throw new Error(`embedder model ${embedder.model} != ${model}`);
 // Bound intra-op threads so N workers share the CPU instead of oversubscribing it.
 embedder.sessionOptions = { intraOpNumThreads: onnxThreads, interOpNumThreads: 1 };
-const client = new ZillizClient();
+const client = new ZillizClient(loadMilvusConfig(process.env, { target }));
 
 parentPort.on("message", async ({ metaFile, documentId }) => {
   const t0 = Date.now();

@@ -89,6 +89,22 @@ export const MANUFACTURER_PROFILES = {
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
+  // Advanced Energy (advancedenergy.com) — crawled by
+  // src/advancedEnergy/crawlAeDatasheets.js into perplexity/datasheets_AE
+  // (pdfs/<category>/AE_<SERIES>_datasheet_<guid8>.pdf). Kept apart from every
+  // Rochester folder / collection: v2 output output/rag_v2_ae, Milvus target "ae".
+  ae: {
+    id: "ae",
+    label: "Advanced Energy (advancedenergy.com)",
+    pdfDir: path.join(RAG_ROOT, "..", "perplexity", "datasheets_AE", "pdfs"),
+    pdfDirRecursive: true,
+    outputDir: path.join(RAG_ROOT, "output", "rag", "ae"),
+    mappingPath: path.join(RAG_ROOT, "..", "perplexity", "datasheets_AE", "ae_datasheet_mapping.json"),
+    defaultManufacturer: "Advanced Energy",
+    chromaCollection: "ae_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
   onsemi: {
     id: "onsemi",
     label: "onsemi",

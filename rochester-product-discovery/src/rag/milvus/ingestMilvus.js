@@ -37,6 +37,7 @@ function parseArgs(argv) {
     else if (a === "--skip-audit-gate") o.skipGate = true;
     else if (a === "--insert-batch") o.insertBatch = Number(argv[++i]) || 64;
     else if (a === "--workers") o.workers = Number(argv[++i]) || 0;
+    else if (a === "--target") o.target = String(argv[++i] || "").toLowerCase();
   }
   return o;
 }
@@ -93,7 +94,8 @@ function docHash(chunks, model) {
 
 async function main() {
   const opts = parseArgs(process.argv);
-  const cfg = loadMilvusConfig();
+  // --target ae → Advanced Energy cluster (separate credentials / collection).
+  const cfg = loadMilvusConfig(process.env, { target: opts.target });
   const collection = opts.collection || cfg.collection;
   if (!opts.skipGate) await assertAuditGate(opts.out);
   else console.warn("[milvus] WARNING: audit gate skipped");
@@ -146,7 +148,7 @@ async function main() {
   const workers = Math.max(1, Math.min(opts.workers || Math.min(4, Math.floor(cpu / 3)) || 1, todo.length || 1));
   const onnxThreads = Math.max(1, Math.floor(cpu / workers));
   console.log(
-    `[milvus] collection=${collection} model=${model} todo=${todo.length} docs (${totalRows} rows) skipped=${skipped} workers=${workers} onnxThreads/worker=${onnxThreads}`
+    `[milvus] target=${cfg.target} endpoint=${cfg.endpoint.replace(/^https?:\/\//, "").split(".")[0]} collection=${collection} model=${model} todo=${todo.length} docs (${totalRows} rows) skipped=${skipped} workers=${workers} onnxThreads/worker=${onnxThreads}`
   );
 
   const t0 = Date.now();
@@ -157,7 +159,7 @@ async function main() {
     { length: workers },
     () =>
       new Worker(path.join(__dirname, "ingestWorker.js"), {
-        workerData: { model, dim, collection, insertBatch: opts.insertBatch, onnxThreads, docsDir },
+        workerData: { model, dim, collection, insertBatch: opts.insertBatch, onnxThreads, docsDir, target: cfg.target },
       })
   );
   let next = 0;
@@ -198,7 +200,7 @@ async function main() {
                   lastDocument: { documentId: msg.documentId, fileName: d.fileName, rows: msg.rows },
                   failuresThisRun: failures.length,
                   updatedAt: new Date().toISOString(),
-                  howToContinue: `node src/rag/milvus/ingestMilvus.js --out ${path.relative(process.cwd(), opts.out) || "."} --collection ${collection}  (finished documents are skipped)`,
+                  howToContinue: `node src/rag/milvus/ingestMilvus.js --out ${path.relative(process.cwd(), opts.out) || "."} --collection ${collection}${cfg.target === "ae" ? " --target ae" : ""}  (finished documents are skipped)`,
                 },
                 null,
                 1
