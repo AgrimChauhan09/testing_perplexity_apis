@@ -7644,3 +7644,13 @@ main { overflow: visible; }
 
 
 
+
+/* Composer "RAG Milvus" retrieval picker (Advanced Energy datasheet RAG). */
+.ae-rag-picker .ae-model-picker-btn.ae-rag-picker-btn-milvus {
+  border-color: var(--ae-accent);
+  background: rgba(255, 102, 0, 0.08);
+  color: var(--ae-accent-dark);
+}
+.ae-rag-picker .ae-model-picker-menu {
+  min-width: 280px;
+}

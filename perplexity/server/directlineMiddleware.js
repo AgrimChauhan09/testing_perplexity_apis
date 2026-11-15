@@ -32,6 +32,7 @@ import {
   summarizeUiMessages,
 } from "./rochesterPipelineDebug.js";
 import { getUserById } from "./userStore.js";
+import { resolveAeRetrievalMode } from "./aeMilvusRag.js";
 import {
   agentAccessError,
   proAccessError,
@@ -326,6 +327,9 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         } catch (e) { }
         const clientConfig = getClientConfig(requestPayload.client_id || requestPayload.clientId);
         const isAdvancedEnergy = clientConfig.clientId === "advanced-energy";
+        // AE "RAG Milvus" mode works like Rochester: evidence comes only from our
+        // own datasheet RAG, so no Serper / Perplexity search key is required.
+        const aeRagOnly = isAdvancedEnergy && resolveAeRetrievalMode(requestPayload) === "milvus_rag";
         const officialUrls = (citations) =>
           filterOfficialCitations(citations, clientConfig).map((source) => source.url);
         const telemetryIdentity = {
@@ -413,7 +417,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           const maxSearchResults = Math.min(20, Math.max(1, parseInt(maxSearchRaw, 10) || 10));
 
           const rochesterCommerceSearch = usesRochesterCatalog(clientConfig);
-          if (!perplexityApiKey && !rochesterCommerceSearch) {
+          if (!perplexityApiKey && !rochesterCommerceSearch && !aeRagOnly) {
             stopHeartbeat();
             res.write(
               `data: ${JSON.stringify({
@@ -467,7 +471,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             searchMode: "pro",
             synthesisKind: "groq",
             clientConfig,
-            keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
+            keywordSearch: aeRagOnly ? null : resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
           });
 
           if (proResult?.userQuery && proResult.accumulatedText?.trim().length > 10) {
@@ -570,7 +574,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   : resolveSerperApiKey(readEnvVar, initialEnv)
             );
             const rochesterCommerceSearch = usesRochesterCatalog(clientConfig);
-            if (!searchApiKey && !rochesterCommerceSearch) {
+            if (!searchApiKey && !rochesterCommerceSearch && !aeRagOnly) {
               stopHeartbeat();
               res.write(
                 `data: ${JSON.stringify({
@@ -642,7 +646,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   ? fetchTavilySearchResults
                   : fetchSerperSearchResults,
               clientConfig,
-              keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
+              keywordSearch: aeRagOnly ? null : resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
             });
 
             if (standardResult?.userQuery && !isAdvancedEnergy) {

@@ -1,5 +1,6 @@
 // src/services/perplexityApi.js
 // Client service — proxies to server; optional direct OpenAI-compatible fallback
+import { readAeRagMode } from "../constants/aeRagMode";
 
 const CHAT_PROXY_URL = "/api/perplexity/chat";
 const REQUEST_TIMEOUT_MS = 120_000;
@@ -306,6 +307,8 @@ export async function askPerplexityApi(
 
   const payload = {
     search_mode: searchMode,
+    // Composer "RAG" picker: milvus_rag (AE datasheets in Milvus) or web.
+    ae_retrieval_mode: options.aeRetrievalMode || readAeRagMode(),
     tool_mode: ["cross_reference", "product_recommendation", "market_pricing"].includes(options.toolMode)
       ? options.toolMode
       : null,

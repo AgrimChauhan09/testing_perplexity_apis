@@ -8,6 +8,68 @@ import {
   SEARCH_TIER_OPTIONS,
 } from "../../constants/searchModes";
 import { normalizeUserPlan } from "../../constants/userPlan";
+import { AE_RAG_MODES, onAeRagModeChange, readAeRagMode, writeAeRagMode } from "../../constants/aeRagMode";
+
+/** "RAG Milvus" button — shows (and switches) the datasheet retrieval backend. */
+function AeRagPicker({ disabled = false }) {
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState(readAeRagMode);
+  const rootRef = useRef(null);
+  useEffect(() => onAeRagModeChange(setMode), []);
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleClick = (event) => {
+      if (!rootRef.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("mousedown", handleClick);
+    return () => document.removeEventListener("mousedown", handleClick);
+  }, [open]);
+  const active = AE_RAG_MODES.find((m) => m.id === mode) || AE_RAG_MODES[0];
+  return (
+    <div className="ae-model-picker ae-rag-picker" ref={rootRef}>
+      <button
+        type="button"
+        className={`ae-model-picker-btn ${mode === "milvus_rag" ? "ae-rag-picker-btn-milvus" : ""}`}
+        onClick={() => setOpen((v) => !v)}
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={active.subtitle}
+      >
+        <span className="ae-model-picker-label">RAG</span>
+        <span className="ae-model-picker-value">{active.short}</span>
+        <AeIcon name="chevron-down" size={10} />
+      </button>
+      {open && (
+        <div className="ae-model-picker-menu" role="listbox" aria-label="Retrieval backend">
+          <div className="ae-model-picker-menu-head">Retrieval backend</div>
+          {AE_RAG_MODES.map((option) => {
+            const selected = option.id === mode;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                className={`ae-model-picker-option ${selected ? "ae-model-picker-option-active" : ""}`}
+                onClick={() => {
+                  setMode(writeAeRagMode(option.id));
+                  setOpen(false);
+                }}
+              >
+                <div className="ae-model-picker-option-text">
+                  <span className="ae-model-picker-option-title">{option.label}</span>
+                  <span className="ae-model-picker-option-sub">{option.subtitle}</span>
+                </div>
+                {selected ? <AeIcon name="check" size={12} /> : null}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const TOOL_MODE_LABELS = {
   product_recommendation: "Product recommendation",
@@ -56,6 +118,7 @@ export default function SearchModelPicker({
   return (
     <div className="ae-composer-tools">
       <div className="ae-composer-tools-left">
+        <AeRagPicker disabled={disabled} />
         {activeToolLabel && (
           <button
             type="button"
