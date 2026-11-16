@@ -35,7 +35,7 @@ const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 function parseArgs(argv) {
-  const o = { limit: 100, out: AE_DATASHEET_DIR, concurrency: 4, refreshCatalog: false, catalogOnly: false, reselect: false };
+  const o = { limit: 100, out: AE_DATASHEET_DIR, concurrency: 4, refreshCatalog: false, catalogOnly: false, reselect: false, allDatasheets: false, docTypes: [], countOnly: false };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--limit") o.limit = Number(argv[++i]) || 100;
@@ -44,6 +44,9 @@ function parseArgs(argv) {
     else if (a === "--refresh-catalog") o.refreshCatalog = true;
     else if (a === "--catalog-only") o.catalogOnly = true;
     else if (a === "--reselect") o.reselect = true;
+    else if (a === "--all-datasheets") o.allDatasheets = true;
+    else if (a === "--doc-types") o.docTypes = String(argv[++i] || "").split(",").map((t) => t.trim()).filter(Boolean);
+    else if (a === "--count-only") o.countOnly = true;
   }
   return o;
 }
@@ -154,6 +157,33 @@ export function parseSeriesPage(html, pageUrl) {
     if (prev && !/technical document/i.test(where)) entry.url = prev.url;
     docs.set(guid, entry);
   }
+  // Every other document of the series' technical-document section
+  // (TechnicalReference, Brochure, Catalog, SafetyInstructionManual,
+  // SafetyCertificate, Software …) — chosen later with --doc-types.
+  const others = new Map();
+  const otherRe = /<a\b[^>]*data-document-type="([^"]+)"[^>]*>/gi;
+  while ((m = otherRe.exec(html))) {
+    const type = m[1];
+    if (/^data ?sheet$/i.test(type)) continue;
+    const tag = m[0];
+    if (!/technical document/i.test(attr(tag, "data-click-location"))) continue;
+    const hrefRaw = attr(tag, "href");
+    const guid = getmediaGuid(hrefRaw);
+    if (!guid || others.has(guid) || docs.has(guid)) continue;
+    const title = attr(tag, "data-document-title");
+    const href = new URL(hrefRaw, AE_ORIGIN).href;
+    const tail = html.slice(m.index, m.index + 2500);
+    others.set(guid, {
+      guid,
+      type,
+      url: href,
+      title,
+      date: (tail.match(/<span class="mr-2">((?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4})<\/span>/) || [])[1] || null,
+      size: (tail.match(/<span class="mr-2">(\d[\d.]* (?:KB|MB|GB))<\/span>/) || [])[1] || null,
+      english: isEnglishDoc(title, href),
+      pdf: /\.pdf(?:$|\?)/i.test(new URL(href).pathname),
+    });
+  }
   return {
     pageUrl: canonical,
     series,
@@ -162,6 +192,7 @@ export function parseSeriesPage(html, pageUrl) {
     description,
     category: categoryFromUrl(pageUrl),
     datasheets: [...docs.values()],
+    documents: [...others.values()],
   };
 }
 
@@ -284,6 +315,10 @@ const slug = (s, max = 60) =>
     .replace(/^_|_$/g, "")
     .slice(0, max) || "unknown";
 
+export function documentFileName(series, type, guid) {
+  return `AE_${slug(series).toUpperCase()}_${slug(type, 30).toLowerCase()}_${guid.slice(0, 8)}.pdf`;
+}
+
 export function datasheetFileName(series, guid) {
   return `AE_${slug(series).toUpperCase()}_datasheet_${guid.slice(0, 8)}.pdf`;
 }
@@ -359,13 +394,49 @@ async function main() {
   const pagesByGuid = new Map();
   const candidates = [];
   for (const page of catalog.pages) {
-    const doc = primaryDatasheet(page);
-    if (!doc) continue;
-    if (!pagesByGuid.has(doc.guid)) {
-      pagesByGuid.set(doc.guid, []);
-      candidates.push({ ...page, series: displaySeries(page), doc });
+    const primary = primaryDatasheet(page);
+    if (!primary) continue;
+    // --all-datasheets: every English datasheet on the page (variants, older
+    // revisions of sibling models…), primary first; GUID-deduped across pages.
+    const docs = opts.allDatasheets
+      ? [primary, ...page.datasheets.filter((d) => d.english && d.guid !== primary.guid)]
+      : [primary];
+    for (const doc of docs) {
+      if (!pagesByGuid.has(doc.guid)) {
+        pagesByGuid.set(doc.guid, []);
+        candidates.push({ ...page, series: displaySeries(page), doc });
+      }
+      pagesByGuid.get(doc.guid).push(page);
     }
-    pagesByGuid.get(doc.guid).push(page);
+  }
+  // --doc-types TechnicalReference,Brochure,…: other English PDFs of each series page.
+  const typeSet = new Set(opts.docTypes.map((t) => t.toLowerCase()));
+  const otherCandidates = [];
+  if (typeSet.size) {
+    for (const page of catalog.pages) {
+      for (const doc of page.documents || []) {
+        if (!typeSet.has(doc.type.toLowerCase()) || !doc.english || !doc.pdf) continue;
+        if (!pagesByGuid.has(doc.guid)) {
+          pagesByGuid.set(doc.guid, []);
+          otherCandidates.push({ ...page, series: displaySeries(page), doc: { ...doc, documentType: doc.type } });
+        }
+        pagesByGuid.get(doc.guid).push(page);
+      }
+    }
+    const byType = {};
+    for (const c of otherCandidates) byType[c.doc.type] = (byType[c.doc.type] || 0) + 1;
+    console.log(`[ae] other documents (${[...typeSet].join(",")}): ${otherCandidates.length}`, byType);
+  }
+  if (opts.countOnly) {
+    const allTypes = {};
+    for (const page of catalog.pages)
+      for (const d of page.documents || []) {
+        const k = `${d.type}${d.english ? "" : " (non-English)"}${d.pdf ? "" : " (not PDF)"}`;
+        allTypes[k] = allTypes[k] || new Set();
+        allTypes[k].add(d.guid);
+      }
+    console.log("[ae] unique documents per type on series pages:", Object.fromEntries(Object.entries(allTypes).map(([k, v]) => [k, v.size])));
+    return;
   }
   console.log(`[ae] ${candidates.length} unique primary datasheets across ${catalog.pages.length} series pages`);
 
@@ -377,13 +448,15 @@ async function main() {
   const keep = candidates.filter((c) => have.has(c.doc.guid));
   const fresh = selectBalanced(candidates.filter((c) => !have.has(c.doc.guid)), Math.max(0, opts.limit - keep.length));
   const selected = [...keep, ...fresh].slice(0, opts.limit);
+  // Other document types are not rationed: every English PDF of the chosen types.
+  selected.push(...otherCandidates);
 
   const mapping = [];
   const failures = [];
   let downloaded = 0;
   await pool(selected, opts.concurrency, async (c) => {
     const dir = path.join(opts.out, "pdfs", slug(c.category.top, 80));
-    const fileName = datasheetFileName(c.series, c.doc.guid);
+    const fileName = c.doc.documentType ? documentFileName(c.series, c.doc.documentType, c.doc.guid) : datasheetFileName(c.series, c.doc.guid);
     const full = path.join(dir, fileName);
     try {
       let buf = await fs.readFile(full).catch(() => null);
@@ -414,6 +487,7 @@ async function main() {
         category: c.category.top,
         subcategory: c.category.sub,
         categoryPath: c.category.path,
+        documentType: c.doc.documentType || "DataSheet",
         documentTitle: c.doc.title,
         documentDate: c.doc.date,
         documentSize: c.doc.size,

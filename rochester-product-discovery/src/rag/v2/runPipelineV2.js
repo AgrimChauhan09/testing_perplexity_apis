@@ -23,6 +23,7 @@ import { DEFAULT_V2_OUTPUT_DIR, PIPELINE_VERSION, resolveV2Profiles, v2Embedding
 import { buildSourceInventory } from "./sourceInventory.js";
 import { tagCorpusBoilerplate } from "./corpusBoilerplate.js";
 import { dedupeByText } from "./textDedupe.js";
+import { doclingSignature } from "./doclingTables.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -36,6 +37,7 @@ function parseArgs(argv) {
     else if (a === "--limit") o.limit = Number(argv[++i]) || 0;
     else if (a === "--force") o.force = true;
     else if (a === "--skip-ocr") o.skipOcr = true;
+    else if (a === "--docling") o.doclingDir = path.resolve(argv[++i]);
   }
   if (!o.concurrency) o.concurrency = Math.max(1, Math.min(6, os.cpus().length - 1));
   return o;
@@ -87,7 +89,10 @@ async function main() {
   let skipped = 0;
   for (const d of inv.documents) {
     const meta = await readJson(path.join(opts.out, "docs", `${d.documentId}.meta.json`));
-    if (!opts.force && (meta?.status === "done" || meta?.status === "duplicate") && meta.pipelineVersion === PIPELINE_VERSION) skipped += 1;
+    // --docling: a document whose Docling table sidecar changed is prepared again.
+    const sig = opts.doclingDir ? await doclingSignature(opts.doclingDir, d) : null;
+    const doclingStale = Boolean(opts.doclingDir) && meta?.status === "done" && (meta.docling?.signature || null) !== sig;
+    if (!opts.force && !doclingStale && (meta?.status === "done" || meta?.status === "duplicate") && meta.pipelineVersion === PIPELINE_VERSION) skipped += 1;
     else todo.push(d);
   }
   // Large PDFs first so the tail of the run is not one 600-page document.
@@ -126,7 +131,7 @@ async function main() {
   let nextIdx = 0;
   await writeProgress({ status: "running" });
   const workers = Array.from({ length: Math.min(opts.concurrency, todo.length || 1) }, () =>
-    new Worker(path.join(__dirname, "worker.js"), { workerData: { outDir: opts.out, model, budget, skipOcr: opts.skipOcr } })
+    new Worker(path.join(__dirname, "worker.js"), { workerData: { outDir: opts.out, model, budget, skipOcr: opts.skipOcr, doclingDir: opts.doclingDir || null } })
   );
   await new Promise((resolve) => {
     if (!todo.length) return resolve();

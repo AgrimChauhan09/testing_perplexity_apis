@@ -425,6 +425,12 @@ export async function askPerplexityApi(
     });
   }
 
+  // Labels written in "## Official sources" ("LCM300 series product page") are
+  // better card titles than ones derived from the URL path.
+  const markdownTitles = new Map(extractMarkdownLinkSources(rawAnswer).map((s) => [s.url, s.title]));
+  for (const s of turnSources) {
+    if (markdownTitles.has(s.url)) s.title = markdownTitles.get(s.url);
+  }
   for (const s of extractMarkdownLinkSources(rawAnswer)) {
     if (!existingUrls.has(s.url)) {
       turnSources.push(s);

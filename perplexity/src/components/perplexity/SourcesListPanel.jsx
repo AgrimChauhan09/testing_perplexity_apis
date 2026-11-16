@@ -1,27 +1,36 @@
 import React from "react";
 import AeIcon from "../AeIcon";
 
+const isPdfUrl = (url = "") => /\.pdf(?:$|[?#])/i.test(String(url)) || /\/getmedia\//i.test(String(url));
+
+/**
+ * Sources of the whole conversation, appended turn by turn (de-duplicated by
+ * URL, first turn that cited it wins). With `focusTurn` set — the user clicked
+ * a turn's "Sources" pill — only that turn's sources are shown, with a
+ * "Show all" link back to the conversation list.
+ */
 export default function SourcesListPanel({
-  sources = [],
   messages = [],
+  focusTurn = null,
+  onClearFocus,
   collapsed = false,
   onToggleCollapse,
 }) {
-  // Aggregate sources from all turns if needed or use passed sources
-  const turnSources = [];
+  const allSources = [];
+  const seen = new Set();
   messages.forEach((turn, turnIdx) => {
-    if (turn.sources && turn.sources.length > 0) {
-      turn.sources.forEach((s) => {
-        turnSources.push({
-          ...s,
-          turnIndex: turnIdx,
-          query: turn.query,
-        });
-      });
-    }
+    (turn.sources || []).forEach((s) => {
+      if (!s?.url || seen.has(s.url)) return;
+      seen.add(s.url);
+      allSources.push({ ...s, turnIndex: turnIdx, query: turn.query });
+    });
   });
 
-  const displaySources = sources.length > 0 ? sources : turnSources;
+  const focused =
+    focusTurn != null && messages[focusTurn]
+      ? (messages[focusTurn].sources || []).map((s) => ({ ...s, turnIndex: focusTurn, query: messages[focusTurn].query }))
+      : null;
+  const displaySources = focused || allSources;
   const totalCount = displaySources.length;
 
   if (collapsed) {
@@ -40,10 +49,10 @@ export default function SourcesListPanel({
           type="button"
           className="ae-collapsed-icon-btn"
           onClick={onToggleCollapse}
-          title={`Sources (${totalCount})`}
+          title={`Sources (${allSources.length})`}
         >
           <AeIcon name="datasheet" size={18} />
-          {totalCount > 0 && <span className="ae-collapsed-badge">{totalCount}</span>}
+          {allSources.length > 0 && <span className="ae-collapsed-badge">{allSources.length}</span>}
         </button>
       </aside>
     );
@@ -69,6 +78,17 @@ export default function SourcesListPanel({
         </button>
       </div>
 
+      {focused && (
+        <div className="ae-sources-focus-bar">
+          <span title={messages[focusTurn]?.query || ""}>
+            Sources for Q{focusTurn + 1}
+          </span>
+          <button type="button" onClick={onClearFocus}>
+            Show all ({allSources.length})
+          </button>
+        </div>
+      )}
+
       {/* Sources List */}
       <div className="ae-sources-list">
         {displaySources.length === 0 ? (
@@ -90,14 +110,16 @@ export default function SourcesListPanel({
                 return "advancedenergy.com";
               }
             })();
+            const pdf = isPdfUrl(source.url);
 
             return (
               <a
-                key={idx}
+                key={`${source.url}-${idx}`}
                 href={source.url}
-                target="_self"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="ae-source-card"
-                title={`Open ${source.title} in this tab`}
+                title={`Open ${source.title} in a new tab`}
               >
                 <div className="ae-source-card-top">
                   <span className="ae-source-card-index">[{idx + 1}]</span>
@@ -109,6 +131,7 @@ export default function SourcesListPanel({
                   )}
                 </div>
 
+                <span className="ae-source-card-kind">{pdf ? "PDF document" : "Product page"}</span>
                 <div className="ae-source-card-title">{source.title}</div>
 
                 {source.snippet && (
@@ -118,7 +141,7 @@ export default function SourcesListPanel({
                 <div className="ae-source-card-actions">
                   <span className="ae-source-card-open-btn">
                     <AeIcon name="external-link" size={12} />
-                    <span>Open Source</span>
+                    <span>{pdf ? "Open PDF" : "Open product page"}</span>
                   </span>
                 </div>
               </a>

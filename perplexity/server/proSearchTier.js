@@ -16,7 +16,8 @@ import {
   rochesterQueryRequestsCommerce,
 } from "./rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "./datasheetDiscovery.js";
-import { mapCitationUrlsForBrowser } from "./datasheetViewRoute.js";
+import { mapCitationUrlsForBrowser, rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
+import { buildAeOfficialSources, replaceAeOfficialSources } from "./aeSources.js";
 import {
   fetchRochesterCatalogEvidence,
   fetchRochesterCommerceSearchResults,
@@ -52,7 +53,9 @@ import {
   ragTopK,
 } from "./rochesterRagSynthesis.js";
 import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
-import { resolveAeRetrievalMode, searchAeDatasheetsMilvus } from "./aeMilvusRag.js";
+import { resolveAeRetrievalMode, searchAeComparisonMilvus, searchAeDatasheetsMilvus } from "./aeMilvusRag.js";
+import { buildAeNoEvidenceReply, classifyAeUserTurn, routeAeIntent } from "./aeConversation.js";
+import { aeIntentClassifierEnabled, aeTurnStyleInstructions, classifyAeTurnWithLlm } from "./aeIntentClassifier.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
 import { queryWantsParametricCatalogFallback } from "./rochesterCatalogFilters.js";
 import { createTtlCache, isApiCacheDisabled } from "./ttlCache.js";
@@ -807,6 +810,11 @@ export function buildProSynthesisPayload(
       "End with ## Related questions (4–6 bullets). No --- horizontal rules. No bare URLs in the body.\n";
   }
 
+  if (clientConfig.clientId === "advanced-energy" && options.aeTurnInstructions) {
+    // Turn-specific style (comparison table, troubleshooting steps, short answer)
+    // placed last so it overrides the generic length guidance above.
+    bodyInstructions = `${bodyInstructions}\n${options.aeTurnInstructions}\n`;
+  }
   const enrichedUser = {
     role: "user",
     content: `${bodyInstructions}\n${searchBlock}\n\nQuestion: ${question}`,
@@ -1160,6 +1168,25 @@ export async function streamProTierAnswer({
       isNarrowFollowUp = false;
     }
   }
+  let aeTurnKind = null;
+  let aeDirect = false; // AE turn answered without retrieval / synthesis
+  let aeIntent = null; // LLM turn understanding (aeIntentClassifier.js)
+  let aeTurnInstructions = "";
+  // AE_CONVERSATION_RULES=0 disables the zero-LLM greeting / goodbye / document rules.
+  if (clientConfig.clientId === "advanced-energy" && !/^(0|false|off|no)$/i.test(String(process.env.AE_CONVERSATION_RULES ?? "1").trim())) {
+    // Greetings / thanks / document-link requests: answered without retrieval
+    // or synthesis (no 25 s RAG round trip, no unrelated "Official sources").
+    const aeTurn = classifyAeUserTurn(userQuery, messages);
+    aeTurnKind = aeTurn.kind;
+    if (aeTurn.skipRetrieval) {
+      aeDirect = true;
+      rochesterConversationalAnswer = aeTurn.reply;
+      topicHint = "";
+      isFollowUp = false;
+      isNarrowFollowUp = false;
+      searchQuery = userQuery;
+    }
+  }
   let pipelineCommerceQuery = "";
   if (isRochesterPipelineDebug() && clientConfig.clientId === "rochester-electronics") {
     logRochesterPipeline("UI_INPUT", {
@@ -1186,8 +1213,43 @@ export async function streamProTierAnswer({
       rochesterQueryRequestsCommerce(userQuery) ||
       Boolean(pendingQtyForNamedMpn));
   const threadUserParts = rochesterCommerceFollowUp ? collectUserIntroducedParts(messages) : [];
+  // AE stage 2: one LLM call resolves intent, products and the standalone
+  // query (it replaces the follow-up contextualizer below for AE turns).
+  if (advancedEnergy && !rochesterConversationalAnswer && aeIntentClassifierEnabled()) {
+    aeIntent = await classifyAeTurnWithLlm({
+      userQuery,
+      messages,
+      callChat: (payload) =>
+        callSynthesisJsonOnce({
+          synthesisUrl,
+          synthesisApiKey,
+          synthesisModel,
+          payload,
+          timeoutMs: Number(process.env.AE_INTENT_TIMEOUT_MS || 4_000),
+        }),
+    });
+    console.info("[AE intent] " + JSON.stringify({ query: String(userQuery).slice(0, 120), intent: aeIntent }));
+    const routed = routeAeIntent(aeIntent, userQuery, messages);
+    if (routed?.reply) {
+      aeDirect = true;
+      aeTurnKind = routed.kind;
+      rochesterConversationalAnswer = routed.reply;
+      topicHint = "";
+      isFollowUp = false;
+      isNarrowFollowUp = false;
+      searchQuery = userQuery;
+    } else if (aeIntent) {
+      aeTurnKind = aeIntent.isFollowUp ? `follow_up:${aeIntent.intent}` : aeIntent.intent;
+      if (aeIntent.standaloneQuery) searchQuery = aeIntent.standaloneQuery;
+      if (!topicHint && aeIntent.products[0]) topicHint = aeIntent.products[0];
+      if (aeIntent.isFollowUp) isFollowUp = true;
+      aeTurnInstructions = aeTurnStyleInstructions(aeIntent);
+      isNarrowFollowUp = false;
+    }
+  }
   if (
     !rochesterConversationalAnswer &&
+    !(advancedEnergy && aeIntent) &&
     shouldContextualizeSearchQuery(userQuery, {
       isFollowUp,
       isNarrowFollowUp,
@@ -1723,8 +1785,10 @@ export async function streamProTierAnswer({
   // parallel with the web search and placed FIRST in the evidence list.
   const aeRetrievalMode = advancedEnergy ? resolveAeRetrievalMode(requestPayload) : null;
   const aeMilvusLookup =
-    aeRetrievalMode === "milvus_rag"
-      ? searchAeDatasheetsMilvus(searchQuery || userQuery)
+    aeRetrievalMode === "milvus_rag" && !rochesterConversationalAnswer
+      ? aeIntent?.intent === "comparison" && aeIntent.products.length >= 2
+        ? searchAeComparisonMilvus(aeIntent.products, searchQuery || userQuery)
+        : searchAeDatasheetsMilvus(searchQuery || userQuery, { series: aeIntent?.products?.[0] || "" })
       : Promise.resolve(null);
   let aeMilvusOut = null;
 
@@ -2468,6 +2532,34 @@ export async function streamProTierAnswer({
     if (advancedEnergy) {
       aeMilvusOut = await aeMilvusLookup;
       if (aeMilvusOut?.rows?.length) searchResults = [...aeMilvusOut.rows, ...(searchResults || [])];
+      // Pro fallback: no datasheet evidence in Milvus (timeout / not indexed) →
+      // official advancedenergy.com pages via the Perplexity search API.
+      if (
+        aeRetrievalMode === "milvus_rag" &&
+        aeMilvusLookup &&
+        !aeMilvusOut?.rows?.length &&
+        !rochesterConversationalAnswer &&
+        perplexityApiKey &&
+        !/^(x|none|rochester-commerce)$/i.test(String(perplexityApiKey)) &&
+        !/^(0|false|off|no)$/i.test(String(process.env.AE_WEB_FALLBACK ?? "1").trim())
+      ) {
+        try {
+          const fallbackRows = await fetchSearchResults({
+            query: searchQuery || userQuery,
+            apiKey: perplexityApiKey,
+            searchUrl,
+            domains: clientConfig.domains,
+            maxResults: maxSearchResults,
+          });
+          if (fallbackRows?.length) {
+            searchResults = [...fallbackRows, ...(searchResults || [])];
+            aeMilvusOut = { ...(aeMilvusOut || {}), webFallback: fallbackRows.length };
+          }
+          console.info("[AE RAG] web fallback " + JSON.stringify({ query: String(searchQuery || userQuery).slice(0, 120), hits: fallbackRows?.length || 0 }));
+        } catch (err) {
+          console.warn("[AE RAG] web fallback failed:", err?.message || err);
+        }
+      }
     }
   }
   if (preservedSiteRows.length) {
@@ -2476,13 +2568,18 @@ export async function streamProTierAnswer({
   }
 
   if (!rochesterDatasheetRagMode) {
-    searchResults = await enrichWithDatasheets({
-      results: searchResults,
+    // AE Milvus chunks bypass enrichment: it de-duplicates by URL, and every
+    // chunk of one datasheet shares the PDF URL — 6 retrieved chunks reached
+    // the writer as 1 (MINT1500 pinout answered from one chunk).
+    const aeChunkRows = advancedEnergy ? (searchResults || []).filter((r) => r?.aeMilvus) : [];
+    const enriched = await enrichWithDatasheets({
+      results: aeChunkRows.length ? (searchResults || []).filter((r) => !r?.aeMilvus) : searchResults,
       domains: clientConfig.domains,
       documentDomains: clientConfig.documentDomains || [],
       documentDatasheets: await datasheetLookup,
       crawlLinkedPdfs: clientConfig.crawlLinkedPdfs !== false,
     });
+    searchResults = aeChunkRows.length ? [...aeChunkRows, ...(enriched || [])] : enriched;
   }
 
   if (isRochesterPipelineDebug() && clientConfig.clientId === "rochester-electronics") {
@@ -2530,6 +2627,24 @@ export async function streamProTierAnswer({
   let rochesterListDeterministic = false;
   if (rochesterConversationalAnswer) {
     rochesterDeterministicAnswer = rochesterConversationalAnswer;
+  }
+  // AE evidence guard: a technical turn with zero retrieved chunks must not be
+  // answered from model memory (the "3.3 V from the -3 suffix" answer).
+  if (
+    !rochesterDeterministicAnswer &&
+    advancedEnergy &&
+    aeRetrievalMode === "milvus_rag" &&
+    !aeDirect &&
+    !(aeMilvusOut?.rows?.length) &&
+    !aeMilvusOut?.webFallback
+  ) {
+    const aeProduct = aeIntent?.products?.[0] || topicHint || "";
+    const technical = !aeIntent || !["other", "conversational", "out_of_scope"].includes(aeIntent.intent) || Boolean(aeProduct);
+    if (technical) {
+      rochesterDeterministicAnswer = buildAeNoEvidenceReply(aeProduct, { timedOut: /timeout/i.test(String(aeMilvusOut?.error || "")) });
+      aeDirect = true;
+      aeTurnKind = "no_evidence";
+    }
   }
   if (
     !rochesterDeterministicAnswer &&
@@ -2800,8 +2915,8 @@ export async function streamProTierAnswer({
     // would keep only the first two or three.
     budget = {
       ...budget,
-      maxInputChars: Math.max(budget.maxInputChars ?? 26_000, 34_000),
-      maxSearchBlockChars: Math.max(budget.maxSearchBlockChars ?? 5_500, 16_000),
+      maxInputChars: Math.max(budget.maxInputChars ?? 26_000, 44_000),
+      maxSearchBlockChars: Math.max(budget.maxSearchBlockChars ?? 5_500, Number(process.env.AE_SEARCH_BLOCK_CHARS || 24_000)),
     };
   }
   if (rochesterDatasheetRagMode) {
@@ -2812,8 +2927,10 @@ export async function streamProTierAnswer({
     }
   }
   const snippetCap =
-    rochesterDatasheetRagMode
-      ? Math.max(ragSnippetChars(), snippetLimitFromBudget(budget))
+    rochesterDatasheetRagMode || (advancedEnergy && aeMilvusOut?.rows?.length)
+      ? // AE datasheet chunks are 1.5-2.5k chars: a 640-char cap cut pin / spec
+        // tables after their first rows (MINT1500 J2 answered with one pin).
+        Math.max(ragSnippetChars(), snippetLimitFromBudget(budget))
       : searchMode === "pro" || searchMode === "standard"
         ? Math.max(snippetLimitFromBudget(budget), 640)
         : snippetLimitFromBudget(budget);
@@ -2853,6 +2970,18 @@ export async function streamProTierAnswer({
     }),
     ragNumericClock
   )].filter(Boolean).join("\n\n");
+  if (advancedEnergy && /^(1|true|on|yes)$/i.test(String(process.env.AE_DEBUG || ""))) {
+    console.info(
+      "[AE evidence] " +
+        JSON.stringify({
+          searchResults: (searchResults || []).length,
+          evidence: evidence.length,
+          snippetCap,
+          searchBlockChars: searchBlock.length,
+          rows: evidence.slice(0, 10).map((r) => `${String(r.title || "").slice(0, 60)} | ${String(r.snippet || "").length}c`),
+        })
+    );
+  }
   let accumulatedText = "";
   let lastParsedPayload = null;
   let relatedQuestionsFromStream = [];
@@ -2876,6 +3005,8 @@ export async function streamProTierAnswer({
     }
     if (!holdClientStreamUntilFinalize) {
       res.write(`data: ${JSON.stringify(toSonarDeltaFrame(accumulatedText))}\n\n`);
+      // Already sent in full: the end-of-turn "!isStream" replay would send it twice.
+      isStream = true;
     }
   } else {
   const synthesisMessages = Array.isArray(requestPayload.messages)
@@ -2895,6 +3026,7 @@ export async function streamProTierAnswer({
       : isFollowUp;
   let synthPayload = buildProSynthesisPayload(synthesisRequest, searchBlock, synthesisModel, {
     budget,
+    aeTurnInstructions,
     synthesizer: "groq",
     topicHint:
       clientConfig.clientId === "rochester-electronics"
@@ -3245,7 +3377,10 @@ export async function streamProTierAnswer({
     related = [];
   }
 
-  if (useGroqSynthesis && !rochesterListDeterministic && !isRochesterCompliancePolicyQuery(userQuery)) {
+  // AE greeting / thanks / document-link replies are final as written: no
+  // grounded finalize (it appended a second "## Datasheet" block and proxy links).
+  const aeDirectReply = advancedEnergy && aeDirect;
+  if (useGroqSynthesis && !aeDirectReply && !rochesterListDeterministic && !isRochesterCompliancePolicyQuery(userQuery)) {
     const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
     const partIdentityConfirmTurn = isPartIdentityConfirmationFollowUp(userQuery, messages);
     const barePartNarrativeTurn =
@@ -3261,8 +3396,11 @@ export async function streamProTierAnswer({
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
       query: searchQuery || userQuery,
-      topicHint: ragPolicyTurn ? "" : topicHint,
-      narrowFollowUp: narrowFollowUp && !rochesterCommerceSynthesisTurn,
+      // AE Milvus rows are already MPN-filtered by retrieval; re-filtering them by
+      // the exact model string ("CSV2000BP-3" vs chunk title "CSV datasheet")
+      // emptied Official sources on follow-ups.
+      topicHint: ragPolicyTurn || (advancedEnergy && aeMilvusOut?.rows?.length) ? "" : topicHint,
+      narrowFollowUp: narrowFollowUp && !rochesterCommerceSynthesisTurn && !advancedEnergy,
       commerceProseTurn: rochesterCommerceSynthesisTurn,
       datasheetOnly: datasheetTurn,
       priorAnswerRecall: isRochesterPriorAnswerRecallTurn(userQuery),
@@ -3291,9 +3429,22 @@ export async function streamProTierAnswer({
     });
   }
 
+  // AE evidence block: every document used, with all cited sections / pages.
+  if (advancedEnergy && !aeDirect && aeMilvusOut?.rows?.length && String(accumulatedText || "").trim()) {
+    const aeBlock = buildAeOfficialSources(searchResults || []);
+    if (aeBlock) {
+      accumulatedText = rewriteMarkdownDatasheetLinksForBrowser(
+        replaceAeOfficialSources(accumulatedText, aeBlock),
+        clientConfig.clientId
+      );
+    }
+  }
   const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
+  // AE is a research engine: every grounded technical answer carries its
+  // evidence in the Sources panel (citations were always empty for AE before).
   const wantOfficialSources =
-    isRochester && rochesterUserRequestedOfficialSources(userQuery, topicHint);
+    (isRochester && rochesterUserRequestedOfficialSources(userQuery, topicHint)) ||
+    (advancedEnergy && !aeDirect);
   const parametricResearch =
     isRochester &&
     isRochesterParametricEngineeringQuery(userQuery);
@@ -3303,11 +3454,11 @@ export async function streamProTierAnswer({
         extractRequestedCatalogPart(userQuery) ||
         extractPartCandidates(userQuery, { max: 1 })[0] ||
         ""
-      : ragPolicyTurn
-        ? ""
+      : ragPolicyTurn || (advancedEnergy && aeMilvusOut?.rows?.length)
+        ? "" // AE Milvus rows are already MPN-filtered by retrieval
         : String(topicHint || "").trim();
   let cites =
-    narrowFollowUp || !wantOfficialSources
+    (narrowFollowUp && !advancedEnergy) || !wantOfficialSources
       ? []
       : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, rochesterCitePart, {
           parametricResearch,
@@ -3332,6 +3483,12 @@ export async function streamProTierAnswer({
   if (clientConfig?.clientId === "rochester-electronics" && cites.length) {
     cites = mapCitationUrlsForBrowser(cites, clientConfig.clientId);
   }
+  // AE: the product page of every series the evidence came from sits next to
+  // its PDFs in the Sources panel (users open the website, not only the file).
+  if (advancedEnergy && !aeDirect && aeMilvusOut?.rows?.length) {
+    const productPages = [...new Set((searchResults || []).filter((r) => r?.aeMilvus && r.productUrl).map((r) => r.productUrl))];
+    cites = [...new Set([...(cites || []), ...productPages])].slice(0, 10);
+  }
   const metaPayload = {
     response_time_ms: responseTimeMs,
     search_mode: searchMode,
@@ -3341,6 +3498,8 @@ export async function streamProTierAnswer({
     metaPayload.retrieval = {
       backend: aeRetrievalMode === "milvus_rag" ? "milvus" : "web",
       datasheet_chunks: aeMilvusOut?.rows?.length || 0,
+      turn: aeTurnKind || "none",
+      ...(aeMilvusOut?.webFallback ? { web_fallback: aeMilvusOut.webFallback } : {}),
       ...(aeMilvusOut?.error ? { error: aeMilvusOut.error } : {}),
     };
   }

@@ -1,0 +1,61 @@
+/**
+ * "## Official sources" for an Advanced Energy RAG answer: one line per
+ * document actually used, with every cited section / page, the link opening on
+ * the first cited page. Web-fallback pages follow. Replaces the generic block,
+ * which de-duplicated by URL and so kept only the first chunk of each PDF.
+ */
+
+const safeUrl = (u) => String(u || "").replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/ /g, "%20");
+const safeLabel = (s) => String(s || "").replace(/[[\]]/g, "").replace(/\s+/g, " ").trim();
+
+export function buildAeOfficialSources(rows = [], { max = 6 } = {}) {
+  const docs = new Map();
+  const web = [];
+  for (const r of rows || []) {
+    const url = String(r?.url || "").trim();
+    if (!/^https?:\/\//i.test(url)) continue;
+    if (r.aeMilvus) {
+      if (!docs.has(url)) {
+        docs.set(url, { name: r.docName || String(r.title || "").split(" — ")[0], wheres: [], firstPage: null });
+      }
+      const d = docs.get(url);
+      if (r.where && !d.wheres.includes(r.where)) d.wheres.push(r.where);
+      const p = Number(r.page);
+      if (p > 0 && (!d.firstPage || p < d.firstPage)) d.firstPage = p;
+    } else if (!web.some((w) => w.url === url)) {
+      web.push({ url, title: safeLabel(r.title || url).slice(0, 90) });
+    }
+  }
+  // Product pages of the series the PDFs belong to (website, not only PDFs).
+  const products = new Map();
+  for (const r of rows || []) {
+    const p = String(r?.productUrl || "").trim();
+    if (r?.aeMilvus && /^https?:\/\//i.test(p) && !products.has(p)) products.set(p, safeLabel(r.series || "Advanced Energy"));
+  }
+  const lines = [];
+  for (const [url, d] of docs) {
+    const link = `${safeUrl(url)}${d.firstPage ? `#page=${d.firstPage}` : ""}`;
+    const where = d.wheres.length ? ` — ${d.wheres.slice(0, 4).join("; ")}` : "";
+    lines.push(`- [${safeLabel(d.name)} (PDF)](${link})${where}`);
+  }
+  for (const [url, series] of products) {
+    if (lines.length >= max) break;
+    lines.push(`- [${series} series product page](${safeUrl(url)})`);
+  }
+  for (const w of web) {
+    if (lines.length >= max) break;
+    lines.push(`- [${w.title}](${safeUrl(w.url)})`);
+  }
+  return lines.length ? `## Official sources\n${lines.slice(0, max).join("\n")}` : "";
+}
+
+/** Swap (or insert before Related questions) the Official sources block of a finished answer. */
+export function replaceAeOfficialSources(text = "", block = "") {
+  if (!block) return text;
+  const body = String(text);
+  const re = /\n#{1,3}\s*Official sources\s*\n[\s\S]*?(?=\n#{1,3}\s|\s*$)/i;
+  const tidy = (t) => t.replace(/\n{3,}/g, "\n\n");
+  if (re.test(body)) return tidy(body.replace(re, `\n${block}\n`));
+  const rel = body.search(/\n#{1,3}\s*Related questions/i);
+  return tidy(rel >= 0 ? `${body.slice(0, rel)}\n\n${block}\n${body.slice(rel)}` : `${body.trim()}\n\n${block}`);
+}

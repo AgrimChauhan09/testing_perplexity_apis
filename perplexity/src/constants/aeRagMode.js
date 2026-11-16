@@ -7,14 +7,9 @@ export const AE_RAG_MODES = [
     id: "milvus_rag",
     label: "RAG Milvus",
     short: "Milvus",
-    subtitle: "AE datasheets in Milvus (hybrid dense + BM25) + advancedenergy.com",
+    subtitle: "Milvus RAG (hybrid dense + BM25)",
   },
-  {
-    id: "web",
-    label: "Web only",
-    short: "Web",
-    subtitle: "advancedenergy.com search only (no datasheet RAG)",
-  },
+  // "Web only" removed: web search is now the Standard tier (model picker).
 ];
 
 const STORAGE_KEY = "ae_rag_retrieval_mode_v1";

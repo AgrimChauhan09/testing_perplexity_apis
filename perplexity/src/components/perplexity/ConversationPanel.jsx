@@ -3,6 +3,7 @@ import AeIcon from "../AeIcon";
 import Tooltip from "../Tooltip";
 import { StreamingMarkdown } from "../StreamingMarkdown";
 import SearchModelPicker from "./SearchModelPicker";
+import { useAeDeepResearch } from "../../constants/aeDeepResearch";
 import { normalizeSearchMode, searchModeDisplayLabel } from "../../constants/searchModes";
 import MarketAvailabilityWidget from "../MarketAvailabilityWidget";
 
@@ -73,6 +74,7 @@ export default function ConversationPanel({
   };
 
   const messages = activeSession?.messages || [];
+  const [deepResearchOn] = useAeDeepResearch();
   const effectiveSearchMode =
     messages.length > 0 && messages[messages.length - 1]?.streaming
       ? messages[messages.length - 1]?.searchMode || searchMode
@@ -332,7 +334,7 @@ export default function ConversationPanel({
                               type="button"
                               className="ae-sources-pill"
                               onClick={() => {
-                                if (onOpenSourcesPanel) onOpenSourcesPanel();
+                                if (onOpenSourcesPanel) onOpenSourcesPanel(index);
                               }}
                               title="View sources in Sources Panel"
                             >
@@ -562,11 +564,13 @@ export default function ConversationPanel({
           </div>
         </form>
         <div className="ae-composer-footer-note">
-          {tier === "agent"
-            ? "Max — Deep Search (Agent API)"
-            : tier === "pro"
-              ? "Pro — Search API + Groq 120B"
-              : "Standard — Serper + Groq 120B"}
+          {deepResearchOn
+            ? "Deep search activated — Max (Perplexity Agent API)"
+            : tier === "agent"
+              ? "Max — Deep Search (Perplexity Agent API)"
+              : tier === "pro"
+                ? "Pro — RAG + ChatGPT"
+                : "Standard — Web search API + ChatGPT"}
         </div>
       </footer>
 
