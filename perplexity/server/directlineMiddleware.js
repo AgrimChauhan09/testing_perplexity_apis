@@ -327,6 +327,12 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         } catch (e) { }
         const clientConfig = getClientConfig(requestPayload.client_id || requestPayload.clientId);
         const isAdvancedEnergy = clientConfig.clientId === "advanced-energy";
+        if (isAdvancedEnergy) {
+          // AE tiers: Standard = web search API + LLM; Pro = Milvus datasheet RAG
+          // + LLM (web search only as a fallback); Max = Perplexity Agent API.
+          const aeTier = normalizeSearchMode(requestPayload.search_mode || requestPayload.searchMode);
+          requestPayload.ae_retrieval_mode = aeTier === "standard" ? "web" : "milvus_rag";
+        }
         // AE "RAG Milvus" mode works like Rochester: evidence comes only from our
         // own datasheet RAG, so no Serper / Perplexity search key is required.
         const aeRagOnly = isAdvancedEnergy && resolveAeRetrievalMode(requestPayload) === "milvus_rag";

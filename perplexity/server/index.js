@@ -1778,7 +1778,9 @@ app.listen(PORT, "0.0.0.0", () => {
         const bgeSetting = String(
           process.env.RAG_RERANKER_USE_BGE ?? process.env.RAG_RERANKER_USE_HF ?? ""
         ).trim().toLowerCase();
-        const useBge = !["0", "false", "no"].includes(bgeSetting);
+        // BGE is opt-in (see bgeReranker.isBgeRerankerRequested): only pre-load
+        // it when explicitly enabled — it costs 1-2 GB RAM on small hosts.
+        const useBge = ["1", "true", "yes"].includes(bgeSetting);
         if (!useBge) {
           logProcessMemory("warmup complete (MiniLM only, BGE skipped)");
           return;
@@ -1797,6 +1799,23 @@ app.listen(PORT, "0.0.0.0", () => {
         console.error("[Backend] Transformers.js pre-warm failed:", err.message);
         logProcessMemory("warmup failed");
       });
+  }
+
+  // AE Pro warm-up: one real Milvus RAG search loads the exact models the first
+  // user query needs (bge-small query embedder, fp32 BGE reranker, Zilliz
+  // client). Without it the first AE question paid ~10 s of model loading on
+  // top of retrieval. AE_MILVUS_WARMUP=0 disables.
+  if (!/^(0|false|off|no)$/i.test(String(process.env.AE_MILVUS_WARMUP ?? "1").trim())) {
+    setTimeout(async () => {
+      const t0 = Date.now();
+      try {
+        const { searchAeDatasheetsMilvus } = await import("./aeMilvusRag.js");
+        const out = await searchAeDatasheetsMilvus("LCM300 output voltage", { topK: 2, timeoutMs: 120_000 });
+        console.log(`[AE RAG] warm-up done in ${Date.now() - t0} ms (${out?.rows?.length || 0} rows${out?.error ? `, ${out.error}` : ""})`);
+      } catch (err) {
+        console.warn("[AE RAG] warm-up failed:", err?.message || err);
+      }
+    }, 2_000);
   }
 
   initChroma()

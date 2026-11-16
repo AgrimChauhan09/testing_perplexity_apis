@@ -4100,10 +4100,12 @@ main { overflow: visible; }
   font-weight: 700;
 }
 
+/* Bullet labels ("**Output Power:** …") flow inline with their value. A fixed
+   min-width column left a wide gap after short labels and pushed long ones
+   onto a misaligned grid. */
 .ae-stream-md li strong,
 .ae-turn-ai-body li strong {
-  display: inline-block;
-  min-width: 9.5em;
+  display: inline;
   color: #1e3a5f;
   font-weight: 700;
   letter-spacing: 0.01em;
@@ -7653,4 +7655,92 @@ main { overflow: visible; }
 }
 .ae-rag-picker .ae-model-picker-menu {
   min-width: 280px;
+}
+
+/* Deep Research toggle (composer) — same pill style as the tool-mode button. */
+.ae-deep-research-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--ae-gray-200);
+  background: #fff;
+  color: var(--ae-main-800);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ae-deep-research-btn:hover:not(:disabled) {
+  border-color: var(--ae-accent);
+}
+.ae-deep-research-btn-active {
+  border-color: var(--ae-accent);
+  background: var(--ae-accent);
+  color: #fff;
+}
+.ae-deep-research-btn-locked {
+  opacity: 0.85;
+}
+.ae-deep-research-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Right side of the composer tools: Deep Research toggle + Model picker (Rochester layout). */
+.ae-composer-tools-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* Sources panel list: the generic .ae-sources-list (inline answer sources) adds a
+   24px left indent + decimal numbering, which pushed the panel cards right and
+   clipped them against the panel's overflow:hidden. */
+.ae-perplexity-sources-panel .ae-sources-list {
+  padding: 2px 0 8px;
+  margin: 0;
+  border-top: 0;
+  list-style: none;
+  align-items: stretch;
+}
+.ae-perplexity-sources-panel .ae-source-card {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+}
+.ae-perplexity-sources-panel .ae-source-card-title {
+  overflow-wrap: anywhere;
+}
+.ae-sources-focus-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -6px 0 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--ae-gray-50);
+  font-size: 12px;
+  color: var(--ae-main-800);
+}
+.ae-sources-focus-bar button {
+  border: 0;
+  background: transparent;
+  color: var(--ae-accent);
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0;
+}
+.ae-source-card-kind {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ae-accent);
 }

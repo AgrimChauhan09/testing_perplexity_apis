@@ -9,6 +9,7 @@ import {
 } from "../../constants/searchModes";
 import { normalizeUserPlan } from "../../constants/userPlan";
 import { AE_RAG_MODES, onAeRagModeChange, readAeRagMode, writeAeRagMode } from "../../constants/aeRagMode";
+import { useAeDeepResearch } from "../../constants/aeDeepResearch";
 
 /** "RAG Milvus" button — shows (and switches) the datasheet retrieval backend. */
 function AeRagPicker({ disabled = false }) {
@@ -114,11 +115,24 @@ export default function SearchModelPicker({
   };
 
   const activeToolLabel = TOOL_MODE_LABELS[toolMode];
+  const [deepResearch, setDeepResearch] = useAeDeepResearch();
+  const deepLocked = !canAccessSearchMode("agent", plan);
+  const toggleDeepResearch = () => {
+    if (deepLocked) {
+      if (deepResearch) setDeepResearch(false);
+      onRequestUpgrade?.(!isLoggedIn);
+      return;
+    }
+    setDeepResearch(!deepResearch);
+  };
+  // Datasheet RAG is the Pro tier; Standard is web search, Max the Agent API.
+  // The Deep Research toggle only changes its own state (Rochester behaviour).
+  const showRagPicker = normalizedMode === "pro";
 
   return (
     <div className="ae-composer-tools">
       <div className="ae-composer-tools-left">
-        <AeRagPicker disabled={disabled} />
+        {showRagPicker && <AeRagPicker disabled={disabled} />}
         {activeToolLabel && (
           <button
             type="button"
@@ -133,6 +147,22 @@ export default function SearchModelPicker({
         )}
       </div>
 
+      <div className="ae-composer-tools-right">
+      <button
+        type="button"
+        className={`ae-deep-research-btn ${deepResearch && !deepLocked ? "ae-deep-research-btn-active" : ""} ${deepLocked ? "ae-deep-research-btn-locked" : ""}`}
+        onClick={toggleDeepResearch}
+        disabled={disabled}
+        aria-pressed={deepResearch && !deepLocked}
+        title={
+          deepLocked
+            ? "Deep Research uses the Max agent API — upgrade to enable"
+            : "Run queries with Max Deep Search (Perplexity Agent API)"
+        }
+      >
+        {deepLocked ? <AeIcon name="lock" size={11} /> : null}
+        Deep Research
+      </button>
       <div className={`ae-model-picker ${align === "right" ? "ae-model-picker-right" : ""}`} ref={rootRef}>
         <button
           type="button"
@@ -176,6 +206,7 @@ export default function SearchModelPicker({
             })}
           </div>
         )}
+      </div>
       </div>
     </div>
   );

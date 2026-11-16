@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { askPerplexityApi } from "../services/perplexityApi";
 import { parseProductResults } from "../utils/parseProductResults";
 import { canAccessSearchMode, normalizeSearchMode } from "../constants/searchModes";
+import { effectiveSearchMode } from "../constants/aeDeepResearch";
 import { normalizeUserPlan, planIncludesMax, planIncludesPro } from "../constants/userPlan";
 import { createSmoothReveal } from "../utils/streamDisplay";
 
@@ -821,7 +822,8 @@ export function usePerplexitySearch() {
 
       const token = localStorage.getItem(AUTH_TOKEN_KEY);
       const isLoggedIn = !!token;
-      const activeSearchMode = normalizeSearchMode(options.searchMode || searchMode);
+      // Deep Research toggle ON → this query runs on Max (Agent API).
+      const activeSearchMode = normalizeSearchMode(options.searchMode || effectiveSearchMode(searchMode));
 
       if (!canAccessSearchMode(activeSearchMode, userPlan)) {
         setUpgradeGuestHint(!isLoggedIn);
