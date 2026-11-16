@@ -10,6 +10,7 @@ import { chunkSections, buildMetadataFallbackChunks } from "../chunkDocument.js"
 import { cleanDocumentPages } from "../cleanText.js";
 import { SCANNED_CHARS_PER_PAGE } from "../config.js";
 import { extractPdfPages } from "../extractPdf.js";
+import { loadDoclingTables } from "./doclingTables.js";
 import { loadOcrSidecarIfPresent } from "../ocrSidecars.js";
 import { extractPartCandidates, normalizePartKey } from "../partNumbers.js";
 import { deriveDocumentParts, normalizeManufacturerKey } from "../ragChunkMetadata.js";
@@ -51,10 +52,31 @@ function shortSectionPath(path = "", max = 90) {
  * document embed alike); MPNs live in the `mpns` / `chunk_mpns` array fields
  * and in the BM25 text via the chunk body.
  */
-export function buildV2Header({ generic, manufacturer, sectionPath, section, page, pageEnd }) {
+export function buildV2Header({ generic, manufacturer, sectionPath, section, page, pageEnd, kind = "datasheet" }) {
   const where = shortSectionPath(sectionPath || section || "");
   const pages = page != null ? (pageEnd != null && pageEnd !== page ? `pp. ${page}-${pageEnd}` : `p. ${page}`) : "";
-  return `[${[generic ? `${generic} datasheet` : "Datasheet", manufacturer, where, pages].filter(Boolean).join(" | ")}]`;
+  const k = kind || "datasheet";
+  return `[${[generic ? `${generic} ${k}` : k[0].toUpperCase() + k.slice(1), manufacturer, where, pages].filter(Boolean).join(" | ")}]`;
+}
+
+/** Mapping documentType → the word used in chunk headers ("datasheet" unless known otherwise). */
+const DOCUMENT_KIND = {
+  technicalreference: "technical reference",
+  brochure: "brochure",
+  catalog: "catalog",
+  safetyinstructionmanual: "safety instruction manual",
+  usermanual: "user manual",
+  manual: "manual",
+  applicationnote: "application note",
+  whitepaper: "white paper",
+  guide: "guide",
+  operatinginstructions: "operating instructions",
+  installationnote: "installation note",
+  accessorysheet: "accessory sheet",
+  applicationsolutionbrief: "application brief",
+};
+export function documentKind(documentType) {
+  return DOCUMENT_KIND[String(documentType || "").toLowerCase().replace(/[^a-z]/g, "")] || "datasheet";
 }
 
 /**
@@ -170,7 +192,15 @@ function enforceBudget(chunk, maxTokens, measure) {
 }
 
 async function extractWithOcr(doc, opts, log) {
-  const extracted = await extractPdfPages(doc.pdfPath);
+  const docling = await loadDoclingTables(opts.doclingDir, doc).catch((e) => {
+    log(`[v2] ${doc.documentId.slice(0, 12)} docling sidecar unreadable (${e?.message || e}) — pdf.js only`);
+    return null;
+  });
+  const replacementStats = { used: 0, rejected: 0 };
+  const extracted = await extractPdfPages(doc.pdfPath, { tableReplacements: docling?.byPage || null, replacementStats });
+  extracted.docling = docling
+    ? { signature: docling.signature, flaggedPages: docling.pages.length, tablesUsed: replacementStats.used, tablesRejected: replacementStats.rejected }
+    : null;
   const stem = doc.sourceFileIds[0];
   const lowText =
     extracted.totalChars < 80 ||
@@ -243,7 +273,8 @@ export async function processDocument(doc, opts) {
   const datasheetUrl = products.find((p) => p.datasheetUrl)?.datasheetUrl || null;
 
   // Header tokens come out of the same budget as the body.
-  const headerProbe = buildV2Header({ generic, manufacturer, sectionPath: "Xxxxxxxx xxxxxxxxxx > Xxxxxxx xxxxxxxxxxxxxxx", page: 100, pageEnd: 101 });
+  const kind = documentKind(primary.documentType);
+  const headerProbe = buildV2Header({ generic, manufacturer, kind, sectionPath: "Xxxxxxxx xxxxxxxxxx > Xxxxxxx xxxxxxxxxxxxxxx", page: 100, pageEnd: 101 });
   const headerTokens = Math.min(budget.headerMax, measure(headerProbe));
   const bodyMax = budget.max - headerTokens;
   const targets = {
@@ -288,6 +319,7 @@ export async function processDocument(doc, opts) {
     const body = String(c.text || "").trim();
     const header = buildV2Header({
       generic,
+      kind,
       manufacturer,
       sectionPath: md.sectionPath,
       section: md.section,
@@ -340,6 +372,7 @@ export async function processDocument(doc, opts) {
       pageCount: extracted.pageCount,
       extractionMethod: extracted.extractionMethod,
       ocr: extracted.ocr,
+      docling: extracted.docling || null,
       outlineEntries: (extracted.outline || []).length,
       sectionSource: sections[0]?.source || "none",
       removedBoilerplate: removed.slice(0, 20),

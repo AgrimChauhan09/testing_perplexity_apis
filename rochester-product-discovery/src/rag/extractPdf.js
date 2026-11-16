@@ -6,6 +6,7 @@ import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import { SCANNED_CHARS_PER_PAGE } from "./config.js";
 import { CONTROL_CHARS, detectTableGrids, extractRulingLines, gridIndexForItem, renderTableGrid } from "./pdfTableLayout.js";
+import { tokenRecall } from "./v2/doclingTables.js";
 
 /** RAG_TABLE_LAYOUT=0 disables ruled-table row reconstruction (stream order only). */
 export function tableLayoutEnabled(env = process.env) {
@@ -16,7 +17,7 @@ const require = createRequire(import.meta.url);
 const pdfParse = require("pdf-parse");
 
 const __ragDir = path.dirname(fileURLToPath(import.meta.url));
-const STANDARD_FONT_DATA_URL = pathToFileURL(
+export const STANDARD_FONT_DATA_URL = pathToFileURL(
   path.join(__ragDir, "../../node_modules/pdfjs-dist/standard_fonts/")
 ).href;
 
@@ -82,6 +83,9 @@ export function pdfjsItemsToText(items = [], options = {}) {
   let cur = null;
   const grids = Array.isArray(options.grids) ? options.grids : [];
   const gridOf = grids.length ? items.map((it) => gridIndexForItem(it, grids)) : [];
+  // Hybrid: Docling table regions replace our items inside them (see v2/doclingTables.js).
+  const { repOf, reps } = applyTableReplacements(items, options.replacements, options.replacementStats);
+  if (reps.length && grids.length) repOf.forEach((r, i) => r >= 0 && (gridOf[i] = -1));
   // Cross-page state: a "(continued)" table on this page gets the header row of
   // the previous page's table when it has the same column layout.
   const ctx = options.tableContext || null;
@@ -117,6 +121,7 @@ export function pdfjsItemsToText(items = [], options = {}) {
     }
   }
   const emittedTables = new Set();
+  const emittedReps = new Set();
 
   const finishLine = () => {
     if (cur && cur.text.trim()) lines.push(cur);
@@ -126,6 +131,15 @@ export function pdfjsItemsToText(items = [], options = {}) {
   for (let idx = 0; idx < items.length; idx++) {
     const item = items[idx];
     if (!item || !("str" in item)) continue;
+    const ri = reps.length ? repOf[idx] : -1;
+    if (ri >= 0) {
+      if (!emittedReps.has(ri)) {
+        emittedReps.add(ri);
+        finishLine();
+        lines.push({ text: reps[ri].text, y: reps[ri].y2, h: 8, table: true });
+      }
+      continue;
+    }
     const gi = grids.length ? gridOf[idx] : -1;
     if (gi >= 0) {
       if (!emittedTables.has(gi)) {
@@ -187,7 +201,47 @@ export function pdfjsItemsToText(items = [], options = {}) {
   return out.join("").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-export async function extractPdfPages(pdfPath) {
+/**
+ * Docling table replacements for one page: [{x1,y1,x2,y2,text}] in PDF user
+ * space. An item belongs to a region when its centre lies inside (2 pt pad).
+ * A region is used only when its Docling text keeps ≥ DOCLING_MIN_RECALL of the
+ * words of the items it replaces — otherwise our own extraction is kept.
+ */
+const DOCLING_MIN_RECALL = Number(process.env.DOCLING_MIN_RECALL || 0.9);
+function applyTableReplacements(items, replacements, stats) {
+  const repOf = new Array(items.length).fill(-1);
+  if (!Array.isArray(replacements) || !replacements.length) return { repOf, reps: [] };
+  const PAD = 2;
+  const reps = [];
+  for (const r of replacements) {
+    const members = [];
+    items.forEach((it, i) => {
+      if (repOf[i] >= 0 || !String(it?.str || "").trim()) return;
+      const tr = it.transform || [1, 0, 0, 1, 0, 0];
+      const h = Math.abs(it.height || tr[3] || 0) || 8;
+      const cx = tr[4] + (Number(it.width) || 0) / 2;
+      const cy = tr[5] + h * 0.3;
+      if (cx >= r.x1 - PAD && cx <= r.x2 + PAD && cy >= r.y1 - PAD && cy <= r.y2 + PAD) members.push(i);
+    });
+    const ours = members.map((i) => items[i].str).join(" ");
+    const recall = tokenRecall(ours, r.text);
+    if (members.length < 3 || recall < DOCLING_MIN_RECALL) {
+      if (stats) stats.rejected = (stats.rejected || 0) + 1;
+      continue;
+    }
+    const ri = reps.length;
+    reps.push(r);
+    for (const i of members) repOf[i] = ri;
+    if (stats) stats.used = (stats.used || 0) + 1;
+  }
+  return { repOf, reps };
+}
+
+export async function extractPdfPages(pdfPath, options = {}) {
+  // options.tableReplacements: Map(page → [{x1,y1,x2,y2,text}]) — Docling tables
+  // (coordinates relative to the page's origin), options.replacementStats: {used, rejected}
+  const tableReplacements = options.tableReplacements instanceof Map ? options.tableReplacements : null;
+  const replacementStats = options.replacementStats || {};
   const buffer = await fs.readFile(pdfPath);
   const data = new Uint8Array(buffer);
   const doc = await getDocument({
@@ -205,7 +259,13 @@ export async function extractPdfPages(pdfPath) {
         const page = await doc.getPage(p);
         const content = await page.getTextContent();
         const grids = tableLayoutEnabled() ? await pageTableGrids(page) : [];
-        const text = pdfjsItemsToText(content.items, { grids, tableContext });
+        let replacements = null;
+        const pageReps = tableReplacements?.get(p);
+        if (pageReps?.length && !(page.rotate % 360)) {
+          const [vx, vy] = page.view || [0, 0];
+          replacements = pageReps.map((r) => ({ ...r, x1: r.x1 + vx, x2: r.x2 + vx, y1: r.y1 + vy, y2: r.y2 + vy }));
+        }
+        const text = pdfjsItemsToText(content.items, { grids, tableContext, replacements, replacementStats });
         page.cleanup();
         pages.push({ page: p, text, charCount: text.length });
       } catch {
@@ -286,7 +346,7 @@ export async function readOutline(doc, maxItems = 2000) {
 }
 
 /** Ruled table grids of one page; any failure falls back to stream order. */
-async function pageTableGrids(page) {
+export async function pageTableGrids(page) {
   try {
     const ops = await page.getOperatorList();
     const [x1, y1, x2, y2] = page.view || [0, 0, 612, 792];

@@ -44,11 +44,13 @@ function envFlagFalse(key) {
 /** BGE cross-encoder on/off. `RAG_RERANKER_USE_BGE` preferred; `RAG_RERANKER_USE_HF` kept for backward compatibility. */
 export function isBgeRerankerRequested(options = {}) {
   if (options.skipHfReranker === true) return false;
-  if (envFlagTrue("RAG_RERANKER_USE_BGE") || envFlagTrue("RAG_RERANKER_USE_HF")) return true;
   if (envFlagFalse("RAG_RERANKER_USE_BGE") || envFlagFalse("RAG_RERANKER_USE_HF")) return false;
-  // Cross-encoder quality is the production default. Operators can explicitly
-  // opt out on low-memory workers with RAG_RERANKER_USE_BGE=false.
-  return true;
+  if (envFlagTrue("RAG_RERANKER_USE_BGE") || envFlagTrue("RAG_RERANKER_USE_HF")) return true;
+  // Default OFF (2026-11-16): the fp32 BGE cross-encoder cost ~6-7 s per query
+  // and 1-2 GB RAM on CPU (too slow / OOM-prone on small hosts such as Render),
+  // and the lightweight lexical re-rank of the hybrid pool keeps both golden
+  // retrieval suites at 7/7. Opt in with RAG_RERANKER_USE_BGE=true.
+  return false;
 }
 
 function rerankBatchSize() {
