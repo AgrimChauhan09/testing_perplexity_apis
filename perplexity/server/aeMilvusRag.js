@@ -223,17 +223,18 @@ export async function searchAeComparisonMilvus(products = [], query = "", { perP
       });
     })
   );
+  // Grouped per product (all of A, then all of B) and labelled, so the writer
+  // reads each product's evidence as one block instead of alternating chunks —
+  // interleaving made it attribute one product's row to the other.
   const rows = [];
   const seen = new Set();
-  for (let i = 0; i < perProduct; i++) {
-    for (const o of outs) {
-      const r = o?.rows?.[i];
-      if (r && !seen.has(r.chunkId || r.snippet)) {
-        seen.add(r.chunkId || r.snippet);
-        rows.push(r);
-      }
+  outs.forEach((o, k) => {
+    for (const r of o?.rows || []) {
+      if (seen.has(r.chunkId || r.snippet)) continue;
+      seen.add(r.chunkId || r.snippet);
+      rows.push({ ...r, compareProduct: list[k], title: `[${list[k]}] ${r.title}` });
     }
-  }
+  });
   const error = outs.every((o) => o?.error) ? outs[0].error : null;
   console.info("[AE RAG] comparison retrieve", JSON.stringify({ products: list, hits: rows.length, perProduct: outs.map((o) => o?.rows?.length || 0), ms: Date.now() - t0 }));
   return { rows, ms: Date.now() - t0, series: list.join(" | "), mpnFiltered: outs.some((o) => o?.mpnFiltered), error };

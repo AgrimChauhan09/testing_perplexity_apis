@@ -53,7 +53,8 @@ import {
   ragTopK,
 } from "./rochesterRagSynthesis.js";
 import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
-import { resolveAeRetrievalMode, searchAeComparisonMilvus, searchAeDatasheetsMilvus } from "./aeMilvusRag.js";
+import { aeRequestedSeries, resolveAeRetrievalMode, searchAeComparisonMilvus, searchAeDatasheetsMilvus } from "./aeMilvusRag.js";
+import { aeGroundingEnabled, aeSpecRowsMissing, formatAeSpecRowsBlock, loadAeSpecRows, verifyAeAnswerGrounding } from "./aeSpecGrounding.js";
 import { buildAeNoEvidenceReply, classifyAeUserTurn, routeAeIntent } from "./aeConversation.js";
 import { aeIntentClassifierEnabled, aeTurnStyleInstructions, classifyAeTurnWithLlm } from "./aeIntentClassifier.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
@@ -1791,6 +1792,22 @@ export async function streamProTierAnswer({
         : searchAeDatasheetsMilvus(searchQuery || userQuery, { series: aeIntent?.products?.[0] || "" })
       : Promise.resolve(null);
   let aeMilvusOut = null;
+  // Structured spec rows from each product's own datasheet / TRN (aeSpecGrounding.js),
+  // in parallel with the semantic search. Products: classifier first, regex fallback.
+  const aeSpecProducts = advancedEnergy
+    ? (aeIntent?.products?.length ? aeIntent.products : [aeRequestedSeries(searchQuery || userQuery)]).filter(Boolean)
+    : [];
+  const aeSpecTurn =
+    aeMilvusLookup &&
+    aeRetrievalMode === "milvus_rag" &&
+    !rochesterConversationalAnswer &&
+    aeGroundingEnabled() &&
+    aeSpecProducts.length > 0 &&
+    !["pinout", "datasheet", "troubleshooting", "out_of_scope", "conversational", "clarification_needed"].includes(aeIntent?.intent);
+  const aeSpecLookup = aeSpecTurn
+    ? loadAeSpecRows(aeSpecProducts, searchQuery || userQuery, { comparison: aeIntent?.intent === "comparison" || aeSpecProducts.length > 1 }).catch(() => null)
+    : Promise.resolve(null);
+  let aeSpecOut = null;
 
   const documentSearch = keywordSearch || {
     fetchSearchResults: siteSearchFetch,
@@ -2531,6 +2548,7 @@ export async function streamProTierAnswer({
     searchResults = [...catalogResults, ...searchResults];
     if (advancedEnergy) {
       aeMilvusOut = await aeMilvusLookup;
+      aeSpecOut = await aeSpecLookup;
       if (aeMilvusOut?.rows?.length) searchResults = [...aeMilvusOut.rows, ...(searchResults || [])];
       // Pro fallback: no datasheet evidence in Milvus (timeout / not indexed) →
       // official advancedenergy.com pages via the Perplexity search API.
@@ -2962,7 +2980,17 @@ export async function streamProTierAnswer({
           userQuery,
         })
       : "";
-  const searchBlock = [memoryBlock, appendRagNumericHint(
+  // AE: structured spec rows per product go BEFORE the numbered chunks; the
+  // block budget grows by their size so no retrieved chunk is trimmed for them.
+  const aeSpecBlock = advancedEnergy && aeMilvusOut?.rows?.length ? formatAeSpecRowsBlock(aeSpecOut) : ""; // per-product budget inside (AE_SPEC_BLOCK_CHARS, default 20k)
+  if (aeSpecBlock) {
+    budget = {
+      ...budget,
+      maxInputChars: (budget.maxInputChars ?? 44_000) + aeSpecBlock.length,
+      maxSearchBlockChars: (budget.maxSearchBlockChars ?? 24_000) + aeSpecBlock.length,
+    };
+  }
+  const searchBlock = [memoryBlock, aeSpecBlock, appendRagNumericHint(
     formatSearchResultsBlock(evidence, {
       maxSnippetChars: snippetCap,
       clientConfig,
@@ -2990,7 +3018,11 @@ export async function streamProTierAnswer({
   // handling, verified datasheet links, sanitizing). Streaming the raw draft and
   // then swapping in display_text made every answer visibly "jump". Hold the
   // draft and replay the FINAL text progressively instead (see below).
-  const holdClientStreamUntilFinalize = isRochester;
+  // AE grounded turns are checked number-by-number after synthesis (values not
+  // in the evidence are removed) — same hold + progressive replay as Rochester.
+  // (Only on the OpenAI-compatible writer path: it ends with display_text.)
+  const aeGroundingCheck = advancedEnergy && useGroqSynthesis && !aeDirect && aeGroundingEnabled() && Boolean(aeMilvusOut?.rows?.length);
+  const holdClientStreamUntilFinalize = isRochester || aeGroundingCheck;
 
   if (rochesterDeterministicAnswer) {
     stopHeartbeat();
@@ -3427,6 +3459,23 @@ export async function streamProTierAnswer({
       attachDatasheetEvidence:
         !ragPolicyTurn && !rochesterCommerceSynthesisTurn && !rochesterProductListCount,
     });
+  }
+
+  // AE numeric grounding: every spec value must be in the evidence the writer
+  // saw; comparison-table cells must be in THAT product's evidence.
+  if (aeGroundingCheck && String(accumulatedText || "").trim()) {
+    const grounded = verifyAeAnswerGrounding(accumulatedText, {
+      evidenceText: searchBlock,
+      rows: aeMilvusOut?.rows || [],
+      products: aeSpecProducts,
+      specByProduct: aeSpecOut?.products || null,
+      question: userQuery,
+      undocumentedFeature: aeSpecRowsMissing(aeSpecOut),
+    });
+    if (grounded.text !== accumulatedText) {
+      console.info("[AE grounding] " + JSON.stringify({ query: String(userQuery).slice(0, 120), removed: grounded.removed.slice(0, 12) }));
+      accumulatedText = grounded.text;
+    }
   }
 
   // AE evidence block: every document used, with all cited sections / pages.
