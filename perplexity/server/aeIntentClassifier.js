@@ -158,7 +158,8 @@ export function aeTurnStyleInstructions(intent) {
   switch (intent.intent) {
     case "comparison":
       lines.push(
-        "COMPARISON TURN: open with 1-2 sentences naming the key difference, then ONE markdown table with one column per product and one row per spec that the sources give for at least one product (write \"not stated\" for the other). Then at most 3 bullets on when to choose which. Do not pad with unrelated sections."
+        "COMPARISON TURN: open with 1-2 sentences naming the key difference, then ONE markdown table: first column Parameter, then exactly one column per product with the product name as the column header, one row per spec that the sources give for at least one product (write \"not stated\" for the other). Then at most 3 bullets on when to choose which. Do not pad with unrelated sections.\n" +
+          "PRODUCT ISOLATION: fill each product's column ONLY from the STRUCTURED SPEC ROWS listed under that product and from numbered sources whose title names that product. Never copy a value from one product's rows into another product's column, even when the products look alike. When a value differs by model variant (e.g. a suffix letter or output voltage), name the variant in the cell."
       );
       break;
     case "troubleshooting":
@@ -190,7 +191,17 @@ export function aeTurnStyleInstructions(intent) {
     lines.push("The user asked a single value: keep the opening answer tight, but still include ## Key details and the source references.");
   }
   lines.push(
-    "EVIDENCE: every number must come from the numbered sources above and name its document + page. If the sources do not contain the asked value, say so plainly — never infer a value from the model number or from general knowledge."
+    "EVIDENCE: every number must come from the numbered sources / STRUCTURED SPEC ROWS above and name its document + page. If the sources do not contain the asked value, say so plainly — never infer a value from the model number, a similar product or general knowledge. Copy values exactly as written (same units); do not compute differences, ratios, totals or unit conversions. Values not found in the documents are removed automatically after you write."
+  );
+  lines.push(
+    "CONDITIONS: a value is only valid under the condition the document states. If the user asks for a specific condition (load %, input voltage, temperature, variant) and the documents give only a general / typical / other-condition value, say the asked condition is not stated and quote the general value WITH its own condition — never present it as the value at the asked condition. " +
+      "ABSENCE: if the documents do not mention a feature, say \"the documentation does not state …\" — do not turn absence into \"does not support\" or \"supports\"."
+  );
+  lines.push(
+    "CONFLICTS: if two documents of the same product state different values for the same parameter (e.g. datasheet vs technical reference, or a ⚠ CONFLICT line), show both values with their documents and say they differ — do not silently pick one."
+  );
+  lines.push(
+    "USER CLAIMS: if the user's message asserts a value or feature (\"it gives 500 W, right?\", \"it has PMBus\"), check it against the sources first: confirm it with the source, correct it with the documented value, or say the documents do not state it. Never agree with an unsupported claim."
   );
   lines.push("Do not repeat generic product example lists.");
   return lines.join("\n");

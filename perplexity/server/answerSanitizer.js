@@ -344,7 +344,10 @@ export function isMultiPartComparisonTableHeader(line = "") {
     const plain = String(c).replace(/\*\*/g, "").trim();
     return (
       /\*\*[A-Z0-9][A-Z0-9\-_/]{5,}\*\*/.test(c) ||
-      /^[A-Z][A-Z0-9\-_/]{7,}$/.test(plain)
+      /^[A-Z][A-Z0-9\-_/]{7,}$/.test(plain) ||
+      // Short series / model names ("LCM300", "CSV2000", "Trek 610E"): flattening
+      // "Parameter | LCM300 | LPP300" to "**Param:** a (b)" lost which value is whose.
+      /^[A-Z][A-Za-z]{1,7}[\s-]?\d{2,}[A-Za-z0-9\-/]{0,12}(?=$|[\s(])/.test(plain)
     );
   });
   return partLike.length >= 2;
