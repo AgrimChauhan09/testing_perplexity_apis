@@ -373,7 +373,11 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           getUserById,
         });
 
-        if (!toolMode && searchMode === "pro") {
+        // Advanced Energy has no paid plans: Pro and Max (Deep Research) are open to
+        // everyone, guests included. Other clients keep their plan checks.
+        const planGated = clientConfig.clientId !== "advanced-energy";
+
+        if (planGated && !toolMode && searchMode === "pro") {
           const accessError = proAccessError(userPlan);
           if (accessError) {
             stopHeartbeat();
@@ -389,7 +393,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           }
         }
 
-        if (!toolMode && searchMode === "agent") {
+        if (planGated && !toolMode && searchMode === "agent") {
           const accessError = agentAccessError(userPlan);
           if (accessError) {
             stopHeartbeat();

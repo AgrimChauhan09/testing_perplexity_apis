@@ -32,11 +32,12 @@ export function searchModeRequiresPremium(mode) {
   return normalized === "pro" || normalized === "agent";
 }
 
+/**
+ * Advanced Energy has no paid plans: Standard, Pro and Max (Deep Research) are
+ * open to everyone, signed in or not. Kept as a function so callers stay simple.
+ */
+// eslint-disable-next-line no-unused-vars
 export function canAccessSearchMode(mode, userPlan) {
-  const normalized = normalizeSearchMode(mode);
-  if (normalized === "standard") return true;
-  if (normalized === "pro") return planIncludesPro(userPlan);
-  if (normalized === "agent") return planIncludesMax(userPlan);
   return true;
 }
 
@@ -72,12 +73,12 @@ export const SEARCH_TIER_OPTIONS = [
     id: "pro",
     label: "Pro",
     subtitle: "Milvus datasheet RAG + ChatGPT, web search fallback",
-    minPlan: "pro",
+    minPlan: "free",
   },
   {
     id: "agent",
     label: "Max",
     subtitle: "Deep Search — Perplexity Agent API, multi-step research",
-    minPlan: "max",
+    minPlan: "free",
   },
 ];
