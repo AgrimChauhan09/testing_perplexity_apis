@@ -39,8 +39,14 @@ import {
 import { configuredMarketProviders, getMarketAvailability } from "./marketPricingProviders.js";
 import { registerDatasheetViewRoute } from "./datasheetViewRoute.js";
 import { logProcessMemory, startPeriodicMemoryLogs } from "./memoryDiagnostics.js";
+import { installLlmUsageTracker } from "./usage/llmUsageTracker.js";
+import { initUsageStore } from "./usage/usageStore.js";
+import { usageTurnMiddleware } from "./usage/usageTurn.js";
+import { registerUsageRoutes } from "./usage/usageRoutes.js";
 
 dotenv.config();
+// Token + cost accounting for every OpenAI / Perplexity / Groq call (admin usage dashboard).
+installLlmUsageTracker();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1235,6 +1241,8 @@ app.get("/api/admin/queries", adminAuthMiddleware, async (req, res) => {
   }
 });
 
+registerUsageRoutes(app, { adminAuthMiddleware });
+
 import { getCrawlerStatus, runCrawlerCycle, startPeriodicCrawler } from "./crawler.js";
 import {
   getRochesterIndexStats,
@@ -1360,7 +1368,7 @@ app.post("/api/rochester/datasheet-rag/search", rochesterClientSecretMiddleware,
   }
 });
 
-app.post("/api/rochester/datasheet-rag/ask", rochesterClientSecretMiddleware, async (req, res) => {
+app.post("/api/rochester/datasheet-rag/ask", rochesterClientSecretMiddleware, usageTurnMiddleware({ clientId: "rochester-electronics", app: "rochester" }), async (req, res) => {
   try {
     const query = String(req.body?.query || "").trim();
     const topK = Number(req.body?.topK || req.body?.top_k || process.env.RAG_TOP_K || 8);
@@ -1829,6 +1837,8 @@ app.listen(PORT, "0.0.0.0", () => {
     });
 
   initCompanyChroma("rochester-electronics");
+
+  initUsageStore();
 
   initTicketStore().catch((err) => {
     console.error("[tickets] MongoDB initialization failed; tickets will use memory until MongoDB is available:", err.message);

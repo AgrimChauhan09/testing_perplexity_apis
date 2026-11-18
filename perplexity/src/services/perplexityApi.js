@@ -307,6 +307,8 @@ export async function askPerplexityApi(
 
   const payload = {
     search_mode: searchMode,
+    // Conversation id for admin usage/cost tracking (per-conversation cost).
+    ...(options.sessionId ? { session_id: String(options.sessionId) } : {}),
     // Composer "RAG" picker: milvus_rag (AE datasheets in Milvus) or web.
     ae_retrieval_mode: options.aeRetrievalMode || readAeRagMode(),
     tool_mode: ["cross_reference", "product_recommendation", "market_pricing"].includes(options.toolMode)

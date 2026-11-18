@@ -924,6 +924,7 @@ export function usePerplexitySearch() {
             searchMode: activeSearchMode,
             toolMode: options.toolMode ?? toolMode,
             userToken: token || "",
+            sessionId: targetSessionId,
           }
         );
 
