@@ -183,9 +183,25 @@ const AGENT_UPSTREAM_TIMEOUT_MS = 300_000;
 
 export { sanitizeRelatedQuestions } from "./answerRelatedQuestions.js";
 
+import { installLlmUsageTracker } from "./usage/llmUsageTracker.js";
+import { appForClient, getUsageContext } from "./usage/usageContext.js";
+import { runUsageTurn } from "./usage/usageTurn.js";
+
+// Also installed here so the Vite dev middleware process records usage too.
+installLlmUsageTracker();
+
 export function createDirectLineMiddleware(initialEnv = {}) {
   return async function directLineMiddleware(req, res, next) {
     const url = req.originalUrl || req.url || "";
+
+    // One usage context per chat turn: every LLM call below is billed to it.
+    if (
+      req.method === "POST" &&
+      (url === "/api/perplexity/chat" || url.startsWith("/api/perplexity/chat?")) &&
+      !getUsageContext()
+    ) {
+      return runUsageTurn(req, res, () => directLineMiddleware(req, res, next), { route: "/api/perplexity/chat" });
+    }
 
     if (url === "/api/directline/token" || url.startsWith("/api/directline/token?")) {
       if (req.method !== "POST") {
@@ -347,6 +363,18 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
         const lastUserMessage = messages.slice().reverse().find((m) => m.role === "user");
         const userQuery = lastUserMessage ? lastUserMessage.content : "";
+        const usageCtx = getUsageContext();
+        if (usageCtx) {
+          usageCtx.clientId = clientConfig.clientId;
+          usageCtx.app = appForClient(clientConfig.clientId);
+          if (telemetryIdentity.sessionId) usageCtx.sessionId = telemetryIdentity.sessionId;
+          if ((!usageCtx.userId || usageCtx.userId === "guest") && telemetryIdentity.userId) {
+            usageCtx.userId = telemetryIdentity.userId;
+            if (telemetryIdentity.userId.includes("@")) usageCtx.userEmail = telemetryIdentity.userId.toLowerCase();
+          }
+          usageCtx.searchMode = normalizeSearchMode(requestPayload.search_mode || requestPayload.searchMode);
+          usageCtx.query = String(userQuery || "").slice(0, 500);
+        }
         res.statusCode = 200;
         res.setHeader("Content-Type", "text/event-stream");
         res.setHeader("Cache-Control", "no-cache");

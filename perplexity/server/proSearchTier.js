@@ -413,6 +413,7 @@ async function fetchRochesterInformationalEvidence({
   searchUrl,
   clientConfig,
   maxSearchResults,
+  searchFn = fetchPerplexitySearchResults,
 }) {
   const staticPolicy =
     queryRoute?.kind === "service_policy" ? policyEvidenceForRochesterQuery(userQuery) : [];
@@ -423,7 +424,7 @@ async function fetchRochesterInformationalEvidence({
   const domainFilter = perplexityDomainFilterForQueryRoute(queryRoute, clientConfig);
   let hits = [];
   try {
-    hits = await fetchPerplexitySearchResults({
+    hits = await searchFn({
       query: searchQ,
       apiKey: perplexityApiKey,
       searchUrl,
@@ -444,6 +445,20 @@ export function isUsablePerplexitySearchApiKey(apiKey = "") {
   return Boolean(k && k !== "rochester-commerce");
 }
 
+/**
+ * Standard tier = Serper + LLM only. Same call shape as fetchPerplexitySearchResults
+ * so the Rochester site-search / RAG-fallback helpers can run on Serper instead.
+ */
+export function serperSearchAsSiteSearch({ query, apiKey, searchUrl, domains, maxResults = 10, useDomainFilter = true }) {
+  return fetchSerperSearchResults({
+    query,
+    apiKey,
+    searchUrl,
+    domains: useDomainFilter && Array.isArray(domains) ? domains : [],
+    maxResults,
+  });
+}
+
 /** When datasheet RAG is empty or parametric validation finds no match — Perplexity web context for Groq. */
 export async function fetchRochesterRagPerplexityFallback({
   userQuery,
@@ -454,6 +469,7 @@ export async function fetchRochesterRagPerplexityFallback({
   clientConfig,
   maxSearchResults,
   queryRoute = null,
+  searchFn = fetchPerplexitySearchResults,
 }) {
   if (!isUsablePerplexitySearchApiKey(perplexityApiKey)) return [];
   const effectiveRoute =
@@ -469,7 +485,7 @@ export async function fetchRochesterRagPerplexityFallback({
     : buildRochesterRagPerplexityFallbackQuery(userQuery, messages, topicHint);
   const domainFilter = perplexityDomainFilterForQueryRoute(effectiveRoute, clientConfig);
   try {
-    const hits = await fetchPerplexitySearchResults({
+    const hits = await searchFn({
       query: searchQ,
       apiKey: perplexityApiKey,
       searchUrl,
@@ -1565,16 +1581,28 @@ export async function streamProTierAnswer({
     }
   }
 
-  // Rochester-site search (Perplexity, rocelec.com domains) for policy /
-  // delivery / sourcing turns. Standard mode may run a different web-search
-  // provider, so fall back to PERPLEXITY_API_KEY from the environment.
+  // Rochester-site search (rocelec.com domains) for policy / delivery /
+  // sourcing turns and the RAG web fallback. Pro uses the Perplexity Search
+  // API; Standard is Serper + LLM only, so it never calls Perplexity.
+  const standardTierSearch = searchMode === "standard" && !/perplexity/i.test(String(searchUrl || ""));
+  const webSearchFn = standardTierSearch ? serperSearchAsSiteSearch : fetchPerplexitySearchResults;
   const envPerplexityKey = String(
     (readEnvVar && readEnvVar("PERPLEXITY_API_KEY")) || process.env.PERPLEXITY_API_KEY || ""
   ).trim();
   const tierKeyIsPerplexity =
     isUsablePerplexitySearchApiKey(perplexityApiKey) && /perplexity/i.test(String(searchUrl || ""));
-  const rochesterSiteSearchKey = tierKeyIsPerplexity ? perplexityApiKey : envPerplexityKey;
-  const rochesterSiteSearchUrl = tierKeyIsPerplexity ? searchUrl : "https://api.perplexity.ai/search";
+  const rochesterSiteSearchKey = standardTierSearch
+    ? isUsablePerplexitySearchApiKey(perplexityApiKey)
+      ? perplexityApiKey
+      : "" // no SERPER_API_KEY: skip the site search instead of a 403 call
+    : tierKeyIsPerplexity
+      ? perplexityApiKey
+      : envPerplexityKey;
+  const rochesterSiteSearchUrl = standardTierSearch
+    ? searchUrl
+    : tierKeyIsPerplexity
+      ? searchUrl
+      : "https://api.perplexity.ai/search";
 
   // Rochester-site rows fetched this turn (kept for the Sources block even if
   // later evidence selection replaces searchResults).
@@ -1918,6 +1946,7 @@ export async function streamProTierAnswer({
             topicHint,
             queryRoute: { ...rochesterQueryRoute, kind: "service_policy" },
             perplexityApiKey: rochesterSiteSearchKey,
+            searchFn: webSearchFn,
             searchUrl: rochesterSiteSearchUrl,
             clientConfig,
             maxSearchResults,
@@ -1944,6 +1973,7 @@ export async function streamProTierAnswer({
             topicHint,
             queryRoute: rochesterQueryRoute,
             perplexityApiKey: rochesterSiteSearchKey,
+            searchFn: webSearchFn,
             searchUrl: rochesterSiteSearchUrl,
             clientConfig,
             maxSearchResults,
@@ -2209,6 +2239,7 @@ export async function streamProTierAnswer({
                 }
               : rochesterQueryRoute;
           const fallbackHits = await fetchRochesterRagPerplexityFallback({
+        searchFn: webSearchFn,
             userQuery,
             messages,
             topicHint,
@@ -2259,6 +2290,7 @@ export async function streamProTierAnswer({
       ? Promise.resolve([])
       : informationalTurn
         ? fetchRochesterInformationalEvidence({
+            searchFn: webSearchFn,
             userQuery,
             topicHint,
             queryRoute: rochesterQueryRoute,
@@ -2267,7 +2299,20 @@ export async function streamProTierAnswer({
             clientConfig,
             maxSearchResults,
           }).catch(() => [])
-        : Promise.resolve([]);
+        : isRochesterClient
+          ? Promise.resolve([])
+          : // AE / other clients: the tier's web search (Standard = Serper). This call
+            // was dropped in 065f4e3, which left AE Standard answering with no search.
+            (async () => {
+              let hits = await runSearch(searchQuery).catch((err) => {
+                console.warn("[web search] failed:", err?.message || err);
+                return [];
+              });
+              if (!hits?.length && topicHint && topicHint !== searchQuery) {
+                hits = await runSearch(topicHint).catch(() => []);
+              }
+              return hits || [];
+            })();
 
     if (usesRochesterCatalog(clientConfig)) {
       const perplexityDeadlineMs = 32_000;
@@ -2430,6 +2475,7 @@ export async function streamProTierAnswer({
       ragPerplexityFallbackTurn = true;
 
       const fallbackHits = await fetchRochesterRagPerplexityFallback({
+        searchFn: webSearchFn,
         userQuery,
         messages,
         topicHint,

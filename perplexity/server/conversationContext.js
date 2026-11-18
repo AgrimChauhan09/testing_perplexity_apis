@@ -608,6 +608,10 @@ export function formatTopicLabel(topicHint = "") {
 
 const COMPANY_FOLLOW_UP_PRONOUN =
   /\b(it|its|it's|they|them|their|this|that|these|those|same|above|there|which one|the first|the second)\b/i;
+/** "give me in detail", "elaborate", "more info" — asks for more on the previous answer. */
+const COMPANY_DETAIL_FOLLOW_UP =
+  /\b(in\s+details?|more\s+details?|detailed|details|elaborate|expand(\s+on)?|more\s+info(rmation)?|tell\s+me\s+more|full\s+(specs?|specifications|details)|explain\s+(more|further|them|it|these|those|both))\b/i;
+const COMPANY_DETAIL_NEW_TOPIC = /\babout\s+(?!(it|them|these|those|this|that|both|the\s+above)\b)\w+/i;
 const COMPANY_FOLLOW_UP_LEAD =
   /^(and|also|what about|how about|then|so|ok|okay|but|why|how|does|do|is|are|can|could|which|more|tell me more|explain)\b/i;
 const COMPANY_SPEC_FOLLOW_UP =
@@ -841,6 +845,7 @@ export function isCompanyFollowUp(text = "") {
   }
   if (/\b(cheapest|lowest price|most expensive|highest price|priciest)\b/i.test(q)) return true;
   if (COMPANY_FOLLOW_UP_PRONOUN.test(q)) return true;
+  if (COMPANY_DETAIL_FOLLOW_UP.test(q) && words <= 14 && !COMPANY_DETAIL_NEW_TOPIC.test(q)) return true;
   if (COMPANY_PROCUREMENT_FOLLOW_UP.test(q) && words <= 20) return true;
   if (/\b(can|could)\s+i\s+get\b/i.test(q) && /\d[\d,]*/.test(q)) return true;
   if (COMPANY_AVAILABILITY_FILTER_FOLLOW_UP.test(q) && words <= 16) return true;

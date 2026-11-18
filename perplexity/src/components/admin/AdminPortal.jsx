@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import AeIcon from "../AeIcon";
+import UsageDashboardPanel from "./UsageDashboardPanel";
 
 export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
   const [stats, setStats] = useState(null);
@@ -7,6 +8,7 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [view, setView] = useState("telemetry"); // "telemetry" | "usage"
 
   // Table filtering & search
   const [searchFilter, setSearchFilter] = useState("");
@@ -119,7 +121,9 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
           </div>
           <div>
             <h1 className="ae-admin-portal-title">Advanced Energy Admin Portal</h1>
-            <p className="ae-admin-portal-subtitle">Query Telemetry & Cache Analytics</p>
+            <p className="ae-admin-portal-subtitle">
+              {view === "usage" ? "LLM Usage, Tokens & Cost" : "Query Telemetry & Cache Analytics"}
+            </p>
           </div>
         </div>
 
@@ -133,6 +137,14 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
           >
             <AeIcon name="refresh" size={15} className={loading ? "ae-spin" : ""} />
             <span>{loading ? "Refreshing..." : "Refresh"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setView((v) => (v === "usage" ? "telemetry" : "usage"))}
+            className="ae-admin-btn-nav"
+          >
+            {view === "usage" ? "Query Telemetry" : "Usage & Cost"}
           </button>
 
           <button type="button" onClick={onBackToSearch} className="ae-admin-btn-nav">
@@ -152,8 +164,10 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
         </div>
       )}
 
+      {view === "usage" && <UsageDashboardPanel adminToken={adminToken} onUnauthorized={onLogout} />}
+
       {/* Main Dashboard Content */}
-      <main className="ae-admin-main-container">
+      <main className="ae-admin-main-container" hidden={view === "usage"}>
         {/* KPI Stats Overview Cards */}
         {stats && (
           <div className="ae-admin-stats-grid">
