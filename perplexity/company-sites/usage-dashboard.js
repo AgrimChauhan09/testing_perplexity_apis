@@ -460,18 +460,14 @@
     applyPreset("30d");
 
     function money(usd) {
+      // Costs are shown in USD only (the INR toggle was removed from the UI).
       const v = Number(usd) || 0;
-      if (state.currency === "INR") {
-        const inr = v * (Number(state.settings.usdInrRate) || 88);
-        const d = inr === 0 ? 2 : inr < 1 ? 4 : 2;
-        return `₹${inr.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
-      }
-      const d = v === 0 ? 2 : v < 0.01 ? 5 : v < 1 ? 4 : 2;
+      const d =v === 0 ? 2 : v < 0.01 ? 5 : v < 1 ? 4 : 2;
       return `$${v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
     }
     function moneyAxis(usd) {
-      const v = (Number(usd) || 0) * (state.currency === "INR" ? Number(state.settings.usdInrRate) || 88 : 1);
-      const sym = state.currency === "INR" ? "₹" : "$";
+      const v = Number(usd) || 0;
+      const sym = "$";
       if (v === 0) return `${sym}0`;
       if (v < 0.01) return `${sym}${v.toFixed(4)}`;
       if (v < 1) return `${sym}${v.toFixed(2)}`;
@@ -560,9 +556,6 @@
         ${selectHtml("ud-provider", "Provider", state.provider, [{ value: "all", label: "All providers" }, ...o.providers.map((p) => ({ value: p, label: providerName(p) }))])}
         ${selectHtml("ud-model", "Model", state.model, [{ value: "all", label: "All models" }, ...models.map((mm) => ({ value: mm.model, label: mm.model }))])}
         ${selectHtml("ud-user", "User", state.user, [{ value: "all", label: "All users" }, ...o.users.map((u) => ({ value: u.userId, label: u.userEmail || u.userId }))])}
-        <div class="ud-field"><label>Currency</label><div class="ud-seg" id="ud-cur">${["USD", "INR"]
-          .map((c) => `<button type="button" data-c="${c}" class="${state.currency === c ? "on" : ""}">${c}</button>`)
-          .join("")}</div></div>
         <div class="ud-spacer"></div>
         <button type="button" class="ud-btn" id="ud-export">Export CSV</button>
         <button type="button" class="ud-btn primary" id="ud-refresh">${state.loading ? "Loading…" : "Refresh"}</button>
@@ -811,15 +804,7 @@
 
     function pricingHtml() {
       const p = state.pricing;
-      const s = state.settings || {};
       return `<div class="ud-grid">
-        <div class="ud-panel"><h3>Currency</h3><div class="sub">All costs are stored in USD; INR is shown using this rate</div>
-          <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
-            <div class="ud-field"><label for="ud-rate">1 USD = ? INR</label><input id="ud-rate" type="number" min="1" step="0.01" value="${esc(s.usdInrRate)}"></div>
-            <button type="button" class="ud-btn primary" id="ud-rate-save">Save rate</button>
-          </div>
-          <div class="ud-note">${s.updatedAt ? `Last changed ${esc(fmtTime(s.updatedAt))}${s.updatedBy ? ` by ${esc(s.updatedBy)}` : ""}.` : "Default from USAGE_USD_INR_RATE (or 88)."}</div>
-        </div>
         <div class="ud-panel"><h3>How cost is calculated</h3>
           <div class="ud-note" style="margin-top:4px">
             • <b>OpenAI</b>: (input − cached) × input rate + cached × cached rate + output × output rate. Token counts come from the API's <code>usage</code> field (streams request <code>include_usage</code>).<br>
@@ -909,12 +894,6 @@
           load();
         })
       );
-      root.querySelectorAll("#ud-cur button").forEach((b) =>
-        b.addEventListener("click", () => {
-          state.currency = b.dataset.c;
-          render();
-        })
-      );
       for (const [sel, key] of [
         ["#ud-provider", "provider"],
         ["#ud-model", "model"],
@@ -961,17 +940,6 @@
       bindConvSearch(root, "ud-conv-global", { rows: null, open: (id) => openConversation(id, "") });
       on("#ud-allrates", "click", () => {
         state.showAllRates = !state.showAllRates;
-        render();
-      });
-      on("#ud-rate-save", "click", async () => {
-        const v = Number(root.querySelector("#ud-rate")?.value);
-        try {
-          const out = await api("/api/admin/usage/settings", { method: "PUT", body: JSON.stringify({ usdInrRate: v }) });
-          state.settings = out.settings;
-          state.error = "";
-        } catch (err) {
-          state.error = err.message;
-        }
         render();
       });
     }
