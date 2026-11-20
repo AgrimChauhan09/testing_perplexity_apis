@@ -11,6 +11,7 @@ import { cleanDocumentPages } from "../cleanText.js";
 import { SCANNED_CHARS_PER_PAGE } from "../config.js";
 import { extractPdfPages } from "../extractPdf.js";
 import { loadDoclingTables } from "./doclingTables.js";
+import { loadHiddenSpans } from "./hiddenText.js";
 import { loadOcrSidecarIfPresent } from "../ocrSidecars.js";
 import { extractPartCandidates, normalizePartKey } from "../partNumbers.js";
 import { deriveDocumentParts, normalizeManufacturerKey } from "../ragChunkMetadata.js";
@@ -197,7 +198,15 @@ async function extractWithOcr(doc, opts, log) {
     return null;
   });
   const replacementStats = { used: 0, rejected: 0 };
-  const extracted = await extractPdfPages(doc.pdfPath, { tableReplacements: docling?.byPage || null, replacementStats });
+  const hidden = await loadHiddenSpans(opts.hiddenTextDir, doc).catch(() => null);
+  const hiddenStats = { removed: 0, chars: 0 };
+  const extracted = await extractPdfPages(doc.pdfPath, {
+    tableReplacements: docling?.byPage || null,
+    replacementStats,
+    hiddenSpans: hidden?.byPage || null,
+    hiddenStats,
+  });
+  extracted.hiddenText = hidden ? { spans: hidden.spans, itemsRemoved: hiddenStats.removed, charsRemoved: hiddenStats.chars } : null;
   extracted.docling = docling
     ? { signature: docling.signature, flaggedPages: docling.pages.length, tablesUsed: replacementStats.used, tablesRejected: replacementStats.rejected }
     : null;
@@ -210,16 +219,27 @@ async function extractWithOcr(doc, opts, log) {
   const garbledPages = new Set(extracted.pages.filter((p) => isGarbledTextPage(p.text)).map((p) => Number(p.page)));
   if (!lowText && !garbledPages.size) return { ...extracted, ocr: null };
   if (garbledPages.size) log(`[v2] ${doc.documentId.slice(0, 12)} garbled text layer on page(s) ${[...garbledPages].join(",")} → OCR`);
-  // Existing sidecar from any copy of this document.
-  for (const id of doc.sourceFileIds) {
-    const side = await loadOcrSidecarIfPresent(doc.pdfDir, id).catch(() => null);
-    if (side?.pages?.length && !garbledPages.size) return { ...extracted, pages: side.pages, extractionMethod: "ocr_sidecar", ocr: { pages: side.pages.length, truncated: side.pages.length < extracted.pageCount } };
+  // Existing sidecar from any copy of this document. It goes through the SAME
+  // page-level merge as a fresh OCR run: replacing every page wholesale threw
+  // away good text layers (Miller MMP141: 3-page datasheet with plot pages →
+  // whole spec table replaced by OCR noise on a re-run).
+  let side = null;
+  let fromExisting = false;
+  if (!garbledPages.size) {
+    for (const id of doc.sourceFileIds) {
+      const s = await loadOcrSidecarIfPresent(doc.pdfDir, id).catch(() => null);
+      if (s?.pages?.length) {
+        side = s;
+        fromExisting = true;
+        break;
+      }
+    }
   }
-  if (opts.skipOcr || !autoOcrEnabled()) {
+  if (!side && (opts.skipOcr || !autoOcrEnabled())) {
     log(`[v2] ${doc.documentId.slice(0, 12)} low text (${extracted.totalChars} chars) — OCR skipped`);
     return { ...extracted, ocr: null };
   }
-  const side = await ensureAutoOcrSidecar(doc.pdfPath, doc.pdfDir, stem, { force: true }).catch(() => null);
+  if (!side) side = await ensureAutoOcrSidecar(doc.pdfPath, doc.pdfDir, stem, { force: true }).catch(() => null);
   if (side?.pages?.length) {
     const truncated = side.pages.length < extracted.pageCount;
     if (truncated) log(`[v2] ${doc.documentId.slice(0, 12)} OCR covered ${side.pages.length}/${extracted.pageCount} pages (RAG_OCR_MAX_PAGES)`);
@@ -238,7 +258,7 @@ async function extractWithOcr(doc, opts, log) {
       return p;
     });
     log(`[v2] ${doc.documentId.slice(0, 12)} OCR filled ${ocrPages}/${merged.length} image-only / garbled pages`);
-    return { ...extracted, pages: merged, extractionMethod: "ocr_auto", ocr: { pages: ocrPages, truncated } };
+    return { ...extracted, pages: merged, extractionMethod: ocrPages ? (fromExisting ? "ocr_sidecar" : "ocr_auto") : extracted.extractionMethod, ocr: { pages: ocrPages, truncated } };
   }
   return { ...extracted, ocr: null };
 }
@@ -302,8 +322,15 @@ export async function processDocument(doc, opts) {
   }
   const docPartKeys = new Set(parts.map(normalizePartKey));
   for (const p of products) if (p.productName) docPartKeys.add(normalizePartKey(p.productName));
+  // Catalogue names from the crawler mapping are trusted part identities even
+  // when short: SEI series "RV", "TR", "SM" (2 letters) and every series a
+  // shared PDF covers (aliases). Text-derived candidates keep the 3-char floor.
+  const catalogueKeys = new Set(
+    products.flatMap((p) => [p.series, p.productGeneric, ...(p.aliases || [])]).filter(Boolean).map(normalizePartKey).filter((k) => k.length >= 2)
+  );
+  for (const k of catalogueKeys) docPartKeys.add(k);
   const baseKeys = [...new Set(products.flatMap((p) => [p.productGeneric, p.series]).filter(Boolean).map(normalizePartKey))].filter((k) => k.length >= 4);
-  const mpns = [...docPartKeys].filter((k) => k.length >= 3).slice(0, 256);
+  const mpns = [...docPartKeys].filter((k) => k.length >= 3 || catalogueKeys.has(k)).slice(0, 256);
 
   const relatedProducts = products.map((p) => ({
     productId: p.productId || null,
@@ -373,6 +400,7 @@ export async function processDocument(doc, opts) {
       extractionMethod: extracted.extractionMethod,
       ocr: extracted.ocr,
       docling: extracted.docling || null,
+      hiddenText: extracted.hiddenText || null,
       outlineEntries: (extracted.outline || []).length,
       sectionSource: sections[0]?.source || "none",
       removedBoilerplate: removed.slice(0, 20),

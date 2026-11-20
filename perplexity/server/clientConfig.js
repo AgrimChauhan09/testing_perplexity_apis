@@ -16,18 +16,18 @@ export function resolveCanonicalClientId(clientId) {
 }
 
 /** Clients with live semantic cache (Chroma qa_turn + normalization). Miller excluded for now. */
-export const SEMANTIC_CACHE_CLIENT_IDS = new Set(["sei-electronics", "litt_0259c6c4"]);
+export const SEMANTIC_CACHE_CLIENT_IDS = new Set(["litt_0259c6c4"]);
 /** Cosine distance 0.12 ≈ 88% similarity for pure vector hits (see cacheNormalization.js). */
 export const SEMANTIC_CACHE_MAX_DISTANCE = 0.12;
 
 const DYNAMIC_CLIENTS = new Map();
 
 /**
- * AE: cache off. Miller: cache off (live Perplexity only). SEI + Littelfuse + MongoDB companies: semantic cache on.
+ * AE, Miller, SEI: cache off (datasheet RAG). Littelfuse + MongoDB companies: semantic cache on.
  */
 export function isSemanticCacheClient(clientId) {
   const id = String(clientId || "").trim();
-  if (!id || id === DEFAULT_CLIENT_ID || id === "miller-mmic") return false;
+  if (!id || id === DEFAULT_CLIENT_ID || id === "miller-mmic" || id === "sei-electronics") return false;
   if (SEMANTIC_CACHE_CLIENT_IDS.has(id)) return true;
   return !Object.prototype.hasOwnProperty.call(CLIENTS, id);
 }
@@ -184,6 +184,9 @@ export const CLIENTS = {
     // Temporary hardcoded admin — replace with real auth later
     adminEmail: "admin@millermmic.com",
     adminPassword: "miller123",
+    // Own admin login + Miller-only telemetry in the Admin Portal (without this
+    // flag the portal fell back to the global ADMIN_EMAIL / ADMIN_PASSWORD).
+    separateAdmin: true,
   },
   "sei-electronics": {
     domains: ["seielect.com"],
@@ -204,6 +207,8 @@ export const CLIENTS = {
     // Temporary hardcoded admin — replace with real auth later
     adminEmail: "admin@seielect.com",
     adminPassword: "sei123",
+    // Own admin login + SEI-only telemetry and Usage & Cost in the Admin Portal.
+    separateAdmin: true,
   },
   "rochester-electronics": {
     domains: ["rocelec.com"],

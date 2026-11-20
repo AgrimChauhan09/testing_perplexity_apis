@@ -45,7 +45,8 @@ const OUTPUT_FIELDS = [
 const shared = new Map();
 let sharedEmbedder = null;
 function deps(target) {
-  const key = String(target || "").toLowerCase() === "ae" ? "ae" : "rochester";
+  const t = String(target || "").toLowerCase();
+  const key = t === "ae" || t === "miller" || t === "sei" ? t : "rochester";
   if (!shared.has(key)) {
     const cfg = loadMilvusConfig(process.env, { target: key });
     // Same model + dtype as the ingest (v2EmbedderEnv) — query and document

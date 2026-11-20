@@ -11,7 +11,7 @@ import "../loadEnv.js";
 import { loadTransformersJs } from "../transformersShared.js";
 import { createTokenMeasure, processDocument } from "./processDocument.js";
 
-const { outDir, model, budget, skipOcr, doclingDir } = workerData;
+const { outDir, model, budget, skipOcr, doclingDir, hiddenTextDir } = workerData;
 // v2 OCRs whole documents by default (v1 capped at 120 pages); truncation is
 // still recorded in the document meta and reported by the audit.
 process.env.RAG_OCR_MAX_PAGES = process.env.RAG_V2_OCR_MAX_PAGES || "500";
@@ -44,7 +44,7 @@ parentPort.on("message", async (doc) => {
   const logs = [];
   try {
     const measure = await getMeasure();
-    const result = await processDocument(doc, { measure, budget, skipOcr, doclingDir, log: (m) => logs.push(m) });
+    const result = await processDocument(doc, { measure, budget, skipOcr, doclingDir, hiddenTextDir, log: (m) => logs.push(m) });
     await writeShard(result);
     parentPort.postMessage({ ok: true, documentId: doc.documentId, meta: result.meta, ms: Date.now() - t0, logs });
   } catch (err) {

@@ -81,7 +81,13 @@
     return "standard";
   }
 
+  // data-plans="off": no paid plans (Miller MMIC, like Advanced Energy) —
+  // Standard, Pro and Max / Deep Research are open to everyone, no locks,
+  // no upgrade / sign-in footer.
+  const openTiers = /^(off|open|none|false|0)$/i.test(String(widget.dataset.plans || "").trim());
+
   function canAccess(mode, plan) {
+    if (openTiers) return true;
     const m = normalizeMode(mode);
     const p = normalizePlan(plan);
     if (m === "pro") return p === "pro" || p === "max";
@@ -96,10 +102,11 @@
     return "Standard";
   }
 
+  // Subtitles can be set per site: data-tier-standard / data-tier-pro / data-tier-max.
   const MODES = [
-    { id: "standard", label: "Standard", subtitle: "Serper live search + Groq 120B synthesis" },
-    { id: "pro", label: "Pro", subtitle: "Search API + Gpt — grounded structured answers" },
-    { id: "agent", label: "Max", subtitle: "Deep Search — expert multi-step research" },
+    { id: "standard", label: "Standard", subtitle: widget.dataset.tierStandard || "Live web search + GPT-4.1 mini synthesis" },
+    { id: "pro", label: "Pro", subtitle: widget.dataset.tierPro || "Search API + Gpt — grounded structured answers" },
+    { id: "agent", label: "Max", subtitle: widget.dataset.tierMax || "Deep Search — expert multi-step research" },
   ];
 
   const domain = (widget.dataset.domains || "the catalog").split(",")[0].trim() || "the catalog";
@@ -112,7 +119,7 @@
       suffix: "",
       tagline: "Keep chatting with essential catalog coverage",
       features: [
-        `Live search on ${domain} + Groq 120B`,
+        `Live search on ${domain} + GPT-4.1 mini`,
         "Fewer sources per answer",
         "Shorter conversation memory",
         "Free for all users",
@@ -158,7 +165,7 @@
         firstName: raw.firstName || "",
         lastName: raw.lastName || "",
         plan: normalizePlan(raw.plan),
-        mode: normalizeMode(raw.mode),
+        mode: normalizeMode(raw.mode || widget.dataset.defaultMode),
       };
     } catch {
       return {
@@ -168,7 +175,7 @@
         firstName: "",
         lastName: "",
         plan: "free",
-        mode: "standard",
+        mode: normalizeMode(widget.dataset.defaultMode),
       };
     }
   }
@@ -227,6 +234,7 @@
   style.textContent = `
     .se-tier-foot { margin-top: auto; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
     .se-left-collapsed .se-tier-foot { display: none; }
+    .se-tier-foot[hidden] { display: none; }
     .se-tier-upgrade {
       width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;
       border: 1px solid color-mix(in srgb, var(--se-accent) 45%, #fff);
@@ -448,6 +456,7 @@
     <button type="button" class="se-tier-upgrade" data-tier="upgrade">✦ Upgrade plan</button>
     <div data-tier="account"></div>
   `;
+  if (openTiers) foot.hidden = true;
   left.appendChild(foot);
 
   const modeCluster = document.createElement("div");
@@ -684,8 +693,8 @@
     authModal.querySelector("[data-tier='auth-sub']").textContent = pendingPlan
       ? `Sign in or create an account to upgrade to ${planLabel(pendingPlan)}.`
       : signup
-        ? `Create your ${companyName} account to save your plan and unlock Pro and Max search.`
-        : `Sign in to continue with ${companyName} search and your plan.`;
+        ? `Create your ${companyName} account ${openTiers ? "to keep your chats and keep asking" : "to save your plan and unlock Pro and Max search"}.`
+        : `Sign in to continue with ${companyName} search${openTiers ? "" : " and your plan"}.`;
     const submitBtn = authModal.querySelector("[data-tier='auth-submit']");
     submitBtn.disabled = authSubmitting;
     submitBtn.textContent = authSubmitting
@@ -703,6 +712,8 @@
   }
 
   function openPricing() {
+    // No plans on this site: the pricing cards never open.
+    if (openTiers) return;
     upgradeError = "";
     pricing.hidden = false;
     render();
@@ -717,7 +728,33 @@
     }, 60);
   }
 
+  // data-guest-limit="100": guests (not signed in) get that many questions per
+  // browser, then the sign-in modal — same rule as the Advanced Energy app.
+  const guestLimit = Number(widget.dataset.guestLimit || 0);
+  const GUEST_COUNT_KEY = `se_guest_questions_${clientId}`;
+  function guestCount() {
+    try {
+      return Number(localStorage.getItem(GUEST_COUNT_KEY) || 0) || 0;
+    } catch {
+      return 0;
+    }
+  }
+
   window.__seBeforeSearch = function () {
+    if (guestLimit > 0 && !auth.token) {
+      const used = guestCount();
+      if (used >= guestLimit) {
+        formError = `You've used your ${guestLimit} free guest questions. Sign in or create an account to keep asking.`;
+        authModal.hidden = false;
+        render();
+        return false;
+      }
+      try {
+        localStorage.setItem(GUEST_COUNT_KEY, String(used + 1));
+      } catch {
+        /* storage blocked: no limit */
+      }
+    }
     if (canAccess(effectiveSearchMode(), auth.plan)) return true;
     openPricing();
     return false;

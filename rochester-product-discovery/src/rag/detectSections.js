@@ -4,7 +4,15 @@
 const SECTION_PATTERNS = [
   { name: "Features", re: /^(?:\d+\.?\s*)?(?:key\s+)?features\b/i },
   { name: "Description", re: /^(?:\d+\.?\s*)?(?:general\s+)?description\b/i },
-  { name: "Applications", re: /^(?:\d+\.?\s*)?applications?\b/i },
+  { name: "Applications", re: /^(?:\d+\.?\s*)?(?:typical\s+)?applications?\b/i },
+  // RF / MMIC datasheets (Miller MMIC …)
+  { name: "Electrical Specifications", re: /^(?:\d+\.?\s*)?electrical (?:specifications?|performance)\b/i },
+  { name: "Measurement Plots", re: /^(?:\d+\.?\s*)?(?:measurement|measured|typical performance) (?:plots?|data|curves)\b/i },
+  { name: "Outline Drawing", re: /^(?:\d+\.?\s*)?(?:outline|mechanical|die) (?:drawing|outline|dimensions?)\b/i },
+  { name: "Pad Description", re: /^(?:\d+\.?\s*)?(?:pad|bond(?:ing)? pad|port) (?:description|configuration|assignments?)\b/i },
+  { name: "Assembly Diagram", re: /^(?:\d+\.?\s*)?(?:assembly (?:diagram|drawing)|application circuit|biasing (?:procedure|sequence))\b/i },
+  { name: "Truth Table", re: /^(?:\d+\.?\s*)?(?:truth table|control (?:voltage|logic|truth) table)\b/i },
+  { name: "Mounting & Bonding", re: /^(?:\d+\.?\s*)?(?:mounting|die attach|wire bonding|handling)\b.*\b(?:techniques?|precautions?|guidelines?|bonding)\b/i },
   { name: "Absolute Maximum Ratings", re: /^(?:\d+\.?\s*)?absolute maximum ratings/i },
   { name: "Recommended Operating Conditions", re: /^(?:\d+\.?\s*)?recommended operating conditions/i },
   { name: "Electrical Characteristics", re: /^(?:\d+\.?\s*)?electrical characteristics/i },

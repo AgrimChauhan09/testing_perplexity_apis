@@ -61,9 +61,13 @@ def _converter():
 
 
 def _runs(pages):
+    # Consecutive pages are converted together, at most DOCLING_MAX_RUN_PAGES
+    # per run (default 2): document_timeout applies to one conversion, and a
+    # 13-page run of dense tables (SEI datasheets) timed out and lost tables.
+    max_run = max(1, int(os.environ.get("DOCLING_MAX_RUN_PAGES", "2")))
     runs = []
     for p in sorted(set(pages)):
-        if runs and p == runs[-1][1] + 1:
+        if runs and p == runs[-1][1] + 1 and runs[-1][1] - runs[-1][0] + 1 < max_run:
             runs[-1][1] = p
         else:
             runs.append([p, p])
@@ -75,7 +79,10 @@ def _run(job):
     side_path = os.path.join(out, job["stem"] + ".tables.json")
     try:
         with open(side_path, encoding="utf-8") as f:
-            if json.load(f).get("sha256") == job["sha256"]:
+            old = json.load(f)
+            # Skip only when the sidecar is for these bytes AND already covers
+            # every page asked now (an empty / narrower sidecar is redone).
+            if old.get("sha256") == job["sha256"] and set(job["pages"]) <= set(old.get("pages") or []):
                 return {"stem": job["stem"], "skipped": True}
     except (OSError, ValueError):
         pass

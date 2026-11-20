@@ -200,7 +200,7 @@ async function main() {
                   lastDocument: { documentId: msg.documentId, fileName: d.fileName, rows: msg.rows },
                   failuresThisRun: failures.length,
                   updatedAt: new Date().toISOString(),
-                  howToContinue: `node src/rag/milvus/ingestMilvus.js --out ${path.relative(process.cwd(), opts.out) || "."} --collection ${collection}${cfg.target === "ae" ? " --target ae" : ""}  (finished documents are skipped)`,
+                  howToContinue: `node src/rag/milvus/ingestMilvus.js --out ${path.relative(process.cwd(), opts.out) || "."} --collection ${collection}${cfg.target !== "rochester" ? ` --target ${cfg.target}` : ""}  (finished documents are skipped)`,
                 },
                 null,
                 1

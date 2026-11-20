@@ -1,3 +1,4 @@
+import { enterRagProfile, ragProfileForClient } from "./ragProfile.js";
 import fs from "fs";
 import path from "path";
 import {
@@ -343,15 +344,20 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         } catch (e) { }
         const clientConfig = getClientConfig(requestPayload.client_id || requestPayload.clientId);
         const isAdvancedEnergy = clientConfig.clientId === "advanced-energy";
-        if (isAdvancedEnergy) {
-          // AE tiers: Standard = web search API + LLM; Pro = Milvus datasheet RAG
+        // Datasheet-RAG clients (Advanced Energy, Miller MMIC …): brand, Milvus
+        // target and crawler mapping for the rest of this request (ragProfile.js).
+        const ragProfile = ragProfileForClient(clientConfig);
+        const datasheetRag = Boolean(ragProfile);
+        if (datasheetRag) {
+          enterRagProfile(ragProfile);
+          // Tiers: Standard = web search API + LLM; Pro = Milvus datasheet RAG
           // + LLM (web search only as a fallback); Max = Perplexity Agent API.
-          const aeTier = normalizeSearchMode(requestPayload.search_mode || requestPayload.searchMode);
-          requestPayload.ae_retrieval_mode = aeTier === "standard" ? "web" : "milvus_rag";
+          const ragTier = normalizeSearchMode(requestPayload.search_mode || requestPayload.searchMode);
+          requestPayload.ae_retrieval_mode = ragTier === "standard" ? "web" : "milvus_rag";
         }
-        // AE "RAG Milvus" mode works like Rochester: evidence comes only from our
+        // "RAG Milvus" mode works like Rochester: evidence comes only from our
         // own datasheet RAG, so no Serper / Perplexity search key is required.
-        const aeRagOnly = isAdvancedEnergy && resolveAeRetrievalMode(requestPayload) === "milvus_rag";
+        const aeRagOnly = datasheetRag && resolveAeRetrievalMode(requestPayload) === "milvus_rag";
         const officialUrls = (citations) =>
           filterOfficialCitations(citations, clientConfig).map((source) => source.url);
         const telemetryIdentity = {
@@ -401,9 +407,9 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           getUserById,
         });
 
-        // Advanced Energy has no paid plans: Pro and Max (Deep Research) are open to
-        // everyone, guests included. Other clients keep their plan checks.
-        const planGated = clientConfig.clientId !== "advanced-energy";
+        // Advanced Energy / Miller MMIC have no paid plans: Pro and Max (Deep
+        // Research) are open to everyone, guests included. Other clients keep their plan checks.
+        const planGated = !datasheetRag;
 
         if (planGated && !toolMode && searchMode === "pro") {
           const accessError = proAccessError(userPlan);

@@ -5,6 +5,7 @@ import {
   resolveAeSystemPromptForGroundedGroq,
 } from "./aeSearchConfig.js";
 import { filterOfficialCitations, getClientConfig, resolveSystemPrompt } from "./clientConfig.js";
+import { currentRagProfile, isDatasheetRagClient } from "./ragProfile.js";
 import {
   buildAgentResearchRules,
   buildFollowUpInstruction,
@@ -518,7 +519,7 @@ function clientName(clientConfig) {
  * company-neutral rules, rather than AE's power-supply text rewritten by regex.
  */
 export function groundedPromptForClient(clientConfig, { agent = false } = {}) {
-  if (!clientConfig || clientConfig.clientId === "advanced-energy") {
+  if (!clientConfig || isDatasheetRagClient(clientConfig)) {
     return agent ? resolveAeSystemPromptForAgent() : resolveAeSystemPromptForGroundedGroq();
   }
   const companyName = clientName(clientConfig);
@@ -728,14 +729,14 @@ export function buildSearchEvidenceFallback(
 export function buildProSynthesisPayload(
   requestPayload = {},
   searchBlock = "",
-  model = "openai/gpt-oss-120b",
+  model = "gpt-4.1-mini",
   options = {}
 ) {
   const { budget = null, synthesizer = "groq" } = options;
   const clientConfig = options.clientConfig || getClientConfig();
   const incoming = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   const nonSystem = incoming.filter((m) => m && m.role !== "system");
-  const system = clientConfig.clientId === "advanced-energy"
+  const system = isDatasheetRagClient(clientConfig)
     ? (synthesizer === "perplexity"
       ? resolveAeSystemPrompt()
       : resolveAeSystemPromptForGroundedGroq())
@@ -808,14 +809,14 @@ export function buildProSynthesisPayload(
       "Answer ONLY what was asked — 2 to 4 short sentences, plain prose (no ## headings, no tables, no bullet lists, no design/safety/mechanical sections, no related questions, no source lists).\n" +
       "Give exact numbers from the snippets. For output power include forced-air vs convection ratings when relevant.\n";
   } else {
-    const companyFollowUp = clientConfig.clientId !== "advanced-energy" && options.isFollowUp;
+    const companyFollowUp = !isDatasheetRagClient(clientConfig) && options.isFollowUp;
     bodyInstructions =
       (companyFollowUp
         ? buildFollowUpInstruction(topicLabel)
         : isFollowUp && topicLabel
           ? `Follow-up about ${topicLabel}. Stay on topic.\n`
           : "") +
-      (clientConfig.clientId !== "advanced-energy" && topicLabel && !options.isFollowUp
+      (!isDatasheetRagClient(clientConfig) && topicLabel && !options.isFollowUp
         ? `The subject of this question is ${topicLabel}. Only report facts the results attribute to ${topicLabel}.\n`
         : "") +
       `Use ONLY the numbered live search results from ${clientConfig.domains[0]} below.\n` +
@@ -827,7 +828,7 @@ export function buildProSynthesisPayload(
       "End with ## Related questions (4–6 bullets). No --- horizontal rules. No bare URLs in the body.\n";
   }
 
-  if (clientConfig.clientId === "advanced-energy" && options.aeTurnInstructions) {
+  if (isDatasheetRagClient(clientConfig) && options.aeTurnInstructions) {
     // Turn-specific style (comparison table, troubleshooting steps, short answer)
     // placed last so it overrides the generic length guidance above.
     bodyInstructions = `${bodyInstructions}\n${options.aeTurnInstructions}\n`;
@@ -1156,7 +1157,7 @@ export async function streamProTierAnswer({
   const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   let { userQuery, searchQuery, topicHint, isFollowUp, isNarrowFollowUp } =
     resolveGroundedSearchQuery(messages, {
-      advancedEnergy: clientConfig.clientId === "advanced-energy",
+      advancedEnergy: isDatasheetRagClient(clientConfig),
     });
   let rochesterConversationalAnswer = null;
   let rochesterRagRequestOpts = null;
@@ -1190,7 +1191,7 @@ export async function streamProTierAnswer({
   let aeIntent = null; // LLM turn understanding (aeIntentClassifier.js)
   let aeTurnInstructions = "";
   // AE_CONVERSATION_RULES=0 disables the zero-LLM greeting / goodbye / document rules.
-  if (clientConfig.clientId === "advanced-energy" && !/^(0|false|off|no)$/i.test(String(process.env.AE_CONVERSATION_RULES ?? "1").trim())) {
+  if (isDatasheetRagClient(clientConfig) && !/^(0|false|off|no)$/i.test(String(process.env.AE_CONVERSATION_RULES ?? "1").trim())) {
     // Greetings / thanks / document-link requests: answered without retrieval
     // or synthesis (no 25 s RAG round trip, no unrelated "Official sources").
     const aeTurn = classifyAeUserTurn(userQuery, messages);
@@ -1217,7 +1218,9 @@ export async function streamProTierAnswer({
       isNarrowFollowUp,
     });
   }
-  const advancedEnergy = clientConfig.clientId === "advanced-energy";
+  // AE and every other datasheet-RAG client (Miller MMIC …) share this path;
+  // brand / Milvus target / mapping come from the request's RAG profile.
+  const advancedEnergy = isDatasheetRagClient(clientConfig);
   if (clientConfig.clientId === "rochester-electronics") {
     catalogListContinuation = resolveCatalogListContinuation(messages, userQuery);
   }
@@ -2526,7 +2529,7 @@ export async function streamProTierAnswer({
   // A requirement search (parametric turn) is not about the part an earlier
   // answer named: scoping its candidates to that part threw away every new
   // verified match (OPA333 / OPA350 filtered out for "5962-9453402MCA").
-  if (clientConfig.clientId !== "advanced-energy" && topicHint && !catalogDiscoveryTurn && !parametricContext) {
+  if (!isDatasheetRagClient(clientConfig) && topicHint && !catalogDiscoveryTurn && !parametricContext) {
     const comparisonParts = requestedComparison.pair || [];
     if (comparisonParts.length >= 2) {
       // topicHint is the first comparison MPN. Do not use the regular
@@ -2960,7 +2963,7 @@ export async function streamProTierAnswer({
 
   const configuredBudget = parseBudgetFromEnv(readEnvVar || (() => ""), initialEnv || {});
   let budget =
-    clientConfig.clientId === "advanced-energy"
+    isDatasheetRagClient(clientConfig)
       ? configuredBudget
       : {
           ...configuredBudget,
@@ -3000,7 +3003,7 @@ export async function streamProTierAnswer({
         : snippetLimitFromBudget(budget);
   // Datasheets are appended after the search hits, so without ranking they are
   // the first thing the input-size trim throws away.
-  let evidence = clientConfig.clientId === "advanced-energy"
+  let evidence = isDatasheetRagClient(clientConfig)
     ? searchResults
     : rankSearchResultsForQuery(searchResults, searchQuery || userQuery);
   // The ranker drops rows that do not mention the active part; Rochester
@@ -3201,7 +3204,7 @@ export async function streamProTierAnswer({
       /openrouter\.ai/i.test(synthesisUrl)
     ) {
       console.warn(
-        "[Synthesis] OpenRouter billing error (402); retrying with LLM_SYNTHESIS_FALLBACK / GROQ_API_KEY"
+        "[Synthesis] OpenRouter billing error (402); retrying with LLM_SYNTHESIS_FALLBACK (OpenAI-compatible)"
       );
       const fallbackPayload = { ...synthPayload, model: synthesisFallback.model };
       try {
@@ -3510,10 +3513,16 @@ export async function streamProTierAnswer({
   // AE numeric grounding: every spec value must be in the evidence the writer
   // saw; comparison-table cells must be in THAT product's evidence.
   if (aeGroundingCheck && String(accumulatedText || "").trim()) {
+    // Miller discovery turns name no product up front; check each candidate
+    // part's table row against THAT part's own datasheet chunks.
+    const groundingProducts =
+      currentRagProfile().id === "miller" && !aeSpecProducts.length
+        ? [...new Set((aeMilvusOut?.rows || []).map((r) => r.series).filter(Boolean))].slice(0, 8)
+        : aeSpecProducts;
     const grounded = verifyAeAnswerGrounding(accumulatedText, {
       evidenceText: searchBlock,
       rows: aeMilvusOut?.rows || [],
-      products: aeSpecProducts,
+      products: groundingProducts,
       specByProduct: aeSpecOut?.products || null,
       question: userQuery,
       undocumentedFeature: aeSpecRowsMissing(aeSpecOut),

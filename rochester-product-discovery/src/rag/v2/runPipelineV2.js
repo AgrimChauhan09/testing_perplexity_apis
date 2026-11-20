@@ -38,6 +38,10 @@ function parseArgs(argv) {
     else if (a === "--force") o.force = true;
     else if (a === "--skip-ocr") o.skipOcr = true;
     else if (a === "--docling") o.doclingDir = path.resolve(argv[++i]);
+    else if (a === "--hidden-text") o.hiddenTextDir = path.resolve(argv[++i]);
+    else if (a === "--no-text-dedupe") o.noTextDedupe = true;
+    else if (a === "--boilerplate-keep-data") o.boilerplateKeepData = true;
+    else if (a === "--boilerplate-min-docs") o.boilerplateMinDocs = Number(argv[++i]) || undefined;
   }
   if (!o.concurrency) o.concurrency = Math.max(1, Math.min(6, os.cpus().length - 1));
   return o;
@@ -131,7 +135,7 @@ async function main() {
   let nextIdx = 0;
   await writeProgress({ status: "running" });
   const workers = Array.from({ length: Math.min(opts.concurrency, todo.length || 1) }, () =>
-    new Worker(path.join(__dirname, "worker.js"), { workerData: { outDir: opts.out, model, budget, skipOcr: opts.skipOcr, doclingDir: opts.doclingDir || null } })
+    new Worker(path.join(__dirname, "worker.js"), { workerData: { outDir: opts.out, model, budget, skipOcr: opts.skipOcr, doclingDir: opts.doclingDir || null, hiddenTextDir: opts.hiddenTextDir || null } })
   );
   await new Promise((resolve) => {
     if (!todo.length) return resolve();
@@ -170,10 +174,12 @@ async function main() {
   await Promise.all(workers.map((w) => w.terminate()));
 
   // Near-duplicate documents by text (different bytes, same datasheet text).
-  const dedupe = await dedupeByText(opts.out, { log: console.log });
+  // --no-text-dedupe: every PDF keeps its own chunks (part variants whose
+  // datasheets differ only in a few values must not be merged away).
+  const dedupe = opts.noTextDedupe ? { skipped: true } : await dedupeByText(opts.out, { log: console.log });
   console.log("[v2] text dedupe", dedupe);
   // Corpus-wide boilerplate (same chunk text in ≥5 documents) → not evidence.
-  const boilerplate = await tagCorpusBoilerplate(opts.out, { log: console.log });
+  const boilerplate = await tagCorpusBoilerplate(opts.out, { log: console.log, keepData: Boolean(opts.boilerplateKeepData), ...(opts.boilerplateMinDocs ? { minDocs: opts.boilerplateMinDocs } : {}) });
 
   const summary = {
     pipelineVersion: PIPELINE_VERSION,

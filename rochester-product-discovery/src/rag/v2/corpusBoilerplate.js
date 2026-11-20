@@ -15,7 +15,19 @@ import path from "node:path";
 
 import { BOILERPLATE_MIN_DOCS } from "./config.js";
 
-export async function tagCorpusBoilerplate(outDir, { minDocs = BOILERPLATE_MIN_DOCS, log = console.log } = {}) {
+/**
+ * keepData: a repeated chunk that carries data — a table row or several numbers
+ * (family selection tables, truth tables, assembly notes) — is NOT boilerplate.
+ * Every part's datasheet repeats its family table; tagging all copies would
+ * drop that table from the index entirely. Only data-free text (legal notices)
+ * is tagged then.
+ */
+export function chunkCarriesData(text = "") {
+  const body = String(text).replace(/^\[[^\]\n]*\]\s*/, "");
+  return /\S \| \S/.test(body) || (body.match(/\d/g) || []).length >= 6;
+}
+
+export async function tagCorpusBoilerplate(outDir, { minDocs = BOILERPLATE_MIN_DOCS, keepData = false, log = console.log } = {}) {
   const docsDir = path.join(outDir, "docs");
   const metaFiles = (await fs.readdir(docsDir)).filter((f) => f.endsWith(".meta.json"));
   const live = [];
@@ -39,7 +51,7 @@ export async function tagCorpusBoilerplate(outDir, { minDocs = BOILERPLATE_MIN_D
     const rows = (await fs.readFile(shard, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
     let changed = false;
     for (const c of rows) {
-      const isBoiler = boiler.has(c.content_hash);
+      const isBoiler = boiler.has(c.content_hash) && !(keepData && chunkCarriesData(c.text));
       if (isBoiler && c.content_type !== "boilerplate") {
         c.content_type_base = c.content_type;
         c.content_type = "boilerplate";
