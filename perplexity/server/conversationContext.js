@@ -1,3 +1,4 @@
+import { currentRagProfile } from "./ragProfile.js";
 import {
   collectRecentAssistantProductOrder,
   collectRecommendedMpnsFromThread,
@@ -1178,7 +1179,7 @@ export function resolveGroundedSearchQuery(messages = [], options = {}) {
   if (topicHint && !hintsInQuestion.includes(topicHint)) {
     const label = formatTopicLabel(topicHint);
     searchQuery =
-      `${label} ${userQuery} Advanced Energy official datasheet specifications`.trim();
+      `${label} ${userQuery} ${currentRagProfile().brand} official datasheet specifications`.trim();
   } else if (followUp && topicHint) {
     searchQuery = `${formatTopicLabel(topicHint)} ${userQuery}`.replace(/\s+/g, " ").trim();
   }

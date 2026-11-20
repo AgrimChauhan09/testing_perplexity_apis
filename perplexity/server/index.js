@@ -1823,6 +1823,35 @@ app.listen(PORT, "0.0.0.0", () => {
       } catch (err) {
         console.warn("[AE RAG] warm-up failed:", err?.message || err);
       }
+      // Miller MMIC collection lives on the same (AE) cluster; warm its client too.
+      // MILLER_MILVUS_WARMUP=0 disables.
+      if (!/^(0|false|off|no)$/i.test(String(process.env.MILLER_MILVUS_WARMUP ?? "1").trim())) {
+        const t1 = Date.now();
+        try {
+          const { searchAeDatasheetsMilvus } = await import("./aeMilvusRag.js");
+          const { runWithRagProfile, RAG_PROFILES } = await import("./ragProfile.js");
+          const out = await runWithRagProfile(RAG_PROFILES.miller, () =>
+            searchAeDatasheetsMilvus("MML011 noise figure", { topK: 2, timeoutMs: 120_000 })
+          );
+          console.log(`[Miller RAG] warm-up done in ${Date.now() - t1} ms (${out?.rows?.length || 0} rows${out?.error ? `, ${out.error}` : ""})`);
+        } catch (err) {
+          console.warn("[Miller RAG] warm-up failed:", err?.message || err);
+        }
+      }
+      // SEI / Stackpole collection (same AE cluster). SEI_MILVUS_WARMUP=0 disables.
+      if (!/^(0|false|off|no)$/i.test(String(process.env.SEI_MILVUS_WARMUP ?? "1").trim())) {
+        const t2 = Date.now();
+        try {
+          const { searchAeDatasheetsMilvus } = await import("./aeMilvusRag.js");
+          const { runWithRagProfile, RAG_PROFILES } = await import("./ragProfile.js");
+          const out = await runWithRagProfile(RAG_PROFILES.sei, () =>
+            searchAeDatasheetsMilvus("RMCF0603 power rating", { topK: 2, timeoutMs: 120_000 })
+          );
+          console.log(`[SEI RAG] warm-up done in ${Date.now() - t2} ms (${out?.rows?.length || 0} rows${out?.error ? `, ${out.error}` : ""})`);
+        } catch (err) {
+          console.warn("[SEI RAG] warm-up failed:", err?.message || err);
+        }
+      }
     }, 2_000);
   }
 

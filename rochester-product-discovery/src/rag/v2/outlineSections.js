@@ -28,7 +28,11 @@ function pathFor(stack) {
  * @returns {{ section: string, sectionPath: string, startPage: number, lines: {text:string,page:number}[], text: string, source: "outline"|"heuristic" }[]}
  */
 export function sectionsFromOutline(pages = [], outline = []) {
-  const entries = (outline || []).filter((e) => e.title && Number.isFinite(e.page));
+  // PowerPoint-made PDFs (Miller MMIC) carry placeholder bookmarks
+  // "Slide Number 1…" — no section information, use page headings instead.
+  const entries = (outline || []).filter(
+    (e) => e.title && Number.isFinite(e.page) && !/^\s*(slide(\s+number)?|page|幻灯片(编号)?|スライド(番号)?)\s*\d+\s*$/i.test(e.title)
+  );
   if (entries.length < MIN_OUTLINE_ENTRIES) {
     return detectSectionsFromPages(pages).map((s) => ({ ...s, sectionPath: s.section, source: "heuristic" }));
   }

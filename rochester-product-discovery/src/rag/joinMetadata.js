@@ -30,6 +30,8 @@ export function buildDocumentProductIndex(mappingRows = []) {
       productUrl: row.productUrl || null,
       // "DataSheet" (default) / "TechnicalReference" / "Brochure" / … (AE crawler)
       documentType: row.documentType || null,
+      // Every series / part one shared PDF covers (SEI allSeries, Miller otherPartNumbers).
+      aliases: [...new Set([...(Array.isArray(row.allSeries) ? row.allSeries : []), ...(Array.isArray(row.otherPartNumbers) ? row.otherPartNumbers : [])])],
     };
     if (!byDocumentId.has(documentId)) byDocumentId.set(documentId, []);
     byDocumentId.get(documentId).push(product);

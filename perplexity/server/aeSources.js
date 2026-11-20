@@ -5,6 +5,8 @@
  * which de-duplicated by URL and so kept only the first chunk of each PDF.
  */
 
+import { currentRagProfile } from "./ragProfile.js";
+
 const safeUrl = (u) => String(u || "").replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/ /g, "%20");
 const safeLabel = (s) => String(s || "").replace(/[[\]]/g, "").replace(/\s+/g, " ").trim();
 
@@ -30,7 +32,7 @@ export function buildAeOfficialSources(rows = [], { max = 6 } = {}) {
   const products = new Map();
   for (const r of rows || []) {
     const p = String(r?.productUrl || "").trim();
-    if (r?.aeMilvus && /^https?:\/\//i.test(p) && !products.has(p)) products.set(p, safeLabel(r.series || "Advanced Energy"));
+    if (r?.aeMilvus && /^https?:\/\//i.test(p) && !products.has(p)) products.set(p, safeLabel(r.series || currentRagProfile().brand));
   }
   const lines = [];
   for (const [url, d] of docs) {
@@ -40,7 +42,7 @@ export function buildAeOfficialSources(rows = [], { max = 6 } = {}) {
   }
   for (const [url, series] of products) {
     if (lines.length >= max) break;
-    lines.push(`- [${series} series product page](${safeUrl(url)})`);
+    lines.push(`- [${series} ${currentRagProfile().productPageLabel}](${safeUrl(url)})`);
   }
   for (const w of web) {
     if (lines.length >= max) break;

@@ -11,6 +11,7 @@ import fs from "node:fs";
 
 import { extractPartCandidates } from "./partNumbers.js";
 import { aeDocumentsForModel } from "./aeConversation.js";
+import { currentRagProfile, profileEnv } from "./ragProfile.js";
 
 const RAG_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 
@@ -65,15 +66,17 @@ function joinAeModelNames(query = "") {
 
 // Series names of the ingested AE datasheets (crawler mapping) → exact match
 // against the query's words: "TREK 20/20C-HS" → "Trek 20/20C-HS".
-const AE_MAPPING_PATH = new URL("../datasheets_AE/ae_datasheet_mapping.json", import.meta.url);
+// One index per RAG profile (AE series names, Miller part numbers …).
 const BRANDS = /^(trek|ultravolt|impac|mikron|luxtron|thyro)\s+/i;
 const keyOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-let seriesIndex = null;
-function aeSeriesIndex() {
+const seriesIndexes = new Map();
+function aeSeriesIndex(profile = currentRagProfile()) {
+  let seriesIndex = seriesIndexes.get(profile.id);
   if (seriesIndex) return seriesIndex;
   seriesIndex = new Map();
+  seriesIndexes.set(profile.id, seriesIndex);
   try {
-    const rows = JSON.parse(fs.readFileSync(AE_MAPPING_PATH, "utf8")).mapping || [];
+    const rows = JSON.parse(fs.readFileSync(profile.mappingPath, "utf8")).mapping || [];
     for (const r of rows) {
       const name = String(r.series || r.productName || "").trim();
       if (!name) continue;
@@ -85,9 +88,15 @@ function aeSeriesIndex() {
       add(keyOf(name.replace(BRANDS, ""))); // "610E" for "Trek 610E"
       add(keyOf(name.replace(/\s+series\b.*$/i, ""))); // "Impac IGA 6/23"
       add(keyOf(name.replace(BRANDS, "").replace(/\s+series\b.*$/i, ""))); // "IGA 6/23"
+      // SEI: digit-less catalogue series ("CSR", "RMCF", "RNCP") of every shared
+      // PDF. 3+ characters only — 2-letter keys ("tr", "sm") would match words.
+      for (const s of Array.isArray(r.allSeries) ? r.allSeries : []) {
+        const k = keyOf(s);
+        if (k.length >= 3 && !seriesIndex.has(k)) seriesIndex.set(k, s);
+      }
     }
   } catch (err) {
-    console.warn("[AE RAG] series index unavailable:", err?.message || err);
+    console.warn(`[${profile.logTag} RAG] series index unavailable:`, err?.message || err);
   }
   return seriesIndex;
 }
@@ -134,9 +143,17 @@ function pageLabel(r) {
   return Number.isFinite(e) && e > p ? `pp. ${p}-${e}` : `p. ${p}`;
 }
 
+export function isSiteRoot(url = "") {
+  try {
+    return /^\/?$/.test(new URL(String(url)).pathname);
+  } catch {
+    return false;
+  }
+}
+
 /** Milvus row → search-result row (formatSearchResultsBlock / citations shape). */
 export function aeMilvusRowToSearchResult(r) {
-  const series = r.product_generic || r.product_name || "Advanced Energy";
+  const series = r.product_generic || r.product_name || currentRagProfile().brand;
   const where = [r.section_path || r.section, pageLabel(r)].filter(Boolean).join(", ");
   // The chunk header names the real document kind ("[CSV2000 technical
   // reference | Advanced Energy | …]") — a TRN page is not "the datasheet".
@@ -145,8 +162,9 @@ export function aeMilvusRowToSearchResult(r) {
     title: `${docName}${where ? ` — ${where}` : ""}`,
     docName,
     where,
-    // Product (series) page on advancedenergy.com — shown next to the PDF.
-    productUrl: r.product_url || "",
+    // Product (series) page — shown next to the PDF. A bare site root (SEI has no
+    // per-series page URL) is not a product page.
+    productUrl: isSiteRoot(r.product_url) ? "" : r.product_url || "",
     url: r.datasheet_url || "",
     snippet: String(r.text || "").trim(),
     sourceType: "datasheet",
@@ -166,7 +184,8 @@ export function aeMilvusRowToSearchResult(r) {
  * Top datasheet chunks for an AE question. Never throws — a Milvus outage
  * falls back to the web-search evidence path.
  */
-export async function searchAeDatasheetsMilvus(query, { topK = Number(process.env.AE_MILVUS_TOP_K || 6), timeoutMs = Number(process.env.AE_MILVUS_TIMEOUT_MS || 45_000), series: seriesHint = "" } = {}) {
+export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv("MILVUS_TOP_K", 6)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)), series: seriesHint = "" } = {}) {
+  const profile = currentRagProfile();
   const q = normalizeAeQuery(query);
   if (!q) return { rows: [], ms: 0, error: null };
   const t0 = Date.now();
@@ -184,18 +203,18 @@ export async function searchAeDatasheetsMilvus(query, { topK = Number(process.en
       mpn: series || null,
       ...(documentIds.length ? { documentIds } : {}),
       topK: Math.min(Math.max(1, topK), 12),
-      target: "ae",
+      target: profile.milvusTarget,
     });
-    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`AE Milvus timeout after ${timeoutMs} ms`)), timeoutMs));
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`${profile.logTag} Milvus timeout after ${timeoutMs} ms`)), timeoutMs));
     const { results, mpnKey, mpnFiltered } = await Promise.race([work, timeout]);
     const rows = results.map(aeMilvusRowToSearchResult).filter((r) => r.snippet);
     console.info(
-      "[AE RAG] milvus retrieve",
+      `[${profile.logTag} RAG] milvus retrieve`,
       JSON.stringify({ query: q.slice(0, 160), series: mpnKey, mpnFiltered, hits: rows.length, ms: Date.now() - t0 })
     );
     return { rows, ms: Date.now() - t0, series: mpnKey, mpnFiltered, error: null };
   } catch (err) {
-    console.warn("[AE RAG] milvus retrieve failed:", err?.message || err);
+    console.warn(`[${profile.logTag} RAG] milvus retrieve failed:`, err?.message || err);
     return { rows: [], ms: Date.now() - t0, error: err?.message || String(err) };
   }
 }
@@ -205,7 +224,7 @@ export async function searchAeDatasheetsMilvus(query, { topK = Number(process.en
  * scoped to ONE series, so the second product's chunks never came back), then
  * interleaved so every product is represented in the evidence.
  */
-export async function searchAeComparisonMilvus(products = [], query = "", { perProduct = Number(process.env.AE_COMPARE_TOP_K || 4), timeoutMs = Number(process.env.AE_MILVUS_TIMEOUT_MS || 45_000) } = {}) {
+export async function searchAeComparisonMilvus(products = [], query = "", { perProduct = Number(profileEnv("COMPARE_TOP_K", 4)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)) } = {}) {
   const list = [...new Set((products || []).map((p) => String(p || "").trim()).filter(Boolean))].slice(0, 3);
   if (list.length < 2) return searchAeDatasheetsMilvus(query, { series: list[0] || "", timeoutMs });
   const t0 = Date.now();
@@ -236,6 +255,6 @@ export async function searchAeComparisonMilvus(products = [], query = "", { perP
     }
   });
   const error = outs.every((o) => o?.error) ? outs[0].error : null;
-  console.info("[AE RAG] comparison retrieve", JSON.stringify({ products: list, hits: rows.length, perProduct: outs.map((o) => o?.rows?.length || 0), ms: Date.now() - t0 }));
+  console.info(`[${currentRagProfile().logTag} RAG] comparison retrieve`, JSON.stringify({ products: list, hits: rows.length, perProduct: outs.map((o) => o?.rows?.length || 0), ms: Date.now() - t0 }));
   return { rows, ms: Date.now() - t0, series: list.join(" | "), mpnFiltered: outs.some((o) => o?.mpnFiltered), error };
 }

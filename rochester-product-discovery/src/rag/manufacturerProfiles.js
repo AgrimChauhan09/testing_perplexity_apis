@@ -105,6 +105,36 @@ export const MANUFACTURER_PROFILES = {
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
+  // Miller MMIC (millermmic.com) — crawled by src/miller/crawlMillerDatasheets.js
+  // into perplexity/datasheets_miller (pdfs/<Group>/<Category>/MILLER_<PN>_datasheet.pdf).
+  // v2 output output/rag_v2_miller, Milvus target "miller" (RE cluster creds).
+  miller: {
+    id: "miller",
+    label: "Miller MMIC (millermmic.com)",
+    pdfDir: path.join(RAG_ROOT, "..", "perplexity", "datasheets_miller", "pdfs"),
+    pdfDirRecursive: true,
+    outputDir: path.join(RAG_ROOT, "output", "rag", "miller"),
+    mappingPath: path.join(RAG_ROOT, "..", "perplexity", "datasheets_miller", "miller_datasheet_mapping.json"),
+    defaultManufacturer: "Miller MMIC",
+    chromaCollection: "miller_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+  // SEI / Stackpole Electronics (seielect.com) — crawled by src/sei/crawlSeiDatasheets.js
+  // into perplexity/sei_stackpole (pdfs/<Family>/<Technology>/<file>.pdf).
+  // v2 output output/rag_v2_sei, Milvus target "sei" (Advanced Energy cluster).
+  sei: {
+    id: "sei",
+    label: "Stackpole Electronics (seielect.com)",
+    pdfDir: path.join(RAG_ROOT, "..", "perplexity", "sei_stackpole", "pdfs"),
+    pdfDirRecursive: true,
+    outputDir: path.join(RAG_ROOT, "output", "rag", "sei"),
+    mappingPath: path.join(RAG_ROOT, "..", "perplexity", "sei_stackpole", "sei_datasheet_mapping.json"),
+    defaultManufacturer: "Stackpole Electronics",
+    chromaCollection: "sei_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
   onsemi: {
     id: "onsemi",
     label: "onsemi",

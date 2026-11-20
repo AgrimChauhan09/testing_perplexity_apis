@@ -21,6 +21,8 @@
  */
 import { createHash } from "node:crypto";
 
+import { currentRagProfile } from "./ragProfile.js";
+
 export const AE_INTENTS = [
   "product_discovery",
   "specification",
@@ -38,31 +40,46 @@ export function aeIntentClassifierEnabled(env = process.env) {
   return !/^(0|false|off|no)$/i.test(String(env.AE_INTENT_CLASSIFIER ?? "1").trim());
 }
 
-const SYSTEM_PROMPT = `You route messages for the Advanced Energy (advancedenergy.com) technical product-support assistant. Advanced Energy makes AC-DC and DC-DC power supplies (e.g. LCM, LPP, NCF, MINT, CSV, CSU, CoolX, iMP, NeoPower), medical power, high-voltage modules and amplifiers (UltraVolt, Trek), RF / plasma power, SCR power controllers (Thyro), pyrometers and thermal imaging (Impac, Mikron, Luxtron) and test / measurement instruments.
+// What the company makes — first paragraph of the router prompt, per RAG profile.
+const COMPANY_LINES = {
+  ae: `You route messages for the Advanced Energy (advancedenergy.com) technical product-support assistant. Advanced Energy makes AC-DC and DC-DC power supplies (e.g. LCM, LPP, NCF, MINT, CSV, CSU, CoolX, iMP, NeoPower), medical power, high-voltage modules and amplifiers (UltraVolt, Trek), RF / plasma power, SCR power controllers (Thyro), pyrometers and thermal imaging (Impac, Mikron, Luxtron) and test / measurement instruments.`,
+  miller: `You route messages for the Miller MMIC (millermmic.com) technical product-support assistant. Miller MMIC makes GaAs / GaN / InP RF and microwave MMICs, sold as bare die and in QFN / ceramic packages, with part numbers such as MML011 / MML806 (low-noise amplifiers), MM3014 / MM3030A (driver amplifiers), MMP145 / MMGP526 (power and GaN power amplifiers), MMG020 (gain blocks), MMW517 (distributed amplifiers), MMSG020 (switches), MM5003 / MM5019 (digital attenuators), MM6021T (phase shifters), MMX016 (mixers), MMD016 (power dividers), MMC101 (couplers), MME527 (equalizers), MMF130 (filters), MFA1001 (fixed attenuators), MLT005 (limiters), MM4001 (frequency multipliers), MMFD004 (frequency dividers), MMV10 (VCOs) and MM7004 (true-time-delay). Package variants add a suffix (MML011Q3B, MM3014Q3A).`,
+};
+COMPANY_LINES.sei = `You route messages for the Stackpole Electronics (SEI, seielect.com) technical product-support assistant. Stackpole makes passive components: thick-film chip resistors (RMCF, RMCP, RMCA, RMCS, RMEF …), thin-film (RNCP, RNCF, RNCS …), metal-film / foil / oxide / carbon-film / carbon-composition resistors (RNF, RNMF, MG, CF, RC …), current-sense and metal-strip shunts (CSR, CSRN, CSS, CSSH, CSRT, HCJ …), wirewound (WW, RW …), high-voltage (HVC, HVA, RHC …), pulse / anti-surge and fusible resistors, jumpers (JW), varistors (RV, ZV, SV, MLV …) and multilayer ceramic capacitors (CML). A part number is a series plus a size / code (RMCF0603, CSR1206, RNCP0805).`;
+const DOMAIN_WORDS = { ae: "power / thermal / RF engineering support", miller: "RF / microwave engineering support", sei: "resistor / varistor / capacitor engineering support" };
+const DISCOVERY_EXAMPLES = {
+  ae: '"a 300 W medical supply", "what do you have for plasma etch"',
+  miller: '"an LNA for 2-18 GHz", "a GaN PA with 10 W output at X band"',
+  sei: '"a 1 W 2512 current-sense resistor under 10 mΩ", "a 0402 thin-film resistor with 25 ppm TCR"',
+};
+
+function systemPromptFor(P = currentRagProfile()) {
+  return `${COMPANY_LINES[P.id] || COMPANY_LINES.ae}
 
 Classify the LATEST user message, using the conversation to resolve references ("it", "its", "that one", "the second model", "same for the 48 V version").
 
 Return ONLY a JSON object:
 {"intent": "<product_discovery | specification | datasheet | pinout | comparison | troubleshooting | clarification_needed | out_of_scope | conversational | other>",
- "products": ["<AE model / series names this turn is about, exactly as written in the conversation, most relevant first; [] if none>"],
+ "products": ["<${P.shortBrand} model / series / part numbers this turn is about, exactly as written in the conversation, most relevant first; [] if none>"],
  "is_follow_up": <true | false>,
  "standalone_query": "<the latest message rewritten as one self-contained question with every reference replaced by the product name; keep the user's exact ask; do not answer it>",
  "clarification_question": "<only for clarification_needed: one short question asking for the missing detail; else empty>",
  "answer_depth": "<short | detailed>"}
 
 Intent definitions:
-- product_discovery: find / recommend / list AE products for requirements or an application ("a 300 W medical supply", "what do you have for plasma etch").
+- product_discovery: find / recommend / list ${P.shortBrand} products for requirements or an application (${DISCOVERY_EXAMPLES[P.id] || DISCOVERY_EXAMPLES.ae}).
 - specification: a spec / rating / feature / compliance / mechanical question about identified product(s).
 - datasheet: the user wants the datasheet, manual, technical reference or another document itself (a link / file / "as evidence"), not a value from it.
 - pinout: pin assignment, connector, signal or wiring question.
 - comparison: compare two or more products, or "difference between X and Y", or "which is better for ...".
 - troubleshooting: something is not working, a fault / alarm / LED / shutdown / unexpected behaviour, or how to diagnose / fix / configure.
 - clarification_needed: a technical question that cannot be answered because the product is not named and cannot be resolved from the conversation, e.g. "what is the efficiency?" as the first message. Do NOT use it when the conversation already identifies the product.
-- out_of_scope: not about Advanced Energy products or power / thermal / RF engineering support (weather, sports, general chit-chat questions, coding help, other companies' products, personal advice).
+- out_of_scope: not about ${P.brand} products or ${DOMAIN_WORDS[P.id] || DOMAIN_WORDS.ae} (weather, sports, general chit-chat questions, coding help, other companies' products, personal advice).
 - conversational: greetings, thanks, goodbyes, declining further help ("no I don't want anything", "leave it"), acknowledgements.
-- other: anything else about Advanced Energy (company, support contacts, general engineering concepts related to AE products).
+- other: anything else about ${P.brand} (company, support contacts, general engineering concepts related to ${P.shortBrand} products).
 
 answer_depth is "short" for a single value or yes/no question, "detailed" for explanations, comparisons, discovery and troubleshooting.`;
+}
 
 const CACHE_TTL_MS = 120_000;
 const cache = new Map();
@@ -81,7 +98,7 @@ function threadTail(messages = []) {
 }
 
 function cacheKey(userQuery, tail) {
-  return createHash("sha1").update(`${String(userQuery).trim().toLowerCase()}\n${JSON.stringify(tail)}`).digest("hex");
+  return createHash("sha1").update(`${currentRagProfile().id}\n${String(userQuery).trim().toLowerCase()}\n${JSON.stringify(tail)}`).digest("hex");
 }
 
 export function parseAeIntentJson(text = "") {
@@ -127,7 +144,7 @@ export async function classifyAeTurnWithLlm({ userQuery, messages = [], callChat
       temperature: 0,
       max_tokens: 260,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: systemPromptFor() },
         { role: "user", content: JSON.stringify({ conversation: tail, latest_message: q }) },
       ],
     });
@@ -149,6 +166,9 @@ export async function classifyAeTurnWithLlm({ userQuery, messages = [], callChat
  */
 export function aeTurnStyleInstructions(intent) {
   if (!intent) return "";
+  const P = currentRagProfile();
+  const rf = P.id === "miller";
+  const passive = P.id === "sei";
   const lines = [];
   const products = intent.products?.length ? intent.products.join(", ") : "";
   if (intent.standaloneQuery && intent.isFollowUp) {
@@ -159,28 +179,54 @@ export function aeTurnStyleInstructions(intent) {
     case "comparison":
       lines.push(
         "COMPARISON TURN: open with 1-2 sentences naming the key difference, then ONE markdown table: first column Parameter, then exactly one column per product with the product name as the column header, one row per spec that the sources give for at least one product (write \"not stated\" for the other). Then at most 3 bullets on when to choose which. Do not pad with unrelated sections.\n" +
+          (P.id !== "ae"
+            ? "If the question names parameters (e.g. power rating and resistance range), the table has ONLY those parameters (plus the rows the same table row gives with them, like TCR next to a resistance range) — no dimensions, packaging or test data unless asked.\n"
+            : "") +
           "PRODUCT ISOLATION: fill each product's column ONLY from the STRUCTURED SPEC ROWS listed under that product and from numbered sources whose title names that product. Never copy a value from one product's rows into another product's column, even when the products look alike. When a value differs by model variant (e.g. a suffix letter or output voltage), name the variant in the cell."
       );
       break;
     case "troubleshooting":
       lines.push(
-        "TROUBLESHOOTING TURN: give the likely causes and a numbered list of checks / steps taken from the sources (protection behaviour, LED / alarm meaning, signal levels, PMBus status bits, derating). Say clearly when the documentation does not cover the symptom and suggest contacting Advanced Energy support. No marketing sections."
+        rf
+          ? "TROUBLESHOOTING TURN: give the likely causes and a numbered list of checks / steps taken from the sources (bias sequence and gate / drain voltages, supply current, absolute maximum ratings, input power limits, die attach / bonding / grounding, thermal resistance, ESD handling). Say clearly when the documentation does not cover the symptom and suggest contacting Miller MMIC support. No marketing sections."
+          : passive
+          ? "TROUBLESHOOTING TURN: give the likely causes and a numbered list of checks taken from the sources (power derating vs ambient temperature, max working / overload voltage, pulse / surge limits, solder profile and storage, TCR drift, moisture). Say clearly when the documentation does not cover the symptom and suggest contacting Stackpole support. No marketing sections."
+          : "TROUBLESHOOTING TURN: give the likely causes and a numbered list of checks / steps taken from the sources (protection behaviour, LED / alarm meaning, signal levels, PMBus status bits, derating). Say clearly when the documentation does not cover the symptom and suggest contacting Advanced Energy support. No marketing sections."
       );
       break;
     case "pinout":
-      lines.push("PINOUT TURN: answer with ONE table with columns Pin | Signal | Function for the asked connector only — the Pin column must hold the pin number exactly as the sources give it (e.g. PIN 6). Then one line naming the mating connector if the sources give it. No other sections.");
+      lines.push(
+        rf
+          ? "PINOUT TURN: answer with ONE table with columns Pad / Pin | Function | Description exactly as the pad description table gives it (pad numbers, RFIN / RFOUT / Vd / Vg / GND, bias and blocking-capacitor notes). No other sections."
+          : passive
+          ? "DIMENSIONS / MARKING TURN: answer with ONE table of the asked size's dimensions, land pattern or marking exactly as the sheet gives it (units as printed). No other sections."
+          : "PINOUT TURN: answer with ONE table with columns Pin | Signal | Function for the asked connector only — the Pin column must hold the pin number exactly as the sources give it (e.g. PIN 6). Then one line naming the mating connector if the sources give it. No other sections."
+      );
       break;
     case "product_discovery":
       lines.push(
-        "DISCOVERY TURN: recommend only AE series that the sources show meeting the stated requirements, in one table (Series | Key ratings | Why it fits). Do not list generic examples that do not match the requirements."
+        rf
+          ? "DISCOVERY TURN: recommend only Miller MMIC parts that the sources show meeting the stated requirements, in one table (Part | Frequency | Gain / key ratings | Package | Why it fits). Do not list generic examples that do not match the requirements."
+          : passive
+          ? "DISCOVERY TURN: recommend only Stackpole series / sizes that the sources show meeting the stated requirements, in one table (Series / size | Power | Max. voltage | TCR | Resistance range | Tolerance | Why it fits). Do not list generic examples that do not match the requirements."
+          : "DISCOVERY TURN: recommend only AE series that the sources show meeting the stated requirements, in one table (Series | Key ratings | Why it fits). Do not list generic examples that do not match the requirements."
       );
       break;
     case "specification":
     case "other":
       lines.push(
-        "SPECIFICATION TURN (research-grade answer): open with the direct answer — exact value(s) with units — in 1-2 sentences and say which document, section and page it comes from (use the source titles, e.g. \"CSV datasheet — Ordering Information, p. 3\"). " +
-          "Then ## Key details: 3-8 bullets with values from the SAME parameter family as the question (for an output-voltage question: other outputs, currents, set-point tolerance, adjustment range, regulation, ripple; for an efficiency question: efficiency at other loads / lines, power factor). " +
-          "Do NOT list environmental, MTBF, altitude, humidity or compliance data unless the question asks about them. " +
+        (rf
+          ? "SPECIFICATION TURN (research-grade answer): open with the direct answer — exact value(s) with units, saying whether each is Min, Typ or Max and the test condition (frequency band, TA, Vd / Id) — in 1-2 sentences and say which document, section and page it comes from (use the source titles, e.g. \"MML011 datasheet — Electrical Specifications, p. 1\"). " +
+            "Then ## Key details: 3-8 bullets with values from the SAME parameter family as the question (for a gain question: gain flatness, frequency band, reverse isolation; for a power question: P1dB, Psat, OIP3, PAE, supply current; for a noise question: noise figure across the band, gain). " +
+            "Keep the Min / Typ / Max column of every value exactly as the table gives it — a value in the Typ column is typical, never call it minimum or maximum. " +
+            "Do NOT list absolute maximum ratings, bonding or packaging data unless the question asks about them. "
+          : passive
+          ? "SPECIFICATION TURN (research-grade answer): open with the direct answer — exact value(s) with units for the asked size / part (power rating with its reference temperature, max working / overload voltage, TCR with its resistance range and tolerance) — in 1-2 sentences and say which specification sheet and page it comes from (use the source titles, e.g. \"RMCF / RMCP Specification Sheet — Electrical Specifications, p. 1\"). " +
+            "Then ## Key details: 3-8 bullets with values from the SAME row / parameter family as the question (for a TCR question: every TCR band with its resistance range and tolerance; for a power question: power at 70 °C, derating, max working and overload voltage, jumper current). " +
+            "Take values only from the asked size's row(s) — never from the neighbouring size. Do NOT list mechanical, packaging or reliability-test data unless the question asks about them. "
+          : "SPECIFICATION TURN (research-grade answer): open with the direct answer — exact value(s) with units — in 1-2 sentences and say which document, section and page it comes from (use the source titles, e.g. \"CSV datasheet — Ordering Information, p. 3\"). " +
+            "Then ## Key details: 3-8 bullets with values from the SAME parameter family as the question (for an output-voltage question: other outputs, currents, set-point tolerance, adjustment range, regulation, ripple; for an efficiency question: efficiency at other loads / lines, power factor). " +
+            "Do NOT list environmental, MTBF, altitude, humidity or compliance data unless the question asks about them. ") +
           "Add ## Notes only when the sources state a condition that changes the asked value; otherwise omit it. No marketing filler, no unrelated sections."
       );
       break;
@@ -201,7 +247,7 @@ export function aeTurnStyleInstructions(intent) {
     "CONFLICTS: if two documents of the same product state different values for the same parameter (e.g. datasheet vs technical reference, or a ⚠ CONFLICT line), show both values with their documents and say they differ — do not silently pick one."
   );
   lines.push(
-    "USER CLAIMS: if the user's message asserts a value or feature (\"it gives 500 W, right?\", \"it has PMBus\"), check it against the sources first: confirm it with the source, correct it with the documented value, or say the documents do not state it. Never agree with an unsupported claim."
+    `USER CLAIMS: if the user's message asserts a value or feature (${rf ? '"it has 20 dB gain, right?", "it works up to 40 GHz"' : passive ? '"RMCF0603 is 0.25 W, right?", "it has ±50 ppm TCR"' : '"it gives 500 W, right?", "it has PMBus"'}), check it against the sources first: confirm it with the source, correct it with the documented value, or say the documents do not state it. Never agree with an unsupported claim.`
   );
   lines.push("Do not repeat generic product example lists.");
   return lines.join("\n");

@@ -16,8 +16,8 @@ import {
   isConversationalSmallTalk,
   isPureConversationalAcknowledgement,
 } from "./rochesterConversationalIntent.js";
+import { currentRagProfile } from "./ragProfile.js";
 
-const AE_MAPPING_PATH = new URL("../datasheets_AE/ae_datasheet_mapping.json", import.meta.url);
 const keyOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 const TYPE_LABEL = {
@@ -40,19 +40,21 @@ const TYPE_ORDER = Object.keys(TYPE_LABEL);
 const mdUrl = (u) => String(u || "").replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/ /g, "%20");
 const typeKey = (t) => keyOf(t || "DataSheet") || "datasheet";
 
-let docs = null;
-let docsMtime = 0;
+// Per RAG profile (AE, Miller …): { docs, mtime }.
+const docIndexes = new Map();
 /** Mapping rows with the model keys each document covers. Reloaded when the file changes. */
-export function aeDocumentIndex() {
+export function aeDocumentIndex(profile = currentRagProfile()) {
+  const cached = docIndexes.get(profile.id) || { docs: null, mtime: 0 };
   let mtime = 0;
   try {
-    mtime = fs.statSync(AE_MAPPING_PATH).mtimeMs;
+    mtime = fs.statSync(profile.mappingPath).mtimeMs;
   } catch {
-    return docs || [];
+    return cached.docs || [];
   }
-  if (docs && mtime === docsMtime) return docs;
+  if (cached.docs && mtime === cached.mtime) return cached.docs;
+  let docs = cached.docs;
   try {
-    const rows = JSON.parse(fs.readFileSync(AE_MAPPING_PATH, "utf8")).mapping || [];
+    const rows = JSON.parse(fs.readFileSync(profile.mappingPath, "utf8")).mapping || [];
     docs = rows
       .filter((r) => r.datasheetUrl)
       .map((r) => {
@@ -66,12 +68,28 @@ export function aeDocumentIndex() {
             if (k.length >= 4 && /[a-z]/.test(k) && /\d/.test(k)) keys.add(k);
           }
         }
+        // Miller: one datasheet per part number — the part itself is a key
+        // ("MM5002-R", "MML011Q3B"), and it may be letters-only after the digits.
+        if (r.partNumber) keys.add(keyOf(r.partNumber));
         const seriesKey = keyOf(r.series);
-        return { ...r, typeKey: typeKey(r.documentType), keys: [...keys], seriesKey };
+        // SEI: digit-less catalogue series ("RMCF", "CSR", "RV") and every series a
+        // shared PDF covers; a part number is the series + size code (RMCF0603).
+        const seriesKeys = Array.isArray(r.allSeries) ? [...new Set(r.allSeries.map(keyOf).filter((k) => k.length >= 2))] : [];
+        // Series named in the PDF file itself ("SEI-RMCF_RMCP" → rmcf, rmcp) win ties
+        // over documents merely listed under the series (engineering kits).
+        const stemKeys = new Set(String(r.localPdfStem || "").split(/[-_\s]+/).map(keyOf).filter(Boolean));
+        // A bare site root (SEI mapping has no per-series page) is not a product page.
+        let productUrl = r.productUrl;
+        try {
+          if (productUrl && /^\/?$/.test(new URL(productUrl).pathname)) productUrl = "";
+        } catch {
+          /* keep */
+        }
+        return { ...r, productUrl, typeKey: typeKey(r.documentType), keys: [...keys], seriesKey, seriesKeys, stemKeys };
       });
-    docsMtime = mtime;
+    docIndexes.set(profile.id, { docs, mtime });
   } catch (err) {
-    console.warn("[AE conversation] mapping unavailable:", err?.message || err);
+    console.warn(`[${profile.logTag} conversation] mapping unavailable:`, err?.message || err);
     docs = docs || [];
   }
   return docs;
@@ -88,7 +106,26 @@ export function aeModelMentions(text = "") {
     if (NOT_MODEL.test(raw)) continue;
     if (!out.includes(raw)) out.push(raw);
   }
+  // Digit-less catalogue series written in capitals ("CSR", "RMCF", "RV") —
+  // only for profiles whose mapping lists them (SEI); AE / Miller unchanged.
+  const series = catalogueSeriesKeys();
+  if (series.size) {
+    for (const m of String(text).matchAll(/\b[A-Z][A-Z-]{1,9}\b/g)) {
+      const raw = m[0];
+      if (series.has(keyOf(raw)) && !out.some((o) => keyOf(o).startsWith(keyOf(raw)))) out.push(raw);
+    }
+  }
   return out;
+}
+
+const seriesKeyCache = new Map();
+function catalogueSeriesKeys(profile = currentRagProfile()) {
+  const docs = aeDocumentIndex(profile);
+  const hit = seriesKeyCache.get(profile.id);
+  if (hit && hit.docs === docs) return hit.keys;
+  const keys = new Set(docs.flatMap((d) => d.seriesKeys || []));
+  seriesKeyCache.set(profile.id, { docs, keys });
+  return keys;
 }
 
 /**
@@ -98,7 +135,8 @@ export function aeModelMentions(text = "") {
  */
 export function aeDocumentsForModel(model = "") {
   const want = keyOf(model);
-  if (want.length < 3) return { match: "", docs: [] };
+  // 2 characters only for an exact catalogue series ("RV", "TR"); scored below.
+  if (want.length < 2) return { match: "", docs: [] };
   let best = 0;
   const scored = [];
   for (const d of aeDocumentIndex()) {
@@ -109,6 +147,12 @@ export function aeDocumentsForModel(model = "") {
       else if (k.startsWith(want) && want.length >= 4) score = Math.max(score, want.length - 0.5);
     }
     if (d.seriesKey && d.seriesKey === want) score = Math.max(score, want.length + 50);
+    for (const sk of d.seriesKeys || []) {
+      const own = d.stemKeys?.has(sk) ? 1 : 0;
+      if (sk === want) score = Math.max(score, sk.length + 100 + own);
+      // "rmcf0603" → series "rmcf"; "csr1206" → "csr" (longest series prefix wins: "rmcp" vs "rm").
+      else if (want.startsWith(sk) && /^\d/.test(want.slice(sk.length))) score = Math.max(score, sk.length + 10 + own);
+    }
     if (score >= 4) {
       scored.push({ d, score });
       best = Math.max(best, score);
@@ -127,7 +171,7 @@ const ASK_RE =
   /\b(give|share|send|provide|show|attach|link|get|need|want|download|where|can\s+i\s+(?:get|find|see)|do\s+you\s+have|is\s+there)\b/i;
 // A spec question that merely mentions the datasheet goes to RAG ("what does the datasheet say about ripple").
 const SPEC_RE =
-  /\b(voltage|current|power|efficiency|ripple|noise|temperature|isolation|leakage|dimension|weight|pin(?:out)?s?|connector|mtbf|derating|protection|ovp|ocp|rating|spec(?:ification)?s?\s+(?:of|for)|what\s+is|how\s+(?:much|many|does)|compare|difference)\b/i;
+  /\b(voltage|current|power|efficiency|ripple|noise|temperature|isolation|leakage|dimension|weight|pin(?:out)?s?|connector|mtbf|derating|protection|ovp|ocp|rating|gain|p1db|psat|oip3|ip3|nf|return\s+loss|vswr|insertion\s+loss|attenuation|phase|frequency|bandwidth|spec(?:ification)?s?\s+(?:of|for)|what\s+is|how\s+(?:much|many|does)|compare|difference)\b/i;
 
 export function isAeDocumentRequest(text = "") {
   const q = String(text || "").trim();
@@ -166,18 +210,19 @@ function wantedTypes(q) {
 }
 
 export function buildAeDocumentAnswer(userQuery = "", messages = [], modelOverride = "") {
+  const P = currentRagProfile();
   const model = String(modelOverride || "").trim() || resolveThreadModel(userQuery, messages);
   if (!model) {
     return (
-      "Which Advanced Energy model do you need the documentation for? " +
-      "Send the model or series name (for example **CSV2000BP-3**, **LCM300** or **MINT1275**) and I will share the official datasheet and related documents."
+      `Which ${P.brand} model do you need the documentation for? ` +
+      `Send the model or series name (for example ${P.exampleModelsLong}) and I will share the official datasheet and related documents.`
     );
   }
   const { docs: found } = aeDocumentsForModel(model);
   if (!found.length) {
     return (
-      `I could not find an official Advanced Energy document for **${model}** in the indexed library. ` +
-      "Please check the model name, or open the product search on [advancedenergy.com](https://www.advancedenergy.com/en-us/products/)."
+      `I could not find an official ${P.brand} document for **${model}** in the indexed library. ` +
+      `Please check the model name, or open the product search on [${P.domain}](${P.siteUrl}).`
     );
   }
   const types = wantedTypes(userQuery);
@@ -194,13 +239,13 @@ export function buildAeDocumentAnswer(userQuery = "", messages = [], modelOverri
   const seriesNote = series && keyOf(series) !== keyOf(model) ? ` (${series} series)` : "";
   if (types.size && !primary.length) {
     const asked = [...types].map((t) => TYPE_LABEL[t]).filter(Boolean)[0] || "document";
-    out.push(`Advanced Energy does not publish a ${asked} for **${model}**${seriesNote} in the documents I have indexed. These official documents are available:`);
+    out.push(`${P.brand} does not publish a ${asked} for **${model}**${seriesNote} in the documents I have indexed. These official documents are available:`);
   } else {
-    out.push(`Here is the official Advanced Energy ${whatLabel} for **${model}**${seriesNote}:`);
+    out.push(`Here is the official ${P.brand} ${whatLabel} for **${model}**${seriesNote}:`);
   }
   out.push("");
   out.push(...shown.map(line));
-  if (product) out.push(`- [${series} series product page](${mdUrl(product)})`);
+  if (product) out.push(`- [${series} ${P.productPageLabel}](${mdUrl(product)})`);
   // Point at the page the previous answer cited, when there was one.
   const lastAssistant = [...(messages || [])].slice(0, -1).reverse().find((m) => m?.role === "assistant");
   const cited = String(lastAssistant?.content || "").match(/datasheet\s+—\s+([^,\n]+),\s+(pp?\.\s*[\d-]+)/i);
@@ -223,7 +268,7 @@ const FAREWELL_RE =
 const DISMISS_RE =
   /\b(?:(?:i\s+)?(?:don'?t|do\s+not|dont)\s+(?:want|need)\s+(?:anything|any\s+(?:more|help)|help|it|more)|leave\s+(?:it|me|this)|(?:just\s+)?leave\s*[.!]*$|rehne\s+do|reh+ne\s+do|chh?odo|kuch\s+n(?:a)?hi\s+chahiye|bas\s+(?:itna|ho\s+gaya|kar)|band\s+karo)\b/i;
 const TECH_WORD_RE =
-  /\b(voltage|current|power|watt|efficien|ripple|spec|datasheet|pin|connector|fault|error|alarm|led|temperature|isolation|output|input|compare|series|model|supply|module)\b/i;
+  /\b(voltage|current|power|watt|efficien|ripple|spec|datasheet|pin|connector|fault|error|alarm|led|temperature|isolation|output|input|compare|series|model|supply|module|gain|noise|frequency|ghz|mhz|amplifier|mmic|lna|switch|attenuator|mixer|filter|phase)\b/i;
 
 export function isAeFarewellOrDismissal(text = "") {
   const q = String(text || "").trim();
@@ -240,32 +285,35 @@ export function isObviousOutOfScope(text = "") {
   return Boolean(q) && !aeModelMentions(q).length && !TECH_WORD_RE.test(q) && OUT_OF_SCOPE_RE.test(q);
 }
 
-export const AE_FAREWELL_REPLY = "No problem! If you need anything about Advanced Energy products later, just ask.";
-export const AE_OUT_OF_SCOPE_REPLY =
-  "I can only help with Advanced Energy products and technical support: specifications, datasheets, pinouts, comparisons and troubleshooting for AE power supplies, high-voltage modules, RF power and thermal instruments. What would you like to know about them?";
+// Reply texts per RAG profile (brand, product scope, example models).
+const farewellReply = (P = currentRagProfile()) => `No problem! If you need anything about ${P.brand} products later, just ask.`;
+const outOfScopeReply = (P = currentRagProfile()) =>
+  `I can only help with ${P.brand} products and technical support: specifications, datasheets, pinouts, comparisons and troubleshooting for ${P.shortBrand} ${P.productScope}. What would you like to know about them?`;
+export const AE_FAREWELL_REPLY = farewellReply();
+export const AE_OUT_OF_SCOPE_REPLY = outOfScopeReply();
 export function aeClarificationReply(question = "") {
   const q = String(question || "").trim();
-  return q || "Which Advanced Energy model or series is this about? Please share the model name (for example **LCM300** or **CSV2000BP-3**).";
+  const P = currentRagProfile();
+  return q || `Which ${P.brand} model or series is this about? Please share the model name (for example ${P.exampleModels}).`;
 }
 
-const GREETING_REPLY =
-  "Hi! I'm the Advanced Energy technical assistant. Ask me about any Advanced Energy product: specifications, ordering codes, pinouts, compliance or datasheets. " +
-  "For example: *\"Output voltage of CSV2000BP-3\"* or *\"MINT1275 isolation rating\"*.";
-const THANKS_REPLY = "You're welcome! Let me know if you need anything else about Advanced Energy products.";
-const SMALL_TALK_REPLY =
-  "I'm here to help with Advanced Energy products: power supplies, high-voltage modules, RF power and thermal instrumentation. What would you like to know?";
+const greetingReply = (P = currentRagProfile()) =>
+  `Hi! I'm the ${P.brand} technical assistant. Ask me about any ${P.brand} product: specifications, ordering codes, pinouts, compliance or datasheets. ` +
+  `For example: ${P.exampleQuestions}.`;
+const thanksReply = (P = currentRagProfile()) => `You're welcome! Let me know if you need anything else about ${P.brand} products.`;
+const smallTalkReply = (P = currentRagProfile()) => `I'm here to help with ${P.brand} products: ${P.productScope}. What would you like to know?`;
 
 /**
  * @returns {{ kind: "greeting"|"acknowledgement"|"small_talk"|"document_request"|"none", reply?: string, skipRetrieval: boolean }}
  */
 export function classifyAeUserTurn(userQuery = "", messages = []) {
   const q = String(userQuery || "").trim();
-  if (isConversationalGreeting(q)) return { kind: "greeting", reply: GREETING_REPLY, skipRetrieval: true };
-  if (isAeFarewellOrDismissal(q)) return { kind: "farewell", reply: AE_FAREWELL_REPLY, skipRetrieval: true };
-  if (isPureConversationalAcknowledgement(q)) return { kind: "acknowledgement", reply: THANKS_REPLY, skipRetrieval: true };
-  if (isObviousOutOfScope(q)) return { kind: "out_of_scope", reply: AE_OUT_OF_SCOPE_REPLY, skipRetrieval: true };
+  if (isConversationalGreeting(q)) return { kind: "greeting", reply: greetingReply(), skipRetrieval: true };
+  if (isAeFarewellOrDismissal(q)) return { kind: "farewell", reply: farewellReply(), skipRetrieval: true };
+  if (isPureConversationalAcknowledgement(q)) return { kind: "acknowledgement", reply: thanksReply(), skipRetrieval: true };
+  if (isObviousOutOfScope(q)) return { kind: "out_of_scope", reply: outOfScopeReply(), skipRetrieval: true };
   if (isAeDocumentRequest(q)) return { kind: "document_request", reply: buildAeDocumentAnswer(q, messages), skipRetrieval: true };
-  if (isConversationalSmallTalk(q)) return { kind: "small_talk", reply: SMALL_TALK_REPLY, skipRetrieval: true };
+  if (isConversationalSmallTalk(q)) return { kind: "small_talk", reply: smallTalkReply(), skipRetrieval: true };
   return { kind: "none", skipRetrieval: false };
 }
 
@@ -279,10 +327,10 @@ export function routeAeIntent(intent, userQuery = "", messages = []) {
     case "conversational":
       return {
         kind: "conversational",
-        reply: /\b(no|bye|leave|don'?t|dont|nothing|done|enough|stop|later)\b/i.test(userQuery) ? AE_FAREWELL_REPLY : SMALL_TALK_REPLY,
+        reply: /\b(no|bye|leave|don'?t|dont|nothing|done|enough|stop|later)\b/i.test(userQuery) ? farewellReply() : smallTalkReply(),
       };
     case "out_of_scope":
-      return { kind: "out_of_scope", reply: AE_OUT_OF_SCOPE_REPLY };
+      return { kind: "out_of_scope", reply: outOfScopeReply() };
     case "clarification_needed":
       // Only when nothing in the turn or thread names a product.
       if (intent.products?.length || resolveThreadModel(userQuery, messages)) return null;
@@ -301,9 +349,10 @@ export function routeAeIntent(intent, userQuery = "", messages = []) {
  */
 export function buildAeNoEvidenceReply(model = "", { timedOut = false } = {}) {
   const name = String(model || "").trim();
+  const P = currentRagProfile();
   const why = timedOut
     ? "The documentation search did not respond in time"
-    : "I could not find this in the indexed Advanced Energy documentation";
+    : `I could not find this in the indexed ${P.brand} documentation`;
   const out = [
     `${why}${name ? ` for **${name}**` : ""}, so I will not quote a specification without evidence.` +
       (timedOut ? " Please ask again in a moment." : " Please check the model name or rephrase the question."),
@@ -315,7 +364,7 @@ export function buildAeNoEvidenceReply(model = "", { timedOut = false } = {}) {
       out.push(`- [${d.documentTitle || `${d.series} ${TYPE_LABEL[d.typeKey] || "document"}`} (PDF)](${mdUrl(d.datasheetUrl)})`);
     }
     const product = found.find((d) => d.productUrl)?.productUrl;
-    if (product) out.push(`- [${found[0].series} series product page](${mdUrl(product)})`);
+    if (product) out.push(`- [${found[0].series} ${P.productPageLabel}](${mdUrl(product)})`);
   }
   return out.join("\n");
 }

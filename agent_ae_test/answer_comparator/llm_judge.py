@@ -92,7 +92,9 @@ class JudgeResult:
 
 
 def _resolve_provider(provider: str | None) -> str:
-    return (provider or os.getenv("JUDGE_PROVIDER") or DEFAULT_JUDGE_PROVIDER).strip().lower()
+    selected = (provider or os.getenv("JUDGE_PROVIDER") or DEFAULT_JUDGE_PROVIDER).strip().lower()
+    # Groq is no longer used anywhere: a "groq" setting falls back to Perplexity.
+    return "perplexity" if selected == "groq" else selected
 
 
 def _resolve_model(provider: str, model: str | None) -> str:

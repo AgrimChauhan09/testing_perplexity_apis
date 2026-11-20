@@ -21,6 +21,7 @@
  * values were removed), AE_SPEC_ROWS_TIMEOUT_MS (default 8000).
  */
 import { aeDocumentsForModel } from "./aeConversation.js";
+import { currentRagProfile } from "./ragProfile.js";
 
 const RAG_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 let modPromise = null;
@@ -75,6 +76,81 @@ export const AE_SPEC_PARAMS = [
   { id: "warranty", label: "Warranty", q: /\bwarranty\b/i, row: /\bwarranty\b/i },
 ];
 
+/**
+ * Miller MMIC (RF / microwave MMICs). Same shape as AE_SPEC_PARAMS; rows come
+ * from "Parameters | Min. | Typ. | Max. | Units" tables (Docling), so a row
+ * reads "Gain; Min.=18; Typ.=22; Units=dB" and keeps its column.
+ */
+export const MILLER_SPEC_PARAMS = [
+  { id: "frequency_range", label: "Frequency range", q: /\b(frequency|freq|band(?:width)?|ghz|mhz|range)\b/i, row: /^(?:operating |rf |input |output |lo |if )?frequency\b|\bfrequency range\b|\bbandwidth\b/i },
+  { id: "gain", label: "Gain", q: /\b(gain|amplification)\b(?!\s*flatness)/i, row: /\b(small[\s-]signal gain|gain|s21)\b(?!\s*(?:flatness|variation|control))/i },
+  { id: "gain_flatness", label: "Gain flatness", q: /\b(flatness|gain variation|ripple)\b/i, row: /\b(gain flatness|flatness|gain variation)\b/i },
+  { id: "noise_figure", label: "Noise figure", q: /\b(noise figure|nf|noise)\b/i, row: /\b(noise figure|nf)\b/i },
+  { id: "p1db", label: "Output P1dB", q: /\b(p1db|p-1db|1\s?db compression|compression point|linearity)\b/i, row: /\b(p1db|p-1db|1\s?db compression)\b/i },
+  { id: "psat", label: "Saturated output power", q: /\b(psat|saturated|output power|pout|power output|watts?)\b/i, row: /\b(psat|saturat\w*|output power|pout)\b/i },
+  { id: "ip3", label: "OIP3 / IIP3", q: /\b(oip3|iip3|ip3|toi|third[\s-]order|intercept|linearity)\b/i, row: /\b(oip3|iip3|ip3|third order|intercept)\b/i },
+  { id: "pae", label: "PAE", q: /\b(pae|power[\s-]added|efficien\w*)\b/i, row: /\b(pae|power[\s-]added|efficien\w*)\b/i },
+  { id: "input_return_loss", label: "Input return loss", q: /\b(input return loss|input rl|s11|return loss|vswr|match\w*)\b/i, row: /\b(input return loss|input rl|s11|irl)\b/i },
+  { id: "output_return_loss", label: "Output return loss", q: /\b(output return loss|output rl|s22|return loss|vswr|match\w*)\b/i, row: /\b(output return loss|output rl|s22|orl)\b/i },
+  { id: "vswr", label: "VSWR", q: /\bvswr\b/i, row: /\bvswr\b/i },
+  { id: "isolation", label: "Isolation", q: /\b(isolation|reverse isolation|s12)\b/i, row: /\b(isolation|reverse isolation|s12)\b/i },
+  { id: "insertion_loss", label: "Insertion loss", q: /\b(insertion loss|il|loss)\b/i, row: /\b(insertion loss|il)\b/i },
+  { id: "attenuation", label: "Attenuation range / step / accuracy", q: /\b(attenuat\w*|step|lsb|bits?|accuracy)\b/i, row: /\b(attenuat\w*|step size|lsb|accuracy)\b/i },
+  { id: "phase", label: "Phase shift / phase error", q: /\b(phase|degrees?|rms phase)\b(?!\s*noise)/i, row: /\b(phase (?:shift|range|error|accuracy)|rms phase|relative phase)\b/i },
+  { id: "switching", label: "Switching speed", q: /\b(switching|speed|rise time|fall time|ton|toff)\b/i, row: /\b(switching (?:speed|time)|rise\w* time|fall\w* time|t\s?on|t\s?off)\b/i },
+  { id: "conversion_loss", label: "Conversion loss / gain (mixer)", q: /\b(conversion (?:loss|gain)|mixer|lo drive|lo power)\b/i, row: /\b(conversion (?:loss|gain)|lo drive|lo power|lo[\s-]?rf|lo[\s-]?if|rf[\s-]?if)\b/i },
+  { id: "harmonics", label: "Harmonic / fundamental suppression", q: /\b(harmonic|suppression|fundamental|multiplier)\b/i, row: /\b(harmonic|suppression|fundamental)\b/i },
+  { id: "phase_noise", label: "Phase noise", q: /\bphase noise\b/i, row: /\bphase noise\b/i },
+  { id: "tuning", label: "Tuning range / sensitivity", q: /\b(tuning|vtune|sensitivity|pushing|pulling)\b/i, row: /\b(tuning|vtune|sensitivity|pushing|pulling)\b/i },
+  { id: "delay", label: "Delay range / accuracy", q: /\b(delay|true[\s-]time)\b/i, row: /\b(delay)\b/i },
+  { id: "power_handling", label: "Input power / power handling", q: /\b(input power|max(?:imum)? input|power handling|limit(?:ing)? power|tolerance power|rf input|cw power|survival)\b/i, row: /\b(input power|rf input|power handling|limit(?:ing)? power|tolerance power|max(?:imum)? input)\b/i },
+  { id: "supply_voltage", label: "Supply / bias voltage", q: /\b(supply|bias|vd|vdd|vg|vgg|drain voltage|gate voltage|voltage|control voltage)\b/i, row: /\b(supply voltage|drain (?:bias )?voltage|gate (?:bias )?voltage|v\s?dd?|v\s?gg?|control voltage|bias)\b/i },
+  { id: "supply_current", label: "Supply / quiescent current", q: /\b(current|idd|idq|id|quiescent|consumption)\b/i, row: /\b(supply current|static current|drain current|quiescent|operating current|i\s?dd?q?|current)\b/i },
+  { id: "power_dissipation", label: "Power dissipation / thermal resistance", q: /\b(dissipation|pdiss|thermal resistance|channel temperature|junction)\b/i, row: /\b(pdiss|dissipation|thermal resistance|channel temperature|junction)\b/i },
+  { id: "operating_temp", label: "Operating temperature", q: /\b(operating temp\w*|temperature|ambient)\b/i, row: /\b(operating temp\w*|ambient)\b/i },
+  { id: "storage_temp", label: "Storage temperature", q: /\bstorage\b/i, row: /\bstorage\b/i },
+  { id: "dimensions", label: "Die / package size", q: /\b(dimensions?|size|die size|footprint|package|thickness)\b/i, row: /\b(die size|dimensions?|size|thickness)\b|\d\s*(?:mm|um|μm)?\s*[x×*]\s*\d+(?:\.\d+)?\s*(?:mm|um|μm)?\s*[x×*]\s*\d/i },
+  { id: "esd", label: "ESD", q: /\besd\b/i, row: /\besd\b/i },
+];
+
+const MILLER_DEFAULT_COMPARISON = [
+  "frequency_range", "gain", "gain_flatness", "noise_figure", "p1db", "psat", "ip3", "pae",
+  "input_return_loss", "output_return_loss", "isolation", "insertion_loss", "attenuation", "phase",
+  "supply_voltage", "supply_current", "dimensions",
+];
+
+/**
+ * SEI / Stackpole (resistors, varistors, MLCC). Series tables are one row per
+ * size ("RMCF0402 | 0.063 | 50 | 100 | 1 | ± 200 | 1 - 9.76 | 1 - 9.76") under
+ * a header that names the columns, so most matches come from the header.
+ */
+export const SEI_SPEC_PARAMS = [
+  { id: "power_rating", label: "Power rating", q: /\b(power|wattage|watts?|rating|rated)\b/i, row: /\bpower\b|\bwattage\b|\brated power\b/i },
+  { id: "working_voltage", label: "Max. working voltage", q: /\b(working voltage|voltage rating|max(?:imum)? voltage|rated voltage|voltage)\b/i, row: /\bworking\s+voltage\b|\brated voltage\b|\bmax\.?\s*(?:working\s+)?voltage\b/i },
+  { id: "overload_voltage", label: "Max. overload voltage", q: /\b(overload|surge voltage|pulse voltage|dielectric withstanding)\b/i, row: /\boverload\b|\bdielectric withstand/i },
+  { id: "tcr", label: "TCR", q: /\b(tcr|temperature coefficient|ppm)\b/i, row: /\btcr\b|\btemperature coefficient\b|ppm\s*\/?\s*º?°?c/i },
+  { id: "resistance_range", label: "Resistance range", q: /\b(resistance|ohmic|ohms?|values?|range|mΩ|kΩ|Ω)\b/i, row: /\bohmic\b|\bresistance\b|\bvalue range\b|Ω/i },
+  { id: "tolerance", label: "Tolerance", q: /\btolerance|accuracy|±\s*\d|%\b/i, row: /\btolerance\b/i },
+  { id: "jumper", label: "Jumper (0 Ω) ratings", q: /\b(jumper|zero[\s-]?ohm|0\s*Ω|0\s*ohm)\b/i, row: /\bjumper\b|\bzero ohm\b/i },
+  { id: "derating", label: "Derating", q: /\bderat\w*|ambient|70\s*º?°?c\b/i, row: /\bderat\w*/i },
+  { id: "operating_temp", label: "Operating temperature", q: /\b(operating temp\w*|temperature range|ambient)\b/i, row: /\boperating\b.*\btemp|\btemperature range\b/i },
+  { id: "pulse", label: "Pulse / surge capability", q: /\b(pulse|surge|esd|anti[\s-]?surge|single pulse|energy)\b/i, row: /\bpulse\b|\bsurge\b|\besd\b|\benergy\b/i },
+  { id: "current_rating", label: "Current rating", q: /\b(current|amps?|rated current)\b/i, row: /\bcurrent\b/i },
+  { id: "varistor_voltage", label: "Varistor / clamping voltage", q: /\b(varistor voltage|breakdown voltage|clamping|clamp|v1ma|vc)\b/i, row: /\bvaristor voltage\b|\bclamping\b|\bv\s?1\s?ma\b|\bbreakdown\b/i },
+  { id: "capacitance", label: "Capacitance / dielectric", q: /\b(capacitance|dielectric|c0g|x7r|x5r|np0|pf|nf|µf|uf)\b/i, row: /\bcapacitance\b|\bdielectric\b|\bc0g\b|\bx7r\b|\bx5r\b/i },
+  { id: "dimensions", label: "Dimensions / land pattern", q: /\b(dimensions?|size|footprint|land pattern|length|width|height|thickness)\b/i, row: /\bdimensions?\b|\bland pattern\b|\bL\b.*\bW\b/i },
+  { id: "noise", label: "Noise / stability", q: /\b(noise|stability|load life|drift)\b/i, row: /\bnoise\b|\bload life\b|\bstability\b|\bdrift\b/i },
+  { id: "qualification", label: "Qualification (AEC-Q200)", q: /\b(aec|q200|automotive|qualification|reliability)\b/i, row: /\baec[\s-]?q200\b|\bqualif/i },
+];
+const SEI_DEFAULT_COMPARISON = ["power_rating", "working_voltage", "overload_voltage", "tcr", "resistance_range", "tolerance", "jumper", "operating_temp", "derating"];
+
+/** Parameter families of the current RAG profile. */
+export function specParamsFor(profile = currentRagProfile()) {
+  return profile.id === "miller" ? MILLER_SPEC_PARAMS : profile.id === "sei" ? SEI_SPEC_PARAMS : AE_SPEC_PARAMS;
+}
+const defaultComparisonFor = (profile = currentRagProfile()) =>
+  profile.id === "miller" ? MILLER_DEFAULT_COMPARISON : profile.id === "sei" ? SEI_DEFAULT_COMPARISON : DEFAULT_COMPARISON;
+
 // Comparisons that name no parameter ("compare A and B") get the core sheet.
 const DEFAULT_COMPARISON = [
   "output_power", "output_voltage", "output_current", "input_voltage", "efficiency", "power_factor", "hold_up",
@@ -85,7 +161,7 @@ const DEFAULT_COMPARISON = [
 const STOP = new Set(
   ("what which with between compare comparison versus difference differences about does have their there these those than " +
     "from into this that same give show tell need want list both each other model models series product products supply supplies " +
-    "power advanced energy datasheet data sheet spec specs specification specifications value values please also more better " +
+    "power advanced energy miller mmic die chip part parts datasheet data sheet spec specs specification specifications value values please also more better " +
     "best which should would could typical maximum minimum rated how much many does both time times rating ratings option options " +
     "variant variants including include across various condition conditions every each " +
     "version versions unit units type types feature features detail details information info explain tell").split(" ")
@@ -95,7 +171,8 @@ const STOP = new Set(
 export function detectAeSpecParams(query = "", { products = [], comparison = false } = {}) {
   let q = String(query || "");
   for (const p of products) q = q.replace(new RegExp(String(p).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), " ");
-  const fams = AE_SPEC_PARAMS.filter((p) => p.q.test(q));
+  const PARAMS = specParamsFor();
+  const fams = PARAMS.filter((p) => p.q.test(q));
   // "power" alone in "compare the power supplies" is not a parameter request.
   const asked = fams.filter((p) => !(p.id === "output_power" && /\bpower supplies?\b/i.test(q) && !/\b(watt|output power|rated|power rating)/i.test(q)));
   const famWords = new Set();
@@ -107,14 +184,15 @@ export function detectAeSpecParams(query = "", { products = [], comparison = fal
   const adhoc = [
     ...new Set(
       (q.toLowerCase().match(/[a-z][a-z-]{3,}/g) || []).filter(
-        (w) => !STOP.has(w) && !famWords.has(w) && !AE_SPEC_PARAMS.some((p) => p.q.test(w) || p.row.test(w))
+        (w) => !STOP.has(w) && !famWords.has(w) && !PARAMS.some((p) => p.q.test(w) || p.row.test(w))
       )
     ),
   ]
     .slice(0, asked.length ? 2 : 4)
     .map((w) => ({ id: `term:${w}`, label: w, q: new RegExp(`\\b${w}`, "i"), row: new RegExp(`\\b${w.replace(/-/g, "[\\s-]?")}`, "i"), adhoc: true }));
   if (!asked.length && comparison) {
-    return { params: [...AE_SPEC_PARAMS.filter((p) => DEFAULT_COMPARISON.includes(p.id)), ...adhoc], explicit: false };
+    const core = defaultComparisonFor();
+    return { params: [...PARAMS.filter((p) => core.includes(p.id)), ...adhoc], explicit: false };
   }
   return { params: [...asked, ...adhoc], explicit: asked.length > 0 };
 }
@@ -153,7 +231,7 @@ export function hasSpecValue(text = "") {
   return HAS_VALUE.test(t);
 }
 const VALUE_CELL = /^[-+±<>≤≥~]?\s*\d[\d.,/]*\s*[A-Za-zμ%°Ω]{0,5}\.?$/;
-const UNIT_VALUE = /\d\s*(?:%|mv|kv|v|ma|a|kw|w|khz|mhz|hz|ms|μs|us|s|°c|˚c|g|kg|lbs?|db[a]?)(?![a-z])/i;
+const UNIT_VALUE = /\d\s*(?:%|mv|kv|v|ma|a|kw|w|ghz|khz|mhz|hz|ms|μs|us|ns|ps|s|°c|˚c|g|kg|lbs?|dbm|dbc|db[a]?|deg)(?![a-z])/i;
 const RANGE_VALUE = /\d\s*(?:to|–|-)\s*\d/i;
 const HEADER_WORD =
   /\b(model|part|parameter|description|symbol|min|typ|typical|max|unit|units|condition|conditions|nom|nominal|output|input|voltage|current|power|value|label|standard|connector|pin|assignment|type|series|dimensions?|number|range|rating|signal|function|notes?|frequency|ripple|efficiency)\b/i;
@@ -178,14 +256,75 @@ export function variantOf(label = "", product = "") {
 const PIN_ROW = /^(?:J|P|CN|SK|TB|PIN)\s*\d+\b|\bconnector\b|\bpin\s*#?\s*\d/i;
 const EMC_ROW = /\b(immunity|emissions?|susceptibility|en55\d+|iec61000|cispr|magnetic fields|esd|surges?|dips|interruptions)\b/i;
 
+/**
+ * Multi-band spec tables repeat the column names ("Parameters | Min. | Typ. |
+ * Max. | Min. | Typ. | Max. | Units") and say which band each group is only in
+ * the Frequency row ("Frequency | 1 | | 12 | 12 | | 22 | GHz"). Name each group
+ * after its band ("Min. (1-12 GHz)") so a row reads
+ * "Small Signal Gain; Min. (1-12 GHz)=15; …; Min. (12-22 GHz)=14.5" instead of
+ * two indistinguishable "Min." values. Unchanged when no name repeats.
+ */
+export function labelRepeatedColumnGroups(header = [], lines = [], headerLine = 0) {
+  const norm = (c) => String(c || "").toLowerCase().replace(/[^a-z]/g, "");
+  const names = header.map(norm);
+  const unitIdx = names.findIndex((n, k) => k > 0 && /^units?$/.test(n));
+  const groups = [];
+  let cur = [];
+  for (let k = 1; k < header.length; k++) {
+    if (k === unitIdx) continue;
+    if (cur.some((j) => names[j] && names[j] === names[k])) {
+      groups.push(cur);
+      cur = [];
+    }
+    cur.push(k);
+  }
+  if (cur.length) groups.push(cur);
+  if (groups.length < 2) return header;
+  let freq = null;
+  for (let j = headerLine + 1; j < lines.length && lines[j].includes("|"); j++) {
+    const cells = lines[j].split("|").map((c) => c.trim());
+    if (cells.length === header.length && /^(?:operating |rf |input |output )?frequency\b/i.test(cells[0])) {
+      freq = cells;
+      break;
+    }
+  }
+  if (!freq) return header;
+  const unit = (unitIdx > 0 && freq[unitIdx]) || "GHz";
+  const out = [...header];
+  for (const g of groups) {
+    const vals = g.map((k) => freq[k]).filter((v) => v && v !== "-");
+    const distinct = [...new Set(vals)];
+    const band = distinct.length >= 2 ? `${distinct[0]}-${distinct[distinct.length - 1]}` : distinct[0];
+    if (!band) continue;
+    for (const k of g) out[k] = `${header[k]} (${band} ${unit})`;
+  }
+  return out;
+}
+
+/** Longest common prefix of strings, cut back to a word boundary. */
+function commonPrefix(list = []) {
+  if (list.length < 2) return "";
+  let p = list[0];
+  for (const s of list.slice(1)) {
+    let i = 0;
+    while (i < p.length && i < s.length && p[i] === s[i]) i++;
+    p = p.slice(0, i);
+    if (!p) return "";
+  }
+  const cut = p.search(/[\s-–:|][^\s-–:|]*$/);
+  return cut > 0 && p.length < Math.min(...list.map((s) => s.length)) ? p.slice(0, cut + 1) : p;
+}
+
 /** Spec rows of one chunk: table rows ("Label | value") and short spec lines. */
-export function specRowsFromChunk(text = "") {
+export function specRowsFromChunk(text = "", { carryHeader = null, carryLabel = "" } = {}) {
   const out = [];
   const lines = String(text || "").split("\n");
   let header = "";
-  let prevLabel = "";
+  // carryHeader / carryLabel: the table header and last row label of the previous
+  // chunk of the same document — a table split across chunks keeps its columns.
+  let prevLabel = carryLabel || "";
   let section = "";
-  let colHeader = null; // header cells of the current table ("Model Number | Output Voltage | …")
+  let colHeader = carryHeader; // header cells of the current table ("Model Number | Output Voltage | …")
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
     const t = raw.trim();
@@ -195,17 +334,45 @@ export function specRowsFromChunk(text = "") {
       continue;
     }
     if (t.includes("|")) {
-      const cells = raw.split("|").map((c) => c.trim());
+      let cells = raw.split("|").map((c) => c.trim());
+      // Row-span sub-row whose label cell Docling dropped ("0.5 | ± 400 | 0.022 - 0.051"
+      // under "CSR1206 | 0.5 | ± 200 | …"): one cell short of the header and starting
+      // with a value → it continues the previous label.
+      if (
+        carryAware(colHeader) &&
+        prevLabel &&
+        cells.length === colHeader.length - 1 &&
+        VALUE_CELL.test(String(cells[0] || "").replace(/\s+/g, ""))
+      ) {
+        cells = [prevLabel, ...cells];
+      }
       const first = cells[0] || "";
       const filled = cells.filter(Boolean);
       // Header row: 3+ column names ("Model Number | Output Voltage | …",
       // "Parameter | Min | Typ | Max | Unit") and no value cell.
+      // Docling joins multi-row headers ("… Ohmic Range (Ω) and Tolerance (2) - 1%"):
+      // a row that starts with a key-column name ("Type/Code", "Part Number",
+      // "Model", "Series") and names several columns is a header even when one
+      // joined label carries a value-like token.
+      const keyColumnHeader =
+        filled.filter((c) => HEADER_WORD.test(c)).length >= 3 &&
+        !filled.some((c) => VALUE_CELL.test(c.trim()) || c.trim() === "-") &&
+        (/^(?:type\s*\/\s*code|type|part\s*(?:number|no\.?)?|model(?:\s*number)?|series|size(?:\s*code)?|code)\b/i.test(first) ||
+          filled.reduce((n, c) => n + c.length, 0) / filled.length > 18);
       if (
         filled.length >= 3 &&
-        !filled.map((c) => c.replace(/\([^)]*\)/g, " ").trim()).some((c) => VALUE_CELL.test(c) || UNIT_VALUE.test(c) || RANGE_VALUE.test(c) || c === "-") &&
-        filled.filter((c) => HEADER_WORD.test(c)).length >= 2
+        (keyColumnHeader ||
+          (!filled.map((c) => c.replace(/\([^)]*\)/g, " ").trim()).some((c) => VALUE_CELL.test(c) || UNIT_VALUE.test(c) || RANGE_VALUE.test(c) || c === "-") &&
+            filled.filter((c) => HEADER_WORD.test(c)).length >= 2))
       ) {
         colHeader = cells.map((c) => c.replace(/(\S{3,}?)\1+/g, "$1")); // "LabelLabelLabel" (PDF overprint)
+        // Docling prefixes every header cell with the table title
+        // ("Electrical Specifications - RMCF - Power Rating (W) @ 70ºC"): drop it.
+        const prefix = commonPrefix(colHeader.filter(Boolean));
+        if (prefix.length >= 8 && colHeader.filter((c) => c.startsWith(prefix)).length >= 3) {
+          colHeader = colHeader.map((c) => (c.startsWith(prefix) ? c.slice(prefix.length).replace(/^[\s-–:|]+/, "") : c));
+        }
+        colHeader = labelRepeatedColumnGroups(colHeader, lines, i);
         prevLabel = "";
         continue;
       }
@@ -241,7 +408,12 @@ export function specRowsFromChunk(text = "") {
       else if (t.length <= 40 && !/\d/.test(t)) section = t;
     }
   }
-  return { header, rows: out };
+  return { header, rows: out, lastHeader: colHeader, lastLabel: prevLabel };
+}
+
+/** Header carry / label-less sub-rows: Miller and SEI only (AE output unchanged). */
+function carryAware(colHeader) {
+  return Boolean(colHeader) && currentRagProfile().id !== "ae";
 }
 
 function pageOf(meta = {}) {
@@ -258,10 +430,36 @@ function pageOf(meta = {}) {
  */
 export function selectAeSpecRows(chunks = [], params = [], { product = "", docInfo = new Map(), perParam = 4, strongOnly = false } = {}) {
   const byParam = new Map(params.map((p) => [p.id, []]));
-  for (const c of chunks) {
+  const seiProfile = currentRagProfile().id === "sei";
+  const productKey = keyOf(product);
+  const carry = currentRagProfile().id !== "ae";
+  // Document order, so a table continued in the next chunk inherits its header.
+  const ordered = carry
+    ? [...chunks].sort(
+        (a, b) =>
+          String(a.metadata?.documentId || "").localeCompare(String(b.metadata?.documentId || "")) ||
+          Number(a.metadata?.chunkIndex ?? 0) - Number(b.metadata?.chunkIndex ?? 0)
+      )
+    : chunks;
+  let carryDoc = "";
+  let carryHeader = null;
+  let carryLabel = "";
+  for (const c of ordered) {
     const meta = c.metadata || {};
     const info = docInfo.get(meta.documentId) || {};
-    const { rows } = specRowsFromChunk(c.text);
+    if (meta.documentId !== carryDoc) {
+      carryDoc = meta.documentId;
+      carryHeader = null;
+      carryLabel = "";
+    }
+    // Only a chunk that OPENS with a table row continues the previous table.
+    const opensWithTable = carry && /^(?:\[[^\]\n]*\]\s*\n)?[^\n]*\|/.test(String(c.text || ""));
+    const parsed = specRowsFromChunk(c.text, opensWithTable ? { carryHeader, carryLabel } : {});
+    const { rows } = parsed;
+    if (carry) {
+      carryHeader = parsed.lastHeader;
+      carryLabel = parsed.lastLabel;
+    }
     for (const r of rows) {
       if (labelNamesForeignModel(r.label, product)) continue;
       for (const p of params) {
@@ -273,7 +471,14 @@ export function selectAeSpecRows(chunks = [], params = [], { product = "", docIn
         // "Output Current" label; a current row must carry an amp value, etc.
         if (r.table && FAMILY_UNIT[p.id] && !FAMILY_UNIT[p.id].test(compactRow(r, p))) continue;
         const at = r.label.search(p.row);
-        const inLabel = at >= 0 && (r.table || at < 40);
+        // SEI size rows: a table row labelled with the asked part itself
+        // ("RMCF0603 | 0.1 | 75 | …") belongs to it whatever the columns — also
+        // when the table continues in a chunk without its header line.
+        // A row under a header that names other columns (land pattern "A / B / C")
+        // is not this parameter's row.
+        const ownPartRow =
+          seiProfile && r.table && productKey.length >= 4 && keyOf(r.label) === productKey && (!r.header || p.row.test(r.header) || p.row.test(r.text));
+        const inLabel = ownPartRow || (at >= 0 && (r.table || at < 40));
         const inHeader = !inLabel && Boolean(r.header) && p.row.test(r.header);
         // Whole-row fallback only for table rows / short lines (prose mentions are noise).
         const inRow = !inLabel && !inHeader && (r.table || r.text.length <= 120) && p.row.test(r.text);
@@ -282,6 +487,9 @@ export function selectAeSpecRows(chunks = [], params = [], { product = "", docIn
         if (/^[0-9A-F]{2}h$/i.test(r.label) || /\bMFR_|READ_|_LL\b|_HL\b/.test(r.text)) continue;
         // Figure captions / test-setup lines ("Figure 7: … Vin = 230Vac", "Loading: IO = 25A") are not specs.
         if (/^(?:figure|fig\.)\s*\d|^(?:vin|loading|load|ch\s*\d)\s*[:=]/i.test(r.label.trim())) continue;
+        // Plot titles ("P-1dB vs. Frequency | Psat vs. Frequency") carry no value:
+        // the only digits are inside parameter names.
+        if (/\bvs\.?\s+[a-z]/i.test(r.text) && !/\d/.test(r.text.replace(/\b[PO]?-?1\s?dB\b|\bIP3\b|\bS(?:11|12|21|22)\b|\b[A-Z]{1,4}\d\b/gi, ""))) continue;
         const footnote = /^note\s*\d/i.test(r.label);
         // Ordering / model-selection tables (header names "Model …") carry per-model values.
         const orderingRow = inHeader && /\b(model|part)\b/i.test(r.header);
@@ -303,6 +511,8 @@ export function selectAeSpecRows(chunks = [], params = [], { product = "", docIn
           page: pageOf(meta),
           score,
           strong: (inLabel || inHeader) && !footnote,
+          ownPart: ownPartRow,
+          ownPartHeader: ownPartRow && Boolean(r.header),
         });
       }
     }
@@ -331,8 +541,16 @@ export function selectAeSpecRows(chunks = [], params = [], { product = "", docIn
       variantKeys.add(k);
       return true;
     }).slice(0, 16);
-    const rest = unique.filter((r) => !variants.includes(r)).slice(0, perParam);
-    out.set(id, [...rest, ...variants]);
+    // SEI: every row of the asked part (each TCR / range sub-row) is kept.
+    // A header-less part row (table continued in the next chunk) counts only on a
+    // page where a headed row of the same part matched this parameter — the
+    // part's tape / land-pattern rows elsewhere are not its electrical rows.
+    const headedPages = new Set(unique.filter((r) => r.ownPartHeader).map((r) => `${r.documentId}|${r.page}`));
+    const ownPart = unique
+      .filter((r) => r.ownPart && !variants.includes(r) && (r.ownPartHeader || headedPages.has(`${r.documentId}|${r.page}`)))
+      .slice(0, 16);
+    const rest = unique.filter((r) => !variants.includes(r) && !ownPart.includes(r)).slice(0, Math.max(0, perParam - ownPart.length));
+    out.set(id, [...ownPart, ...rest, ...variants]);
   }
   return out;
 }
@@ -391,15 +609,28 @@ function checkedNumbers(text = "") {
 }
 const SMALL_WITH_UNIT = /^\s?(?:A|V|W|mA|mV|kV|kW|ms|s|Hz|%)(?![A-Za-z])/;
 
+/**
+ * Retrieved rows that belong to a product. Rows whose series IS the product
+ * win; only without them the looser name match is used ("MML081" must not take
+ * the MML081Q4A package datasheet's values; "CSV2000BP-3" still matches the
+ * "CSV2000" series rows).
+ */
+function ownRows(product, rows = []) {
+  const k = keyOf(product);
+  if (!k) return [];
+  const exact = (rows || []).filter((r) => keyOf(r.series) === k);
+  if (exact.length) return exact;
+  return (rows || []).filter((r) => {
+    const who = keyOf(`${r.series || ""} ${r.docName || ""}`);
+    return who.includes(k) || (r.series && k.includes(keyOf(r.series)) && keyOf(r.series).length >= 3);
+  });
+}
+
 function productNumberSets(products, rows, specByProduct) {
   const map = new Map();
   for (const p of products) {
-    const k = keyOf(p);
     const texts = [];
-    for (const r of rows || []) {
-      const who = keyOf(`${r.series || ""} ${r.docName || ""}`);
-      if (k && (who.includes(k) || (r.series && k.includes(keyOf(r.series)) && keyOf(r.series).length >= 3))) texts.push(r.snippet || "");
-    }
+    for (const r of ownRows(p, rows)) texts.push(r.snippet || "");
     const spec = specByProduct?.get?.(p);
     if (spec) for (const list of spec.rows.values()) for (const r of list) texts.push(r.text);
     map.set(p, evidenceNumbers(texts.join("\n")));
@@ -411,12 +642,8 @@ function productNumberSets(products, rows, specByProduct) {
 function productEvidenceLines(products, rows, specByProduct) {
   const map = new Map();
   for (const p of products) {
-    const k = keyOf(p);
     const texts = [];
-    for (const r of rows || []) {
-      const who = keyOf(`${r.series || ""} ${r.docName || ""}`);
-      if (k && (who.includes(k) || (r.series && k.includes(keyOf(r.series)) && keyOf(r.series).length >= 3))) texts.push(...String(r.snippet || "").split("\n"));
-    }
+    for (const r of ownRows(p, rows)) texts.push(...String(r.snippet || "").split("\n"));
     const spec = specByProduct?.get?.(p);
     if (spec) for (const list of spec.rows.values()) for (const r of list) texts.push(r.text);
     map.set(p, texts.filter(Boolean).map((t) => ({ text: t, nums: evidenceNumbers(t) })));
@@ -439,7 +666,8 @@ function coOccurs(lineSets, cond, nums) {
 
 function productsNamedIn(text, products) {
   const k = keyOf(text);
-  return products.filter((p) => keyOf(p).length >= 3 && k.includes(keyOf(p)));
+  // Most specific first: a "MML081Q4A" row names MML081Q4A, not its die MML081.
+  return products.filter((p) => keyOf(p).length >= 3 && k.includes(keyOf(p))).sort((a, b) => keyOf(b).length - keyOf(a).length);
 }
 
 /**
@@ -465,6 +693,13 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
   const perProduct = products.length ? productNumberSets(products, rows, specByProduct) : new Map();
   const perProductLines = products.length ? productEvidenceLines(products, rows, specByProduct) : new Map();
   const askedConds = detectAeConditions(question);
+  // Numbers that act as an asked CONDITION. AE: every number of the question
+  // ("at 50% load"). RF parts: a frequency band in the question ("LNA for 2-18
+  // GHz") is a selection range, not a test condition — gain / NF / band live in
+  // different table rows, so co-occurrence would drop correct values. Only
+  // real conditions (temperature, voltage, load) count there.
+  // SEI: size codes ("0603", "2512") are part identities, not conditions — same rule.
+  const condNums = currentRagProfile().id !== "ae" ? new Set(askedConds.map((c) => c.num).filter(Boolean)) : askedNums;
   const sameCond = (a, b) => a.kind === b.kind && (a.num ? a.num === b.num : a.word === b.word);
   const removed = [];
 
@@ -529,7 +764,7 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
       const nums = checkedNumbers(u).filter((n) => !askedNums.has(n));
       // Asked condition ("at 50% load") tied to a value: the documents must state
       // them together, else a general value is being passed off as the asked one.
-      const cond = checkedNumbers(u).filter((n) => askedNums.has(n));
+      const cond = checkedNumbers(u).filter((n) => condNums.has(n));
       if (cond.length && nums.length && !NEGATION.test(u) && !coOccurs(evidenceLines, cond, nums)) {
         removed.push({ value: nums.join(", "), reason: `not documented at the asked condition (${cond.join(", ")})`, where: u.trim().slice(0, 80) });
         return false;
@@ -567,7 +802,7 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
   }
   let result = cleaned.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
   if (removed.length && !off(process.env.AE_GROUNDING_NOTE)) {
-    result += `\n\n> Grounding check: ${removed.length} value${removed.length > 1 ? "s" : ""} not supported by the retrieved Advanced Energy documents ${removed.length > 1 ? "were" : "was"} removed.`;
+    result += `\n\n> Grounding check: ${removed.length} value${removed.length > 1 ? "s" : ""} not supported by the retrieved ${currentRagProfile().brand} documents ${removed.length > 1 ? "were" : "was"} removed.`;
   }
   return { text: tail ? `${result}\n${tail}` : result, removed };
 }
@@ -581,7 +816,7 @@ async function loadDocRows(ids) {
   const need = ids.filter((id) => !(docCache.get(id) && now - docCache.get(id).at < DOC_CACHE_MS));
   if (need.length) {
     const { loadDocumentRowsMilvus } = await milvusModule();
-    const rows = await loadDocumentRowsMilvus(need, { target: "ae" });
+    const rows = await loadDocumentRowsMilvus(need, { target: currentRagProfile().milvusTarget });
     const by = new Map(need.map((id) => [id, []]));
     for (const r of rows) by.get(r.metadata?.documentId)?.push(r);
     for (const [id, list] of by) docCache.set(id, { at: now, rows: list });
@@ -625,10 +860,10 @@ export async function loadAeSpecRows(products = [], query = "", { comparison = f
   try {
     const map = await Promise.race([work, new Promise((_, rej) => setTimeout(() => rej(new Error(`spec rows timeout after ${timeoutMs} ms`)), timeoutMs))]);
     const counts = Object.fromEntries([...map].map(([p, v]) => [p, [...v.rows.values()].reduce((s, l) => s + l.length, 0)]));
-    console.info("[AE spec rows] " + JSON.stringify({ products: list, params: params.map((p) => p.id), rows: counts, ms: Date.now() - t0 }));
+    console.info(`[${currentRagProfile().logTag} spec rows] ` + JSON.stringify({ products: list, params: params.map((p) => p.id), rows: counts, ms: Date.now() - t0 }));
     return { params, explicit, products: map, conditions: detectAeConditions(query) };
   } catch (err) {
-    console.warn("[AE spec rows] failed:", err?.message || err);
+    console.warn(`[${currentRagProfile().logTag} spec rows] failed:`, err?.message || err);
     return null;
   }
 }
@@ -771,6 +1006,9 @@ const VARIANT_FAMILIES = new Set(["output_power", "output_voltage", "output_curr
  */
 export function compactRow(r, p) {
   const text = String(r.text || "");
+  // SEI size rows: a TCR is only meaningful with its resistance range and
+  // tolerance columns (and power with its voltages) — keep the whole row.
+  if (currentRagProfile().id === "sei") return text;
   const prefix = (text.match(/^\[[^\]]+\]\s*/) || [""])[0];
   const body = text.slice(prefix.length);
   const parts = body.split("; ");

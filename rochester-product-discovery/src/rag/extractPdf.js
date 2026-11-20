@@ -6,7 +6,8 @@ import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import { SCANNED_CHARS_PER_PAGE } from "./config.js";
 import { CONTROL_CHARS, detectTableGrids, extractRulingLines, gridIndexForItem, renderTableGrid } from "./pdfTableLayout.js";
-import { tokenRecall } from "./v2/doclingTables.js";
+import { guardTokens, tokenRecall } from "./v2/doclingTables.js";
+import { dropHiddenItems } from "./v2/hiddenText.js";
 
 /** RAG_TABLE_LAYOUT=0 disables ruled-table row reconstruction (stream order only). */
 export function tableLayoutEnabled(env = process.env) {
@@ -208,6 +209,77 @@ export function pdfjsItemsToText(items = [], options = {}) {
  * words of the items it replaces — otherwise our own extraction is kept.
  */
 const DOCLING_MIN_RECALL = Number(process.env.DOCLING_MIN_RECALL || 0.9);
+
+/**
+ * Loss guard on DISTINCT words: a text layer drawn twice (Miller PowerPoint
+ * PDFs) must not halve the recall, and a number pdf.js split into per-glyph
+ * items ("1" "80" → Docling "180") counts as kept when the fragment is part of
+ * a Docling number.
+ */
+function uniqueTokenRecall(ours, theirs) {
+  const mine = [...new Set(guardTokens(ours))];
+  if (!mine.length) return 1;
+  const have = new Set(guardTokens(theirs));
+  const numbers = [...have].filter((t) => /^[+-]?\d/.test(t)).join(" ");
+  const hit = mine.filter((t) => have.has(t) || (/^\d{1,3}$/.test(t) && numbers.includes(t))).length;
+  return hit / mine.length;
+}
+/**
+ * Numbers are the payload of a spec table: every distinct number pdf.js read
+ * inside the region must survive in the Docling text (a fragment of a split
+ * number counts), else our extraction is kept. MMP157: Docling folded the
+ * footnote "…expected to be -0.9V" into the last row and dropped "0.9" while
+ * the word recall was still ≥ 0.9. DOCLING_REQUIRE_NUMBERS=0 disables.
+ */
+const DOCLING_REQUIRE_NUMBERS = process.env.DOCLING_REQUIRE_NUMBERS !== "0";
+function numbersLost(ours, theirs) {
+  const have = new Set(guardTokens(theirs));
+  const numbers = [...have].filter((t) => /^[+-]?\d/.test(t)).join(" ");
+  return [...new Set(guardTokens(ours))].filter(
+    (t) => /^\d+(?:[.,]\d+)*$/.test(t) && !have.has(t) && !(/^\d{1,3}$/.test(t) && numbers.includes(t))
+  );
+}
+/**
+ * Row-label consistency: on a line where pdf.js reads a part label ("CSR1206 |
+ * 0.5 | ± 100 | 0.01 - 1"), the values on that line belong to that part. The
+ * Docling rows carrying the same label must contain them; otherwise Docling
+ * shifted rows (SEI CSR table: CSR1206 got the previous row's ± 200). Returns
+ * the conflicting labels — any conflict keeps our own extraction.
+ */
+const PART_LABEL = /^[A-Z]{2,}[A-Z0-9-]*\d[A-Z0-9-]*(?:\(\*\))?$/;
+function labelConflicts(memberItems = [], doclingText = "") {
+  const lines = new Map();
+  for (const it of memberItems) {
+    const s = String(it?.str || "").trim();
+    if (!s) continue;
+    const y = Math.round(Number(it.transform?.[5]) || 0);
+    const key = [...lines.keys()].find((k) => Math.abs(k - y) <= 2) ?? y;
+    if (!lines.has(key)) lines.set(key, []);
+    lines.get(key).push({ x: Number(it.transform?.[4]) || 0, s });
+  }
+  const docRows = new Map();
+  for (const line of String(doclingText).split("\n")) {
+    if (!line.includes("|")) continue;
+    const cells = line.split("|").map((c) => c.trim());
+    if (!PART_LABEL.test(cells[0] || "")) continue;
+    const set = docRows.get(cells[0]) || new Set();
+    for (const t of guardTokens(cells.slice(1).join(" "))) set.add(t);
+    docRows.set(cells[0], set);
+  }
+  if (!docRows.size) return [];
+  const out = [];
+  for (const parts of lines.values()) {
+    parts.sort((a, b) => a.x - b.x);
+    const label = parts[0].s;
+    if (!PART_LABEL.test(label) || !docRows.has(label)) continue;
+    const have = docRows.get(label);
+    const numbers = [...have].join(" ");
+    const mine = guardTokens(parts.slice(1).map((p) => p.s).join(" ")).filter((t) => /^\d/.test(t));
+    if (mine.some((t) => !have.has(t) && !(/^\d{1,3}$/.test(t) && numbers.includes(t)))) out.push(label);
+  }
+  return out;
+}
+
 function applyTableReplacements(items, replacements, stats) {
   const repOf = new Array(items.length).fill(-1);
   if (!Array.isArray(replacements) || !replacements.length) return { repOf, reps: [] };
@@ -224,8 +296,10 @@ function applyTableReplacements(items, replacements, stats) {
       if (cx >= r.x1 - PAD && cx <= r.x2 + PAD && cy >= r.y1 - PAD && cy <= r.y2 + PAD) members.push(i);
     });
     const ours = members.map((i) => items[i].str).join(" ");
-    const recall = tokenRecall(ours, r.text);
-    if (members.length < 3 || recall < DOCLING_MIN_RECALL) {
+    const recall = Math.max(tokenRecall(ours, r.text), uniqueTokenRecall(ours, r.text));
+    const lost = DOCLING_REQUIRE_NUMBERS ? numbersLost(ours, r.text) : [];
+    const conflicts = DOCLING_REQUIRE_NUMBERS ? labelConflicts(members.map((i) => items[i]), r.text) : [];
+    if (members.length < 3 || recall < DOCLING_MIN_RECALL || lost.length || conflicts.length) {
       if (stats) stats.rejected = (stats.rejected || 0) + 1;
       continue;
     }
@@ -242,6 +316,10 @@ export async function extractPdfPages(pdfPath, options = {}) {
   // (coordinates relative to the page's origin), options.replacementStats: {used, rejected}
   const tableReplacements = options.tableReplacements instanceof Map ? options.tableReplacements : null;
   const replacementStats = options.replacementStats || {};
+  // options.hiddenSpans: Map(page → [{text,x0,y0,x1,y1}]) — text painted over
+  // (template leftovers), dropped before layout; options.hiddenStats: {removed, chars}
+  const hiddenSpans = options.hiddenSpans instanceof Map ? options.hiddenSpans : null;
+  const hiddenStats = options.hiddenStats || {};
   const buffer = await fs.readFile(pdfPath);
   const data = new Uint8Array(buffer);
   const doc = await getDocument({
@@ -265,7 +343,8 @@ export async function extractPdfPages(pdfPath, options = {}) {
           const [vx, vy] = page.view || [0, 0];
           replacements = pageReps.map((r) => ({ ...r, x1: r.x1 + vx, x2: r.x2 + vx, y1: r.y1 + vy, y2: r.y2 + vy }));
         }
-        const text = pdfjsItemsToText(content.items, { grids, tableContext, replacements, replacementStats });
+        const items = hiddenSpans?.get(p)?.length ? dropHiddenItems(content.items, hiddenSpans.get(p), hiddenStats) : content.items;
+        const text = pdfjsItemsToText(items, { grids, tableContext, replacements, replacementStats });
         page.cleanup();
         pages.push({ page: p, text, charCount: text.length });
       } catch {

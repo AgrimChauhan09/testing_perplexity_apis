@@ -1,4 +1,4 @@
-/** Keep Groq 120B synthesis requests under on-demand input limits (~8k tokens). */
+/** Keep grounded synthesis requests (GPT-4.1 mini) under the input budget. Env names keep the historic GROQ_ prefix. */
 
 import { stripRelatedQuestionsSection } from "./conversationContext.js";
 

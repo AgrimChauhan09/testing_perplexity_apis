@@ -49,9 +49,55 @@ export function loadAeMilvusConfig(env = process.env) {
   };
 }
 
-/** target "ae" → Advanced Energy cluster; anything else → Rochester cluster. */
+/** Default Milvus collection for Miller MMIC datasheets (Advanced Energy cluster). */
+export const MILLER_DEFAULT_COLLECTION = "miller_datasheets_chunks";
+/** Default Milvus collection for SEI / Stackpole datasheets (Advanced Energy cluster). */
+export const SEI_DEFAULT_COLLECTION = "sei_datasheets_chunks";
+
+/**
+ * Other manufacturers on the ADVANCED ENERGY Zilliz cluster (perplexity/.env
+ * Public_Endpoint_Adavanced_Energy / Token_Adavanced_Energy — spelling as in
+ * .env), each in its own collection next to ae_datasheet_chunks_v2. Never on
+ * the Rochester prod or RE clusters. <PREFIX>_MILVUS_URI / _TOKEN /
+ * _COLLECTION / _SEARCH_COLLECTIONS override.
+ */
+function loadAeClusterManufacturerConfig(env, { target, prefix, defaultCollection, label }) {
+  const clusterId = String(env.Cluster_ID_Adavanced_Energy || "").trim();
+  const region = String(env.Region_ID_Adavanced_Energy || "").trim();
+  const fromCluster = clusterId && region ? `https://${clusterId}.serverless.${region}.cloud.zilliz.com` : "";
+  const endpoint = String(env[`${prefix}_MILVUS_URI`] || env.Public_Endpoint_Adavanced_Energy || env.Public_Endpoint_Advanced_Energy || fromCluster || "")
+    .trim()
+    .replace(/\/$/, "");
+  const token = String(env[`${prefix}_MILVUS_TOKEN`] || env.Token_Adavanced_Energy || env.Token_Advanced_Energy || "").trim();
+  const collection = String(env[`${prefix}_MILVUS_COLLECTION`] || defaultCollection).trim();
+  const collections = [
+    ...new Set(
+      String(env[`${prefix}_MILVUS_SEARCH_COLLECTIONS`] || collection)
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    ),
+  ];
+  if (!endpoint || !token) {
+    throw new Error(`${label} Milvus credentials missing: set Public_Endpoint_Adavanced_Energy and Token_Adavanced_Energy (or ${prefix}_MILVUS_URI / ${prefix}_MILVUS_TOKEN).`);
+  }
+  return { target, endpoint, token, collection, collections, clusterId: clusterId || null, region: region || null };
+}
+
+export function loadMillerMilvusConfig(env = process.env) {
+  return loadAeClusterManufacturerConfig(env, { target: "miller", prefix: "MILLER", defaultCollection: MILLER_DEFAULT_COLLECTION, label: "Miller" });
+}
+
+export function loadSeiMilvusConfig(env = process.env) {
+  return loadAeClusterManufacturerConfig(env, { target: "sei", prefix: "SEI", defaultCollection: SEI_DEFAULT_COLLECTION, label: "SEI" });
+}
+
+/** target "ae" → AE collection; "miller" / "sei" → their collections on the AE cluster; anything else → Rochester cluster. */
 export function loadMilvusConfig(env = process.env, { target } = {}) {
-  if (String(target || "").toLowerCase() === "ae") return loadAeMilvusConfig(env);
+  const t = String(target || "").toLowerCase();
+  if (t === "ae") return loadAeMilvusConfig(env);
+  if (t === "miller") return loadMillerMilvusConfig(env);
+  if (t === "sei") return loadSeiMilvusConfig(env);
   const endpoint = String(env.MILVUS_URI || env.Public_Endpoint || "").trim().replace(/\/$/, "");
   const token = String(env.MILVUS_TOKEN || env.Token || "").trim();
   // Single collection: ingest target and default for one-collection tools.

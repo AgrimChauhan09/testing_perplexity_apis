@@ -289,17 +289,26 @@ function itemsToLine(items) {
   const sorted = [...items].sort((a, b) => a.g.x - b.g.x);
   let text = "";
   let endX = null;
+  let prev = null;
   for (const it of sorted) {
     const s = String(it.item.str || "").replace(CONTROL_CHARS, "");
     if (endX != null) {
       const gap = it.g.x - endX;
       // Footnote marks ("(1)", "*") are set off by a space so the MPN token
       // they follow stays intact for exact-match search ("STM32L151VC (1)").
-      const footnote = /^\(?\d{1,2}\)?$|^[*†‡]+$/.test(s.trim()) && /[A-Za-z0-9)]$/.test(text);
+      // A bare digit right after a digit is only a footnote when it is set as
+      // one (smaller or raised); otherwise it is the next digit of the same
+      // number — PowerPoint PDFs emit one item per glyph ("1","8","dB" = 18dB).
+      const looksLikeMark =
+        /^\(.*\)$|^[*†‡]+$/.test(s.trim()) ||
+        /[A-Za-z)]$/.test(text) ||
+        (prev && (it.g.h < prev.h * 0.85 || it.g.y - prev.y > prev.h * 0.2));
+      const footnote = /^\(?\d{1,2}\)?$|^[*†‡]+$/.test(s.trim()) && /[A-Za-z0-9)]$/.test(text) && looksLikeMark;
       if ((footnote || gap > Math.max(0.6, it.g.h * 0.12)) && !/\s$/.test(text) && !/^\s/.test(s)) text += " ";
     }
     text += s;
     endX = Math.max(endX ?? -Infinity, it.g.x + it.g.w);
+    if (s.trim()) prev = it.g;
   }
   return text.replace(/\s+/g, " ").trim();
 }

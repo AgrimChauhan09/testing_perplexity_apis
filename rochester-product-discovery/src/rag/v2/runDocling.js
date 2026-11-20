@@ -4,6 +4,11 @@
  *
  *   node src/rag/v2/runDocling.js --profile ae --out output/rag_v2_ae [--workers 4] [--threads 3] [--table-mode accurate|fast] [--triage-only]
  *
+ * --spec-pages: also send pages whose pdf.js text carries a Min/Typ/Max spec
+ * table header (Miller MMIC: pdf.js loses empty Min/Max cells there, e.g.
+ * "Isolation 19 24 | dB" = Min 19, Typ 24, Max empty). --hidden-text DIR drops
+ * painted-over template text first (see hiddenText.js).
+ *
  * Then: runPipelineV2 --docling <out>/docling  (docs whose sidecar changed are re-prepared).
  * Resumable: triage results are cached per stem + sha256; Docling skips sidecars
  * already written for the same bytes. PDFs with no flagged page get an empty
@@ -20,6 +25,8 @@ import { fileURLToPath } from "node:url";
 import { MANUFACTURER_PROFILES } from "../manufacturerProfiles.js";
 import { doclingTablesPath } from "./doclingTables.js";
 import { triagePdf } from "./pageTriage.js";
+import { extractPdfPages } from "../extractPdf.js";
+import { loadHiddenSpans } from "./hiddenText.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../..");
@@ -28,7 +35,7 @@ const RUNNER = path.join(ROOT, "tools", "docling", "run_docling.py");
 const TRIAGE_VERSION = "t1";
 
 function parseArgs(argv) {
-  const o = { profile: null, out: null, workers: 4, threads: 3, tableMode: "accurate", triageOnly: false, docTypes: [] };
+  const o = { profile: null, out: null, workers: 4, threads: 3, tableMode: "accurate", triageOnly: false, docTypes: [], specPages: false, hiddenTextDir: null };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--profile") o.profile = argv[++i];
@@ -37,10 +44,30 @@ function parseArgs(argv) {
     else if (a === "--threads") o.threads = Number(argv[++i]) || o.threads;
     else if (a === "--table-mode") o.tableMode = argv[++i];
     else if (a === "--triage-only") o.triageOnly = true;
+    else if (a === "--spec-pages") o.specPages = true;
+    else if (a === "--hidden-text") o.hiddenTextDir = path.resolve(argv[++i]);
     else if (a === "--doc-types") o.docTypes = String(argv[++i] || "").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
   }
   if (!o.profile || !o.out) throw new Error("--profile and --out are required");
   return o;
+}
+
+/** Electrical-spec table page: a Min / Typ / Max column header. */
+function isSpecTablePage(text = "") {
+  return /\bMin\b|Min\./i.test(text) && /Typ/i.test(text) && /\bMax\b|Max\./i.test(text);
+}
+
+/**
+ * pdf.js read the page right-to-left with no gaps (some Miller PDFs):
+ * "dB15.51514.5Small Signal Gain", "UnitsMax.Typ.Min.Parameters",
+ * "Equivalent circuitDescriptionFunctionPAD". The whole PDF comes from one
+ * producer, so every page of such a document goes to Docling.
+ */
+function isGluedReversedPage(text = "") {
+  return (
+    /^(?:dBm?|dBc|GHz|MHz|mA|ns|deg)[-+±]?\d[^\n]*[A-Za-z]{3}/m.test(text) ||
+    /Units?Max\.?|Max\.?Typ\.?Min|DescriptionFunction|FunctionPAD|FunctionPad/.test(text)
+  );
 }
 
 async function readJson(p) {
@@ -102,10 +129,26 @@ async function main() {
       await fs.writeFile(cachePath, JSON.stringify(tri));
       stats.triaged += 1;
     } else stats.cachedTriage += 1;
-    const pages = tri.pages.filter((p) => p.reasons.includes("complex_table")).map((p) => p.page);
+    let pages = tri.pages.filter((p) => p.reasons.includes("complex_table")).map((p) => p.page);
+    if (opts.specPages) {
+      if (!Array.isArray(tri.specPages)) {
+        const hidden = await loadHiddenSpans(opts.hiddenTextDir, { sourceFileIds: [stem], documentId: sha256 }).catch(() => null);
+        const ex = await extractPdfPages(pdf, { hiddenSpans: hidden?.byPage || null }).catch(() => null);
+        const exPages = ex?.pages || [];
+        tri.reversedText = exPages.some((p) => isGluedReversedPage(p.text));
+        tri.specPages = tri.reversedText
+          ? exPages.filter((p) => p.text.trim()).map((p) => p.page)
+          : exPages.filter((p) => isSpecTablePage(p.text)).map((p) => p.page);
+        await fs.writeFile(cachePath, JSON.stringify(tri));
+      }
+      stats.specPages = (stats.specPages || 0) + tri.specPages.length;
+      pages = [...new Set([...pages, ...tri.specPages])].sort((a, b) => a - b);
+    }
     stats.pages += tri.pages.length;
     stats.flagged += pages.length;
-    if (side?.sha256 === sha256) {
+    // Done only if the sidecar already covers every page asked now (an empty
+    // sidecar from a triage-only / complex_table-only run is redone).
+    if (side?.sha256 === sha256 && pages.every((n) => (side.pages || []).includes(n))) {
       stats.alreadyDone += 1;
       continue;
     }

@@ -121,17 +121,37 @@
     return cfg.domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
   }
 
+  /** The real document behind a server viewer link (/api/datasheet/view?url=…), else the URL itself. */
+  function documentUrl(url) {
+    try {
+      const parsed = new URL(url, location.origin);
+      if (/\/api\/datasheet\/view$/i.test(parsed.pathname)) {
+        const inner = parsed.searchParams.get("url");
+        if (inner && /^https?:\/\//i.test(inner)) return inner;
+      }
+    } catch {
+      /* not a URL */
+    }
+    return url;
+  }
+
   function sourceLabel(item, url) {
     const given = typeof item === "object" ? item?.title : "";
     if (given && given !== url && !/^https?:\/\//i.test(given)) return given;
     try {
-      const path = new URL(url).pathname.replace(/\/$/, "");
+      const doc = documentUrl(url);
+      const path = new URL(doc).pathname.replace(/\/$/, "");
       const last = path.split("/").filter(Boolean).pop();
-      if (last) return decodeURIComponent(last).replace(/[-_]+/g, " ");
+      if (last) {
+        const name = decodeURIComponent(last);
+        // "MM3014.pdf" → "MM3014 datasheet (PDF)" (viewer links used to show "view").
+        if (/\.pdf$/i.test(name)) return `${name.replace(/\.pdf$/i, "").replace(/[-_]+/g, " ")} datasheet (PDF)`;
+        return name.replace(/[-_]+/g, " ");
+      }
     } catch {
       /* use host */
     }
-    return hostname(url) || url;
+    return hostname(documentUrl(url)) || url;
   }
 
   const ICON_COPY = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
@@ -283,7 +303,7 @@
       url,
       title: sourceLabel(item, url),
       snippet: (typeof item === "object" && item?.snippet) || "Official product documentation",
-      domain: hostname(url),
+      domain: hostname(documentUrl(url)),
     };
   }
 
@@ -434,7 +454,7 @@
   const expandedProjectIds = new Set();
   let sessionsSectionOpen = true;
 
-  // Keep company-site conversations comfortably below the Groq input window.
+  // Keep company-site conversations comfortably below the model input window.
   // The backend performs a second budget pass; this prevents oversized raw
   // browser history from reaching search/query construction in the first place.
   function compactHistoryText(value, maxChars) {
