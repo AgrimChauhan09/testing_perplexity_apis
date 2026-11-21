@@ -235,6 +235,7 @@
     .se-tier-foot { margin-top: auto; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
     .se-left-collapsed .se-tier-foot { display: none; }
     .se-tier-foot[hidden] { display: none; }
+    .se-tier-upgrade[hidden] { display: none; }
     .se-tier-upgrade {
       width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;
       border: 1px solid color-mix(in srgb, var(--se-accent) 45%, #fff);
@@ -456,7 +457,9 @@
     <button type="button" class="se-tier-upgrade" data-tier="upgrade">✦ Upgrade plan</button>
     <div data-tier="account"></div>
   `;
-  if (openTiers) foot.hidden = true;
+  // No plans on this site (Miller, SEI …): keep the account row (Sign in /
+  // name / Sign out) but hide the upgrade button.
+  if (openTiers) foot.querySelector("[data-tier='upgrade']").hidden = true;
   left.appendChild(foot);
 
   const modeCluster = document.createElement("div");
@@ -707,7 +710,10 @@
     passwordInput.autocomplete = signup ? "new-password" : "current-password";
     authModal.querySelector("[data-tier='form-error']").textContent = formError;
 
-    if (siteLogin) siteLogin.textContent = auth.token ? planLabel(auth.plan) : "Login";
+    if (siteLogin) {
+      siteLogin.textContent = auth.token ? (openTiers ? displayName() : planLabel(auth.plan)) : "Login";
+      siteLogin.title = auth.token ? `Signed in as ${auth.email}` : "Sign in or create an account";
+    }
     save();
   }
 
@@ -1017,7 +1023,8 @@
   async function refreshProfile() {
     if (!auth.token) return;
     try {
-      const res = await fetch(apiPath("/api/auth/me"), {
+      // client_id: sites with their own accounts reject tokens from other sites (401 → signed out).
+      const res = await fetch(`${apiPath("/api/auth/me")}?client_id=${encodeURIComponent(clientId)}`, {
         headers: { Authorization: `Bearer ${auth.token}` },
       });
       if (res.status === 401) {

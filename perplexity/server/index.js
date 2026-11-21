@@ -28,6 +28,13 @@ import {
 } from "./projectStore.js";
 import { assertClientSecret, getClientChromaOptions, getClientConfig, getSeparateAdminCredentials } from "./clientConfig.js";
 import {
+  assembleSessionRows,
+  deleteSessionDocuments,
+  getAllSessionRows,
+  upsertSessionDocuments,
+  SESSION_PART_TYPE,
+} from "./sessionDocCodec.js";
+import {
   companyChromaUsersCollectionName,
   deleteCompanySession,
   ensureCompanyUser,
@@ -38,11 +45,22 @@ import {
 } from "./companySessionStore.js";
 import { configuredMarketProviders, getMarketAvailability } from "./marketPricingProviders.js";
 import { registerDatasheetViewRoute } from "./datasheetViewRoute.js";
+import {
+  CompanyUserStoreUnavailable,
+  companyUsersCollectionName,
+  createCompanyUser,
+  getCompanyUserByEmail,
+  getCompanyUserById,
+  touchCompanyUserLogin,
+  updateCompanyUserPlan,
+  usesCompanyMongoUsers,
+} from "./companyUserStore.js";
 import { logProcessMemory, startPeriodicMemoryLogs } from "./memoryDiagnostics.js";
 import { installLlmUsageTracker } from "./usage/llmUsageTracker.js";
 import { initUsageStore } from "./usage/usageStore.js";
 import { usageTurnMiddleware } from "./usage/usageTurn.js";
 import { registerUsageRoutes } from "./usage/usageRoutes.js";
+import { registerSuperAdminRoutes } from "./usage/superAdminRoutes.js";
 
 dotenv.config();
 // Token + cost accounting for every OpenAI / Perplexity / Groq call (admin usage dashboard).
@@ -382,7 +400,8 @@ async function hydrateFromChroma() {
   logProcessMemory("after hydrateFromChroma");
 }
 
-function signUserToken(user) {
+/** clientId is set for company accounts (Miller, SEI …) so a token only works on its own site. */
+function signUserToken(user, clientId = "") {
   return jwt.sign(
     {
       id: user.id,
@@ -390,51 +409,76 @@ function signUserToken(user) {
       firstName: user.firstName || "",
       lastName: user.lastName || "",
       plan: normalizeUserPlan(user.plan),
+      ...(clientId ? { clientId } : {}),
     },
     JWT_SECRET,
     { expiresIn: "7d" }
   );
 }
 
+function requestClientId(req) {
+  return String(req.body?.client_id || req.body?.clientId || req.query?.client_id || req.query?.clientId || "").trim();
+}
+
+/**
+ * Company sites with their own Mongo accounts only accept tokens issued for
+ * that site (a Miller token cannot read / write SEI sessions and vice versa).
+ */
+function companyTokenMismatch(req, clientId) {
+  if (!usesCompanyMongoUsers(clientId)) return false;
+  return String(req.user?.clientId || "") !== clientId;
+}
+
+function companyAuthError(res, err, fallback) {
+  if (err instanceof CompanyUserStoreUnavailable) return res.status(503).json({ error: err.message });
+  console.error(fallback, err);
+  return res.status(500).json({ error: fallback });
+}
+
+/**
+ * First sign-in on a company site after the switch to per-company Mongo
+ * accounts: an account created there earlier lives in the shared store. Move
+ * it (same id, so its chat history stays) when the password matches AND the
+ * company's Chroma users collection shows it belongs to this site.
+ */
+async function migrateLegacyCompanyUser(clientId, email, password) {
+  const legacy = await getUserByEmail(email);
+  if (!legacy?.passwordHash) return null;
+  if (!(await bcrypt.compare(password, legacy.passwordHash))) return null;
+  const store = companyQueryLogStore(clientId);
+  if (!store?.users) return null;
+  try {
+    const hit = await store.users.get({ ids: [legacy.id] });
+    if (!hit?.ids?.length) return null;
+  } catch {
+    return null;
+  }
+  const created = await createCompanyUser(clientId, { ...legacy, migratedFrom: "shared_user_store" });
+  if (created.user) console.log(`[companyUsers] migrated ${legacy.id} into ${companyUsersCollectionName(clientId)}`);
+  return created.user || (await getCompanyUserByEmail(clientId, email));
+}
+
 // Fallback in-memory storage if ChromaDB cloud credentials fail
 const inMemorySessions = new Map();
-
-function compactMessagesForStorage(messages = [], maxBytes = 14000) {
-  let json = JSON.stringify(messages);
-  if (Buffer.byteLength(json, "utf8") <= maxBytes) {
-    return json;
-  }
-
-  const recent = messages.map((m) => ({ ...m }));
-  while (recent.length > 1 && Buffer.byteLength(JSON.stringify(recent), "utf8") > maxBytes) {
-    const oldest = recent[0];
-    if (oldest.answer && oldest.answer.length > 200) {
-      recent[0] = { ...oldest, answer: oldest.answer.substring(0, 200) + "… [truncated]" };
-    } else {
-      recent.shift();
-    }
-  }
-  return JSON.stringify(recent);
-}
 
 export async function getUserSessions(userId) {
   if (sessionsCollection) {
     try {
-      const res = await sessionsCollection.get({
-        where: { userId: userId },
-      });
+      const res = await getAllSessionRows(sessionsCollection, { userId: userId });
       if (res && res.ids && res.ids.length > 0) {
-        const items = res.ids.map((id, index) => {
-          const meta = res.metadatas[index] || {};
-          if (meta.type === "qa_turn") return null;
-          const doc = res.documents[index] || "[]";
-          let messages = [];
-          try {
-            messages = typeof meta.messagesJson === "string"
-              ? JSON.parse(meta.messagesJson)
-              : (typeof doc === "string" ? JSON.parse(doc) : []);
-          } catch (e) {
-            messages = [];
+        // Threads longer than one Chroma document are stored as a main row +
+        // user_session_part rows (sessionDocCodec); join them back losslessly.
+        const assembled = assembleSessionRows(res, {
+          isMainRow: (meta) => meta.type !== "qa_turn" && meta.type !== SESSION_PART_TYPE,
+        });
+        const items = [...assembled.values()].map(({ id, meta, messages: rowMessages }) => {
+          let messages = rowMessages;
+          if (typeof meta.messagesJson === "string") {
+            try {
+              messages = JSON.parse(meta.messagesJson);
+            } catch (e) {
+              messages = rowMessages;
+            }
           }
           const projectId = meta.projectId && meta.projectId !== "" ? meta.projectId : undefined;
           return {
@@ -487,28 +531,27 @@ export async function saveSession(userId, sessionData) {
 
   if (sessionsCollection) {
     try {
-      const compactJson = compactMessagesForStorage(messages, 14000);
-      const sessionText = `${title}\n${compactJson.substring(0, 1000)}`;
+      const sessionText = `${title}\n${JSON.stringify(messages).substring(0, 1000)}`;
       const sessionEmbedding = await getEmbedding(sessionText);
       if (!Array.isArray(sessionEmbedding) || sessionEmbedding.length !== 384) {
         throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${sessionEmbedding ? sessionEmbedding.length : 0}`);
       }
-      await sessionsCollection.upsert({
-        ids: [sessionId],
-        embeddings: [sessionEmbedding],
-        metadatas: [
-          {
-            type: "user_session",
-            userId: userId,
-            title: title.substring(0, 200),
-            createdAt: String(createdAt),
-            pinned: pinned ? "true" : "false",
-            projectId,
-          },
-        ],
-        documents: [compactJson],
+      // Lossless: long threads span several rows instead of truncating answers.
+      const { partCount } = await upsertSessionDocuments(sessionsCollection, {
+        sessionId,
+        userId,
+        embedding: sessionEmbedding,
+        messages,
+        mainMetadata: {
+          type: "user_session",
+          userId: userId,
+          title: title.substring(0, 200),
+          createdAt: String(createdAt),
+          pinned: pinned ? "true" : "false",
+          projectId,
+        },
       });
-      console.log(`[Backend] Saved session ${sessionId} to ChromaDB successfully.`);
+      console.log(`[Backend] Saved session ${sessionId} to ChromaDB successfully (${partCount} part${partCount === 1 ? "" : "s"}).`);
     } catch (e) {
       console.error("[Backend] Chroma upsert session error:", e.message);
     }
@@ -524,9 +567,7 @@ async function deleteUserSession(userId, sessionId) {
   }
   if (sessionsCollection) {
     try {
-      await sessionsCollection.delete({
-        ids: [sessionId],
-      });
+      await deleteSessionDocuments(sessionsCollection, sessionId);
     } catch (e) {
       console.error("[Backend] Chroma delete session error:", e.message);
     }
@@ -655,14 +696,19 @@ app.post("/api/auth/signup", async (req, res) => {
       return res.status(400).json({ error: "Password must be at least 4 characters long" });
     }
 
-    const existingUser = await getUserByEmail(normalizedEmail);
+    const clientId = requestClientId(req);
+    const companyAccounts = usesCompanyMongoUsers(clientId);
+
+    const existingUser = companyAccounts
+      ? await getCompanyUserByEmail(clientId, normalizedEmail)
+      : await getUserByEmail(normalizedEmail);
     if (existingUser) {
       return res.status(400).json({ error: "User with this email already exists" });
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
     const userId = `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const newUser = {
+    let newUser = {
       id: userId,
       email: normalizedEmail,
       firstName: firstName.trim(),
@@ -672,9 +718,17 @@ app.post("/api/auth/signup", async (req, res) => {
       createdAt: Date.now(),
     };
 
-    await saveUser(newUser, getEmbedding);
+    if (companyAccounts) {
+      // Miller / SEI: own MongoDB collection (<client>_users), not the shared AE store.
+      const created = await createCompanyUser(clientId, newUser);
+      if (created.duplicate) {
+        return res.status(400).json({ error: "User with this email already exists" });
+      }
+      newUser = { ...created.user, passwordHash };
+    } else {
+      await saveUser(newUser, getEmbedding);
+    }
 
-    const clientId = String(req.body?.client_id || req.body?.clientId || "").trim();
     if (clientId) {
       const companyStore = companyQueryLogStore(clientId);
       if (companyStore?.users) {
@@ -688,7 +742,7 @@ app.post("/api/auth/signup", async (req, res) => {
       }
     }
 
-    const token = signUserToken(newUser);
+    const token = signUserToken(newUser, companyAccounts ? clientId : "");
 
     return res.json({
       message: "Signup successful",
@@ -696,8 +750,7 @@ app.post("/api/auth/signup", async (req, res) => {
       user: publicUserFields(newUser),
     });
   } catch (err) {
-    console.error("Signup error:", err);
-    return res.status(500).json({ error: "Server error during signup" });
+    return companyAuthError(res, err, "Server error during signup");
   }
 });
 
@@ -708,7 +761,14 @@ app.post("/api/auth/login", async (req, res) => {
       return res.status(400).json({ error: "Email and password are required" });
     }
     const normalizedEmail = email.toLowerCase().trim();
-    const user = await getUserByEmail(normalizedEmail);
+    const clientId = requestClientId(req);
+    const companyAccounts = usesCompanyMongoUsers(clientId);
+    let user = companyAccounts
+      ? await getCompanyUserByEmail(clientId, normalizedEmail)
+      : await getUserByEmail(normalizedEmail);
+    if (!user && companyAccounts) {
+      user = await migrateLegacyCompanyUser(clientId, normalizedEmail, password);
+    }
     if (!user) {
       return res.status(401).json({ error: "Invalid email or password" });
     }
@@ -717,8 +777,8 @@ app.post("/api/auth/login", async (req, res) => {
     if (!isMatch) {
       return res.status(401).json({ error: "Invalid email or password" });
     }
+    if (companyAccounts) touchCompanyUserLogin(clientId, user.id);
 
-    const clientId = String(req.body?.client_id || req.body?.clientId || "").trim();
     if (clientId) {
       const companyStore = companyQueryLogStore(clientId);
       if (companyStore?.users) {
@@ -732,7 +792,7 @@ app.post("/api/auth/login", async (req, res) => {
       }
     }
 
-    const token = signUserToken(user);
+    const token = signUserToken(user, companyAccounts ? clientId : "");
 
     return res.json({
       message: "Login successful",
@@ -740,27 +800,54 @@ app.post("/api/auth/login", async (req, res) => {
       user: publicUserFields(user),
     });
   } catch (err) {
-    console.error("Login error:", err);
-    return res.status(500).json({ error: "Server error during login" });
+    return companyAuthError(res, err, "Server error during login");
   }
 });
 
+/** User for this request's token: the company Mongo store for company tokens, else the shared store. */
+async function userForToken(reqUser) {
+  const tokenClient = String(reqUser?.clientId || "");
+  return usesCompanyMongoUsers(tokenClient)
+    ? getCompanyUserById(tokenClient, reqUser.id)
+    : getUserById(reqUser.id);
+}
+
 app.get("/api/auth/me", authMiddleware, async (req, res) => {
   try {
-    const user = await getUserById(req.user.id);
+    // Company site asking (client_id): only its own accounts are valid there.
+    const clientId = requestClientId(req);
+    if (clientId && companyTokenMismatch(req, clientId)) {
+      return res.status(401).json({ error: "Please sign in again for this site." });
+    }
+    const user = await userForToken(req.user);
     if (!user) {
       return res.status(404).json({ error: "User not found" });
     }
     return res.json({ user: publicUserFields(user) });
   } catch (err) {
-    console.error("Auth me error:", err);
-    return res.status(500).json({ error: "Failed to fetch user profile" });
+    return companyAuthError(res, err, "Failed to fetch user profile");
   }
 });
 
 /** Demo-only plan upgrade — no payment provider wired yet. Body: { plan: "pro" | "max" }. */
 app.post("/api/billing/demo-upgrade", authMiddleware, async (req, res) => {
   try {
+    const tokenClient = String(req.user?.clientId || "");
+    if (usesCompanyMongoUsers(tokenClient)) {
+      const requested = normalizeUserPlan(req.body?.plan);
+      if (requested !== "pro" && requested !== "max") {
+        return res.status(400).json({ error: 'plan must be "pro" or "max"' });
+      }
+      const current = await getCompanyUserById(tokenClient, req.user.id);
+      if (!current) return res.status(404).json({ error: "User not found" });
+      const nextPlan = normalizeUserPlan(current.plan) === "max" && requested === "pro" ? "max" : requested;
+      const upgraded = await updateCompanyUserPlan(tokenClient, req.user.id, nextPlan);
+      return res.json({
+        message: `Upgraded to ${nextPlan === "max" ? "Max" : "Pro"} (demo mode)`,
+        token: signUserToken(upgraded, tokenClient),
+        user: publicUserFields(upgraded),
+      });
+    }
     const user = await getUserById(req.user.id);
     if (!user) {
       return res.status(404).json({ error: "User not found" });
@@ -835,6 +922,9 @@ app.post("/api/company/sessions/save", authMiddleware, async (req, res) => {
     if (!clientId || !session) {
       return res.status(400).json({ error: "client_id and session are required" });
     }
+    if (companyTokenMismatch(req, clientId)) {
+      return res.status(401).json({ error: "Please sign in again for this site." });
+    }
     const store = await resolveCompanyStore(clientId);
     if (!store?.sessions) {
       return res.status(503).json({ error: "Company session storage is not configured" });
@@ -870,6 +960,9 @@ app.delete("/api/company/sessions/:sessionId", authMiddleware, async (req, res) 
     if (!clientId || !sessionId) {
       return res.status(400).json({ error: "client_id and sessionId are required" });
     }
+    if (companyTokenMismatch(req, clientId)) {
+      return res.status(401).json({ error: "Please sign in again for this site." });
+    }
     const store = await resolveCompanyStore(clientId);
     if (!store?.sessions) {
       return res.status(503).json({ error: "Company session storage is not configured" });
@@ -892,6 +985,9 @@ app.get("/api/company/sessions", authMiddleware, async (req, res) => {
     const clientId = String(req.query?.client_id || req.query?.clientId || "").trim();
     if (!clientId) {
       return res.status(400).json({ error: "client_id is required" });
+    }
+    if (companyTokenMismatch(req, clientId)) {
+      return res.status(401).json({ error: "Please sign in again for this site." });
     }
     const store = await resolveCompanyStore(clientId);
     if (!store?.sessions) {
@@ -1242,6 +1338,8 @@ app.get("/api/admin/queries", adminAuthMiddleware, async (req, res) => {
 });
 
 registerUsageRoutes(app, { adminAuthMiddleware });
+// All companies in one dashboard (company-sites/super-admin.html).
+registerSuperAdminRoutes(app, { jwtSecret: JWT_SECRET });
 
 import { getCrawlerStatus, runCrawlerCycle, startPeriodicCrawler } from "./crawler.js";
 import {

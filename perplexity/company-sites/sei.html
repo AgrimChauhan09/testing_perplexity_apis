@@ -1262,6 +1262,18 @@
         font: 600 13px Roboto, Arial, sans-serif; cursor: pointer; white-space: nowrap; margin-top: 8px;
       }
       .topbar .admin-btn:hover { background: #c8102e; color: #fff; }
+      /* Header sign-in (plans.js fills in the user's name once signed in) */
+      .topbar .site-login-btn {
+        display: inline-flex; align-items: center; height: 32px; padding: 0 14px; border-radius: 6px; margin-top: 8px;
+        border: 1px solid #c8102e; background: #c8102e; color: #fff;
+        font: 600 13px Roboto, Arial, sans-serif; cursor: pointer; white-space: nowrap; max-width: 180px;
+        overflow: hidden; text-overflow: ellipsis;
+      }
+      .topbar .site-login-btn:hover { background: #a50d26; border-color: #a50d26; }
+      /* Login + Admin Portal share the header's third grid column */
+      .topbar .header-actions { display: flex; align-items: center; gap: 10px; }
+      .topbar .header-actions .admin-btn,
+      .topbar .header-actions .site-login-btn { margin-top: 0; }
 
       /* Search overlay — Advanced Energy / Rochester card layout under the site header */
       .se-overlay.se-ae-layout { top: var(--site-header-h, 120px); background: #eef0f4; }
@@ -1452,15 +1464,12 @@
             <!-- <button type="button" class="go">GO</button> -->
           </label>
         </div>
-        <!-- <a class="login" href="#home">Login</a> -->
-        <button type="button" class="admin-btn" data-open-admin>⚙ Admin Portal</button>
+        <div class="header-actions">
+          <button type="button" id="site-login" class="site-login-btn">Login</button>
+          <button type="button" class="admin-btn" data-open-admin>⚙ Admin Portal</button>
+        </div>
       </div>
       <div class="nav-wrap">
-        <nav class="tabs">
-          <a href="#tools">Resistors</a>
-          <a href="#tools">Capacitors</a>
-          <a href="#tools">Varistors</a>
-        </nav>
         <div class="nav-tools">
           <span class="burger" aria-hidden="true"><i></i><i></i><i></i></span>
           <span>中文網站</span>

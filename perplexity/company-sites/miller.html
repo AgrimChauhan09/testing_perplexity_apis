@@ -1261,6 +1261,14 @@
         font: 600 13px Roboto, Arial, sans-serif; cursor: pointer; white-space: nowrap;
       }
       .header .admin-btn:hover { background: rgba(241, 90, 36, .34); color: #fff; }
+      /* Header sign-in (plans.js fills in the user's name once signed in) */
+      .header .site-login-btn {
+        display: inline-flex; align-items: center; height: 30px; padding: 0 14px; border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, .45); background: transparent; color: #fff;
+        font: 600 13px Roboto, Arial, sans-serif; cursor: pointer; white-space: nowrap; max-width: 180px;
+        overflow: hidden; text-overflow: ellipsis;
+      }
+      .header .site-login-btn:hover { border-color: var(--orange); color: #ffc2a8; }
 
       /* Search overlay — Advanced Energy / Rochester card layout under the site header */
       .se-overlay.se-ae-layout { top: var(--site-header-h, 76px); background: #eef0f4; }
@@ -1430,6 +1438,7 @@
           <path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" fill="none" />
         </svg>
       </label>
+      <button type="button" id="site-login" class="site-login-btn">Login</button>
       <button type="button" class="admin-btn" data-open-admin>⚙ Admin Portal</button>
     </header>
 

@@ -3,6 +3,12 @@
  * Query logs stay in *_query_logs; this module owns threaded session memory.
  */
 import { getClientChromaOptions, getEnvCompanyCredentials } from "./clientConfig.js";
+import {
+  assembleSessionRows,
+  deleteSessionDocuments,
+  getAllSessionRows,
+  upsertSessionDocuments,
+} from "./sessionDocCodec.js";
 
 const inMemoryCompanySessions = new Map();
 const inMemoryCompanyUsers = new Map();
@@ -62,21 +68,16 @@ export function dedupeSessionTurns(messages = []) {
   return out;
 }
 
-function compactMessagesForStorage(messages = [], maxBytes = 14000) {
-  const slim = (messages || []).map((m) => ({
+/** Fields the widget renders; the full answer is kept (no slicing, no dropped turns). */
+function slimMessagesForStorage(messages = []) {
+  return (messages || []).map((m) => ({
     id: m.id,
     query: m.query || "",
-    answer: String(m.answer || "").slice(0, 8000),
+    answer: String(m.answer || ""),
     sources: Array.isArray(m.sources) ? m.sources.slice(0, 12) : [],
     related: Array.isArray(m.related) ? m.related.slice(0, 8) : [],
     timestamp: m.timestamp || Date.now(),
   }));
-  let json = JSON.stringify(slim);
-  if (Buffer.byteLength(json, "utf8") <= maxBytes) return json;
-  while (slim.length > 1 && Buffer.byteLength(JSON.stringify(slim), "utf8") > maxBytes) {
-    slim.shift();
-  }
-  return JSON.stringify(slim);
 }
 
 export async function ensureCompanyUser({
@@ -159,29 +160,29 @@ export async function saveCompanySession({
 
   if (sessionsCollection && typeof getEmbedding === "function") {
     try {
-      const compactJson = compactMessagesForStorage(messages, 14000);
-      const sessionText = `${title}\n${compactJson.substring(0, 1000)}`;
+      const slim = slimMessagesForStorage(messages);
+      const sessionText = `${title}\n${JSON.stringify(slim).substring(0, 1000)}`;
       const embedding = await getEmbedding(sessionText);
       if (!Array.isArray(embedding) || embedding.length !== 384) {
         throw new Error(`Expected 384-dim embedding, got ${embedding?.length}`);
       }
-      await sessionsCollection.upsert({
-        ids: [sessionId],
-        embeddings: [embedding],
-        metadatas: [
-          {
-            type: "user_session",
-            userId: String(userId),
-            clientId,
-            title,
-            createdAt: String(createdAt),
-            pinned: pinned ? "true" : "false",
-            messageCount: String(messages.length),
-          },
-        ],
-        documents: [compactJson],
+      const { partCount } = await upsertSessionDocuments(sessionsCollection, {
+        sessionId,
+        userId,
+        embedding,
+        messages: slim,
+        mainMetadata: {
+          type: "user_session",
+          userId: String(userId),
+          clientId,
+          title,
+          createdAt: String(createdAt),
+          pinned: pinned ? "true" : "false",
+          messageCount: String(messages.length),
+        },
+        extraPartMetadata: { clientId },
       });
-      console.log(`[${clientId}] Saved session ${sessionId} (${messages.length} messages) for ${userId}`);
+      console.log(`[${clientId}] Saved session ${sessionId} (${messages.length} messages, ${partCount} part${partCount === 1 ? "" : "s"}) for ${userId}`);
     } catch (e) {
       console.error(`[${clientId}] Chroma session save error:`, e.message);
     }
@@ -254,7 +255,7 @@ export async function deleteCompanySession({
 
   if (sessionsCollection) {
     try {
-      await sessionsCollection.delete({ ids: [sid] });
+      await deleteSessionDocuments(sessionsCollection, sid);
       console.log(`[${clientId}] Deleted session ${sid} for ${userId}`);
     } catch (e) {
       console.warn(`[${clientId}] Chroma session delete warning:`, e.message);
@@ -270,29 +271,16 @@ export async function loadCompanySessionsFromChroma({
 }) {
   if (!sessionsCollection) return getCompanySessionsInMemory(clientId, userId);
   try {
-    const res = await sessionsCollection.get({
-      where: { userId: String(userId) },
-    });
-    const items = (res?.ids || [])
-      .map((id, i) => {
-        const meta = res.metadatas?.[i] || {};
-        if (meta.type !== "user_session") return null;
-        let messages = [];
-        try {
-          messages = JSON.parse(res.documents?.[i] || "[]");
-        } catch {
-          messages = [];
-        }
-        return {
-          id,
-          userId: meta.userId || userId,
-          title: meta.title || "Untitled project",
-          createdAt: meta.createdAt ? Number(meta.createdAt) : Date.now(),
-          pinned: meta.pinned === "true",
-          messages: dedupeSessionTurns(messages),
-        };
-      })
-      .filter(Boolean);
+    const res = await getAllSessionRows(sessionsCollection, { userId: String(userId) });
+    const assembled = assembleSessionRows(res, { isMainRow: (meta) => meta.type === "user_session" });
+    const items = [...assembled.values()].map(({ id, meta, messages }) => ({
+      id,
+      userId: meta.userId || userId,
+      title: meta.title || "Untitled project",
+      createdAt: meta.createdAt ? Number(meta.createdAt) : Date.now(),
+      pinned: meta.pinned === "true",
+      messages: dedupeSessionTurns(messages),
+    }));
     items.sort((a, b) => b.createdAt - a.createdAt);
     const byUser = sessionMap(clientId);
     const userSessions = new Map(items.map((s) => [s.id, s]));
