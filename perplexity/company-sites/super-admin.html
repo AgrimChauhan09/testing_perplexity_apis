@@ -1,0 +1,780 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Super Admin — Usage &amp; Cost, all companies</title>
+<style>
+  /* Tokens: dataviz reference palette. Company colours are FIXED per company
+     (AE blue, Rochester orange, Miller aqua, SEI yellow) — never re-coloured by a filter. */
+  .viz-root {
+    color-scheme: light;
+    --page: #f9f9f7; --surface-1: #fcfcfb; --surface-2: #ffffff;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #898781;
+    --grid: #e1e0d9; --axis: #c3c2b7; --border: #e8e7e1; --hover: #f2f1ed;
+    --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
+    --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6; --series-8: #e34948;
+    --neutral-bar: #898781; --accent: #2a78d6; --critical: #d03b3b; --good-text: #006300;
+    --shadow: 0 1px 2px rgba(0,0,0,.04), 0 1px 1px rgba(0,0,0,.03);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --page: #0d0d0d; --surface-1: #1a1a19; --surface-2: #222221;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+      --grid: #2c2c2a; --axis: #383835; --border: #2c2c2a; --hover: #262624;
+      --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+      --series-5: #d55181; --series-6: #0ca30c; --series-7: #9085e9; --series-8: #e66767;
+      --neutral-bar: #898781; --accent: #3987e5; --critical: #e66767; --good-text: #0ca30c;
+      --shadow: none;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface-1: #1a1a19; --surface-2: #222221;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: #2c2c2a; --hover: #262624;
+    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+    --series-5: #d55181; --series-6: #0ca30c; --series-7: #9085e9; --series-8: #e66767;
+    --neutral-bar: #898781; --accent: #3987e5; --critical: #e66767; --good-text: #0ca30c;
+    --shadow: none;
+  }
+
+  * { box-sizing: border-box; }
+  /* `hidden` must win over display:grid/flex rules (login screen, custom range, tooltip). */
+  [hidden] { display: none !important; }
+  html, body { margin: 0; }
+  body { font: 14px/1.45 "Inter", "Segoe UI", Roboto, Arial, sans-serif; }
+  .viz-root { min-height: 100vh; background: var(--page); color: var(--text-primary); }
+  .num, td.n, th.n { font-variant-numeric: tabular-nums; }
+  button, input, select { font: inherit; color: inherit; }
+  a { color: var(--accent); }
+
+  /* ---------- login ---------- */
+  .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  .login-card { width: min(380px, 100%); background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 28px; box-shadow: var(--shadow); }
+  .login-card h1 { font-size: 20px; margin: 0 0 4px; }
+  .login-card p { margin: 0 0 20px; color: var(--text-secondary); }
+  .field { display: grid; gap: 6px; margin-bottom: 14px; }
+  .field label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+  .field input { height: 40px; padding: 0 12px; border: 1px solid var(--axis); border-radius: 8px; background: var(--surface-1); }
+  .btn { height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--axis); background: var(--surface-2); cursor: pointer; font-weight: 600; white-space: nowrap; }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); width: 100%; height: 40px; }
+  .err { color: var(--critical); min-height: 20px; font-size: 13px; }
+
+  /* ---------- app chrome ---------- */
+  .top { position: sticky; top: 0; z-index: 20; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+  .top-inner { max-width: 1400px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; }
+  .brand .mark { width: 30px; height: 30px; border-radius: 8px; background: var(--text-primary); color: var(--surface-1); display: grid; place-items: center; font-weight: 800; font-size: 14px; }
+  .brand h1 { font-size: 16px; margin: 0; }
+  .brand small { display: block; color: var(--text-muted); font-size: 12px; }
+  .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--border); color: var(--text-secondary); }
+  main { max-width: 1400px; margin: 0 auto; padding: 18px 24px 60px; transition: opacity .2s; }
+  main.loading { opacity: .55; }
+
+  /* filters: one row above everything they scope */
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 18px; }
+  .seg { display: inline-flex; border: 1px solid var(--axis); border-radius: 8px; overflow: hidden; background: var(--surface-2); }
+  .seg button { border: 0; background: transparent; padding: 0 12px; height: 34px; cursor: pointer; color: var(--text-secondary); font-weight: 600; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+  .custom { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); font-size: 13px; }
+  .custom input { height: 34px; border: 1px solid var(--axis); border-radius: 8px; padding: 0 8px; background: var(--surface-2); }
+  .chips { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--axis); background: var(--surface-2); cursor: pointer; font-weight: 600; color: var(--text-secondary); }
+  .chip[aria-pressed="false"] { opacity: .5; }
+  .chip[aria-pressed="false"] .key { background: transparent !important; border: 1.5px solid var(--text-muted); }
+  .key { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .spacer { flex: 1; }
+
+  /* KPI tiles */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .tile { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+  .tile .lbl { font-size: 12px; color: var(--text-secondary); font-weight: 600; }
+  .tile .val { font-size: 26px; font-weight: 700; letter-spacing: -.01em; margin-top: 4px; }
+  .tile .sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+  .tile.hero .val { font-size: 32px; }
+
+  /* company cards */
+  .companies { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .co { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); position: relative; overflow: hidden; }
+  .co .stripe { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
+  .co h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .co h3 a { margin-left: auto; font-size: 12px; font-weight: 600; text-decoration: none; }
+  .co .big { font-size: 24px; font-weight: 700; margin: 8px 0 2px; }
+  .co .share { font-size: 12px; color: var(--text-secondary); }
+  .sharebar { height: 6px; border-radius: 3px; background: var(--grid); margin: 8px 0 10px; overflow: hidden; }
+  .sharebar i { display: block; height: 100%; border-radius: 3px; }
+  .co dl { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px 10px; margin: 0; }
+  .co dt { font-size: 11px; color: var(--text-muted); }
+  .co dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* cards & charts */
+  .grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .grid2.even { grid-template-columns: 1fr 1fr; }
+  @media (max-width: 1000px) { .grid2, .grid2.even { grid-template-columns: 1fr; } }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; box-shadow: var(--shadow); min-width: 0; }
+  .card-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .card-h h2 { font-size: 14px; margin: 0; }
+  .card-h .hint { font-size: 12px; color: var(--text-muted); }
+  .card-h .right { margin-left: auto; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend .line-key { width: 14px; height: 2px; border-radius: 1px; }
+  svg.chart { width: 100%; display: block; overflow: visible; }
+  svg.chart text { fill: var(--text-muted); font-size: 11px; }
+  .gridline { stroke: var(--grid); stroke-width: 1; }
+  .baseline { stroke: var(--axis); stroke-width: 1; }
+  .mark { transition: opacity .12s; }
+  .mark:hover, .mark.hot { opacity: .78; }
+  .hbar-row { display: grid; grid-template-columns: 140px 1fr 90px; align-items: center; gap: 10px; padding: 6px 0; font-size: 13px; }
+  .hbar-row .track { height: 12px; position: relative; }
+  .hbar-row .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; min-width: 2px; }
+  .hbar-row .name { display: flex; align-items: center; gap: 7px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-secondary); }
+  .hbar-row .v { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .svc-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+  @media (max-width: 900px) { .svc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .svc { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--surface-2); }
+  .svc .n { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+  .svc .c { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .svc .m { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+  .svc.zero { opacity: .6; }
+  .bd-select { height: 32px; border: 1px solid var(--axis); border-radius: 8px; padding: 0 8px; background: var(--surface-2); font-weight: 600; }
+  .empty { color: var(--text-muted); font-size: 13px; padding: 24px 0; text-align: center; }
+
+  /* tooltip */
+  .tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.14); min-width: 160px; }
+  .tip .t { color: var(--text-muted); margin-bottom: 4px; }
+  .tip .r { display: flex; align-items: center; gap: 8px; }
+  .tip .r b { font-variant-numeric: tabular-nums; min-width: 64px; }
+  .tip .r i { width: 12px; height: 2px; border-radius: 1px; }
+  .tip .r span { color: var(--text-secondary); }
+
+  /* tables */
+  .tbl-wrap { overflow: auto; max-height: 460px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--axis); position: sticky; top: 0; background: var(--surface-1); cursor: pointer; user-select: none; white-space: nowrap; }
+  th.n, td.n { text-align: right; }
+  th[aria-sort="ascending"]::after { content: " ▲"; } th[aria-sort="descending"]::after { content: " ▼"; }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  tbody tr:hover td { background: var(--hover); }
+  td .co-tag { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  td.q { max-width: 420px; color: var(--text-secondary); }
+  .tools { display: flex; gap: 8px; align-items: center; }
+  .tools input { height: 32px; border: 1px solid var(--axis); border-radius: 8px; padding: 0 10px; background: var(--surface-2); min-width: 220px; }
+  .rq-filters { flex-wrap: wrap; justify-content: flex-end; }
+  .rq-filters select { height: 32px; border: 1px solid var(--axis); border-radius: 8px; padding: 0 8px; background: var(--surface-2); max-width: 220px; }
+  .rq-filters select.on { border-color: var(--text-primary); font-weight: 600; }
+  .rq-filters .btn { height: 32px; }
+  .pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--text-secondary); }
+  .pager .btn { height: 30px; padding: 0 12px; }
+  .pager .btn:disabled { opacity: .4; cursor: default; }
+  .err-pill { color: var(--critical); font-weight: 600; }
+  .note { font-size: 12px; color: var(--text-muted); margin-top: 8px; }
+  @media (max-width: 700px) { .top-inner, main { padding-left: 14px; padding-right: 14px; } .hbar-row { grid-template-columns: 100px 1fr 70px; } }
+  @media (forced-colors: active) { .key, .sharebar i, .hbar-row .track i { forced-color-adjust: none; } }
+</style>
+</head>
+<body>
+<div class="viz-root" id="root">
+
+  <!-- Login -->
+  <section class="login-wrap" id="login" hidden>
+    <form class="login-card" id="login-form" autocomplete="on">
+      <h1>Super Admin</h1>
+      <p>Usage &amp; cost across Advanced Energy, Rochester, Miller MMIC and SEI.</p>
+      <div class="field"><label for="email">Email</label><input id="email" type="email" required autocomplete="username" /></div>
+      <div class="field"><label for="password">Password</label><input id="password" type="password" required autocomplete="current-password" /></div>
+      <div class="err" id="login-err" role="alert"></div>
+      <button class="btn primary" type="submit" id="login-btn">Sign in</button>
+    </form>
+  </section>
+
+  <!-- Dashboard -->
+  <div id="app" hidden>
+    <header class="top">
+      <div class="top-inner">
+        <div class="brand"><div class="mark">SA</div><div><h1>Super Admin · Usage &amp; Cost</h1><small id="scope-line">All companies</small></div></div>
+        <span class="badge" id="backend-badge"></span>
+        <span class="badge" id="updated-badge"></span>
+        <button class="btn" id="refresh" type="button">↻ Refresh</button>
+        <button class="btn" id="export" type="button">⤓ Export CSV</button>
+        <button class="btn" id="theme" type="button" aria-label="Toggle dark mode">◐</button>
+        <button class="btn" id="signout" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="filters" role="toolbar" aria-label="Filters">
+        <div class="seg" id="range-seg" aria-label="Date range">
+          <button type="button" data-days="1">Today</button>
+          <button type="button" data-days="7">7 days</button>
+          <button type="button" data-days="30" aria-pressed="true">30 days</button>
+          <button type="button" data-days="90">90 days</button>
+          <button type="button" data-days="custom">Custom</button>
+        </div>
+        <span class="custom" id="custom" hidden>
+          <input type="date" id="from" aria-label="From" /> – <input type="date" id="to" aria-label="To" />
+          <button class="btn" type="button" id="apply-custom">Apply</button>
+        </span>
+        <div class="seg" id="gran-seg" aria-label="Granularity">
+          <button type="button" data-g="day" aria-pressed="true">Day</button>
+          <button type="button" data-g="week">Week</button>
+          <button type="button" data-g="month">Month</button>
+        </div>
+        <div class="chips" id="company-chips" aria-label="Companies"></div>
+      </div>
+
+      <section class="kpis" id="kpis" aria-label="Totals"></section>
+      <section class="companies" id="companies" aria-label="Companies"></section>
+
+      <div class="grid2">
+        <section class="card">
+          <div class="card-h"><h2>Cost over time</h2><span class="hint">USD, stacked by company</span></div>
+          <div class="legend" id="cost-legend"></div>
+          <div id="cost-chart"></div>
+        </section>
+        <section class="card">
+          <div class="card-h"><h2>Cost by company</h2><span class="hint">selected range</span></div>
+          <div id="share-bars"></div>
+          <div class="card-h" style="margin-top:16px"><h2>Queries by company</h2></div>
+          <div id="query-bars"></div>
+        </section>
+      </div>
+
+      <section class="card" style="margin-bottom:12px">
+        <div class="card-h"><h2>Services</h2><span class="hint" id="svc-hint">ChatGPT · Perplexity Agent · Perplexity Search · Serper</span>
+          <div class="right"><select class="bd-select" aria-label="Breakdown for company"></select></div></div>
+        <div class="svc-tiles" id="svc-tiles"></div>
+        <div class="grid2 even" style="margin:0">
+          <div>
+            <div class="card-h"><h2>Cost by service</h2></div>
+            <div id="provider-bars"></div>
+          </div>
+          <div>
+            <div class="card-h"><h2>Today · this week · this month</h2><span class="hint">per company</span></div>
+            <div class="tbl-wrap" style="max-height:none"><table id="period-table"></table></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" style="margin-bottom:12px">
+        <div class="card-h"><h2>Company comparison</h2><span class="hint">table view of every chart above</span></div>
+        <div class="tbl-wrap" style="max-height:none"><table id="company-table"></table></div>
+      </section>
+
+      <div class="grid2 even">
+        <section class="card">
+          <div class="card-h"><h2>Users</h2><span class="hint" id="users-hint"></span>
+            <div class="right tools"><input type="search" id="user-search" placeholder="Search email or user id…" aria-label="Search users" /></div></div>
+          <div class="tbl-wrap"><table id="users-table"></table></div>
+        </section>
+        <section class="card">
+          <div class="card-h"><h2>Models</h2><span class="hint" id="model-hint">cost per model</span>
+            <div class="right"><select class="bd-select" aria-label="Breakdown for company"></select></div></div>
+          <div class="tbl-wrap"><table id="model-table"></table></div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="card-h"><h2>Recent questions</h2><span class="hint">latest 100 across companies</span>
+          <div class="right tools rq-filters">
+            <input type="search" id="q-search" placeholder="Search questions…" aria-label="Search questions" />
+            <select id="rq-when" aria-label="Filter by when">
+              <option value="all">When: any time</option>
+              <option value="1h">Last hour</option>
+              <option value="today">Today</option>
+              <option value="7d">Last 7 days</option>
+              <option value="30d">Last 30 days</option>
+            </select>
+            <select id="rq-company" aria-label="Filter by company"></select>
+            <select id="rq-user" aria-label="Filter by user"></select>
+            <select id="rq-mode" aria-label="Filter by mode"></select>
+            <button class="btn" type="button" id="rq-clear">Clear</button>
+          </div></div>
+        <div class="tbl-wrap" style="max-height:none"><table id="recent-table"></table></div>
+        <div class="pager" id="recent-pager"></div>
+        <p class="note">Costs are computed per LLM / search API call from the provider rate card at call time. Each company's data is read from its own MongoDB collections (&lt;company&gt;_llm_usage_calls / _turns).</p>
+      </section>
+    </main>
+  </div>
+  <div class="tip" id="tip" hidden></div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const TOKEN_KEY = "super_admin_token";
+  const THEME_KEY = "super_admin_theme";
+  const DAY = 86400000;
+  // Fixed colour slot per company (identity follows the company, never its rank).
+  const SLOT = { ae: 1, rochester: 2, miller_mmic: 3, sei_electronics: 4 };
+  const $ = (id) => document.getElementById(id);
+
+  const state = {
+    token: sessionStorage.getItem(TOKEN_KEY) || "",
+    days: 30, from: 0, to: 0, granularity: "day",
+    selected: null,          // Set of company keys; null = all
+    data: null, companies: [],
+    sort: {},                // table id -> {key, dir}
+    breakdown: "all",
+    recentPage: 1,           // Recent questions: 10 per page        // Services + Models: "all" or one company key
+  };
+
+  // ---------- helpers ----------
+  function el(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    if (attrs) for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === "class") n.className = v;
+      else if (k === "style") n.setAttribute("style", v);
+      else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? "" : v);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    return n;
+  }
+  const svgEl = (tag, attrs) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; };
+  const colorOf = (key) => `var(--series-${SLOT[key] || 5 + hashSlot(key)})`;
+  function hashSlot(key) { let h = 0; for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % 4; } // slots 5–8 for discovered companies
+  // Costs are fractions of a cent per call, so every amount shows 4 decimals
+  // ($0.0160, $0.0614); large totals keep thousands separators ($1,234.5678).
+  const usd = (v) => "$" + (Number(v) || 0).toLocaleString("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  const int = (v) => (Number(v) || 0).toLocaleString("en-US");
+  const compact = (v) => { const n = Number(v) || 0; return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "k" : int(n); };
+  const ms = (v) => { const n = Number(v) || 0; return n >= 1000 ? (n / 1000).toFixed(1) + " s" : n + " ms"; };
+  const pct = (a, b) => (b > 0 ? (a / b) * 100 : 0);
+  const fmtDate = (ts) => new Date(ts).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const keyEl = (key) => el("i", { class: "key", style: `background:${colorOf(key)}` });
+
+  // ---------- theme ----------
+  function applyTheme(t) {
+    if (t) document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme");
+  }
+  applyTheme(localStorage.getItem(THEME_KEY) || "");
+  $("theme").addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    const next = cur === "dark" ? "light" : "dark";
+    localStorage.setItem(THEME_KEY, next); applyTheme(next); if (state.data) render();
+  });
+
+  // ---------- auth ----------
+  function showLogin(msg) {
+    state.token = ""; sessionStorage.removeItem(TOKEN_KEY);
+    $("app").hidden = true; $("login").hidden = false; $("login-err").textContent = msg || "";
+    setTimeout(() => $("email").focus(), 30);
+  }
+  $("login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("login-btn").disabled = true; $("login-err").textContent = "";
+    try {
+      const res = await fetch("/api/super-admin/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: $("email").value, password: $("password").value }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `Sign in failed (${res.status})`);
+      if (!d.token) throw new Error("Super admin API did not answer — restart the backend (npm start) and try again.");
+      state.token = d.token; sessionStorage.setItem(TOKEN_KEY, d.token);
+      $("password").value = ""; $("login").hidden = true; $("app").hidden = false;
+      load();
+    } catch (err) {
+      $("login-err").textContent = err.message === "Failed to fetch" ? "Could not reach the server — is the backend running?" : err.message;
+    } finally { $("login-btn").disabled = false; }
+  });
+  $("signout").addEventListener("click", () => showLogin(""));
+
+  // ---------- filters ----------
+  function rangeParams() {
+    if (state.days === "custom") return { from: state.from, to: state.to };
+    const to = Date.now();
+    if (state.days === 1) { const d = new Date(); d.setHours(0, 0, 0, 0); return { from: d.getTime(), to }; }
+    return { from: to - state.days * DAY, to };
+  }
+  $("range-seg").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    $("range-seg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    if (b.dataset.days === "custom") {
+      $("custom").hidden = false;
+      if (!$("from").value) { $("to").valueAsDate = new Date(); $("from").valueAsDate = new Date(Date.now() - 30 * DAY); }
+      return;
+    }
+    $("custom").hidden = true; state.days = Number(b.dataset.days); load();
+  });
+  $("apply-custom").addEventListener("click", () => {
+    const f = $("from").valueAsDate, t = $("to").valueAsDate;
+    if (!f || !t) return;
+    state.days = "custom"; state.from = f.getTime(); state.to = t.getTime() + DAY - 1; load();
+  });
+  $("gran-seg").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    $("gran-seg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    state.granularity = b.dataset.g; load();
+  });
+  $("refresh").addEventListener("click", () => load());
+  $("export").addEventListener("click", async () => {
+    const res = await fetch("/api/super-admin/usage/export.csv?" + query(), { headers: { Authorization: `Bearer ${state.token}` } });
+    if (res.status === 401 || res.status === 403) return showLogin("Session expired — please sign in again.");
+    const blob = await res.blob(); const a = el("a", { href: URL.createObjectURL(blob), download: `all-companies-usage-${new Date().toISOString().slice(0, 10)}.csv` });
+    document.body.append(a); a.click(); a.remove();
+  });
+  $("user-search").addEventListener("input", () => renderUsers());
+  $("q-search").addEventListener("input", () => { state.recentPage = 1; renderRecent(); });
+  ["rq-when", "rq-company", "rq-user", "rq-mode"].forEach((id) => $(id).addEventListener("change", () => { state.recentPage = 1; renderRecent(); }));
+  $("rq-clear").addEventListener("click", () => {
+    $("q-search").value = ""; ["rq-when", "rq-company", "rq-user", "rq-mode"].forEach((id) => { $(id).value = "all"; });
+    state.recentPage = 1; renderRecent();
+  });
+
+  function query() {
+    const r = rangeParams();
+    const p = new URLSearchParams({ from: String(r.from), to: String(r.to), granularity: state.granularity });
+    if (state.selected) p.set("apps", [...state.selected].join(","));
+    return p.toString();
+  }
+
+  async function load() {
+    $("main").classList.add("loading");
+    try {
+      const res = await fetch("/api/super-admin/usage/overview?" + query(), { headers: { Authorization: `Bearer ${state.token}` } });
+      if (res.status === 401 || res.status === 403) return showLogin("Session expired — please sign in again.");
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+      state.data = d; state.companies = d.availableCompanies || d.companies;
+      render();
+      $("updated-badge").textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    } catch (err) {
+      $("updated-badge").textContent = "Error: " + err.message;
+    } finally { $("main").classList.remove("loading"); }
+  }
+
+  // ---------- render ----------
+  function render() {
+    const d = state.data;
+    $("backend-badge").textContent = d.backend === "mongodb" ? "MongoDB" : "In-memory (Mongo offline)";
+    renderChips();
+    renderKpis(d);
+    renderCompanyCards(d);
+    renderCostChart(d);
+    renderHBars($("share-bars"), d.companies.map((c) => ({ key: c.key, label: c.label, value: c.summary.costUsd })), usd);
+    renderHBars($("query-bars"), d.companies.map((c) => ({ key: c.key, label: c.label, value: c.summary.userQueries })), int);
+    renderBreakdownSelects(d);
+    renderServices();
+    renderPeriods(d);
+    renderCompanyTable(d);
+    renderUsers();
+    renderModels();
+    renderRecent();
+    const names = d.companies.map((c) => c.short || c.label);
+    $("scope-line").textContent = (state.selected ? names.join(" · ") : "All companies") + " · " + rangeLabel();
+  }
+  function rangeLabel() {
+    const r = rangeParams(); const f = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    return `${f(r.from)} – ${f(r.to)}`;
+  }
+
+  function renderChips() {
+    const box = $("company-chips"); box.replaceChildren();
+    for (const c of state.companies) {
+      const on = !state.selected || state.selected.has(c.key);
+      box.append(el("button", { type: "button", class: "chip", "aria-pressed": String(on), title: on ? `Hide ${c.label}` : `Show ${c.label}`,
+        onclick: () => {
+          const all = new Set(state.companies.map((x) => x.key));
+          const sel = new Set(state.selected || all);
+          if (sel.has(c.key)) { if (sel.size === 1) return; sel.delete(c.key); } else sel.add(c.key);
+          state.selected = sel.size === all.size ? null : sel; load();
+        } }, keyEl(c.key), c.short || c.label));
+    }
+  }
+
+  function tile(label, value, sub, hero) {
+    return el("div", { class: "tile" + (hero ? " hero" : "") }, el("div", { class: "lbl" }, label), el("div", { class: "val num" }, value), sub ? el("div", { class: "sub" }, sub) : null);
+  }
+  function renderKpis(d) {
+    const s = d.combined.summary, p = d.combined.periods;
+    $("kpis").replaceChildren(
+      tile("Total cost", usd(s.costUsd), `${usd(s.avgCostPerQueryUsd)} per question`, true),
+      tile("User questions", int(s.userQueries), `${int(s.conversations)} conversations`),
+      tile("Users", int(s.distinctUsers), "signed-in + guest"),
+      tile("LLM / API calls", int(s.requests), s.errors ? `${int(s.errors)} errors` : "no errors"),
+      tile("Tokens", compact(s.totalTokens), `${compact(s.inputTokens)} in · ${compact(s.outputTokens)} out`),
+      tile("Avg response", ms(s.avgResponseTimeMs), "per question"),
+      tile("Today", usd(p.today.costUsd), `week ${usd(p.thisWeek.costUsd)} · month ${usd(p.thisMonth.costUsd)}`),
+    );
+    if (s.errors) $("kpis").children[3].querySelector(".sub").classList.add("err-pill");
+  }
+
+  function renderCompanyCards(d) {
+    const total = d.combined.summary.costUsd;
+    $("companies").replaceChildren(...d.companies.map((c) => {
+      const s = c.summary, share = pct(s.costUsd, total);
+      return el("article", { class: "co" },
+        el("span", { class: "stripe", style: `background:${colorOf(c.key)}` }),
+        el("h3", null, keyEl(c.key), c.label, c.site ? el("a", { href: c.site, target: "_blank", rel: "noopener" }, "Open site ↗") : null),
+        el("div", { class: "big num" }, usd(s.costUsd)),
+        el("div", { class: "share" }, `${share.toFixed(1)}% of total cost`),
+        el("div", { class: "sharebar", role: "img", "aria-label": `${share.toFixed(1)} percent of total cost` }, el("i", { style: `width:${share}%;background:${colorOf(c.key)}` })),
+        el("dl", null,
+          el("div", null, el("dt", null, "Questions"), el("dd", null, int(s.userQueries))),
+          el("div", null, el("dt", null, "Users"), el("dd", null, int(s.distinctUsers))),
+          el("div", null, el("dt", null, "Per question"), el("dd", null, usd(s.avgCostPerQueryUsd))),
+          el("div", null, el("dt", null, "Today"), el("dd", null, usd(c.periods.today.costUsd))),
+          el("div", null, el("dt", null, "This week"), el("dd", null, usd(c.periods.thisWeek.costUsd))),
+          el("div", null, el("dt", null, "This month"), el("dd", null, usd(c.periods.thisMonth.costUsd))),
+        ));
+    }));
+  }
+
+  // ---------- tooltip ----------
+  const tip = $("tip");
+  function showTip(evt, title, rows) {
+    tip.replaceChildren(el("div", { class: "t" }, title), ...rows.map((r) => el("div", { class: "r" }, el("i", { style: `background:${r.color}` }), el("b", null, r.value), el("span", null, r.label))));
+    tip.hidden = false;
+    const x = evt.clientX ?? (evt.target.getBoundingClientRect().left + 10), y = evt.clientY ?? evt.target.getBoundingClientRect().top;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.min(window.innerWidth - w - 8, x + 14) + "px";
+    tip.style.top = Math.max(8, Math.min(window.innerHeight - h - 8, y - h - 10)) + "px";
+  }
+  const hideTip = () => { tip.hidden = true; };
+
+  function legend(box, companies, line) {
+    box.replaceChildren(...companies.map((c) => el("span", null, line ? el("i", { class: "line-key", style: `background:${colorOf(c.key)}` }) : keyEl(c.key), c.label)));
+  }
+  function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; }
+  function bucketLabel(b) {
+    if (/^\d{4}-\d{2}$/.test(b)) return new Date(b + "-01T00:00:00").toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
+    const d = new Date(b + "T00:00:00"); return isNaN(d) ? b : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  }
+
+  // Stacked bars: cost per bucket, one segment per company (2px surface gap between segments).
+  function renderCostChart(d) {
+    const box = $("cost-chart"); legend($("cost-legend"), d.companies);
+    const buckets = (d.companies[0]?.series || []).map((b) => b.bucket);
+    if (!buckets.length || d.combined.summary.costUsd === 0) { box.replaceChildren(el("div", { class: "empty" }, "No cost in this range.")); return; }
+    const W = Math.max(320, box.clientWidth || 700), H = 260, L = 52, R = 8, T = 10, B = 26;
+    const totals = buckets.map((_, i) => d.companies.reduce((n, c) => n + (c.series[i]?.costUsd || 0), 0));
+    const max = niceMax(Math.max(...totals));
+    const svg = svgEl("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Cost over time, stacked by company" });
+    for (let k = 0; k <= 4; k++) {
+      const y = T + (H - T - B) * (1 - k / 4);
+      svg.append(svgEl("line", { x1: L, x2: W - R, y1: y, y2: y, class: k === 0 ? "baseline" : "gridline" }));
+      const t = svgEl("text", { x: L - 6, y: y + 4, "text-anchor": "end" }); t.textContent = usd((max * k) / 4); svg.append(t);
+    }
+    const step = (W - L - R) / buckets.length, bw = Math.max(3, Math.min(36, step * 0.62));
+    const every = Math.ceil(buckets.length / Math.max(2, Math.floor((W - L) / 70)));
+    buckets.forEach((b, i) => {
+      const x = L + step * i + (step - bw) / 2;
+      let y = H - B;
+      const segs = d.companies.map((c) => ({ c, v: c.series[i]?.costUsd || 0 })).filter((s) => s.v > 0);
+      segs.forEach((s, j) => {
+        const h = ((H - T - B) * s.v) / max;
+        const top = j === segs.length - 1;
+        const gap = j > 0 ? 2 : 0;
+        const r = svgEl(top ? "path" : "rect", {});
+        const hh = Math.max(1, h - gap), yy = y - h;
+        if (top) {
+          const rr = Math.min(4, bw / 2, hh);
+          r.setAttribute("d", `M${x},${yy + hh} V${yy + rr} Q${x},${yy} ${x + rr},${yy} H${x + bw - rr} Q${x + bw},${yy} ${x + bw},${yy + rr} V${yy + hh} Z`);
+        } else { r.setAttribute("x", x); r.setAttribute("y", yy); r.setAttribute("width", bw); r.setAttribute("height", hh); }
+        r.setAttribute("fill", colorOf(s.c.key)); r.setAttribute("class", "mark");
+        svg.append(r); y -= h;
+      });
+      // hit area: the whole column (bigger than the marks)
+      const hit = svgEl("rect", { x: L + step * i, y: T, width: step, height: H - T - B, fill: "transparent", tabindex: 0, "aria-label": `${bucketLabel(b)}: ${usd(totals[i])}` });
+      const show = (e) => showTip(e, `${bucketLabel(b)} · ${usd(totals[i])}`, d.companies.map((c) => ({ color: colorOf(c.key), value: usd(c.series[i]?.costUsd || 0), label: c.label })));
+      hit.addEventListener("pointermove", show); hit.addEventListener("focus", show); hit.addEventListener("pointerleave", hideTip); hit.addEventListener("blur", hideTip);
+      svg.append(hit);
+      if (i % every === 0) { const t = svgEl("text", { x: L + step * i + step / 2, y: H - 8, "text-anchor": "middle" }); t.textContent = bucketLabel(b); svg.append(t); }
+    });
+    box.replaceChildren(svg);
+  }
+
+  // Ranked horizontal bars (company bars wear the company colour; single-series bars stay neutral).
+  function renderHBars(box, rows, fmt) {
+    rows = rows.filter((r) => r.value > 0).sort((a, b) => b.value - a.value);
+    if (!rows.length) { box.replaceChildren(el("div", { class: "empty" }, "No data in this range.")); return; }
+    const max = Math.max(...rows.map((r) => r.value));
+    box.replaceChildren(...rows.map((r) => {
+      const color = r.key ? colorOf(r.key) : "var(--neutral-bar)";
+      const row = el("div", { class: "hbar-row", tabindex: 0 },
+        el("span", { class: "name" }, r.key ? keyEl(r.key) : null, r.label),
+        el("span", { class: "track" }, el("i", { class: "mark", style: `width:${(r.value / max) * 100}%;background:${color}` })),
+        el("span", { class: "v" }, fmt(r.value)));
+      const show = (e) => showTip(e, r.label, [{ color, value: fmt(r.value), label: r.sub || "selected range" }]);
+      row.addEventListener("pointermove", show); row.addEventListener("focus", show); row.addEventListener("pointerleave", hideTip); row.addEventListener("blur", hideTip);
+      return row;
+    }));
+  }
+
+  // ---------- tables ----------
+  function sortRows(tblId, cols, rows) {
+    const s = state.sort[tblId]; const col = s && cols.find((c) => c.key === s.key);
+    if (!col) return rows;
+    return [...rows].sort((a, b) => { const x = col.sort ? col.sort(a) : a[col.key], y = col.sort ? col.sort(b) : b[col.key]; return (x > y ? 1 : x < y ? -1 : 0) * (s.dir === "asc" ? 1 : -1); });
+  }
+  // rerender: paged tables re-sort the FULL list (not just the visible page) on a header click.
+  function table(tblId, cols, rows, rerender) {
+    const t = $(tblId), s = state.sort[tblId];
+    rows = sortRows(tblId, cols, rows);
+    const head = el("tr", null, ...cols.map((c) => el("th", { class: c.n ? "n" : null, scope: "col", "aria-sort": s?.key === c.key ? (s.dir === "asc" ? "ascending" : "descending") : null,
+      onclick: () => { const cur = state.sort[tblId]; state.sort[tblId] = { key: c.key, dir: cur?.key === c.key && cur.dir === "desc" ? "asc" : "desc" }; if (rerender) rerender(); else table(tblId, cols, rows); } }, c.label)));
+    const body = rows.length ? rows.map((r) => el("tr", null, ...cols.map((c) => el("td", { class: [c.n ? "n" : "", c.cls || ""].join(" ").trim() || null }, c.render ? c.render(r) : r[c.key])))) : [el("tr", null, el("td", { colspan: cols.length, class: "empty" }, "No rows."))];
+    t.replaceChildren(el("thead", null, head), el("tbody", null, ...body));
+  }
+  const coCell = (r) => el("span", { class: "co-tag" }, keyEl(r.key || keyOfApp(r.app)), r.company || r.label);
+  const keyOfApp = (app) => String(app || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+
+  function renderPeriods(d) {
+    const rows = d.companies.map((c) => ({ key: c.key, label: c.label, today: c.periods.today.costUsd, week: c.periods.thisWeek.costUsd, month: c.periods.thisMonth.costUsd }));
+    rows.push({ key: null, label: "All", today: d.combined.periods.today.costUsd, week: d.combined.periods.thisWeek.costUsd, month: d.combined.periods.thisMonth.costUsd, all: true });
+    table("period-table", [
+      { key: "label", label: "Company", render: (r) => r.all ? el("b", null, "All selected") : coCell(r) },
+      { key: "today", label: "Today", n: true, render: (r) => usd(r.today) },
+      { key: "week", label: "This week", n: true, render: (r) => usd(r.week) },
+      { key: "month", label: "This month", n: true, render: (r) => usd(r.month) },
+    ], rows);
+  }
+
+  function renderCompanyTable(d) {
+    const total = d.combined.summary.costUsd;
+    const rows = d.companies.map((c) => ({ key: c.key, label: c.label, ...c.summary, share: pct(c.summary.costUsd, total) }));
+    table("company-table", [
+      { key: "label", label: "Company", render: coCell },
+      { key: "costUsd", label: "Cost", n: true, render: (r) => usd(r.costUsd) },
+      { key: "share", label: "Share", n: true, render: (r) => r.share.toFixed(1) + "%" },
+      { key: "userQueries", label: "Questions", n: true, render: (r) => int(r.userQueries) },
+      { key: "distinctUsers", label: "Users", n: true, render: (r) => int(r.distinctUsers) },
+      { key: "conversations", label: "Conversations", n: true, render: (r) => int(r.conversations) },
+      { key: "requests", label: "LLM calls", n: true, render: (r) => int(r.requests) },
+      { key: "totalTokens", label: "Tokens", n: true, render: (r) => compact(r.totalTokens) },
+      { key: "avgCostPerQueryUsd", label: "Cost / question", n: true, render: (r) => usd(r.avgCostPerQueryUsd) },
+      { key: "avgResponseTimeMs", label: "Avg response", n: true, render: (r) => ms(r.avgResponseTimeMs) },
+      { key: "errors", label: "Errors", n: true, render: (r) => r.errors ? el("span", { class: "err-pill" }, int(r.errors)) : "0" },
+    ], rows);
+  }
+
+  function renderUsers() {
+    const d = state.data; if (!d) return;
+    const q = $("user-search").value.trim().toLowerCase();
+    const rows = d.users.filter((u) => !q || `${u.userEmail} ${u.userId}`.toLowerCase().includes(q));
+    $("users-hint").textContent = `${rows.length} of ${d.users.length} · accounts are per site`;
+    table("users-table", [
+      { key: "userEmail", label: "User", sort: (r) => r.userEmail || r.userId, render: (r) => r.userEmail || (r.userId === "guest" ? "Guest (not signed in)" : r.userId) },
+      { key: "company", label: "Company", render: (r) => coCell({ ...r, key: keyOfApp(r.app) }) },
+      { key: "queries", label: "Questions", n: true, render: (r) => int(r.queries) },
+      { key: "conversations", label: "Chats", n: true, render: (r) => int(r.conversations) },
+      { key: "totalTokens", label: "Tokens", n: true, render: (r) => compact(r.totalTokens) },
+      { key: "costUsd", label: "Cost", n: true, render: (r) => usd(r.costUsd) },
+      { key: "lastActiveTs", label: "Last active", n: true, render: (r) => r.lastActiveTs ? fmtDate(r.lastActiveTs) : "—" },
+    ], rows);
+  }
+
+  // ---------- services & models: all selected companies, or one company ----------
+  function breakdownData() {
+    const d = state.data;
+    const c = state.breakdown !== "all" && d.companies.find((x) => x.key === state.breakdown);
+    return c ? { label: c.label, byService: c.byService, byModel: c.byModel } : { label: d.companies.length > 1 ? "all selected companies" : d.companies[0]?.label || "", byService: d.combined.byService, byModel: d.combined.byModel };
+  }
+  function renderBreakdownSelects(d) {
+    if (state.breakdown !== "all" && !d.companies.some((c) => c.key === state.breakdown)) state.breakdown = "all";
+    document.querySelectorAll(".bd-select").forEach((sel) => {
+      sel.replaceChildren(el("option", { value: "all" }, "All selected companies"), ...d.companies.map((c) => el("option", { value: c.key }, c.label)));
+      sel.value = state.breakdown;
+      sel.onchange = () => { state.breakdown = sel.value; renderBreakdownSelects(state.data); renderServices(); renderModels(); };
+    });
+  }
+  function renderServices() {
+    const b = breakdownData();
+    const total = b.byService.reduce((n, x) => n + x.costUsd, 0);
+    $("svc-hint").textContent = "for " + b.label;
+    $("svc-tiles").replaceChildren(...b.byService.map((x) => el("div", { class: "svc" + (x.requests ? "" : " zero") },
+      el("div", { class: "n" }, x.label),
+      el("div", { class: "c" }, usd(x.costUsd)),
+      el("div", { class: "m" }, x.requests
+        ? `${int(x.requests)} call${x.requests === 1 ? "" : "s"} · ${pct(x.costUsd, total).toFixed(1)}% of cost${x.totalTokens ? ` · ${compact(x.totalTokens)} tokens` : ` · ${usd(x.costUsd / x.requests)} / call`}${x.errors ? ` · ${x.errors} errors` : ""}`
+        : "not used in this range"))));
+    renderHBars($("provider-bars"), b.byService.map((x) => ({ key: null, label: x.label, value: x.costUsd, sub: `${int(x.requests)} calls` })), usd);
+  }
+
+  function renderModels() {
+    const b = breakdownData();
+    $("model-hint").textContent = "cost per model · " + b.label;
+    table("model-table", [
+      { key: "serviceLabel", label: "Service" },
+      { key: "model", label: "Model" },
+      { key: "requests", label: "Calls", n: true, render: (r) => int(r.requests) },
+      { key: "totalTokens", label: "Tokens", n: true, render: (r) => compact(r.totalTokens) },
+      { key: "costUsd", label: "Cost", n: true, render: (r) => usd(r.costUsd) },
+    ], b.byModel);
+  }
+
+  const RECENT_PAGE_SIZE = 10;
+  const userKey = (r) => r.userEmail || r.userId || "guest";
+  const userName = (k) => (k === "guest" ? "Guest (not signed in)" : k);
+  const MODE_LABEL = { standard: "Standard", pro: "Pro", agent: "Max / Deep Research", "—": "—" };
+  // Options come from the loaded data; the current choice is kept when it still exists.
+  function fillRecentFilters(list) {
+    const setOpts = (id, allLabel, opts) => {
+      const sel = $(id), cur = sel.value || "all";
+      sel.replaceChildren(el("option", { value: "all" }, allLabel), ...opts.map(([v, l]) => el("option", { value: v }, l)));
+      sel.value = opts.some(([v]) => v === cur) ? cur : "all";
+    };
+    const companies = new Map(), users = new Map(), modes = new Set();
+    for (const r of list) {
+      companies.set(keyOfApp(r.app), r.company);
+      const k = userKey(r); users.set(k, (users.get(k) || 0) + 1);
+      modes.add(r.searchMode || "—");
+    }
+    setOpts("rq-company", "Company: all", [...companies].sort((a, b) => a[1].localeCompare(b[1])));
+    setOpts("rq-user", "User: all", [...users].sort((a, b) => b[1] - a[1]).map(([k, n]) => [k, `${userName(k)} (${n})`]));
+    setOpts("rq-mode", "Mode: all", [...modes].sort().map((m) => [m, MODE_LABEL[m] || m]));
+  }
+  function renderRecent() {
+    const d = state.data; if (!d) return;
+    const cols = [
+      { key: "ts", label: "When", render: (r) => fmtDate(r.ts) },
+      { key: "company", label: "Company", render: (r) => coCell({ ...r, key: keyOfApp(r.app) }) },
+      { key: "userEmail", label: "User", render: (r) => r.userEmail || (r.userId === "guest" ? "Guest" : r.userId) },
+      { key: "query", label: "Question", cls: "q" },
+      { key: "searchMode", label: "Mode", render: (r) => MODE_LABEL[r.searchMode] || r.searchMode || "—" },
+      { key: "llmCalls", label: "Calls", n: true },
+      { key: "tokens", label: "Tokens", n: true, render: (r) => compact(r.tokens) },
+      { key: "costUsd", label: "Cost", n: true, render: (r) => usd(r.costUsd) },
+      { key: "responseTimeMs", label: "Time", n: true, render: (r) => ms(r.responseTimeMs) },
+    ];
+    fillRecentFilters(d.recentQueries);
+    const q = $("q-search").value.trim().toLowerCase();
+    const when = $("rq-when").value, company = $("rq-company").value, user = $("rq-user").value, mode = $("rq-mode").value;
+    const now = Date.now(), midnight = new Date().setHours(0, 0, 0, 0);
+    const since = { "1h": now - 3600000, today: midnight, "7d": now - 7 * DAY, "30d": now - 30 * DAY }[when] || 0;
+    const all = sortRows("recent-table", cols, d.recentQueries.filter((r) =>
+      (!q || `${r.query} ${r.userEmail} ${r.company}`.toLowerCase().includes(q)) &&
+      (!since || r.ts >= since) &&
+      (company === "all" || keyOfApp(r.app) === company) &&
+      (user === "all" || userKey(r) === user) &&
+      (mode === "all" || (r.searchMode || "—") === mode)));
+    ["rq-when", "rq-company", "rq-user", "rq-mode"].forEach((id) => $(id).classList.toggle("on", $(id).value !== "all"));
+    const pages = Math.max(1, Math.ceil(all.length / RECENT_PAGE_SIZE));
+    state.recentPage = Math.min(Math.max(1, state.recentPage), pages);
+    const start = (state.recentPage - 1) * RECENT_PAGE_SIZE;
+    const rows = all.slice(start, start + RECENT_PAGE_SIZE);
+    table("recent-table", cols, rows, () => { state.recentPage = 1; renderRecent(); });
+    const go = (n) => { state.recentPage = n; renderRecent(); };
+    $("recent-pager").replaceChildren(
+      el("span", null, all.length ? `${start + 1}–${start + rows.length} of ${all.length}` : "0 questions"),
+      el("button", { class: "btn", type: "button", disabled: state.recentPage <= 1, onclick: () => go(state.recentPage - 1), "aria-label": "Previous page" }, "‹ Prev"),
+      el("span", null, `Page ${state.recentPage} / ${pages}`),
+      el("button", { class: "btn", type: "button", disabled: state.recentPage >= pages, onclick: () => go(state.recentPage + 1), "aria-label": "Next page" }, "Next ›"),
+    );
+  }
+
+
+
+  // Re-draw SVG charts at the new width (no refetch).
+  let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (state.data) { renderCostChart(state.data); } }, 150); });
+
+  // ---------- boot ----------
+  if (state.token) { $("app").hidden = false; load(); } else showLogin("");
+})();
+</script>
+</body>
+</html>

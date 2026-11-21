@@ -1462,7 +1462,9 @@ main { overflow: visible; }
   color: #d94400;
 }
 
-.ae-stream-md .smd-list-item::marker { color: #0f172a; }
+/* list markers: brand accent at the top level, muted for nested levels */
+.ae-stream-md .smd-list-item::marker { color: #fe5000; font-weight: 700; }
+.ae-stream-md .smd-list-item .smd-list-item::marker { color: #64748b; font-weight: 600; }
 .ae-bubble-bot .stream-md {
   --smd-text: var(--ae-text);
   --smd-heading: var(--ae-main-900);
@@ -4117,15 +4119,48 @@ main { overflow: visible; }
   color: #0f172a;
 }
 
+/* Answer lists: no side rules; each nesting level gets its own marker so
+   structure reads at a glance.
+     bullets:  •  ->  a. b. c.  ->  i. ii. iii.
+     numbered: 1. 2. 3.  ->  a. b. c.  ->  i. ii. iii.               */
 .ae-stream-md ul,
 .ae-stream-md ol {
-  border-left: 3px solid #cbd5e1;
-  padding-left: 1.1rem;
-  margin-left: 0.15rem;
-  background: linear-gradient(90deg, #f8fafc 0%, transparent 100%);
-  border-radius: 0 6px 6px 0;
-  padding-top: 0.35rem;
-  padding-bottom: 0.35rem;
+  border: 0;
+  background: none;
+  border-radius: 0;
+  margin: 6px 0 14px;
+  padding: 0 0 0 1.6rem;
+}
+.ae-stream-md ul ul,
+.ae-stream-md ul ol,
+.ae-stream-md ol ul,
+.ae-stream-md ol ol {
+  margin: 6px 0 4px;
+  padding-left: 1.5rem;
+}
+
+.ae-stream-md ul,
+.ae-stream-md .smd-list-ul { list-style-type: disc; }
+.ae-stream-md ol,
+.ae-stream-md .smd-list-ol { list-style-type: decimal; }
+
+/* second level */
+.ae-stream-md :is(ul, ol) > li > ul,
+.ae-stream-md :is(ul, ol) > li > ol,
+.ae-stream-md :is(ul, ol) > li > .smd-list-ul,
+.ae-stream-md :is(ul, ol) > li > .smd-list-ol { list-style-type: lower-alpha; }
+
+/* third level and deeper */
+.ae-stream-md :is(ul, ol) > li > :is(ul, ol) > li > ul,
+.ae-stream-md :is(ul, ol) > li > :is(ul, ol) > li > ol,
+.ae-stream-md :is(ul, ol) > li > :is(ul, ol) > li > .smd-list-ul,
+.ae-stream-md :is(ul, ol) > li > :is(ul, ol) > li > .smd-list-ol { list-style-type: lower-roman; }
+
+.ae-stream-md li {
+  padding-left: 0.2rem;
+}
+.ae-stream-md li > :is(ul, ol) > li {
+  margin-bottom: 4px;
 }
 
 /* Styled Tables inside AI Markdown Answers */

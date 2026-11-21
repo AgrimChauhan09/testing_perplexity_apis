@@ -576,7 +576,37 @@
   }
 
   function saveProjects() {
-    localStorage.setItem(getStorageKey(), JSON.stringify(projects));
+    // Long threads (30-40+ questions, 12 sources each) can exceed the ~5 MB
+    // localStorage quota. Never cut answers: first drop sources/related from
+    // inactive threads in the local copy (the server keeps the full thread for
+    // signed-in users), then keep only the newest threads locally.
+    const key = getStorageKey();
+    try {
+      localStorage.setItem(key, JSON.stringify(projects));
+      return;
+    } catch {
+      /* quota exceeded: fall through to the slimmer local copy */
+    }
+    const slim = projects.map((p) =>
+      p.id === activeId
+        ? p
+        : { ...p, messages: (p.messages || []).map((m) => ({ ...m, sources: [], related: [] })) }
+    );
+    for (let keep = slim.length; keep >= 1; keep = Math.floor(keep / 2)) {
+      try {
+        const newest = [...slim].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, keep);
+        if (keep < slim.length && !newest.some((p) => p.id === activeId)) {
+          const active = slim.find((p) => p.id === activeId);
+          if (active) newest[newest.length - 1] = active;
+        }
+        localStorage.setItem(key, JSON.stringify(newest));
+        console.warn(`[widget] localStorage full: stored ${keep}/${slim.length} threads locally (answers intact).`);
+        return;
+      } catch {
+        if (keep === 1) break;
+      }
+    }
+    console.warn("[widget] localStorage full: could not cache threads locally.");
   }
 
   function migrateGuestProjectsToUserStorage() {
@@ -758,15 +788,24 @@
         }
         const localMsgs = local.messages || [];
         if (remoteMsgs.length >= localMsgs.length && remoteMsgs.length > 0) {
+          // Older server copies could hold a cut answer; never let a shorter
+          // remote answer replace the full one already shown for the same turn.
+          const localById = new Map(localMsgs.filter((m) => m && m.id).map((m) => [String(m.id), m]));
           local.messages = dedupeSessionTurns(
-            remoteMsgs.map((m) => ({
-              id: m.id || `t_${m.timestamp || Date.now()}`,
-              query: m.query || "",
-              answer: m.answer || "",
-              sources: m.sources || [],
-              related: m.related || [],
-              timestamp: m.timestamp || Date.now(),
-            }))
+            remoteMsgs.map((m) => {
+              const id = m.id || `t_${m.timestamp || Date.now()}`;
+              const prev = localById.get(String(id));
+              const remoteAnswer = String(m.answer || "");
+              const keepLocal = prev && String(prev.answer || "").length > remoteAnswer.length;
+              return {
+                id,
+                query: m.query || "",
+                answer: keepLocal ? prev.answer : remoteAnswer,
+                sources: keepLocal && prev.sources?.length ? prev.sources : m.sources || [],
+                related: m.related || [],
+                timestamp: m.timestamp || Date.now(),
+              };
+            })
           );
           local.title = s.title || local.title;
         } else if (localMsgs.length) {

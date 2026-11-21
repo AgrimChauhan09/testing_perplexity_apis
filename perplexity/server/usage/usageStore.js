@@ -93,6 +93,28 @@ async function collectionFor(app, kind) {
   return col;
 }
 
+/**
+ * App keys that have usage data in MongoDB ("ae", "rochester", "miller_mmic",
+ * "sei_electronics" …), discovered from the <app>_llm_usage_calls collections.
+ * Memory-only apps are included too. "system" (background calls) is excluded.
+ */
+export async function listUsageAppKeys() {
+  const keys = new Set([...memory.keys()]);
+  const d = await getDb();
+  if (d) {
+    try {
+      for (const { name } of await d.listCollections({}, { nameOnly: true }).toArray()) {
+        const m = /^(.+)_llm_usage_calls$/.exec(name);
+        if (m) keys.add(m[1]);
+      }
+    } catch (err) {
+      console.warn("[usage] listCollections failed:", err.message);
+    }
+  }
+  keys.delete("system");
+  return [...keys].sort();
+}
+
 export function usageStoreBackend() {
   return db ? "mongodb" : "memory";
 }

@@ -57,6 +57,7 @@ import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
 import { aeRequestedSeries, resolveAeRetrievalMode, searchAeComparisonMilvus, searchAeDatasheetsMilvus } from "./aeMilvusRag.js";
 import { aeGroundingEnabled, aeSpecRowsMissing, formatAeSpecRowsBlock, loadAeSpecRows, verifyAeAnswerGrounding } from "./aeSpecGrounding.js";
 import { buildAeNoEvidenceReply, classifyAeUserTurn, routeAeIntent } from "./aeConversation.js";
+import { answerAeStockTurn } from "./aeStockLookup.js";
 import { aeIntentClassifierEnabled, aeTurnStyleInstructions, classifyAeTurnWithLlm } from "./aeIntentClassifier.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
 import { queryWantsParametricCatalogFallback } from "./rochesterCatalogFilters.js";
@@ -1203,6 +1204,21 @@ export async function streamProTierAnswer({
       isFollowUp = false;
       isNarrowFollowUp = false;
       searchQuery = userQuery;
+    }
+  }
+  // Stock / price / lead time: datasheets have no inventory, so answer from the
+  // live distributor APIs (aeStockLookup.js) instead of Milvus RAG.
+  if (isDatasheetRagClient(clientConfig) && !rochesterConversationalAnswer) {
+    const stockTurn = await answerAeStockTurn(userQuery, messages);
+    if (stockTurn?.reply) {
+      aeDirect = true;
+      aeTurnKind = "live_stock";
+      rochesterConversationalAnswer = stockTurn.reply;
+      topicHint = "";
+      isFollowUp = false;
+      isNarrowFollowUp = false;
+      searchQuery = userQuery;
+      console.info("[AE stock] " + JSON.stringify({ query: String(userQuery).slice(0, 120), part: stockTurn.partNumber }));
     }
   }
   let pipelineCommerceQuery = "";
