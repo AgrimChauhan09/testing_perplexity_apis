@@ -46,7 +46,7 @@ const shared = new Map();
 let sharedEmbedder = null;
 function deps(target) {
   const t = String(target || "").toLowerCase();
-  const key = t === "ae" || t === "miller" || t === "sei" ? t : "rochester";
+  const key = t === "ae" || t === "miller" || t === "sei" || t === "littelfuse" ? t : "rochester";
   if (!shared.has(key)) {
     const cfg = loadMilvusConfig(process.env, { target: key });
     // Same model + dtype as the ingest (v2EmbedderEnv) — query and document
@@ -225,6 +225,19 @@ function buildFilter({ mpnKey, manufacturerKey, includeNonEvidence }) {
  * @param {{ query: string, mpn?: string, manufacturerKey?: string, topK?: number, includeNonEvidence?: boolean, collection?: string }} args
  * @returns {Promise<{ results: object[], mpnKey: string|null, mpnFiltered: boolean }>}
  */
+/**
+ * Part to filter on when the caller gave none. Several candidates → prefer a
+ * real part number over a short parameter symbol that also looks like one
+ * ("drain current ID25 of IXFH230N10T" → IXFH230N10T, not ID25). A single
+ * candidate is used as before.
+ */
+function pickQueryPart(query) {
+  const cands = extractPartCandidates(query, { max: 4 });
+  if (cands.length < 2) return cands[0] || "";
+  const partLike = (c) => c.replace(/[^A-Za-z0-9]/g, "").length >= 6 && /[A-Za-z]/.test(c) && /\d/.test(c);
+  return cands.find(partLike) || cands[0];
+}
+
 export async function searchDatasheetChunks(args) {
   const { client, embedder, cfg } = deps(args.target);
   const collections = targetCollections(args.collection, cfg);
@@ -235,7 +248,7 @@ export async function searchDatasheetChunks(args) {
   const poolSize = doRerank ? Math.max(16, topK * 2) : topK;
   // mpn: null = caller decided there is no part in the query (Advanced Energy
   // standards questions like "MIL-STD-461") — do not guess one from the text.
-  const requested = args.mpn === null ? "" : args.mpn || extractPartCandidates(args.query || "", { max: 1 })[0] || "";
+  const requested = args.mpn === null ? "" : args.mpn || pickQueryPart(args.query || "");
   const mpnKey = requested ? normalizePartKey(requested) : null;
   const dense = await embedder.embedQuery(args.query);
   const runOne = (collection, filter) =>

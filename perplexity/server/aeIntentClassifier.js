@@ -46,11 +46,13 @@ const COMPANY_LINES = {
   miller: `You route messages for the Miller MMIC (millermmic.com) technical product-support assistant. Miller MMIC makes GaAs / GaN / InP RF and microwave MMICs, sold as bare die and in QFN / ceramic packages, with part numbers such as MML011 / MML806 (low-noise amplifiers), MM3014 / MM3030A (driver amplifiers), MMP145 / MMGP526 (power and GaN power amplifiers), MMG020 (gain blocks), MMW517 (distributed amplifiers), MMSG020 (switches), MM5003 / MM5019 (digital attenuators), MM6021T (phase shifters), MMX016 (mixers), MMD016 (power dividers), MMC101 (couplers), MME527 (equalizers), MMF130 (filters), MFA1001 (fixed attenuators), MLT005 (limiters), MM4001 (frequency multipliers), MMFD004 (frequency dividers), MMV10 (VCOs) and MM7004 (true-time-delay). Package variants add a suffix (MML011Q3B, MM3014Q3A).`,
 };
 COMPANY_LINES.sei = `You route messages for the Stackpole Electronics (SEI, seielect.com) technical product-support assistant. Stackpole makes passive components: thick-film chip resistors (RMCF, RMCP, RMCA, RMCS, RMEF …), thin-film (RNCP, RNCF, RNCS …), metal-film / foil / oxide / carbon-film / carbon-composition resistors (RNF, RNMF, MG, CF, RC …), current-sense and metal-strip shunts (CSR, CSRN, CSS, CSSH, CSRT, HCJ …), wirewound (WW, RW …), high-voltage (HVC, HVA, RHC …), pulse / anti-surge and fusible resistors, jumpers (JW), varistors (RV, ZV, SV, MLV …) and multilayer ceramic capacitors (CML). A part number is a series plus a size / code (RMCF0603, CSR1206, RNCP0805).`;
-const DOMAIN_WORDS = { ae: "power / thermal / RF engineering support", miller: "RF / microwave engineering support", sei: "resistor / varistor / capacitor engineering support" };
+COMPANY_LINES.littelfuse = `You route messages for the Littelfuse (littelfuse.com) technical product-support assistant. Littelfuse makes circuit protection, power semiconductors and sensing: fuses and fuse holders (0451, 0453, NANO2, 314, 326, MIDI, MEGA …), PTC resettable fuses (3425L, 1812L, 0603L …), TVS diodes (SMAJ, SMBJ, SMCJ, P6KE, 1.5KE …) and TVS diode arrays (SP4324, SP3012, SRV05, AQ… ), SIDACtor thyristors and gas discharge tubes, varistors (TMOV, UltraMOV, LA, CH …), power MOSFETs (IXFH, IXFK, IXTP, IXTA, IXFN …), IGBTs (IXYH, IXXH, IXGH, IXBH …), SiC MOSFETs and diodes (LSIC1MO, LSIC2SD …), thyristors / TRIACs / SCRs (Q, S, K series), rectifier and fast-recovery diodes (DSEP, DSEI, DPG, DHG, MBR …), power modules (MCC, MDD, VUO …), integrated circuits (CPC solid-state relays, IX gate drivers, LS protection ICs), reed and Hall-effect sensors, temperature sensors and C&K switches. A part number is often a series plus voltage / current / package code (SMCJ15A, IXFH230N10T, 3425L200/60).`;
+const DOMAIN_WORDS = { ae: "power / thermal / RF engineering support", miller: "RF / microwave engineering support", sei: "resistor / varistor / capacitor engineering support", littelfuse: "circuit-protection / power-semiconductor / sensor engineering support" };
 const DISCOVERY_EXAMPLES = {
   ae: '"a 300 W medical supply", "what do you have for plasma etch"',
   miller: '"an LNA for 2-18 GHz", "a GaN PA with 10 W output at X band"',
   sei: '"a 1 W 2512 current-sense resistor under 10 mΩ", "a 0402 thin-film resistor with 25 ppm TCR"',
+  littelfuse: '"a 100 V MOSFET with RDS(on) under 5 mΩ", "a 600 W TVS diode for 24 V lines", "a 2 A PTC for USB ports"',
 };
 
 function systemPromptFor(P = currentRagProfile()) {
@@ -169,6 +171,8 @@ export function aeTurnStyleInstructions(intent) {
   const P = currentRagProfile();
   const rf = P.id === "miller";
   const passive = P.id === "sei";
+  // Littelfuse: semiconductor / protection datasheets (Min / Typ / Max tables, part rows in series tables).
+  const semi = P.id === "littelfuse";
   const lines = [];
   const products = intent.products?.length ? intent.products.join(", ") : "";
   if (intent.standaloneQuery && intent.isFollowUp) {
@@ -191,6 +195,8 @@ export function aeTurnStyleInstructions(intent) {
           ? "TROUBLESHOOTING TURN: give the likely causes and a numbered list of checks / steps taken from the sources (bias sequence and gate / drain voltages, supply current, absolute maximum ratings, input power limits, die attach / bonding / grounding, thermal resistance, ESD handling). Say clearly when the documentation does not cover the symptom and suggest contacting Miller MMIC support. No marketing sections."
           : passive
           ? "TROUBLESHOOTING TURN: give the likely causes and a numbered list of checks taken from the sources (power derating vs ambient temperature, max working / overload voltage, pulse / surge limits, solder profile and storage, TCR drift, moisture). Say clearly when the documentation does not cover the symptom and suggest contacting Stackpole support. No marketing sections."
+          : semi
+          ? "TROUBLESHOOTING TURN: give the likely causes and a numbered list of checks taken from the sources (absolute maximum ratings, safe operating area, junction temperature and thermal resistance, derating, gate drive / avalanche limits for MOSFETs and IGBTs, I²t / interrupting rating for fuses, clamping voltage and pulse rating for TVS, solder profile). Say clearly when the documentation does not cover the symptom and suggest contacting Littelfuse support. No marketing sections."
           : "TROUBLESHOOTING TURN: give the likely causes and a numbered list of checks / steps taken from the sources (protection behaviour, LED / alarm meaning, signal levels, PMBus status bits, derating). Say clearly when the documentation does not cover the symptom and suggest contacting Advanced Energy support. No marketing sections."
       );
       break;
@@ -200,6 +206,8 @@ export function aeTurnStyleInstructions(intent) {
           ? "PINOUT TURN: answer with ONE table with columns Pad / Pin | Function | Description exactly as the pad description table gives it (pad numbers, RFIN / RFOUT / Vd / Vg / GND, bias and blocking-capacitor notes). No other sections."
           : passive
           ? "DIMENSIONS / MARKING TURN: answer with ONE table of the asked size's dimensions, land pattern or marking exactly as the sheet gives it (units as printed). No other sections."
+          : semi
+          ? "PINOUT / PACKAGE TURN: answer with ONE table with columns Pin | Name | Function (gate / drain / source, anode / cathode, I/O / GND …) exactly as the datasheet's pin or package diagram gives it, plus the package name. No other sections."
           : "PINOUT TURN: answer with ONE table with columns Pin | Signal | Function for the asked connector only — the Pin column must hold the pin number exactly as the sources give it (e.g. PIN 6). Then one line naming the mating connector if the sources give it. No other sections."
       );
       break;
@@ -209,6 +217,8 @@ export function aeTurnStyleInstructions(intent) {
           ? "DISCOVERY TURN: recommend only Miller MMIC parts that the sources show meeting the stated requirements, in one table (Part | Frequency | Gain / key ratings | Package | Why it fits). Do not list generic examples that do not match the requirements."
           : passive
           ? "DISCOVERY TURN: recommend only Stackpole series / sizes that the sources show meeting the stated requirements, in one table (Series / size | Power | Max. voltage | TCR | Resistance range | Tolerance | Why it fits). Do not list generic examples that do not match the requirements."
+          : semi
+          ? "DISCOVERY TURN: recommend only Littelfuse parts / series that the sources show meeting the stated requirements, in one table (Part / series | Key ratings with units | Package | Why it fits). Do not list generic examples that do not match the requirements."
           : "DISCOVERY TURN: recommend only AE series that the sources show meeting the stated requirements, in one table (Series | Key ratings | Why it fits). Do not list generic examples that do not match the requirements."
       );
       break;
@@ -224,6 +234,10 @@ export function aeTurnStyleInstructions(intent) {
           ? "SPECIFICATION TURN (research-grade answer): open with the direct answer — exact value(s) with units for the asked size / part (power rating with its reference temperature, max working / overload voltage, TCR with its resistance range and tolerance) — in 1-2 sentences and say which specification sheet and page it comes from (use the source titles, e.g. \"RMCF / RMCP Specification Sheet — Electrical Specifications, p. 1\"). " +
             "Then ## Key details: 3-8 bullets with values from the SAME row / parameter family as the question (for a TCR question: every TCR band with its resistance range and tolerance; for a power question: power at 70 °C, derating, max working and overload voltage, jumper current). " +
             "Take values only from the asked size's row(s) — never from the neighbouring size. Do NOT list mechanical, packaging or reliability-test data unless the question asks about them. "
+          : semi
+          ? "SPECIFICATION TURN (research-grade answer): open with the direct answer — exact value(s) with units, saying whether each is a maximum rating or a Min / Typ / Max characteristic and its test condition (TJ, TC, VGS, ID, IF …) — in 1-2 sentences and say which datasheet and page it comes from (use the source titles, e.g. \"IXFH230N10T datasheet — p. 1\"). " +
+            "Then ## Key details: 3-8 bullets with values from the SAME parameter family as the question (for an RDS(on) question: VGS(th), ID25, gate charge; for a TVS question: VR, VBR, VC at IPP, peak pulse power; for a fuse question: current / voltage rating, interrupting rating, I²t). " +
+            "Keep the Min / Typ / Max column of every value exactly as the table gives it, and for series tables take values only from the asked part's row. Do NOT list mechanical, packaging or patent data unless the question asks about them. "
           : "SPECIFICATION TURN (research-grade answer): open with the direct answer — exact value(s) with units — in 1-2 sentences and say which document, section and page it comes from (use the source titles, e.g. \"CSV datasheet — Ordering Information, p. 3\"). " +
             "Then ## Key details: 3-8 bullets with values from the SAME parameter family as the question (for an output-voltage question: other outputs, currents, set-point tolerance, adjustment range, regulation, ripple; for an efficiency question: efficiency at other loads / lines, power factor). " +
             "Do NOT list environmental, MTBF, altitude, humidity or compliance data unless the question asks about them. ") +
@@ -247,7 +261,7 @@ export function aeTurnStyleInstructions(intent) {
     "CONFLICTS: if two documents of the same product state different values for the same parameter (e.g. datasheet vs technical reference, or a ⚠ CONFLICT line), show both values with their documents and say they differ — do not silently pick one."
   );
   lines.push(
-    `USER CLAIMS: if the user's message asserts a value or feature (${rf ? '"it has 20 dB gain, right?", "it works up to 40 GHz"' : passive ? '"RMCF0603 is 0.25 W, right?", "it has ±50 ppm TCR"' : '"it gives 500 W, right?", "it has PMBus"'}), check it against the sources first: confirm it with the source, correct it with the documented value, or say the documents do not state it. Never agree with an unsupported claim.`
+    `USER CLAIMS: if the user's message asserts a value or feature (${rf ? '"it has 20 dB gain, right?", "it works up to 40 GHz"' : semi ? '"IXFH230N10T is 150 V, right?", "SMCJ is 600 W"' : passive ? '"RMCF0603 is 0.25 W, right?", "it has ±50 ppm TCR"' : '"it gives 500 W, right?", "it has PMBus"'}), check it against the sources first: confirm it with the source, correct it with the documented value, or say the documents do not state it. Never agree with an unsupported claim.`
   );
   lines.push("Do not repeat generic product example lists.");
   return lines.join("\n");

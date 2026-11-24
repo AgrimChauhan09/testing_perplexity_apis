@@ -1,6 +1,6 @@
 /**
  * Super admin: one view of LLM usage & cost across EVERY company site
- * (Advanced Energy, Rochester, Miller MMIC, SEI / Stackpole, plus any other
+ * (Advanced Energy, Rochester, Miller MMIC, SEI / Stackpole, Littelfuse, plus any other
  * app that has <app>_llm_usage_* collections in MongoDB).
  *
  *   POST /api/super-admin/login               { email, password } → { token }
@@ -36,6 +36,7 @@ export const SUPER_ADMIN_COMPANIES = [
   { app: "rochester", label: "Rochester Electronics", short: "Rochester", site: "/company-sites/rocelec.html" },
   { app: "miller-mmic", label: "Miller MMIC", short: "Miller", site: "/company-sites/miller.html" },
   { app: "sei-electronics", label: "Stackpole (SEI)", short: "SEI", site: "/company-sites/sei.html" },
+  { app: "litt_0259c6c4", label: "Littelfuse", short: "Littelfuse", site: "/company-sites/littlefuse.html" },
 ];
 
 function superCredentials(env = process.env) {
@@ -44,7 +45,7 @@ function superCredentials(env = process.env) {
   return email && password ? { email, password, dedicated: Boolean(env.SUPER_ADMIN_EMAIL && env.SUPER_ADMIN_PASSWORD) } : null;
 }
 
-/** All companies with usage data: the known four first, then any discovered app. */
+/** All companies with usage data: the known sites first, then any discovered app. */
 export async function superAdminCompanies() {
   const known = SUPER_ADMIN_COMPANIES.map((c) => ({ ...c, key: usageAppKey(c.app) }));
   const seen = new Set(known.map((c) => c.key));

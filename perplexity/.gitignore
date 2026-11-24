@@ -16,3 +16,6 @@ server/test-docker-stack.js
 server/test-interfaces.js
 datasheets_AE/
 eval_reports/
+datasheets_littlefuse/
+datasheets_miller/
+sei_stackpole/

@@ -91,7 +91,16 @@
     "sei:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_sei --golden src/rag/v2/goldenChecks_sei.json",
     "sei:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_sei --collection sei_datasheets_chunks --target sei",
     "sei:golden": "node src/rag/milvus/searchMilvus.js --target sei --golden src/rag/milvus/goldenQueries_sei.json",
-    "sei:search": "node src/rag/milvus/searchMilvus.js --target sei"
+    "sei:search": "node src/rag/milvus/searchMilvus.js --target sei",
+    "littelfuse:mapping": "python -I ../perplexity/datasheets_littlefuse/tools/build_mapping.py ../perplexity/datasheets_littlefuse",
+    "littelfuse:hidden": "python tools/hidden_text/find_hidden_text.py --pdf-dir ../perplexity/datasheets_littlefuse/pdfs_all --out output/rag_v2_littelfuse/hidden",
+    "littelfuse:triage": "node src/rag/v2/runDocling.js --profile littelfuse --out output/rag_v2_littelfuse --triage-only",
+    "littelfuse:docling": "node src/rag/v2/runDocling.js --profile littelfuse --out output/rag_v2_littelfuse --hidden-text output/rag_v2_littelfuse/hidden",
+    "littelfuse:prepare": "node src/rag/v2/runPipelineV2.js --profiles littelfuse --out output/rag_v2_littelfuse --docling output/rag_v2_littelfuse/docling --hidden-text output/rag_v2_littelfuse/hidden --no-text-dedupe --boilerplate-keep-data",
+    "littelfuse:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_littelfuse --golden src/rag/v2/goldenChecks_littelfuse.json",
+    "littelfuse:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_littelfuse --collection littelfuse_datasheets_chunks --target littelfuse",
+    "littelfuse:golden": "node src/rag/milvus/searchMilvus.js --target littelfuse --golden src/rag/milvus/goldenQueries_littelfuse.json",
+    "littelfuse:search": "node src/rag/milvus/searchMilvus.js --target littelfuse"
   },
   "dependencies": {
     "@chroma-core/default-embed": "^0.1.9",

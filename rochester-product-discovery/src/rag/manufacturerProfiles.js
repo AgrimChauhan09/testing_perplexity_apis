@@ -135,6 +135,22 @@ export const MANUFACTURER_PROFILES = {
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
+  // Littelfuse (littelfuse.com) — 7,380 datasheets downloaded by
+  // perplexity/datasheets_littlefuse/tools/pdf_link_downloader.py into
+  // perplexity/datasheets_littlefuse/pdfs_all (flat). v2 output
+  // output/rag_v2_littelfuse, Milvus target "littelfuse" (Advanced Energy cluster).
+  littelfuse: {
+    id: "littelfuse",
+    label: "Littelfuse (littelfuse.com)",
+    pdfDir: path.join(RAG_ROOT, "..", "perplexity", "datasheets_littlefuse", "pdfs_all"),
+    pdfDirRecursive: false,
+    outputDir: path.join(RAG_ROOT, "output", "rag", "littelfuse"),
+    mappingPath: path.join(RAG_ROOT, "..", "perplexity", "datasheets_littlefuse", "littelfuse_datasheet_mapping.json"),
+    defaultManufacturer: "Littelfuse",
+    chromaCollection: "littelfuse_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
   onsemi: {
     id: "onsemi",
     label: "onsemi",

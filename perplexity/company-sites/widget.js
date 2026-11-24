@@ -855,6 +855,14 @@
 
     // Server rewrites PDF links to /api/datasheet/view?url=… (relative), not only https://
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, rawUrl) => {
+      // "[Open the Check Stock table](#check-stock=P0720FNL)": the host page opens
+      // its distributor stock table (event "se-check-stock").
+      const stockPart = /^#check-stock=([A-Za-z0-9%#/._-]{2,80})$/.exec(String(rawUrl))?.[1];
+      if (stockPart) {
+        let part = stockPart;
+        try { part = decodeURIComponent(stockPart); } catch {}
+        return stash(`<a class="se-inline-link se-stock-link" href="#check-stock" data-stock-part="${escapeHtml(part)}">${label}</a>`);
+      }
       const href = resolveMarkdownHref(rawUrl);
       if (!/^https?:\/\//i.test(href)) return `[${label}](${rawUrl})`;
       return stash(
@@ -1712,6 +1720,24 @@
   });
 
   window.addEventListener("se-auth-changed", handleAuthChanged);
+
+  // Small public API for the host page (e.g. Littelfuse "Check Stock" table →
+  // "Ask AI about this part"), and the stock links inside answers.
+  window.SEWidget = {
+    open: openSearch,
+    close: closeSearch,
+    ask(query) {
+      openSearch();
+      submitQuery(String(query || ""));
+    },
+  };
+  root.addEventListener("click", (event) => {
+    const link = event.target.closest(".se-stock-link");
+    if (!link) return;
+    event.preventDefault();
+    window.dispatchEvent(new CustomEvent("se-check-stock", { detail: { partNumber: link.dataset.stockPart || "" } }));
+  });
+
   function bootChatStorage() {
     const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
     if (tier?.token) migrateGuestProjectsToUserStorage();

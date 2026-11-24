@@ -15,19 +15,19 @@ export function resolveCanonicalClientId(clientId) {
   return CLIENT_ID_ALIASES[id] || id;
 }
 
-/** Clients with live semantic cache (Chroma qa_turn + normalization). Miller excluded for now. */
-export const SEMANTIC_CACHE_CLIENT_IDS = new Set(["litt_0259c6c4"]);
+/** Clients with live semantic cache (Chroma qa_turn + normalization). Datasheet-RAG clients excluded. */
+export const SEMANTIC_CACHE_CLIENT_IDS = new Set();
 /** Cosine distance 0.12 ≈ 88% similarity for pure vector hits (see cacheNormalization.js). */
 export const SEMANTIC_CACHE_MAX_DISTANCE = 0.12;
 
 const DYNAMIC_CLIENTS = new Map();
 
 /**
- * AE, Miller, SEI: cache off (datasheet RAG). Littelfuse + MongoDB companies: semantic cache on.
+ * AE, Miller, SEI, Littelfuse: cache off (datasheet RAG). Other MongoDB companies: semantic cache on.
  */
 export function isSemanticCacheClient(clientId) {
   const id = String(clientId || "").trim();
-  if (!id || id === DEFAULT_CLIENT_ID || id === "miller-mmic" || id === "sei-electronics") return false;
+  if (!id || id === DEFAULT_CLIENT_ID || id === "miller-mmic" || id === "sei-electronics" || id === "litt_0259c6c4") return false;
   if (SEMANTIC_CACHE_CLIENT_IDS.has(id)) return true;
   return !Object.prototype.hasOwnProperty.call(CLIENTS, id);
 }
@@ -272,6 +272,11 @@ export const CLIENTS = {
     chromaSourceStatus: "litt_0259c6c4_source_status",
     opensearchIndex: "litt_0259c6c4_qa_turns",
     legacyCacheIds: false,
+    // Temporary default admin (LITTELFUSE_ADMIN_EMAIL / _PASSWORD in .env override).
+    adminEmail: "admin@littelfuse.com",
+    adminPassword: "littelfuse123",
+    // Own admin login + Littelfuse-only telemetry and Usage & Cost in the Admin Portal.
+    separateAdmin: true,
   },
 };
 

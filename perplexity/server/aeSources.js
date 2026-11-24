@@ -10,7 +10,25 @@ import { currentRagProfile } from "./ragProfile.js";
 const safeUrl = (u) => String(u || "").replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/ /g, "%20");
 const safeLabel = (s) => String(s || "").replace(/[[\]]/g, "").replace(/\s+/g, " ").trim();
 
-export function buildAeOfficialSources(rows = [], { max = 6 } = {}) {
+/**
+ * Website page of the part the user asked about (profiles with partPageUrl,
+ * e.g. SEI seielect.com/?stockcheck=PART). Orderable part numbers only — a bare
+ * series ("RMCF") has no page URL on the site.
+ */
+export function partPageLinks(partNumber = "", profile = currentRagProfile()) {
+  const part = String(partNumber || "").trim();
+  if (!profile?.partPageUrl || !part) return [];
+  const key = part.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (key.length < 10 || !/[A-Z]/.test(key) || !/\d/.test(key)) return [];
+  return [{ url: profile.partPageUrl(part), label: profile.partPageLabel ? profile.partPageLabel(part) : `${part} on ${profile.domain}` }];
+}
+
+/** Every link of an "## Official sources" block, in order (for the Sources panel). */
+export function officialSourceUrls(block = "") {
+  return [...String(block).matchAll(/\]\((https?:\/\/[^)\s]+)\)/g)].map((m) => m[1]);
+}
+
+export function buildAeOfficialSources(rows = [], { max = 6, extraLinks = [] } = {}) {
   const docs = new Map();
   const web = [];
   for (const r of rows || []) {
@@ -48,7 +66,10 @@ export function buildAeOfficialSources(rows = [], { max = 6 } = {}) {
     if (lines.length >= max) break;
     lines.push(`- [${w.title}](${safeUrl(w.url)})`);
   }
-  return lines.length ? `## Official sources\n${lines.slice(0, max).join("\n")}` : "";
+  // Website evidence for the asked part (always shown, outside the PDF cap).
+  const extra = (extraLinks || []).filter((l) => l?.url && !lines.some((x) => x.includes(safeUrl(l.url))));
+  const all = [...lines.slice(0, max), ...extra.map((l) => `- [${safeLabel(l.label)}](${safeUrl(l.url)})`)];
+  return all.length ? `## Official sources\n${all.join("\n")}` : "";
 }
 
 /** Swap (or insert before Related questions) the Official sources block of a finished answer. */

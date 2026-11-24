@@ -45,6 +45,8 @@ async function mouserListings(query, env) {
     distributor: "Mouser",
     manufacturerPartNumber: clean(item.ManufacturerPartNumber),
     manufacturer: clean(item.Manufacturer),
+    description: clean(item.Description),
+    packaging: clean((item.ProductAttributes || []).filter((a) => /packaging/i.test(a?.AttributeName || "")).map((a) => a.AttributeValue).join(", ")),
     distributorPartNumber: clean(item.MouserPartNumber),
     inStock: intOrNull(item.AvailabilityInStock),
     onOrder: (item.AvailabilityOnOrder || [])
@@ -104,6 +106,8 @@ async function digiKeyListings(query, env) {
     distributor: "DigiKey",
     manufacturerPartNumber: clean(item.ManufacturerProductNumber),
     manufacturer: clean(item.Manufacturer?.Name),
+    description: clean(item.Description?.ProductDescription || item.Description?.DetailedDescription),
+    packaging: clean(item.ProductVariations?.[0]?.PackageType?.Name),
     distributorPartNumber: clean(item.ProductVariations?.[0]?.DigiKeyProductNumber),
     inStock: intOrNull(item.QuantityAvailable),
     onOrder: [],
