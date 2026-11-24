@@ -53,6 +53,8 @@ export function loadAeMilvusConfig(env = process.env) {
 export const MILLER_DEFAULT_COLLECTION = "miller_datasheets_chunks";
 /** Default Milvus collection for SEI / Stackpole datasheets (Advanced Energy cluster). */
 export const SEI_DEFAULT_COLLECTION = "sei_datasheets_chunks";
+/** Default Milvus collection for Littelfuse datasheets (Advanced Energy cluster). */
+export const LITTELFUSE_DEFAULT_COLLECTION = "littelfuse_datasheets_chunks";
 
 /**
  * Other manufacturers on the ADVANCED ENERGY Zilliz cluster (perplexity/.env
@@ -92,12 +94,17 @@ export function loadSeiMilvusConfig(env = process.env) {
   return loadAeClusterManufacturerConfig(env, { target: "sei", prefix: "SEI", defaultCollection: SEI_DEFAULT_COLLECTION, label: "SEI" });
 }
 
-/** target "ae" → AE collection; "miller" / "sei" → their collections on the AE cluster; anything else → Rochester cluster. */
+export function loadLittelfuseMilvusConfig(env = process.env) {
+  return loadAeClusterManufacturerConfig(env, { target: "littelfuse", prefix: "LITTELFUSE", defaultCollection: LITTELFUSE_DEFAULT_COLLECTION, label: "Littelfuse" });
+}
+
+/** target "ae" → AE collection; "miller" / "sei" / "littelfuse" → their collections on the AE cluster; anything else → Rochester cluster. */
 export function loadMilvusConfig(env = process.env, { target } = {}) {
   const t = String(target || "").toLowerCase();
   if (t === "ae") return loadAeMilvusConfig(env);
   if (t === "miller") return loadMillerMilvusConfig(env);
   if (t === "sei") return loadSeiMilvusConfig(env);
+  if (t === "littelfuse") return loadLittelfuseMilvusConfig(env);
   const endpoint = String(env.MILVUS_URI || env.Public_Endpoint || "").trim().replace(/\/$/, "");
   const token = String(env.MILVUS_TOKEN || env.Token || "").trim();
   // Single collection: ingest target and default for one-collection tools.

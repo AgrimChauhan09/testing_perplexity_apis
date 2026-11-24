@@ -1,0 +1,8 @@
+[
+  { "name": "IXFH230N10T drain current", "query": "What is the continuous drain current ID25 of IXFH230N10T?", "mustMatch": "I ?D25 \\| T ?C = 25°C \\| 230", "maxRank": 3 },
+  { "name": "IXFH230N10T VDSS = 100 V (either of its two datasheet copies)", "query": "IXFH230N10T drain source voltage rating", "mustMatch": "V ?DSS \\| T ?J = 25°C to 175°C \\| 100|V\\s*DSS\\s*= 100V|BVDSS [^\\n]* 100 \\|", "maxRank": 3 },
+  { "name": "IXFH230N10T IGSS max ±200 nA (Docling Max column)", "query": "IXFH230N10T gate leakage current IGSS", "mustMatch": "IGSS \\| VGS = ± 20V, VDS = 0V \\|\\s*\\|\\s*\\| ±200 \\| nA", "maxRank": 3 },
+  { "name": "M0280 IF(AV)M 280 A at Tsink 55 °C", "query": "For the IXYS Soft Recovery Diode series M0280S/R#200 to M0280S/R#250, what are the maximum average forward current IF(AVM) ratings at sink temperatures of 55°C and 100°C in the Other Ratings table?", "mustMatch": "Tsink=55°C, \\(note 2\\) \\| 280 \\|", "maxRank": 3 },
+  { "name": "3425L200/60 hold and trip current", "query": "3425L200/60 hold current and trip current", "sourceFileId": "littelfuse-pptc-3425l-datasheet", "mustMatch": "3425L200/60 \\| LF200-60 \\| 2\\.00 \\| 4\\.00", "maxRank": 3 },
+  { "name": "SMCJ TVS series power", "query": "SMCJ series TVS diode peak pulse power", "sourceFileId": "littelfuse-tvs-diode-smcj-datasheet", "mustMatch": "1500W", "maxRank": 3 }
+]

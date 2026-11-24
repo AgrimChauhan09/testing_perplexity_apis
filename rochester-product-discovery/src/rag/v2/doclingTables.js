@@ -12,14 +12,22 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 /** Docling markdown → our row format: "| a | b |" → "a | b"; separator rows dropped. */
-export function doclingToRows(md = "") {
+export function doclingToRows(md = "", { joinSymbols = true } = {}) {
   return String(md)
     .replace(/\r\n/g, "\n")
     .split("\n")
     .filter((l) => !/^\s*\|?\s*:?-{3,}/.test(l))
     .map((l) => {
       if (!/^\s*\|.*\|\s*$/.test(l)) return l;
-      const cells = l.trim().slice(1, -1).split("|").map((c) => c.trim());
+      const cells = l.trim().slice(1, -1).split("|").map((c) => (joinSymbols ? joinSymbolSubscripts(c.trim()) : c.trim()));
+      // "R DS(on) | V GS = 10V … Notes | 1, 2 | | 4.7" — note numbers split into the
+      // next (Min) column: give them back to the label, keep the column count.
+      for (let k = 0; k + 1 < cells.length; k++) {
+        if (/\bNotes?\s*$/i.test(cells[k]) && /^\d{1,2}(?:\s*,\s*\d{1,2})*$/.test(cells[k + 1])) {
+          cells[k] = `${cells[k]} ${cells[k + 1]}`;
+          cells[k + 1] = "";
+        }
+      }
       // Docling copies a column-spanning cell into every column it covers.
       // Collapse those runs for long text labels only — "—", "-", "2%" repeat legitimately.
       const out = [];
@@ -32,6 +40,18 @@ export function doclingToRows(md = "") {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .trim();
+}
+
+/**
+ * Docling renders subscripted symbols with a space: "V DSS", "I D25", "R DS(on)",
+ * "T J", "C iss", "BV DSS". Join them back ("VDSS", "ID25", "RDS(on)") so the
+ * symbols match what users type and what pdf.js produced elsewhere.
+ */
+export function joinSymbolSubscripts(cell = "") {
+  return String(cell).replace(
+    /(^|[\s,(=•·])(BV|[VIRTPQCEGLW]) ((?:[A-Z]{1,5}[A-Za-z0-9]*|iss|oss|rss|ies|oes|res|fs|rr|th|stg|op|sm|on|off)(?:\([a-z.]{1,6}\))?)(?=$|[\s,=)•·:])/g,
+    "$1$2$3"
+  );
 }
 
 /** Word / number tokens for the loss guard (same folding as the extraction verifier). */
@@ -85,7 +105,9 @@ export async function loadDoclingTables(doclingDir, doc) {
       const text = doclingToRows(t.md);
       if (!t.bbox || text.split("\n").filter((l) => l.includes(" | ")).length < 2) continue;
       if (!byPage.has(t.page)) byPage.set(t.page, []);
-      byPage.get(t.page).push({ x1: t.bbox.l, y1: t.bbox.b, x2: t.bbox.r, y2: t.bbox.t, text });
+      // guardText: Docling's own spelling ("V DSS"), which matches pdf.js' separate
+      // subscript items for the loss guard; text (joined "VDSS") goes into the chunk.
+      byPage.get(t.page).push({ x1: t.bbox.l, y1: t.bbox.b, x2: t.bbox.r, y2: t.bbox.t, text, guardText: doclingToRows(t.md, { joinSymbols: false }) });
     }
     return { stem, signature: side.signature || side.generatedAt || "", pages: side.pages || [], byPage };
   }

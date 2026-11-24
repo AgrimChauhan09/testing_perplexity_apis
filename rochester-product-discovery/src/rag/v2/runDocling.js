@@ -35,7 +35,7 @@ const RUNNER = path.join(ROOT, "tools", "docling", "run_docling.py");
 const TRIAGE_VERSION = "t1";
 
 function parseArgs(argv) {
-  const o = { profile: null, out: null, workers: 4, threads: 3, tableMode: "accurate", triageOnly: false, docTypes: [], specPages: false, hiddenTextDir: null };
+  const o = { profile: null, out: null, workers: 4, threads: 3, tableMode: "accurate", triageOnly: false, docTypes: [], specPages: false, hiddenTextDir: null, onlyPages: null };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--profile") o.profile = argv[++i];
@@ -46,6 +46,7 @@ function parseArgs(argv) {
     else if (a === "--triage-only") o.triageOnly = true;
     else if (a === "--spec-pages") o.specPages = true;
     else if (a === "--hidden-text") o.hiddenTextDir = path.resolve(argv[++i]);
+    else if (a === "--only-pages") o.onlyPages = path.resolve(argv[++i]);
     else if (a === "--doc-types") o.docTypes = String(argv[++i] || "").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
   }
   if (!o.profile || !o.out) throw new Error("--profile and --out are required");
@@ -100,11 +101,19 @@ async function main() {
     const raw = await readJson(profile.mappingPath);
     for (const r of raw?.mapping || raw || []) if (r.localPdfStem) typeOf.set(r.localPdfStem, String(r.documentType || "DataSheet").toLowerCase());
   }
+  // --only-pages FILE ({ "<pdf stem>": [page, …] }): Docling ONLY these pages of
+  // these PDFs (targeted re-extraction of broken pdf.js tables). Every other PDF
+  // is left untouched — no triage, no sidecar written — so prepare keeps it as is.
+  const only = opts.onlyPages ? JSON.parse(await fs.readFile(opts.onlyPages, "utf8")) : null;
   const t0 = Date.now();
   const jobs = [];
   const stats = { pdfs: pdfs.length, pages: 0, flagged: 0, triaged: 0, cachedTriage: 0, emptySidecars: 0, alreadyDone: 0, errors: 0 };
   for (const [n, pdf] of pdfs.entries()) {
     const stem = path.basename(pdf, ".pdf");
+    if (only && !Array.isArray(only[stem])) {
+      stats.notSelected = (stats.notSelected || 0) + 1;
+      continue;
+    }
     const buf = await fs.readFile(pdf);
     const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     const side = await readJson(doclingTablesPath(dir, stem));
@@ -144,6 +153,7 @@ async function main() {
       stats.specPages = (stats.specPages || 0) + tri.specPages.length;
       pages = [...new Set([...pages, ...tri.specPages])].sort((a, b) => a - b);
     }
+    if (only) pages = [...new Set(only[stem].map(Number).filter((x) => x > 0))].sort((a, b) => a - b);
     stats.pages += tri.pages.length;
     stats.flagged += pages.length;
     // Done only if the sidecar already covers every page asked now (an empty

@@ -296,9 +296,10 @@ function applyTableReplacements(items, replacements, stats) {
       if (cx >= r.x1 - PAD && cx <= r.x2 + PAD && cy >= r.y1 - PAD && cy <= r.y2 + PAD) members.push(i);
     });
     const ours = members.map((i) => items[i].str).join(" ");
-    const recall = Math.max(tokenRecall(ours, r.text), uniqueTokenRecall(ours, r.text));
-    const lost = DOCLING_REQUIRE_NUMBERS ? numbersLost(ours, r.text) : [];
-    const conflicts = DOCLING_REQUIRE_NUMBERS ? labelConflicts(members.map((i) => items[i]), r.text) : [];
+    const g = r.guardText || r.text;
+    const recall = Math.max(tokenRecall(ours, r.text), uniqueTokenRecall(ours, r.text), tokenRecall(ours, g), uniqueTokenRecall(ours, g));
+    const lost = DOCLING_REQUIRE_NUMBERS ? numbersLost(ours, g) : [];
+    const conflicts = DOCLING_REQUIRE_NUMBERS ? labelConflicts(members.map((i) => items[i]), g) : [];
     if (members.length < 3 || recall < DOCLING_MIN_RECALL || lost.length || conflicts.length) {
       if (stats) stats.rejected = (stats.rejected || 0) + 1;
       continue;
