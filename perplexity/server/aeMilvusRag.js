@@ -119,6 +119,25 @@ export function aeCatalogSeries(query = "") {
       }
     }
   }
+  if (best || currentRagProfile().id !== "littelfuse") return best;
+  // Littelfuse series datasheets cover parts named series + code
+  // ("3425L200/60" → 3425L, "SMCJ15A" → SMCJ): longest series key (>= 4 chars)
+  // that starts a query word. Other profiles keep exact matching only.
+  for (const w of words) {
+    // Part numbers only ("maximum" must not become the MAXI fuse series): the word
+    // has a digit, and the series key either has one or is followed by one.
+    if (!/\d/.test(w)) continue;
+    for (let n = w.length - 1; n >= 4; n--) {
+      const key = w.slice(0, n);
+      if (!/\d/.test(key) && !/^\d/.test(w.slice(n))) continue;
+      const hit = index.get(key);
+      if (hit && n > bestLen) {
+        best = hit;
+        bestLen = n;
+        break;
+      }
+    }
+  }
   return best;
 }
 

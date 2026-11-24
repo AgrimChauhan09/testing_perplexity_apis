@@ -18,7 +18,7 @@ import {
 } from "./rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "./datasheetDiscovery.js";
 import { mapCitationUrlsForBrowser, rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
-import { buildAeOfficialSources, replaceAeOfficialSources } from "./aeSources.js";
+import { buildAeOfficialSources, officialSourceUrls, partPageLinks, replaceAeOfficialSources } from "./aeSources.js";
 import {
   fetchRochesterCatalogEvidence,
   fetchRochesterCommerceSearchResults,
@@ -57,7 +57,7 @@ import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
 import { aeRequestedSeries, resolveAeRetrievalMode, searchAeComparisonMilvus, searchAeDatasheetsMilvus } from "./aeMilvusRag.js";
 import { aeGroundingEnabled, aeSpecRowsMissing, formatAeSpecRowsBlock, loadAeSpecRows, verifyAeAnswerGrounding } from "./aeSpecGrounding.js";
 import { buildAeNoEvidenceReply, classifyAeUserTurn, routeAeIntent } from "./aeConversation.js";
-import { answerAeStockTurn } from "./aeStockLookup.js";
+import { answerAeStockTurn, resolveStockPartNumber } from "./aeStockLookup.js";
 import { aeIntentClassifierEnabled, aeTurnStyleInstructions, classifyAeTurnWithLlm } from "./aeIntentClassifier.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
 import { queryWantsParametricCatalogFallback } from "./rochesterCatalogFilters.js";
@@ -3550,8 +3550,17 @@ export async function streamProTierAnswer({
   }
 
   // AE evidence block: every document used, with all cited sections / pages.
+  let aeSourceUrls = [];
   if (advancedEnergy && !aeDirect && aeMilvusOut?.rows?.length && String(accumulatedText || "").trim()) {
-    const aeBlock = buildAeOfficialSources(searchResults || []);
+    // The asked part's own website page (SEI seielect.com/?stockcheck=PART) is evidence too.
+    let websiteLinks = [];
+    try {
+      websiteLinks = partPageLinks(resolveStockPartNumber(userQuery, messages));
+    } catch {
+      websiteLinks = [];
+    }
+    const aeBlock = buildAeOfficialSources(searchResults || [], { extraLinks: websiteLinks });
+    aeSourceUrls = officialSourceUrls(aeBlock);
     if (aeBlock) {
       accumulatedText = rewriteMarkdownDatasheetLinksForBrowser(
         replaceAeOfficialSources(accumulatedText, aeBlock),
@@ -3607,7 +3616,17 @@ export async function streamProTierAnswer({
   // its PDFs in the Sources panel (users open the website, not only the file).
   if (advancedEnergy && !aeDirect && aeMilvusOut?.rows?.length) {
     const productPages = [...new Set((searchResults || []).filter((r) => r?.aeMilvus && r.productUrl).map((r) => r.productUrl))];
-    cites = [...new Set([...(cites || []), ...productPages])].slice(0, 10);
+    // Sources panel = the same documents (and pages) as the "Official sources" block, then the rest.
+    // One entry per document: "x.pdf#page=4" from the block wins over a plain "x.pdf".
+    const seenDoc = new Set();
+    cites = [...aeSourceUrls, ...(cites || []), ...productPages]
+      .filter((u) => {
+        const k = String(u || "").split("#")[0].toLowerCase();
+        if (!k || seenDoc.has(k)) return false;
+        seenDoc.add(k);
+        return true;
+      })
+      .slice(0, 12);
   }
   const metaPayload = {
     response_time_ms: responseTimeMs,

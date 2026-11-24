@@ -97,14 +97,26 @@ export function aeDocumentIndex(profile = currentRagProfile()) {
 
 const MODEL_RE = /\b([A-Za-z]{2,8}[- ]?\d{2,5}[A-Za-z0-9]*(?:[-/][A-Za-z0-9]{1,6})*)\b/g;
 const NOT_MODEL = /^(iec|en|ul|csa|mil|vita|iso|cispr|fcc|rs|usb|pmbus|awg|ip|class|page|step|rev|release|ver|version)[- ]?\d/i;
+// English words before a number ("of 3425L200/60", "is 600") are not model names.
+const NOT_MODEL_WORD = /^(of|is|for|the|and|to|in|on|at|with|vs|or|from|than|about|under|over|between|by|per|its|it|a|an|has|have|are|was|be|up|max|min|typ)\s+\d/i;
 
 /** Model / series tokens in a text: "CSV2000BP-3", "LCM 300", "MINT1275". */
 export function aeModelMentions(text = "") {
   const out = [];
   for (const m of String(text).matchAll(MODEL_RE)) {
     const raw = m[1].trim();
-    if (NOT_MODEL.test(raw)) continue;
+    if (NOT_MODEL.test(raw) || NOT_MODEL_WORD.test(raw)) continue;
     if (!out.includes(raw)) out.push(raw);
+  }
+  // Littelfuse part numbers the generic pattern misses: one letter + digits
+  // ("M0280S/R#200", "Q6012LH5", "T0340VB45G") and digit-led parts with a code
+  // after the letter ("3425L200/60", "1812L110"). "2000V" / "600W" are values, not parts.
+  if (currentRagProfile().id === "littelfuse") {
+    const LF_PART = /(?<![A-Za-z0-9])([A-Z]\d{3,5}[A-Z0-9]*(?:[/#-][A-Z0-9]{1,6})*|\d{3,5}[A-Z]+\d[A-Z0-9]*(?:[/#-][A-Z0-9]{1,6})*)(?![A-Za-z0-9])/g;
+    for (const m of String(text).matchAll(LF_PART)) {
+      const raw = m[1];
+      if (!out.some((o) => keyOf(o) === keyOf(raw) || keyOf(o).includes(keyOf(raw)))) out.push(raw);
+    }
   }
   // Digit-less catalogue series written in capitals ("CSR", "RMCF", "RV") —
   // only for profiles whose mapping lists them (SEI); AE / Miller unchanged.

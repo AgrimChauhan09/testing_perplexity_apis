@@ -144,12 +144,50 @@ export const SEI_SPEC_PARAMS = [
 ];
 const SEI_DEFAULT_COMPARISON = ["power_rating", "working_voltage", "overload_voltage", "tcr", "resistance_range", "tolerance", "jumper", "operating_temp", "derating"];
 
+/**
+ * Littelfuse: semiconductor tables are "Symbol | Test conditions | Min | Typ |
+ * Max | Unit" (VDSS, RDS(on), VGS(th) …); protection series tables are one row
+ * per part (TVS VR / VBR / VC, fuse / PTC ratings), so rows match by symbol.
+ */
+export const LITTELFUSE_SPEC_PARAMS = [
+  { id: "vds", label: "Drain-source / collector-emitter voltage", q: /\b(vdss|vds|bvdss|vces|vce|breakdown voltage|blocking voltage|drain[\s-]source voltage|collector[\s-]emitter voltage|voltage rating)\b/i, row: /\b(?:bv)?v\s?dss\b|\bv\s?ds\b|\bv\s?ces\b|\bv\s?drm\b|\bv\s?rrm\b/i },
+  { id: "id", label: "Continuous / pulsed current", q: /\b(id25|id\b|ic25|ic\b|drain current|collector current|continuous current|idm|icm|forward current|if\(av\)|ifav|it\(rms\))\b/i, row: /\bi\s?d\s?(?:25|110|90|m)\b|\bi\s?c\s?(?:25|110|90|m)\b|\bi\s?d\b|\bi\s?f\s?\(?av|\bi\s?t\s?\(?rms|\bi\s?fsm\b|\bi\s?tsm\b/i },
+  { id: "rds_on", label: "RDS(on)", q: /\b(rds\s?\(?on\)?|on[\s-]resistance|rdson)\b/i, row: /\br\s?ds\s?\(?on\)?/i },
+  { id: "vgs_th", label: "Gate threshold voltage", q: /\b(vgs\s?\(?th\)?|vge\s?\(?th\)?|threshold)\b/i, row: /\bv\s?g[se]\s?\(?th\)?/i },
+  { id: "vce_sat", label: "VCE(sat) / forward voltage", q: /\b(vce\s?\(?sat\)?|saturation|forward voltage|vf\b|vtm\b|on[\s-]state voltage)\b/i, row: /\bv\s?ce\s?\(?sat\)?|\bv\s?f\b|\bv\s?tm\b|\bv\s?sd\b/i },
+  { id: "gate_charge", label: "Gate charge / capacitance", q: /\b(qg|gate charge|ciss|coss|crss|capacitance)\b/i, row: /\bq\s?g(?:s|d)?\b|\bc\s?(?:iss|oss|rss|ies|oes|res)\b/i },
+  { id: "switching", label: "Switching times / energy", q: /\b(switching|td\(on\)|td\(off\)|rise time|fall time|eon|eoff|trr|reverse recovery)\b/i, row: /\bt\s?d\s?\(?(?:on|off)|\bt\s?[rf]\b|\be\s?(?:on|off|ts)\b|\bt\s?rr\b|\bq\s?rr\b/i },
+  { id: "power", label: "Power dissipation / peak pulse power", q: /\b(pd|power dissipation|peak pulse power|ppp|pppm|watts?)\b/i, row: /\bp\s?d\b|\bp\s?tot\b|\bp\s?ppm?\b|\bpeak pulse power\b|\bpower dissipation\b/i },
+  { id: "thermal", label: "Thermal resistance / junction temperature", q: /\b(thermal resistance|rth|rthjc|junction temperature|tj\b|tjm|tstg|storage)\b/i, row: /\br\s?th\s?(?:jc|ja|ch|cs)?\b|\bt\s?j\s?m?\b|\bt\s?stg\b/i },
+  { id: "tvs", label: "TVS stand-off / breakdown / clamping voltage", q: /\b(stand[\s-]?off|vr\b|vrwm|vbr|breakdown|clamping|clamp|vc\b|ipp)\b/i, row: /\bv\s?r(?:wm)?\b|\bv\s?br\b|\bv\s?c\b|\bi\s?pp\b|\bclamping\b|\bstand[\s-]?off\b/i },
+  { id: "fuse_rating", label: "Fuse / PTC current and voltage rating", q: /\b(ampere rating|current rating|voltage rating|hold current|trip current|ihold|itrip|time to trip|rated current)\b/i, row: /\bampere\b|\bi\s?hold\b|\bi\s?trip\b|\btime to trip\b|\bcurrent rating\b|\bvoltage rating\b/i },
+  { id: "interrupting", label: "Interrupting rating / I²t", q: /\b(interrupting|breaking capacity|i2t|i²t|melting)\b/i, row: /\binterrupting\b|\bbreaking capacity\b|\bi\s?[2²]\s?t\b|\bmelting\b/i },
+  { id: "leakage", label: "Leakage current", q: /\b(leakage|idss|ir\b|ices|igss)\b/i, row: /\bi\s?dss\b|\bi\s?ces\b|\bi\s?gss\b|\bi\s?ges\b|\bi\s?r\b|\bleakage\b/i },
+  { id: "esd", label: "ESD / surge rating", q: /\b(esd|iec\s?61000|surge|8\/20|10\/1000)\b/i, row: /\besd\b|\b61000-4-[25]\b|\bsurge\b|\b8\/20\b|\b10\/1000\b/i },
+  { id: "operating_temp", label: "Operating temperature", q: /\b(operating temp\w*|temperature range|ambient)\b/i, row: /\boperating\b.*\btemp|\btemperature range\b/i },
+  { id: "package", label: "Package / dimensions", q: /\b(package|dimensions?|footprint|outline|to-?247|to-?220|sot|smc|smb|sma|qfn)\b/i, row: /\bpackage\b|\bdimensions?\b|\boutline\b/i },
+  { id: "qualification", label: "Qualification (AEC-Q101 / AEC-Q200 / UL)", q: /\b(aec|q101|q200|automotive|ul\b|recogni[sz]ed|qualification)\b/i, row: /\baec[\s-]?q\d{3}\b|\bul\b|\brecogni[sz]ed\b|\bqualif/i },
+];
+const LITTELFUSE_DEFAULT_COMPARISON = ["vds", "id", "rds_on", "vgs_th", "vce_sat", "power", "tvs", "fuse_rating", "interrupting", "thermal", "package"];
+
 /** Parameter families of the current RAG profile. */
 export function specParamsFor(profile = currentRagProfile()) {
-  return profile.id === "miller" ? MILLER_SPEC_PARAMS : profile.id === "sei" ? SEI_SPEC_PARAMS : AE_SPEC_PARAMS;
+  return profile.id === "miller"
+    ? MILLER_SPEC_PARAMS
+    : profile.id === "sei"
+    ? SEI_SPEC_PARAMS
+    : profile.id === "littelfuse"
+    ? LITTELFUSE_SPEC_PARAMS
+    : AE_SPEC_PARAMS;
 }
 const defaultComparisonFor = (profile = currentRagProfile()) =>
-  profile.id === "miller" ? MILLER_DEFAULT_COMPARISON : profile.id === "sei" ? SEI_DEFAULT_COMPARISON : DEFAULT_COMPARISON;
+  profile.id === "miller"
+    ? MILLER_DEFAULT_COMPARISON
+    : profile.id === "sei"
+    ? SEI_DEFAULT_COMPARISON
+    : profile.id === "littelfuse"
+    ? LITTELFUSE_DEFAULT_COMPARISON
+    : DEFAULT_COMPARISON;
 
 // Comparisons that name no parameter ("compare A and B") get the core sheet.
 const DEFAULT_COMPARISON = [
@@ -234,7 +272,7 @@ const VALUE_CELL = /^[-+±<>≤≥~]?\s*\d[\d.,/]*\s*[A-Za-zμ%°Ω]{0,5}\.?$/;
 const UNIT_VALUE = /\d\s*(?:%|mv|kv|v|ma|a|kw|w|ghz|khz|mhz|hz|ms|μs|us|ns|ps|s|°c|˚c|g|kg|lbs?|dbm|dbc|db[a]?|deg)(?![a-z])/i;
 const RANGE_VALUE = /\d\s*(?:to|–|-)\s*\d/i;
 const HEADER_WORD =
-  /\b(model|part|parameter|description|symbol|min|typ|typical|max|unit|units|condition|conditions|nom|nominal|output|input|voltage|current|power|value|label|standard|connector|pin|assignment|type|series|dimensions?|number|range|rating|signal|function|notes?|frequency|ripple|efficiency)\b/i;
+  /\b(model|part|parameter|description|symbol|min|typ|typical|max|unit|units|condition|conditions|nom|nominal|output|input|voltage|current|power|value|label|standard|connector|pin|assignment|type|series|dimensions?|number|range|ratings?|limits?|maximum|minimum|characteristics?|signal|function|notes?|frequency|ripple|efficiency)\b/i;
 const FAMILY_UNIT = {
   output_current: /\d\s*m?A(?![A-Za-z])|\|\s*m?A\s*(?:\||$)|%/,
   output_power: /\d\s*k?W(?![A-Za-z])|\|\s*k?W\s*(?:\||$)|%|see table/i,
@@ -659,9 +697,19 @@ function conditionSupported(lines, conds, nums) {
 // "20 ms, not 50 ms" corrects a user claim — the claimed number is meant to be absent.
 const NEGATION = /\b(not|isn't|aren't|rather than|instead of|incorrect|differs?|contrary|no mention|does not state|not stated|not documented|not specified)\b/i;
 
-/** Some evidence line holds every condition number and at least one value number. */
+/**
+ * Some evidence line holds every condition number and at least one value number.
+ * Paired statements ("280 A at 55 °C and 123 A at 100 °C") give one value per
+ * condition, each on its own table row: then every condition must sit on a line
+ * with one of the values, and every value on a line with one of the conditions.
+ */
 function coOccurs(lineSets, cond, nums) {
-  return lineSets.some((s) => cond.every((c) => s.has(c)) && nums.some((n) => s.has(n)));
+  if (lineSets.some((s) => cond.every((c) => s.has(c)) && nums.some((n) => s.has(n)))) return true;
+  if (cond.length < 2 || nums.length < 2) return false;
+  return (
+    cond.every((c) => lineSets.some((s) => s.has(c) && nums.some((n) => s.has(n)))) &&
+    nums.every((n) => lineSets.some((s) => s.has(n) && cond.some((c) => s.has(c))))
+  );
 }
 
 function productsNamedIn(text, products) {

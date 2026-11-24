@@ -65,8 +65,32 @@ export const RAG_PROFILES = {
     exampleModels: "**RMCF0603** or **CSR1206**",
     exampleModelsLong: "**RMCF0603**, **CSR1206** or **RNCP0805**",
     exampleQuestions: '*"TCR and resistance range of RMCF0402"* or *"CSR2512 power rating"*',
+    // Part page on the website (description, specifications & documents, stock, MOQ):
+    // seielect.com/?stockcheck=CSR2010FKR250. Only orderable part numbers resolve.
+    partPageUrl: (part) => `https://www.seielect.com/?stockcheck=${encodeURIComponent(part)}`,
+    partPageLabel: (part) => `${part} on seielect.com — specifications, documents & stock`,
     envPrefix: "SEI",
     logTag: "SEI",
+  },
+  // Littelfuse: existing client id litt_0259c6c4 (aliases littelfuse / littlefuse),
+  // 7,171 datasheets in Milvus littelfuse_datasheets_chunks (AE cluster).
+  littelfuse: {
+    id: "littelfuse",
+    clientId: "litt_0259c6c4",
+    brand: "Littelfuse",
+    shortBrand: "Littelfuse",
+    domain: "littelfuse.com",
+    siteUrl: "https://www.littelfuse.com/",
+    milvusTarget: "littelfuse",
+    mappingPath: mapping("../datasheets_littlefuse/littelfuse_datasheet_mapping.json"),
+    productPageLabel: "product page",
+    productScope:
+      "circuit protection and power semiconductors: fuses and fuse holders, PTC resettable fuses, TVS diodes and diode arrays, SIDACtor and gas discharge tubes, varistors, MOSFETs, IGBTs, SiC devices, thyristors, rectifier and fast-recovery diodes, power modules, protection and gate-driver ICs, solid-state relays, reed and Hall-effect sensors, temperature sensors and C&K switches",
+    exampleModels: "**IXFH230N10T** or **SMCJ**",
+    exampleModelsLong: "**IXFH230N10T**, **SMCJ** or **3425L**",
+    exampleQuestions: '*"RDS(on) of IXFH230N10T"* or *"Hold and trip current of 3425L200/60"*',
+    envPrefix: "LITTELFUSE",
+    logTag: "Littelfuse",
   },
 };
 

@@ -134,14 +134,25 @@ app.use("/company-sites", express.static(companySitesPath));
 app.use(express.static(distPath));
 
 // Supplier credentials never leave the server. This endpoint powers the live
-// pricing/availability widget shown alongside the AI's AE cross-reference.
+// pricing/availability widget shown alongside the AI's AE cross-reference and
+// the company-site "Check Stock" table (Littelfuse).
+// Short cache: page clicks must not burn the DigiKey daily API quota.
+const MARKET_CACHE_MS = Number(process.env.MARKET_PRICING_CACHE_MS || 5 * 60_000);
+const marketCache = new Map();
 app.get("/api/market-pricing/lookup", async (req, res) => {
   const partNumber = String(req.query.partNumber || "").trim();
   if (!partNumber || partNumber.length > 120) {
     return res.status(400).json({ error: "A valid manufacturer part number is required." });
   }
   try {
+    const key = partNumber.toUpperCase().replace(/\s+/g, "");
+    const hit = marketCache.get(key);
+    if (hit && Date.now() - hit.at < MARKET_CACHE_MS) return res.json({ ...hit.result, cached: true });
     const result = await getMarketAvailability(partNumber, process.env);
+    if (!result.providerErrors?.length) {
+      marketCache.set(key, { at: Date.now(), result });
+      if (marketCache.size > 500) marketCache.delete(marketCache.keys().next().value);
+    }
     return res.json(result);
   } catch (error) {
     console.error("[Market pricing] lookup failed:", error);
@@ -1873,6 +1884,7 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log(`[Backend] AE React app       → http://localhost:${PORT}/`);
   console.log(`[Backend] Sir HTML (Miller)  → http://localhost:${PORT}/company-sites/miller.html`);
   console.log(`[Backend] Sir HTML (SEI)     → http://localhost:${PORT}/company-sites/sei.html`);
+  console.log(`[Backend] Sir HTML (Littelfuse) → http://localhost:${PORT}/company-sites/littlefuse.html`);
   console.log(`[Backend] Sir HTML (Rochester) → http://localhost:${PORT}/company-sites/rocelec.html`);
   logProcessMemory("listen");
   const memPeriodicMs = Number(process.env.MEM_DIAG_PERIODIC_MS || 0);
