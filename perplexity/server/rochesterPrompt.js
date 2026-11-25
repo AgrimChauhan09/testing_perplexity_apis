@@ -776,6 +776,7 @@ export function buildRochesterTurnInstructions({
   productListCount = null,
   conversationConstraintsText = "",
   parametricContext = null,
+  partFinderContext = null,
   policyInformationalTurn = false,
   ragPerplexityFallbackTurn = false,
   _composeMeta = null,
@@ -851,6 +852,12 @@ export function buildRochesterTurnInstructions({
       buildRochesterPolicyInformationalTurnDirective(q, named || topicHint || ""),
       "policy_informational"
     );
+  }
+
+  // Part finder ran this turn (catalogue list by device type / replacement
+  // candidates, live stock): its candidate table and answer rules ARE the turn.
+  if (partFinderContext?.addendum) {
+    return finish(partFinderContext.addendum, partFinderContext.mode === "replacement" ? "part_finder_replacement" : "part_finder");
   }
 
   // A requirement search ran this turn (first question OR a refinement /

@@ -57,6 +57,8 @@ export function isPartLikeToken(token = "") {
   if (raw.length < 4 || raw.length > maxLen) return false;
 
   const compact = raw.replace(/[-/]/g, "");
+  // A value with a unit ("600V", "3.3V", "100mA", "48VDC", "2.4GHz") is a requirement, not an MPN.
+  if (/^\d+(?:\.\d+)?(?:[kmuµnp]?(?:v|a|w|hz|f|h|ohms?)|vac|vdc|db|dbm|ppm)$/i.test(compact)) return false;
   const digits = (compact.match(/\d/g) || []).length;
   const letters = (compact.match(/[A-Za-z]/g) || []).length;
   if (digits < 2) return false;

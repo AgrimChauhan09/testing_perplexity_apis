@@ -83,6 +83,9 @@ const RETRIEVAL_LEAD_RE =
   /\b(find|show|list|recommend|suggest|stock|price|pricing|cost|availability|datasheet|regulator|mpn|part\s+number|return\s+policy|warranty|obsolete|broker|spec|voltage|compare|explain|tell\s+me\s+about|what\s+is|how\s+does)\b/i;
 
 /** User wants a different catalogue part — no MPN in message yet. */
+const ALTERNATIVE_CUE_RE =
+  /\b(alternativ\w*|replac\w*|substitut\w*|equivalent\w*|similar|cross[\s-]?ref\w*|second[\s-]source|drop[\s-]?in|compatible|manufacturer|vendor|brand|cheaper|options?|more\s+(?:parts|options)|in\s+stock)\b/i;
+
 export function isNewPartRequest(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 240) return false;
@@ -424,7 +427,15 @@ export function classifyRochesterUserTurn(userQuery = "", messages = []) {
   };
   if (!q) return none;
 
-  if (isNewPartRequest(q)) {
+  // "any other part from a different manufacturer?" after a list of candidates is a
+  // follow-up search (alternatives), not "I will give you a new MPN" — let the LLM
+  // query resolution handle it.
+  const lastAssistantText = [...(Array.isArray(messages) ? messages : [])]
+    .reverse()
+    .find((m) => m?.role === "assistant")?.content;
+  const alternativesFollowUp =
+    ALTERNATIVE_CUE_RE.test(q) || /##\s*Candidate alternatives|\|\s*MPN\s*\|/i.test(String(lastAssistantText || ""));
+  if (isNewPartRequest(q) && !alternativesFollowUp) {
     return {
       intent: ROCHESTER_CONVERSATIONAL_INTENT.NEW_PART_REQUEST,
       skipRetrieval: true,

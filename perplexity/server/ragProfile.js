@@ -69,6 +69,20 @@ export const RAG_PROFILES = {
     // seielect.com/?stockcheck=CSR2010FKR250. Only orderable part numbers resolve.
     partPageUrl: (part) => `https://www.seielect.com/?stockcheck=${encodeURIComponent(part)}`,
     partPageLabel: (part) => `${part} on seielect.com — specifications, documents & stock`,
+    // Printed in the specification-sheet footers (verified 2026-11-25; most recent address).
+    companyFacts: {
+      fields: {
+        Company: "Stackpole Electronics, Inc.",
+        Address: "3110 Edwards Mill Road, Suite 207, Raleigh, North Carolina 27612",
+        Phone: "(888) 734-7347",
+        "E-mail": "marketing@seielect.com",
+        Website: "www.seielect.com",
+      },
+      note: "from the footers of Stackpole specification sheets",
+    },
+    catalogueScopeNote:
+      "The indexed Stackpole documents are 134 specification sheets for resistors, varistors and multilayer ceramic capacitors. Inductors and ferrite beads (e.g. FB, MPC) are not included.",
+    unknownSeriesGuard: true,
     envPrefix: "SEI",
     logTag: "SEI",
   },

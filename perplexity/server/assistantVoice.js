@@ -79,8 +79,11 @@ const REPLACEMENTS = [
     "",
   ],
   [
-    /\blisted in (?:the )?[^.\n]+\s+catalog[,.]?\s*/gi,
-    "",
+    // Whole word ("catalogue" used to leave "ue."), only at the end of a clause, period kept:
+    // "… with available stock listed in the Rochester Electronics catalogue." → "… with available stock."
+    /\s*\blisted in (?:the )?[^.\n]+?\s+catalog(?:ue)?\b(?=\s*[,.;]|\s*$)/gi,
+    // "X is listed in … catalog, and …" is the sentence's verb — keep it.
+    (match, offset, whole) => (/\b(?:is|are|was|were|be|been|being)\s*$/i.test(whole.slice(Math.max(0, offset - 10), offset)) ? match : ""),
   ],
   [
     /\band the listed price is\b/gi,

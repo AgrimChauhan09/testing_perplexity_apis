@@ -43,6 +43,100 @@ Intent definitions:
 - general_theory: a general electronics concept question not about a specific part.
 - other: greetings, thanks, small talk, or anything else.`;
 
+/**
+ * Conversational Query Resolution Layer: the same call also resolves the turn
+ * into a structured catalogue query (task, device type, catalogue technology
+ * groups, required words, package, manufacturer, stock / quantity, replacement
+ * target) so part searches run on the part-profile index instead of keyword
+ * search or the web.
+ */
+function resolutionPrompt(groups = []) {
+  if (!groups.length) return "";
+  return `
+
+Also resolve the request into a catalogue query (add these keys to the same JSON):
+ "task": "find_parts" when the user wants parts listed / found / recommended by type or requirements; "replacement" when they want an alternative, replacement, substitute, equivalent, cross-reference or second source for a specific part; else "none",
+ "device_type": "<the device type in catalogue words, e.g. gate driver, supervisory circuit, LDO regulator, op amp, MOSFET; empty if none>",
+ "technology_groups": [<0-3 names copied EXACTLY from CATALOGUE_GROUPS below that this device type belongs to>],
+ "must_terms": [<short words that must appear in a matching part's catalogue description, e.g. "high side", "half bridge", "dual", "rail-to-rail", "N-channel"; only what the user required; NEVER numbers with units>],
+ "spec_requirements": [<numeric requirements the user stated, checked against datasheets: {"parameter": "<datasheet parameter, e.g. high-side offset voltage, output current, supply voltage, frequency>", "value": <number>, "unit": "<V | A | mA | W | Hz | kHz | MHz | °C | ...>", "comparison": "<at_least | at_most | about>"}; e.g. "600V high-side gate drivers" → {"parameter": "high-side offset voltage", "value": 600, "unit": "V", "comparison": "at_least"}>],
+ "package": "<package the user required, e.g. 8-SOIC, else empty>",
+ "manufacturer": "<manufacturer the user required, else empty>",
+ "in_stock_required": <true when the user asks for parts in stock / available stock / available now>,
+ "quantity": <the order quantity as a number, or null>,
+ "replacement_for": "<the part to replace when task is replacement, resolved from the conversation, else empty>",
+ "exclude_shown_parts": <true when the user wants other / more / different options than the parts already listed in the conversation>,
+ "different_manufacturer": <true when the user wants parts from a different manufacturer than the ones already listed>
+
+A follow-up such as "any other part?", "from a different manufacturer?", "cheaper ones?", "only 8-SOIC" right after a part list keeps the same task and target (same replacement_for / device type) with the new constraint.
+
+CATALOGUE_GROUPS: ${groups.join(" | ")}`;
+}
+
+let groupsCache = null;
+async function catalogueGroups() {
+  if (groupsCache) return groupsCache;
+  try {
+    // From the small meta file (rochester_part_meta.json.gz) — works in Mongo / live / file mode.
+    const { technologyGroupNames } = await import("./rochesterPartSource.js");
+    groupsCache = technologyGroupNames({ min: 5 }).slice(0, 220);
+  } catch {
+    groupsCache = [];
+  }
+  return groupsCache;
+}
+
+const NUMERIC_TERM_RE = /^\s*[<>≥≤]?\s*\d+(?:\.\d+)?\s*(?:k|m|µ|u)?(?:v|a|w|hz|ohm|Ω|°c|c|f|h)\b/i;
+const UNIT_RE = /^(k|m|µ|u)?(v|a|w|hz|ohm|Ω|°c|f|h)$/i;
+
+/** [{ parameter, value, unit, comparison }] from the resolver, plus numeric must_terms it misplaced. */
+export function parseSpecRequirements(raw, mustTerms = []) {
+  const out = [];
+  for (const r of Array.isArray(raw) ? raw : []) {
+    const value = Number(r?.value);
+    const unit = String(r?.unit || "").trim();
+    if (!Number.isFinite(value) || !UNIT_RE.test(unit.replace(/\s/g, ""))) continue;
+    const cmp = String(r?.comparison || "at_least").toLowerCase();
+    out.push({
+      parameter: String(r?.parameter || "").trim().slice(0, 60),
+      value,
+      unit,
+      comparison: ["at_least", "at_most", "about"].includes(cmp) ? cmp : "at_least",
+    });
+  }
+  for (const t of mustTerms) {
+    const m = /^\s*[<>≥≤]?\s*(\d+(?:\.\d+)?)\s*((?:k|m|µ|u)?(?:v|a|w|hz|ohm|Ω|°c|f|h))\b/i.exec(String(t));
+    if (m && !out.some((x) => x.value === Number(m[1]) && x.unit.toLowerCase() === m[2].toLowerCase())) {
+      out.push({ parameter: "", value: Number(m[1]), unit: m[2], comparison: "at_least" });
+    }
+  }
+  return out.slice(0, 3);
+}
+
+/** Structured catalogue query from the classifier JSON (only group names that exist). */
+export function parseResolution(obj = {}, groups = []) {
+  const task = String(obj.task || "none").toLowerCase();
+  if (!["find_parts", "replacement"].includes(task)) return null;
+  const known = new Map(groups.map((g) => [g.toLowerCase(), g]));
+  const list = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((x) => String(x || "").trim()).filter(Boolean);
+  const qty = Number(String(obj.quantity ?? "").replace(/[^0-9.]/g, ""));
+  return {
+    task,
+    deviceType: String(obj.device_type || "").trim().slice(0, 60),
+    technologyGroups: list(obj.technology_groups).map((g) => known.get(g.toLowerCase())).filter(Boolean).slice(0, 3),
+    // Numbers with units are datasheet values, never catalogue-description words ("600V" matched nothing).
+    mustTerms: list(obj.must_terms).filter((t) => !NUMERIC_TERM_RE.test(t)).map((t) => t.slice(0, 40)).slice(0, 4),
+    specRequirements: parseSpecRequirements(obj.spec_requirements, list(obj.must_terms)),
+    packageHint: String(obj.package || "").trim().slice(0, 40),
+    manufacturer: String(obj.manufacturer || "").trim().slice(0, 40),
+    inStockRequired: obj.in_stock_required === true || String(obj.in_stock_required).toLowerCase() === "true",
+    quantity: Number.isFinite(qty) && qty > 0 ? qty : null,
+    replacementFor: String(obj.replacement_for || "").trim().slice(0, 64),
+    excludeShownParts: obj.exclude_shown_parts === true || String(obj.exclude_shown_parts).toLowerCase() === "true",
+    differentManufacturer: obj.different_manufacturer === true || String(obj.different_manufacturer).toLowerCase() === "true",
+  };
+}
+
 const CACHE_TTL_MS = 120_000;
 const cache = new Map();
 
@@ -72,7 +166,23 @@ export function getRochesterLlmIntent(userQuery = "", messages = []) {
   return hit.intent;
 }
 
-export function parseIntentJson(text = "") {
+/**
+ * Words that make a commerce turn depend on Rochester's published policies /
+ * services (delivery, shipping, documentation …). Without one of them the turn
+ * is a plain stock / price / quantity check: the catalogue answers it and the
+ * site search is not called. ("I need 5,000 pieces of STM806SM6F" was sent to
+ * the Perplexity Search API because the classifier set needs_site_info.)
+ */
+const SITE_INFO_CUES =
+  /\b(deliver\w*|ship\w*|lead[\s-]?times?|expedit\w*|arriv\w*|reach\w*|transit|courier|freight|incoterms?|customs|export|import duty|tariff|certificat\w*|c\s?of\s?c|coc|traceab\w*|documentation|paperwork|warrant\w*|returns?|rma|quality|authori[sz]\w*|broker\w*|counterfeit|lifecycle|life[\s-]?cycle|obsolete|eol|end[\s-]of[\s-]life|last[\s-]time[\s-]buy|ltb|long[\s-]term|years?|annual\w*|replicat\w*|licensed|account|upload|bom|payment|terms|credit|invoice|how (?:do|can) i (?:order|buy|place)|order process|process|policy|policies|when (?:will|can|would))\b/i;
+
+export function requiresSiteInfo(intent, userQuery = "") {
+  if (!intent?.needsSiteInfo) return false;
+  if (intent.intent === "commerce" || intent.intent === "parametric") return SITE_INFO_CUES.test(String(userQuery || ""));
+  return true;
+}
+
+export function parseIntentJson(text = "", groups = []) {
   const raw = String(text || "").trim();
   const m = raw.match(/\{[\s\S]*\}/);
   if (!m) return null;
@@ -87,6 +197,7 @@ export function parseIntentJson(text = "") {
       reason: String(obj.reason || "").trim().slice(0, 160),
       needsSiteInfo,
       siteQuery: needsSiteInfo ? String(obj.site_query || "").trim().slice(0, 300) : "",
+      resolution: parseResolution(obj, groups),
     };
   } catch {
     return null;
@@ -103,6 +214,7 @@ export async function classifyRochesterTurnWithLlm({ userQuery, messages = [], c
   if (!q || typeof callChat !== "function") return null;
   const cached = getRochesterLlmIntent(q, messages);
   if (cached) return cached;
+  const groups = process.env.ROCHESTER_QUERY_RESOLUTION === "0" ? [] : await catalogueGroups();
   const conversation = (Array.isArray(messages) ? messages : [])
     .filter((m) => m && (m.role === "user" || m.role === "assistant"))
     .slice(-9, -1)
@@ -110,14 +222,20 @@ export async function classifyRochesterTurnWithLlm({ userQuery, messages = [], c
   try {
     const text = await callChat({
       temperature: 0,
-      max_tokens: 220,
+      max_tokens: groups.length ? 460 : 220,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: SYSTEM_PROMPT + resolutionPrompt(groups) },
         { role: "user", content: JSON.stringify({ conversation, latest_message: q }) },
       ],
     });
-    const parsed = parseIntentJson(text);
+    const parsed = parseIntentJson(text, groups);
     if (!parsed) return null;
+    // Plain stock / price / quantity checks never need the website search.
+    if (parsed.needsSiteInfo && !requiresSiteInfo(parsed, q)) {
+      parsed.needsSiteInfo = false;
+      parsed.siteQuery = "";
+      parsed.siteInfoDropped = true;
+    }
     const intent = { ...parsed, source: "llm" };
     rememberRochesterLlmIntent(q, messages, intent);
     return intent;
