@@ -21,7 +21,7 @@
  * values were removed), AE_SPEC_ROWS_TIMEOUT_MS (default 8000).
  */
 import { aeDocumentsForModel } from "./aeConversation.js";
-import { currentRagProfile } from "./ragProfile.js";
+import { currentRagProfile, profileEnv } from "./ragProfile.js";
 
 const RAG_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 let modPromise = null;
@@ -722,6 +722,20 @@ function productsNamedIn(text, products) {
  * Remove answer values that are not in the evidence.
  * @returns {{ text: string, removed: Array<{ value: string, reason: string, where: string }> }}
  */
+
+// Temperatures (°C) as their own set: "150" may be in the documents as "150 seconds",
+// which must not ground "-55 °C to +150 °C" (SEI RGC eval: real range -55 to 155 °C).
+const TEMP_RANGE_RE = /([-+−]?\d+(?:\.\d+)?)\s*(?:[°º]\s*C)?\s*(?:to|~|…|–|-)\s*([-+−]?\d+(?:\.\d+)?)\s*[°º]\s*C/g;
+const TEMP_ONE_RE = /([-+−]?\d+(?:\.\d+)?)\s*[°º]\s*C/g;
+const tempKey = (v) => String(Number(String(v).replace("−", "-").replace(/^\+/, "")));
+export function temperatureValues(text = "") {
+  const out = new Set();
+  const t = String(text || "");
+  for (const m of t.matchAll(TEMP_RANGE_RE)) { out.add(tempKey(m[1])); out.add(tempKey(m[2])); }
+  for (const m of t.matchAll(TEMP_ONE_RE)) out.add(tempKey(m[1]));
+  return out;
+}
+
 export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows = [], products = [], specByProduct = null, question = "", undocumentedFeature = false } = {}) {
   let text = String(answer || "");
   if (!text.trim()) return { text, removed: [] };
@@ -735,6 +749,8 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
   const all = evidenceNumbers(`${evidenceText}\n${question}\n${products.join(" ")}`);
   for (const r of rows || []) for (const n of evidenceNumbers(r.snippet || "")) all.add(n);
   const askedNums = numbersIn(question);
+  const allTemps = temperatureValues([evidenceText, question, ...(rows || []).map((r) => r.snippet || "")].join("\n"));
+  const badTemps = (u) => [...temperatureValues(u)].filter((v) => !allTemps.has(v));
   // Numbers inside model names ("a 300 W class supply" for LCM300) pass the
   // all-evidence check, but NOT a product's own table cells.
   for (const m of `${question} ${products.join(" ")}`.matchAll(/\d+(?:\.\d+)?/g)) all.add(String(Number(m[0])));
@@ -778,11 +794,12 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
       const rowConds = askedConds.length ? detectAeConditions(cells[0]).filter((c) => askedConds.some((a) => sameCond(a, c))) : [];
       const fixed = cells.map((cell, i) => {
         const nums = checkedNumbers(cell).filter((n) => !askedNums.has(n));
-        if (!nums.length) return cell;
+        if (!nums.length && !badTemps(cell).length) return cell;
         // Product columns, or (transposed table) the product named in the row label.
         const owner = tableCols[i] || (i > 0 && !tableCols.some(Boolean) ? productsNamedIn(cells[0], products).at(0) || null : null);
         const ownSet = owner ? perProduct.get(owner) : null;
         const bad = nums.filter((n) => (ownSet && ownSet.size ? !ownSet.has(n) : !all.has(n)));
+        bad.push(...badTemps(cell).map((v) => `${v} °C`));
         if (!bad.length) {
           if (owner && rowConds.length && i > 0 && !conditionSupported(perProductLines.get(owner), rowConds, nums)) {
             removed.push({ value: nums.join(", "), reason: `${owner} documents give no value at ${rowConds.map((c) => c.label).join(" + ")}`, where: cells[0] });
@@ -817,8 +834,8 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
         removed.push({ value: nums.join(", "), reason: `not documented at the asked condition (${cond.join(", ")})`, where: u.trim().slice(0, 80) });
         return false;
       }
-      if (!nums.length) return true;
-      const bad = nums.filter((n) => !all.has(n));
+      if (!nums.length && !badTemps(u).length) return true;
+      const bad = [...nums.filter((n) => !all.has(n)), ...badTemps(u).map((v) => `${v} °C`)];
       if (bad.length) {
         removed.push({ value: bad.join(", "), reason: "not in retrieved documents", where: u.trim().slice(0, 80) });
         return false;
@@ -873,6 +890,57 @@ async function loadDocRows(ids) {
   return ids.flatMap((id) => docCache.get(id)?.rows || []);
 }
 
+
+/**
+ * Model rows: table lines that name the exact model ("TR30", not "TR300" / "TR30H"),
+ * with the table header. Some extracted tables merge cells ("± 200 TR30 TO-220 30
+ * 2.25 420"), so the parameter matcher misses the model's own values; the writer
+ * gets the raw line and the header order instead (SEI TR comparison eval, 2026-11-25).
+ * Only for a model that is not itself the series name.
+ */
+const MODEL_ROW_PARAM = { id: "model_row", label: "Model row (values in the order of the table header)", adhoc: true };
+function modelRowsFor(chunks = [], product = "", docInfo = new Map()) {
+  const name = String(product || "").trim();
+  if (!/\d/.test(name) || name.length < 3) return [];
+  const series = aeDocumentsForModel(name).docs.map((d) => keyOf(d.series));
+  if (series.includes(keyOf(name))) return [];
+  const esc = name.replace(/[.*+?^${}()|[\]\\/-]/g, (c) => "\\" + c);
+  const re = new RegExp(`(?:^|[^A-Za-z0-9])${esc}(?![A-Za-z0-9])`, "i");
+  const out = [];
+  const seen = new Set();
+  // Document order, so a table split over two chunks keeps its header.
+  const ordered = [...chunks].sort(
+    (a, b) =>
+      String(a.metadata?.documentId || "").localeCompare(String(b.metadata?.documentId || "")) ||
+      Number(a.metadata?.chunkIndex ?? 0) - Number(b.metadata?.chunkIndex ?? 0)
+  );
+  let header = "";
+  let doc = "";
+  for (const c of ordered) {
+    const meta = c.metadata || {};
+    if (meta.documentId !== doc) {
+      doc = meta.documentId;
+      header = "";
+    }
+    const lines = String(c.text || "").split("\n");
+    for (const line of lines) {
+      const t = line.trim();
+      if (/^\[[^\]]*\]$/.test(t)) continue; // chunk title line "[TR datasheet | … | p. 1]"
+      if (/\|/.test(t) && (t.match(/[A-Za-z]{3,}/g) || []).length >= 4 && !re.test(t)) header = t;
+      if (!re.test(t) || !/\d/.test(t.replace(re, " "))) continue;
+      // Header rows that only list the models ("Type Code | TR30 | TR35 | …") carry no value.
+      if ((t.match(/[A-Z]{2,}\d+[A-Z]?/g) || []).length >= 3 && !/\d\s*(?:W|V|%|Ω|ppm)/.test(t)) continue;
+      const text = header && /\|/.test(t) ? `${t}   [table header: ${header.slice(0, 420)}]` : t;
+      const k = keyOf(t);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ param: MODEL_ROW_PARAM.id, label: name, text, variant: "", documentId: meta.documentId || "", doc: docInfo.get(meta.documentId)?.title || name, page: pageOf(meta), score: 2, strong: true });
+      if (out.length >= 4) return out;
+    }
+  }
+  return out;
+}
+
 /** The product's own spec documents: datasheet + technical reference first. */
 export function aeSpecDocuments(product) {
   const docs = aeDocumentsForModel(product).docs.filter((d) => d.sha256);
@@ -885,7 +953,8 @@ export function aeSpecDocuments(product) {
  * @returns {Promise<{ params, explicit, products: Map<product, { docs, rows: Map<paramId, row[]>, conflicts }> } | null>}
  */
 export async function loadAeSpecRows(products = [], query = "", { comparison = false, timeoutMs = Number(process.env.AE_SPEC_ROWS_TIMEOUT_MS || 8_000) } = {}) {
-  const list = [...new Set(products.map((p) => String(p || "").trim()).filter(Boolean))].slice(0, 3);
+  const maxProducts = Number(profileEnv("SPEC_MAX_PRODUCTS", currentRagProfile().id === "sei" ? 5 : 3)) || 3;
+  const list = [...new Set(products.map((p) => String(p || "").trim()).filter(Boolean))].slice(0, maxProducts);
   if (!list.length) return null;
   const { params, explicit } = detectAeSpecParams(query, { products: list, comparison });
   if (!params.length) return null;
@@ -901,6 +970,8 @@ export async function loadAeSpecRows(products = [], query = "", { comparison = f
       const docInfo = new Map(docs.map((d) => [d.sha256, { title: d.documentTitle || `${product} ${d.typeKey}`, typeKey: d.typeKey }]));
       const chunks = await loadDocRows(docs.map((d) => d.sha256));
       const rows = selectAeSpecRows(chunks, params, { product, docInfo, perParam: explicit ? 5 : 3, strongOnly: !explicit });
+      const own = modelRowsFor(chunks, product, docInfo);
+      if (own.length) rows.set(MODEL_ROW_PARAM.id, own);
       out.set(product, { docs, rows, conflicts: findConflicts(rows) });
     }
     return out;
@@ -909,7 +980,8 @@ export async function loadAeSpecRows(products = [], query = "", { comparison = f
     const map = await Promise.race([work, new Promise((_, rej) => setTimeout(() => rej(new Error(`spec rows timeout after ${timeoutMs} ms`)), timeoutMs))]);
     const counts = Object.fromEntries([...map].map(([p, v]) => [p, [...v.rows.values()].reduce((s, l) => s + l.length, 0)]));
     console.info(`[${currentRagProfile().logTag} spec rows] ` + JSON.stringify({ products: list, params: params.map((p) => p.id), rows: counts, ms: Date.now() - t0 }));
-    return { params, explicit, products: map, conditions: detectAeConditions(query) };
+    const withModel = [...map.values()].some((v) => v.rows.get(MODEL_ROW_PARAM.id)?.length) ? [MODEL_ROW_PARAM, ...params] : params;
+    return { params: withModel, explicit, products: map, conditions: detectAeConditions(query) };
   } catch (err) {
     console.warn(`[${currentRagProfile().logTag} spec rows] failed:`, err?.message || err);
     return null;

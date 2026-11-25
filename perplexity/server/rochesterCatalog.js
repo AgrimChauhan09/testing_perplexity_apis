@@ -817,6 +817,30 @@ export async function fetchRochesterCatalogProducts({
   return catalogCache.resolve(cacheKey, loader);
 }
 
+/**
+ * Live catalogue rows (stock, price breaks, datasheet) for known product ids —
+ * used by the part-profile finder (rochesterPartIndex.js): candidates come from
+ * the local profile index, availability / price always from the live API.
+ */
+export async function fetchRochesterCatalogRowsByIds({
+  productIds = [],
+  clientConfig = {},
+  fetchImpl = fetch,
+  timeoutMs = CATALOG_TIMEOUT_MS,
+} = {}) {
+  const ids = [...new Set((productIds || []).filter(Boolean))].slice(0, 40);
+  if (!ids.length) return { rows: [], products: [] };
+  const cfg = catalogConfig(clientConfig);
+  if (!cfg.webstoreId) return { rows: [], products: [] };
+  let details = await fetchProductsByIds(cfg, ids, fetchImpl, timeoutMs);
+  details = await enrichProductsWithGuestPricing(cfg, details, fetchImpl, timeoutMs);
+  // keep the caller's ranking
+  const order = new Map(ids.map((id, i) => [id, i]));
+  details.sort((a, b) => (order.get(a.id) ?? 99) - (order.get(b.id) ?? 99));
+  const rows = details.flatMap((product) => toSearchResults(product, field(product.fields || {}, "ProductCode"), cfg.origin, cfg.productPath));
+  return { rows, products: details };
+}
+
 export async function lookupRochesterCatalog({
   query = "",
   clientConfig = {},

@@ -59,6 +59,7 @@ import { aeGroundingEnabled, aeSpecRowsMissing, formatAeSpecRowsBlock, loadAeSpe
 import { buildAeNoEvidenceReply, classifyAeUserTurn, routeAeIntent } from "./aeConversation.js";
 import { answerAeStockTurn, resolveStockPartNumber } from "./aeStockLookup.js";
 import { aeIntentClassifierEnabled, aeTurnStyleInstructions, classifyAeTurnWithLlm } from "./aeIntentClassifier.js";
+import { buildCatalogFacts } from "./aeCatalogFacts.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
 import { queryWantsParametricCatalogFallback } from "./rochesterCatalogFilters.js";
 import { createTtlCache, isApiCacheDisabled } from "./ttlCache.js";
@@ -773,6 +774,7 @@ export function buildProSynthesisPayload(
       productListCount,
       conversationConstraintsText: String(options.conversationConstraintsText || "").trim(),
       parametricContext: options.parametricContext || null,
+      partFinderContext: options.partFinderContext || null,
       policyInformationalTurn: Boolean(options.ragPolicyTurn),
       ragPerplexityFallbackTurn: Boolean(options.ragPerplexityFallbackTurn),
       _composeMeta: turnComposeMeta,
@@ -1191,6 +1193,7 @@ export async function streamProTierAnswer({
   let aeDirect = false; // AE turn answered without retrieval / synthesis
   let aeIntent = null; // LLM turn understanding (aeIntentClassifier.js)
   let aeTurnInstructions = "";
+  let aeCatalogFactsBlock = ""; // aeCatalogFacts.js block (also grounding evidence)
   // AE_CONVERSATION_RULES=0 disables the zero-LLM greeting / goodbye / document rules.
   if (isDatasheetRagClient(clientConfig) && !/^(0|false|off|no)$/i.test(String(process.env.AE_CONVERSATION_RULES ?? "1").trim())) {
     // Greetings / thanks / document-link requests: answered without retrieval
@@ -1281,6 +1284,27 @@ export async function streamProTierAnswer({
       if (aeIntent.isFollowUp) isFollowUp = true;
       aeTurnInstructions = aeTurnStyleInstructions(aeIntent);
       isNarrowFollowUp = false;
+    }
+  }
+  // Catalogue facts (series identity, unknown series, catalogue overview, contact details).
+  if (advancedEnergy && !rochesterConversationalAnswer && process.env.AE_CATALOG_FACTS !== "0") {
+    try {
+      const facts = buildCatalogFacts({ question: searchQuery || userQuery, intent: aeIntent });
+      if (facts.unknownReply) {
+        aeDirect = true;
+        aeTurnKind = "unknown_series";
+        rochesterConversationalAnswer = facts.unknownReply;
+        topicHint = "";
+        searchQuery = userQuery;
+      } else if (facts.block) {
+        aeCatalogFactsBlock = facts.block;
+        aeTurnInstructions =`${aeTurnInstructions || ""}\n${facts.block}\n`.trim();
+      }
+      if (facts.known.length || facts.unknown.length) {
+        console.info("[AE catalog facts] " + JSON.stringify({ known: facts.known, unknown: facts.unknown, direct: Boolean(facts.unknownReply) }));
+      }
+    } catch (err) {
+      console.warn("[AE catalog facts] skipped:", err?.message || err);
     }
   }
   if (
@@ -1898,6 +1922,9 @@ export async function streamProTierAnswer({
 
   let searchResults;
   let parametricContext = null;
+  // Part finder (query resolution → part-profile index → live catalogue rows).
+  let partFinderContext = null;
+  let partFinderTurn = false;
   let catalogResults = [];
   let ragNumericClock = null;
   let ragTheoryOnlyTurn = false;
@@ -1939,7 +1966,33 @@ export async function streamProTierAnswer({
           isStockPriceTableRequest(userQuery) ||
           isQuantityComparisonRequest(userQuery));
 
-      if (commercePrimaryTurn) {
+      const { partFinderApplies, runRochesterPartFinder } = await import("./rochesterPartFinder.js");
+      const partFinderOut = partFinderApplies(rochesterLlmIntent)
+        ? await runRochesterPartFinder({ intent: rochesterLlmIntent, userQuery, clientConfig, messages }).catch((err) => {
+            console.warn("[Rochester part finder] failed:", err?.message || err);
+            return null;
+          })
+        : null;
+      if (partFinderOut) {
+        partFinderTurn = true;
+        searchResults = partFinderOut.rows;
+        catalogResults = partFinderOut.rows.filter((r) => r.sourceType === "catalog");
+        partFinderContext = {
+          addendum: partFinderOut.addendum,
+          mode: partFinderOut.mode,
+          requirements: partFinderOut.requirements,
+          table: partFinderOut.table,
+        };
+        if (isRochesterPipelineDebug()) {
+          logRochesterPipeline("PART_FINDER", {
+            userQuery,
+            mode: partFinderOut.mode,
+            requirements: partFinderOut.requirements,
+            original: partFinderOut.original?.profile?.mpn || null,
+            candidates: partFinderOut.candidates.map((c) => `${c.live.mpn} (${c.live.stock ?? "?"})`),
+          });
+        }
+      } else if (commercePrimaryTurn) {
         const part =
           topicHint ||
           extractRequestedCatalogPart(userQuery) ||
@@ -2210,6 +2263,7 @@ export async function streamProTierAnswer({
 
       if (
         !informationalTurn &&
+        !partFinderTurn &&
         rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE &&
         rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED
       ) {
@@ -2837,6 +2891,7 @@ export async function streamProTierAnswer({
   }
   if (
     !rochesterDeterministicAnswer &&
+    !partFinderTurn &&
     catalogLookupTurn &&
     !specLookupTurn &&
     commerceSupplement &&
@@ -2855,6 +2910,8 @@ export async function streamProTierAnswer({
   }
   if (
     !rochesterDeterministicAnswer &&
+    // Part-finder turns list many parts; "600V" is a requirement, not a mistyped MPN.
+    !partFinderTurn &&
     isRochester &&
     commerceSupplement &&
     rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED
@@ -2873,7 +2930,8 @@ export async function streamProTierAnswer({
       rochesterNearMissDeterministic = Boolean(rochesterDeterministicAnswer);
     }
   }
-  if (!rochesterDeterministicAnswer && memoryFirstAnswer && skipSiteSearch) {
+  // Part finder ran on fresh catalogue evidence this turn: a canned memory reply must not replace it.
+  if (!rochesterDeterministicAnswer && memoryFirstAnswer && skipSiteSearch && !partFinderTurn) {
     rochesterDeterministicAnswer = memoryFirstAnswer;
   }
   // Product-list / browse turns: live catalogue evidence → Groq (no server-side table bypass).
@@ -3166,6 +3224,7 @@ export async function streamProTierAnswer({
       .filter(Boolean)
       .join("\n\n"),
     parametricContext,
+    partFinderContext,
     ragPolicyTurn,
     turnInterpretation: rochesterLlmIntent,
   });
@@ -3490,14 +3549,20 @@ export async function streamProTierAnswer({
       rochesterNearMissDeterministic ||
       isNearMissPartEvidenceTurn(searchResults, reqPartNearMiss);
     const wantOfficialSources = rochesterUserRequestedOfficialSources(userQuery, topicHint);
+    // Part finder: the candidate table comes from the server (live stock / price, fixed columns and order).
+    if (partFinderTurn && partFinderContext?.table && String(accumulatedText || "").trim()) {
+      const { replaceFirstMarkdownTable } = await import("./rochesterPartFinder.js");
+      accumulatedText = replaceFirstMarkdownTable(accumulatedText, partFinderContext.table);
+    }
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
       query: searchQuery || userQuery,
       // AE Milvus rows are already MPN-filtered by retrieval; re-filtering them by
       // the exact model string ("CSV2000BP-3" vs chunk title "CSV datasheet")
       // emptied Official sources on follow-ups.
-      topicHint: ragPolicyTurn || (advancedEnergy && aeMilvusOut?.rows?.length) ? "" : topicHint,
-      narrowFollowUp: narrowFollowUp && !rochesterCommerceSynthesisTurn && !advancedEnergy,
+      topicHint: ragPolicyTurn || partFinderTurn || (advancedEnergy && aeMilvusOut?.rows?.length) ? "" : topicHint,
+      // Part finder answers ARE a table of several parts: never trim them as a narrow follow-up.
+      narrowFollowUp: narrowFollowUp && !rochesterCommerceSynthesisTurn && !advancedEnergy && !partFinderTurn,
       commerceProseTurn: rochesterCommerceSynthesisTurn,
       datasheetOnly: datasheetTurn,
       priorAnswerRecall: isRochesterPriorAnswerRecallTurn(userQuery),
@@ -3520,7 +3585,7 @@ export async function streamProTierAnswer({
     // Last step on every Rochester answer: no "not verified" rows in the UI,
     // mandatory datasheet evidence on technical turns, light bold emphasis.
     accumulatedText = presentRochesterAnswer(accumulatedText, searchResults, {
-      topicHint: ragPolicyTurn ? "" : topicHint,
+      topicHint: ragPolicyTurn || partFinderTurn ? "" : topicHint,
       attachDatasheetEvidence:
         !ragPolicyTurn && !rochesterCommerceSynthesisTurn && !rochesterProductListCount,
     });
@@ -3536,7 +3601,8 @@ export async function streamProTierAnswer({
         ? [...new Set((aeMilvusOut?.rows || []).map((r) => r.series).filter(Boolean))].slice(0, 8)
         : aeSpecProducts;
     const grounded = verifyAeAnswerGrounding(accumulatedText, {
-      evidenceText: searchBlock,
+      // Catalogue facts (contact details, series identity) are evidence too.
+      evidenceText: aeCatalogFactsBlock ? `${searchBlock}\n${aeCatalogFactsBlock}` : searchBlock,
       rows: aeMilvusOut?.rows || [],
       products: groundingProducts,
       specByProduct: aeSpecOut?.products || null,
@@ -3608,6 +3674,10 @@ export async function streamProTierAnswer({
   }
   if (!useGroqSynthesis && Array.isArray(lastParsedPayload?.citations) && lastParsedPayload.citations.length) {
     cites = filterOfficialCitations(lastParsedPayload.citations, clientConfig).map((source) => source.url);
+  }
+  // Part finder turns: the listed parts' Rochester product pages (+ datasheets) are the sources.
+  if (partFinderTurn && searchResults?.length) {
+    cites = [...new Set(searchResults.map((r) => r.url).filter(Boolean))].slice(0, 12);
   }
   if (clientConfig?.clientId === "rochester-electronics" && cites.length) {
     cites = mapCitationUrlsForBrowser(cites, clientConfig.clientId);
