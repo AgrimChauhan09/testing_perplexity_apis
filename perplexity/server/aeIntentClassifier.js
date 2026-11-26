@@ -214,11 +214,11 @@ export function aeTurnStyleInstructions(intent) {
     case "product_discovery":
       lines.push(
         rf
-          ? "DISCOVERY TURN: recommend only Miller MMIC parts that the sources show meeting the stated requirements, in one table (Part | Frequency | Gain / key ratings | Package | Why it fits). Do not list generic examples that do not match the requirements."
+          ? "DISCOVERY TURN: recommend only Miller MMIC parts that meet EVERY stated requirement (use the CATALOGUE MATCH block and the datasheets), in one table (Part | Type | Frequency | the asked parameters | Meets all requirements). Put parts that miss a requirement under Close alternatives with what they miss. No assembly / bonding / die-size details. Do not list generic examples."
           : passive
           ? "DISCOVERY TURN: recommend only Stackpole series / sizes that the sources show meeting the stated requirements, in one table (Series / size | Power | Max. voltage | TCR | Resistance range | Tolerance | Why it fits). Do not list generic examples that do not match the requirements."
           : semi
-          ? "DISCOVERY TURN: recommend only Littelfuse parts / series that the sources show meeting the stated requirements, in one table (Part / series | Key ratings with units | Package | Why it fits). Do not list generic examples that do not match the requirements."
+          ? "DISCOVERY TURN: recommend only Littelfuse parts that the sources show meeting EVERY stated requirement, in one table (Part | Series | one column per asked requirement with the part's own value | Meets all requirements). Check each requirement against the part's own table row: an exact value must match; \"below / max X\" means ≤ X; \"at least / min X\" means ≥ X. A part with any value outside a requirement (e.g. 369 V DC when 350 V DC is asked) or not stated is NOT a fit — leave it out of the table or list it under \"Close alternatives\" with what differs. No extra numeric columns (peak current, energy, capacitance …) unless asked — and no extra numeric ratings in the prose either (series tables have many unlabeled numbers; a moved value is a wrong spec). Only list part numbers that are printed in the sources; never build a part number from a naming pattern (1.5KE15A is NOT VR = 15 V — check its row). If no part meets all requirements, say so in the first sentence. List every orderable variant as its own row (e.g. oval and round case versions each have their own catalog number like CAP-10/440 and CAP-10/440R) and put the case / package in a column only when the source names it (never guess \"Radial\" / \"Axial\"). Give both the catalog number and the factory ordering number when the datasheet row has both."
           : "DISCOVERY TURN: recommend only AE series that the sources show meeting the stated requirements, in one table (Series | Key ratings | Why it fits). Do not list generic examples that do not match the requirements."
       );
       break;
@@ -250,6 +250,14 @@ export function aeTurnStyleInstructions(intent) {
   if (intent.answerDepth === "short" && intent.intent === "specification") {
     lines.push("The user asked a single value: keep the opening answer tight, but still include ## Key details and the source references.");
   }
+  if (["specification", "other", "comparison", "product_discovery"].includes(intent.intent)) lines.push(
+    "PRESENTATION (mandatory — the answer is read in a chat widget): " +
+      "1) Start with 1-3 full sentences that answer the question directly, naming the part (or the series) and the key values in **bold** with their Min / Typ / Max and band — never start with a bullet list, a table or a heading. " +
+      "2) Give the numbers ONCE: either one clean table (for several values / bands: columns like Parameter | Band | Min | Typ | Max | Unit — leave out any column that would be empty for every row) or short bullets with **bold labels** — never the same values in bullets AND a table. " +
+      "3) No nested bullet lists; no 'not stated' / 'N/A' cells or columns (leave the column out instead); no horizontal rules. " +
+      "4) After the values, add ## What this means for your design: 1-3 bullets that interpret the numbers for the user (e.g. headroom between P1dB and Psat, which band is the limiting one, how the value compares with what they asked) — only from the sources, no new numbers. " +
+      "5) For a follow-up about the part already discussed, keep using its name in the first sentence (\"For the **MML011**, …\")."
+  );
   lines.push(
     "EVIDENCE: every number must come from the numbered sources / STRUCTURED SPEC ROWS above and name its document + page. If the sources do not contain the asked value, say so plainly — never infer a value from the model number, a similar product or general knowledge. Copy values exactly as written (same units); do not compute differences, ratios, totals or unit conversions. Values not found in the documents are removed automatically after you write."
   );

@@ -100,7 +100,14 @@
     "littelfuse:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_littelfuse --golden src/rag/v2/goldenChecks_littelfuse.json",
     "littelfuse:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_littelfuse --collection littelfuse_datasheets_chunks --target littelfuse",
     "littelfuse:golden": "node src/rag/milvus/searchMilvus.js --target littelfuse --golden src/rag/milvus/goldenQueries_littelfuse.json",
-    "littelfuse:search": "node src/rag/milvus/searchMilvus.js --target littelfuse"
+    "littelfuse:search": "node src/rag/milvus/searchMilvus.js --target littelfuse",
+    "rest:download": "node tools/downloadMissingDatasheets.mjs --concurrency 6",
+    "rest:mapping": "node tools/buildRestMapping.mjs",
+    "rest:triage": "node src/rag/v2/runDocling.js --profile rest --out output/rag_v2_rest --triage-only",
+    "rest:docling": "node src/rag/v2/runDocling.js --profile rest --out output/rag_v2_rest",
+    "rest:prepare": "node src/rag/v2/runPipelineV2.js --profiles rest --out output/rag_v2_rest --docling output/rag_v2_rest/docling",
+    "rest:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_rest --golden src/rag/v2/goldenChecks_none.json",
+    "rest:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_rest --collection rochester_datasheet_chunks_extra_v2 --target rochester_extra --workers 3"
   },
   "dependencies": {
     "@chroma-core/default-embed": "^0.1.9",

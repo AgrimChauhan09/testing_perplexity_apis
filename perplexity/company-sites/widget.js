@@ -722,7 +722,7 @@
     const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
     if (!tier?.token || !project) return;
     try {
-      await fetch(apiPath("/api/company/sessions/save"), {
+      const res = await fetch(apiPath("/api/company/sessions/save"), {
         method: "POST",
         headers: {
           Authorization: `Bearer ${tier.token}`,
@@ -746,6 +746,10 @@
           },
         }),
       });
+      if (!res.ok) {
+        // Visible in DevTools: a thread that is not saved disappears at sign-out.
+        console.warn(`[widget] chat thread not saved to your account (HTTP ${res.status}).`, await res.text().catch(() => ""));
+      }
     } catch {
       /* localStorage remains source of truth offline */
     }
@@ -762,7 +766,19 @@
       if (!res.ok) return;
       const data = await res.json();
       const remote = Array.isArray(data.sessions) ? data.sessions : [];
-      if (!remote.length) return;
+      // Threads only on this device (chatted as guest before signing in, or saved
+      // while the server could not store them) go to the account now — sign-out
+      // clears this device, and the server copy is what comes back at next login.
+      const remoteLen = new Map(remote.filter((s) => s?.id).map((s) => [s.id, (s.messages || []).length]));
+      const pushLocalOnly = () => {
+        projects
+          .filter((p) => (p.messages || []).length && (!remoteLen.has(p.id) || p.messages.length > remoteLen.get(p.id)))
+          .forEach((p) => syncSessionToBackend(p));
+      };
+      if (!remote.length) {
+        pushLocalOnly();
+        return;
+      }
       const tomb = loadDeletedSessionIds();
       const byId = new Map(projects.map((p) => [p.id, p]));
       remote.forEach((s) => {
@@ -817,6 +833,7 @@
       saveProjects();
       renderProjects();
       renderChat();
+      pushLocalOnly();
     } catch {
       /* ignore */
     }

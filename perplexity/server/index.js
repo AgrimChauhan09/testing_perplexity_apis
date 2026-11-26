@@ -311,9 +311,40 @@ function companyQueryLogStore(clientId) {
   return companyQueryLogStores.get(clientId);
 }
 
+/**
+ * Chroma options for a separate-admin client: its own DB (CHROMA_*_<SUFFIX>) when configured,
+ * else the main Chroma DB (CHROMA_API_KEY/TENANT/DATABASE) with the client's own
+ * chromaSessions / chromaQueryLogs collection names (Littelfuse, Miller, SEI).
+ */
+function companyChromaConfig(clientId) {
+  const own = getClientChromaOptions(clientId);
+  if (own) return { ...own, sharedDb: false };
+  const apiKey = process.env.CHROMA_API_KEY;
+  if (!apiKey) return null;
+  let config;
+  try {
+    config = getClientConfig(clientId);
+  } catch {
+    return null;
+  }
+  if (!config.chromaSessions || !config.chromaQueryLogs) return null;
+  return {
+    host: "api.trychroma.com",
+    apiKey,
+    tenant: process.env.CHROMA_TENANT || undefined,
+    database: process.env.CHROMA_DATABASE || undefined,
+    queryLogsCollection: config.chromaQueryLogs,
+    sessionsCollection: config.chromaSessions,
+    sharedDb: true,
+  };
+}
+
 async function initCompanyChroma(clientId) {
-  const opts = getClientChromaOptions(clientId);
-  if (!opts) return;
+  const opts = companyChromaConfig(clientId);
+  if (!opts) {
+    console.warn(`[Backend] ${clientId} has no Chroma config — chat sessions will not be saved.`);
+    return;
+  }
   const store = companyQueryLogStore(clientId);
   try {
     const client = new ChromaClient({
@@ -332,7 +363,8 @@ async function initCompanyChroma(clientId) {
       name: opts.sessionsCollection,
       embeddingFunction: miniLMEmbeddingFunction,
     });
-    const usersName = companyChromaUsersCollectionName(clientId);
+    // Shared main DB: users stay on the shared store / Mongo, no <client>_users collection.
+    const usersName = opts.sharedDb ? null : companyChromaUsersCollectionName(clientId);
     if (usersName) {
       store.users = await client.getOrCreateCollection({
         name: usersName,
@@ -1976,6 +2008,8 @@ app.listen(PORT, "0.0.0.0", () => {
     });
 
   initCompanyChroma("rochester-electronics");
+  // Sessions + query logs for the other separate-admin sites live in the main Chroma DB.
+  for (const id of ["litt_0259c6c4", "miller-mmic", "sei-electronics"]) initCompanyChroma(id);
 
   initUsageStore();
 

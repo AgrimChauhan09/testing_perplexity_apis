@@ -57,9 +57,15 @@ import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
 import { aeRequestedSeries, resolveAeRetrievalMode, searchAeComparisonMilvus, searchAeDatasheetsMilvus } from "./aeMilvusRag.js";
 import { aeGroundingEnabled, aeSpecRowsMissing, formatAeSpecRowsBlock, loadAeSpecRows, verifyAeAnswerGrounding } from "./aeSpecGrounding.js";
 import { buildAeNoEvidenceReply, classifyAeUserTurn, routeAeIntent } from "./aeConversation.js";
+import { answerLittelfuseDocumentTurn, answerLittelfuseUnknownSeries } from "./lfDocumentTurns.js";
+import { applyLittelfuseRequirementCheck, isSelfContainedLfQuestion, verifyLittelfuseSelectionRows } from "./lfRequirementCheck.js";
+import { addLittelfusePartNumberLine, addLittelfusePartNumbers } from "./lfPartNumbers.js";
+import { liveLittelfuseUrl, rewriteLittelfuseLinks } from "./lfUrls.js";
 import { answerAeStockTurn, resolveStockPartNumber } from "./aeStockLookup.js";
 import { aeIntentClassifierEnabled, aeTurnStyleInstructions, classifyAeTurnWithLlm } from "./aeIntentClassifier.js";
 import { buildCatalogFacts } from "./aeCatalogFacts.js";
+import { buildMillerCatalogBlock, millerPartsIn } from "./millerCatalog.js";
+import { polishRagAnswer } from "./answerPolish.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
 import { queryWantsParametricCatalogFallback } from "./rochesterCatalogFilters.js";
 import { createTtlCache, isApiCacheDisabled } from "./ttlCache.js";
@@ -1192,13 +1198,23 @@ export async function streamProTierAnswer({
   let aeTurnKind = null;
   let aeDirect = false; // AE turn answered without retrieval / synthesis
   let aeIntent = null; // LLM turn understanding (aeIntentClassifier.js)
+  let millerCandidateParts = []; // Miller: catalogue-matched parts for a selection question
+  let millerLead = ""; // Miller: catalogue short answer shown first (GaN / GaAs, max frequency)
+  let lfNewTopicTurn = false; // Littelfuse: self-contained new question → writer sees no earlier turns
   let aeTurnInstructions = "";
   let aeCatalogFactsBlock = ""; // aeCatalogFacts.js block (also grounding evidence)
   // AE_CONVERSATION_RULES=0 disables the zero-LLM greeting / goodbye / document rules.
   if (isDatasheetRagClient(clientConfig) && !/^(0|false|off|no)$/i.test(String(process.env.AE_CONVERSATION_RULES ?? "1").trim())) {
     // Greetings / thanks / document-link requests: answered without retrieval
     // or synthesis (no 25 s RAG round trip, no unrelated "Official sources").
-    const aeTurn = classifyAeUserTurn(userQuery, messages);
+    let aeTurn = classifyAeUserTurn(userQuery, messages);
+    if (currentRagProfile().id === "littelfuse" && (aeTurn.kind === "document_request" || aeTurn.kind === "none")) {
+      const lfDoc = await answerLittelfuseDocumentTurn({ userQuery, messages }).catch((err) => {
+        console.warn("[Littelfuse docs] document turn failed:", err?.message || err);
+        return null;
+      });
+      if (lfDoc?.reply) aeTurn = { kind: lfDoc.kind, reply: lfDoc.reply, skipRetrieval: true };
+    }
     aeTurnKind = aeTurn.kind;
     if (aeTurn.skipRetrieval) {
       aeDirect = true;
@@ -1268,7 +1284,23 @@ export async function streamProTierAnswer({
         }),
     });
     console.info("[AE intent] " + JSON.stringify({ query: String(userQuery).slice(0, 120), intent: aeIntent }));
-    const routed = routeAeIntent(aeIntent, userQuery, messages);
+    // Littelfuse: datasheet / "is this correct?" turns resolve every part by its exact
+    // part number in the datasheet text (prefix matching sent V271BA60 to the V2 switch).
+    let lfDocTurn = null;
+    if (currentRagProfile().id === "littelfuse") {
+      lfDocTurn = await answerLittelfuseDocumentTurn({ userQuery, messages, intent: aeIntent }).catch((err) => {
+        console.warn("[Littelfuse docs] document turn failed:", err?.message || err);
+        return null;
+      });
+      // Every series the user names is missing from the index → say so (no invented specs).
+      if (!lfDocTurn && aeIntent?.intent !== "conversational") {
+        lfDocTurn = await answerLittelfuseUnknownSeries({ userQuery, intent: aeIntent }).catch((err) => {
+          console.warn("[Littelfuse docs] unknown-series check failed:", err?.message || err);
+          return null;
+        });
+      }
+    }
+    const routed = lfDocTurn || routeAeIntent(aeIntent, userQuery, messages);
     if (routed?.reply) {
       aeDirect = true;
       aeTurnKind = routed.kind;
@@ -1278,6 +1310,14 @@ export async function streamProTierAnswer({
       isNarrowFollowUp = false;
       searchQuery = userQuery;
     } else if (aeIntent) {
+      // Littelfuse: a new self-contained selection question ("okay now suggest a
+      // capacitor with 3–6 %, 10–20 µF, 440 V") is a NEW topic even after related
+      // turns — the writer framed it with the previous exact-match answer.
+      if (currentRagProfile().id === "littelfuse" && isSelfContainedLfQuestion(userQuery, aeIntent)) {
+        aeIntent.isFollowUp = false;
+        isFollowUp = false;
+        lfNewTopicTurn = true;
+      }
       aeTurnKind = aeIntent.isFollowUp ? `follow_up:${aeIntent.intent}` : aeIntent.intent;
       if (aeIntent.standaloneQuery) searchQuery = aeIntent.standaloneQuery;
       if (!topicHint && aeIntent.products[0]) topicHint = aeIntent.products[0];
@@ -1305,6 +1345,34 @@ export async function streamProTierAnswer({
       }
     } catch (err) {
       console.warn("[AE catalog facts] skipped:", err?.message || err);
+    }
+  }
+  // Miller MMIC: requirement matching against the millermmic.com catalogue, part identity
+  // (driver vs power amplifier), category overview, GaN / GaAs summary.
+  if (advancedEnergy && !rochesterConversationalAnswer && currentRagProfile().id === "miller") {
+    try {
+      const mc = buildMillerCatalogBlock({ question: searchQuery || userQuery, userQuery, messages });
+      if (mc.block) {
+        aeCatalogFactsBlock = `${aeCatalogFactsBlock ? `${aeCatalogFactsBlock}\n` : ""}${mc.block}`;
+        aeTurnInstructions = `${aeTurnInstructions || ""}\n${mc.block}\n`.trim();
+        millerCandidateParts = mc.candidates.map((p) => p.pn);
+        millerLead = mc.lead || "";
+        // The turn classifier guessed a part the user never named ("6-bit phase shifter
+        // 8–12 GHz" → MM6021T, a 14–18 GHz part) and retrieval filtered on it. For a
+        // selection turn without a typed part number, the catalogue candidates decide.
+        if (millerCandidateParts.length && aeIntent?.products?.length && !millerPartsIn(userQuery).length) {
+          const guessed = aeIntent.products;
+          aeIntent.products = [];
+          if (guessed.includes(topicHint)) topicHint = "";
+          // the writer instructions and the standalone query were built with the guess
+          aeTurnInstructions = `${aeTurnStyleInstructions(aeIntent) || ""}\n${aeCatalogFactsBlock}\n`.trim();
+          if (guessed.some((g) => new RegExp(`\\b${String(g).replace(/[^A-Za-z0-9]/g, "")}\\b`, "i").test(String(searchQuery || "")))) searchQuery = userQuery;
+          console.info("[Miller catalogue] dropped classifier products " + JSON.stringify(guessed));
+        }
+        console.info("[Miller catalogue] " + JSON.stringify({ query: String(userQuery).slice(0, 100), recommended: mc.recommended.map((p) => p.pn), candidates: millerCandidateParts }));
+      }
+    } catch (err) {
+      console.warn("[Miller catalogue] skipped:", err?.message || err);
     }
   }
   if (
@@ -1860,6 +1928,9 @@ export async function streamProTierAnswer({
     aeRetrievalMode === "milvus_rag" && !rochesterConversationalAnswer
       ? aeIntent?.intent === "comparison" && aeIntent.products.length >= 2
         ? searchAeComparisonMilvus(aeIntent.products, searchQuery || userQuery)
+        : millerCandidateParts.length && !(aeIntent?.products || []).length
+          ? // Miller selection turn: the catalogue-matched parts' own datasheets are the evidence
+            searchAeComparisonMilvus(millerCandidateParts.slice(0, 4), searchQuery || userQuery)
         : searchAeDatasheetsMilvus(searchQuery || userQuery, { series: aeIntent?.products?.[0] || "" })
       : Promise.resolve(null);
   let aeMilvusOut = null;
@@ -3169,10 +3240,12 @@ export async function streamProTierAnswer({
       ? sliceMessagesForActiveTopicWindow(requestPayload.messages)
       : catalogDiscoveryTurn
         ? sliceMessagesForActiveTopic(requestPayload.messages)
-        : requestPayload.messages
+        : lfNewTopicTurn
+          ? requestPayload.messages.slice(-1) // new self-contained question: no earlier turns
+          : requestPayload.messages
     : requestPayload.messages;
   const synthesisRequest =
-    isRochester || catalogDiscoveryTurn
+    isRochester || catalogDiscoveryTurn || lfNewTopicTurn
       ? { ...requestPayload, messages: synthesisMessages }
       : requestPayload;
   const synthesisFollowUp =
@@ -3614,6 +3687,37 @@ export async function streamProTierAnswer({
       accumulatedText = grounded.text;
     }
   }
+  // Miller: the catalogue short answer goes first (the writer contradicted it before).
+  if (millerLead && !aeDirect && String(accumulatedText || "").trim()) {
+    accumulatedText = `**Short answer (millermmic.com catalogue):** ${millerLead}
+
+${accumulatedText}`;
+  }
+  // Littelfuse selection tables: a row marked "Yes" must show every asked value.
+  if (advancedEnergy && !aeDirect && currentRagProfile().id === "littelfuse" && String(accumulatedText || "").trim()) {
+    try {
+      const checked = applyLittelfuseRequirementCheck(accumulatedText, userQuery);
+      if (checked.changed.length) {
+        console.info("[Littelfuse requirement check] " + JSON.stringify({ query: String(userQuery).slice(0, 120), changed: checked.changed }));
+        accumulatedText = checked.text;
+      }
+      // Each "Yes" part against its own datasheet row (made-up / mis-named parts).
+      const rowChecked = await verifyLittelfuseSelectionRows(accumulatedText, userQuery, { target: currentRagProfile().milvusTarget });
+      if (rowChecked.changed.length) {
+        console.info("[Littelfuse row check] " + JSON.stringify({ query: String(userQuery).slice(0, 120), changed: rowChecked.changed }));
+        accumulatedText = rowChecked.text;
+      }
+      // Catalog number (littelfuse.com "CAP-10/440R") + factory ordering number ("HCKS100R440850Z").
+      const numbered = await addLittelfusePartNumbers(accumulatedText, {
+        selectionTurn: /(suggest|recommend|which[^?]{0,60}(?:match|meets?|fits?)|find\s+(?:me\s+)?a|looking\s+for)/i.test(userQuery),
+      });
+      if (numbered.added) accumulatedText = numbered.text;
+      const oneLine = await addLittelfusePartNumberLine(accumulatedText, userQuery);
+      if (oneLine.added) accumulatedText = oneLine.text;
+    } catch (err) {
+      console.warn("[Littelfuse requirement check] failed:", err?.message || err);
+    }
+  }
 
   // AE evidence block: every document used, with all cited sections / pages.
   let aeSourceUrls = [];
@@ -3697,6 +3801,32 @@ export async function streamProTierAnswer({
         return true;
       })
       .slice(0, 12);
+  }
+  // Datasheet-RAG answers (Miller, SEI, Littelfuse, AE): flat lists, tables without
+  // all-"not stated" columns, no stray blank lines.
+  if (advancedEnergy && String(accumulatedText || "").trim()) {
+    try {
+      accumulatedText = polishRagAnswer(accumulatedText, {
+        part: String((aeSpecProducts || [])[0] || aeIntent?.products?.[0] || topicHint || "").trim(),
+        lead: !aeDirect, // direct replies (document lists, verdicts) have their own first line
+      });
+    } catch (err) {
+      console.warn("[answer polish] skipped:", err?.message || err);
+    }
+  }
+  // Littelfuse: legacy /media datasheet links are 404 on littelfuse.com — every link
+  // in the answer, the evidence block and the Sources panel goes to a live copy.
+  if (currentRagProfile().id === "littelfuse") {
+    accumulatedText = rewriteLittelfuseLinks(accumulatedText);
+    const seenLive = new Set();
+    cites = (cites || [])
+      .map((u) => liveLittelfuseUrl(u))
+      .filter((u) => {
+        const k = String(u || "").split("#")[0].toLowerCase();
+        if (!k || seenLive.has(k)) return false;
+        seenLive.add(k);
+        return true;
+      });
   }
   const metaPayload = {
     response_time_ms: responseTimeMs,
