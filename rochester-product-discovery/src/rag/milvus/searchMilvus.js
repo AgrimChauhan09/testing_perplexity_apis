@@ -48,13 +48,41 @@ function deps(target) {
   const t = String(target || "").toLowerCase();
   const key = t === "ae" || t === "miller" || t === "sei" || t === "littelfuse" ? t : "rochester";
   if (!shared.has(key)) {
-    const cfg = loadMilvusConfig(process.env, { target: key });
+    let cfg = loadMilvusConfig(process.env, { target: key });
     // Same model + dtype as the ingest (v2EmbedderEnv) — query and document
     // vectors must come from identical weights.
     if (!sharedEmbedder) sharedEmbedder = createEmbedder(v2EmbedderEnv());
-    shared.set(key, { cfg, client: new ZillizClient(cfg), embedder: sharedEmbedder });
+    let client = new ZillizClient(cfg);
+    // Rochester datasheets that did not fit on the Rochester cluster live on the AE
+    // cluster (rochester_datasheet_chunks_extra_v2). ROCHESTER_EXTRA_SEARCH=1 adds that
+    // collection to every Rochester search / lookup; calls are routed by collection name.
+    if (key === "rochester" && String(process.env.ROCHESTER_EXTRA_SEARCH || "") === "1") {
+      try {
+        const extra = loadMilvusConfig(process.env, { target: "rochester_extra" });
+        const extraClient = new ZillizClient(extra);
+        const byCollection = new Map(extra.collections.map((c) => [c, extraClient]));
+        client = routingClient(client, byCollection);
+        cfg = { ...cfg, collections: [...new Set([...(cfg.collections?.length ? cfg.collections : [cfg.collection]), ...extra.collections])] };
+      } catch (err) {
+        console.warn("[milvus] rochester_extra collection not added:", err?.message || err);
+      }
+    }
+    shared.set(key, { cfg, client, embedder: sharedEmbedder });
   }
   return shared.get(key);
+}
+
+/** A client that sends hybridSearch / query to the cluster that holds the collection. */
+function routingClient(base, byCollection) {
+  const pick = (name) => byCollection.get(name) || base;
+  return new Proxy(base, {
+    get(target, prop) {
+      if (prop === "hybridSearch") return (args = {}) => pick(args.collectionName).hybridSearch(args);
+      if (prop === "query") return (collection, ...rest) => pick(collection).query(collection, ...rest);
+      const v = target[prop];
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
 }
 
 /** Collections to read: an explicit `collection` arg wins, else every search collection. */
@@ -432,6 +460,145 @@ export async function findDocumentIdsByMpnMilvus(token = "", { collection, maxDo
   const counts = new Map();
   for (const r of rows) counts.set(r.document_id, (counts.get(r.document_id) || 0) + 1);
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxDocs).map(([id]) => id);
+}
+
+/**
+ * Documents whose chunk TEXT contains the exact part number (table rows: most
+ * per-part MPNs are not in the mpns arrays). Infix LIKE + a token-boundary check.
+ * @returns {Promise<Array<{documentId: string, pages: number[], hits: number}>>}
+ */
+export async function findPartTextHitsMilvus(part = "", { collection, target, limit } = {}) {
+  const p = String(part || "").trim();
+  if (p.length < 3 || !/^[A-Za-z0-9][A-Za-z0-9\-/#.+]*$/.test(p)) return [];
+  // Short names ("MDM") are inside many longer tokens ("MDMA…"): read more rows
+  // so the token-boundary check still sees the real hits.
+  limit = limit || (p.length <= 5 ? 400 : 80);
+  const { client, cfg } = deps(target);
+  const rows = await queryAll(client, targetCollections(collection, cfg), `text like ${exprString(`%${p}%`)}`, ["document_id", "page", "text"], limit);
+  const esc = p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const re = new RegExp(`(?<![A-Za-z0-9])${esc}(?![A-Za-z0-9])`, "i");
+  const byDoc = new Map();
+  for (const r of rows) {
+    if (!re.test(String(r.text || ""))) continue;
+    const d = byDoc.get(r.document_id) || { documentId: r.document_id, pages: new Set(), hits: 0 };
+    d.hits += 1;
+    if (Number(r.page) > 0) d.pages.add(Number(r.page));
+    byDoc.set(r.document_id, d);
+  }
+  return [...byDoc.values()].sort((a, b) => b.hits - a.hits).map((d) => ({ ...d, pages: [...d.pages].sort((a, b) => a - b) }));
+}
+
+/**
+ * Chunks whose text contains every value ("275", "350") — parametric selection
+ * ("varistor 275 V AC, 350 V DC"): vector search finds similar tables, not the
+ * row with those numbers. Raw Milvus rows (same fields as a vector search hit).
+ */
+export async function findChunksContainingAllMilvus(values = [], { collection, target, limit = 300, documentIds = [] } = {}) {
+  const vals = [...new Set(values.map((v) => String(v).trim()).filter((v) => /^[0-9][0-9.]*$/.test(v)))];
+  if (vals.length < 2) return [];
+  const { client, cfg } = deps(target);
+  // Scope to the asked product type's documents when given: short values ("2", "60")
+  // are in thousands of chunks and the row would not be in the first `limit` hits.
+  const ids = [...new Set(documentIds.filter(Boolean).map(String))].slice(0, 400);
+  const scope = ids.length ? `document_id in [${ids.map(exprString).join(", ")}] and ` : "";
+  const filter = scope + vals.map((v) => `text like ${exprString(`%${v}%`)}`).join(" and ");
+  return queryAll(client, targetCollections(collection, cfg), filter, OUTPUT_FIELDS, limit);
+}
+
+/** Document ids (within documentIds when given) whose chunk text contains any of the phrases. */
+export async function findDocumentsWithTextMilvus(phrases = [], { collection, target, documentIds = [], limit = 2000 } = {}) {
+  const ps = [...new Set(phrases.map((p) => String(p || "").trim()).filter((p) => p.length >= 2))];
+  if (!ps.length) return [];
+  const { client, cfg } = deps(target);
+  const ids = [...new Set(documentIds.filter(Boolean).map(String))].slice(0, 400);
+  const scope = ids.length ? `document_id in [${ids.map(exprString).join(", ")}] and ` : "";
+  const filter = `${scope}(${ps.map((p) => `text like ${exprString(`%${p}%`)}`).join(" or ")})`;
+  const rows = await queryAll(client, targetCollections(collection, cfg), filter, ["chunk_id", "document_id"], limit);
+  return [...new Set(rows.map((r) => r.document_id))];
+}
+
+/** Text lines (table rows) that contain the exact part number, from any indexed chunk. */
+export async function findPartTextLinesMilvus(part = "", { collection, target, maxLines = 6 } = {}) {
+  const p = String(part || "").trim();
+  if (p.length < 4 || !/^[A-Za-z0-9][A-Za-z0-9\-/#.+]*$/.test(p)) return [];
+  const { client, cfg } = deps(target);
+  const rows = await queryAll(client, targetCollections(collection, cfg), `text like ${exprString(`%${p}%`)}`, ["document_id", "page", "product_name", "text"], p.length <= 5 ? 400 : 80);
+  const esc = p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const re = new RegExp(`(?<![A-Za-z0-9.])${esc}(?![A-Za-z0-9])`, "i");
+  const out = [];
+  for (const r of rows) {
+    for (const line of String(r.text || "").split("\n")) {
+      if (re.test(line) && line.includes("|") && !out.some((o) => o.line === line)) out.push({ line, page: r.page, product: r.product_name, documentId: r.document_id });
+      if (out.length >= maxLines) return out;
+    }
+  }
+  return out;
+}
+
+const splitCells = (line) => {
+  const cells = String(line).split("|").map((c) => c.trim());
+  return cells;
+};
+const isValueCell = (c) => /^[±+~<>≤≥-]?\s*\d+(?:[.,]\d+)?(?:\s*[-–/+]\s*\d+(?:[.,]\d+)?)*\s*(?:%|[a-zµμΩ°/ ()]{0,8})$/i.test(c);
+const isIdentifierCell = (c) => /^[A-Za-z0-9][A-Za-z0-9\-/#.+]{2,}$/.test(c) && /\d/.test(c) && /[A-Za-z]/.test(c) && !isValueCell(c);
+
+/**
+ * The table row of a part plus its column labels: [{ line, cells, labels, page,
+ * product, documentId }]. Multi-line headers ("LITTELFUSE | LITTELFUSE ORDERING" /
+ * "LITTELFUSE CATALOG | …" / "NUMBER | NUMBER") are joined column-wise when they
+ * have the row's cell count. labels[k] = "" when the header could not be aligned.
+ */
+export async function findPartTableRowsMilvus(part = "", { collection, target, maxRows = 4 } = {}) {
+  const p = String(part || "").trim();
+  if (p.length < 4 || !/^[A-Za-z0-9][A-Za-z0-9\-/#.+]*$/.test(p)) return [];
+  const { client, cfg } = deps(target);
+  const rows = await queryAll(client, targetCollections(collection, cfg), `text like ${exprString(`%${p}%`)}`, ["document_id", "page", "product_name", "text"], p.length <= 5 ? 400 : 80);
+  const esc = p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const re = new RegExp(`(?<![A-Za-z0-9.])${esc}(?![A-Za-z0-9])`, "i");
+  const out = [];
+  for (const r of rows) {
+    const lines = String(r.text || "").split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.includes("|") || !re.test(line) || /^\s*\[/.test(line)) continue; // "[X datasheet | …]" chunk title
+      const cells = splitCells(line);
+      if (!cells.some((c) => re.test(c) && c.length <= p.length + 12)) continue;
+      const exact = cells.some((c) => c.toLowerCase() === p.toLowerCase());
+      // walk up: skip sibling data rows, collect the header block above them
+      const header = [];
+      let j = i - 1;
+      while (j >= 0 && lines[j].includes("|") && splitCells(lines[j]).some(isValueCell) && splitCells(lines[j]).some(isIdentifierCell)) j -= 1;
+      while (j >= 0 && lines[j].includes("|") && header.length < 5) {
+        const hc = splitCells(lines[j]);
+        if (hc.filter(isValueCell).length > hc.length / 2) break;
+        header.unshift(hc);
+        j -= 1;
+      }
+      const aligned = header.filter((h) => h.length === cells.length);
+      const labels = cells.map((_, k) => [...new Set(aligned.map((h) => h[k]).filter(Boolean))].join(" ").replace(/\s+/g, " ").trim());
+      const labelled =
+        labels.filter((l) => /catalog|order|marking|branding|part\s*(?:number|no)/i.test(l)).length * 10 + labels.filter(Boolean).length;
+      out.push({ line, cells, labels, page: r.page, product: r.product_name, documentId: r.document_id, exact, labelled });
+    }
+  }
+  // exact part cell first ("SMCJ15A" over "SMCJ15A-HR"), then rows whose columns are labelled
+  return out.sort((a, b) => Number(b.exact) - Number(a.exact) || b.labelled - a.labelled).slice(0, maxRows);
+}
+
+/** Lines of one document that contain the given text (e.g. a row's value cells "Single | 10 | 3% | 440 | 50/60"). */
+export async function findDocumentLinesWithTextMilvus(documentId = "", needle = "", { collection, target, limit = 40 } = {}) {
+  if (!documentId || String(needle).trim().length < 6) return [];
+  const { client, cfg } = deps(target);
+  const rows = await queryAll(
+    client,
+    targetCollections(collection, cfg),
+    `document_id == ${exprString(documentId)} and text like ${exprString(`%${needle}%`)}`,
+    ["text", "page"],
+    limit
+  );
+  const out = [];
+  for (const r of rows) for (const line of String(r.text || "").split("\n")) if (line.includes(needle) && !out.includes(line)) out.push(line);
+  return out;
 }
 
 export function milvusRowToChunkRow(r) {

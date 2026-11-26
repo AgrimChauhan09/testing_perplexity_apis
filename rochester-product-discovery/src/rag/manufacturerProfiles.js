@@ -89,6 +89,38 @@ export const MANUFACTURER_PROFILES = {
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
+  // Rochester datasheets added one at a time (not in the lost datasheets/ batch folder):
+  // datasheets_extra/<sha256(datasheetUrl)>.pdf + datasheets_extra/datasheet_mapping.json
+  // (one row per catalogue product). Ingest into datasheet_chunks_all_v2 (target rochester):
+  //   node src/rag/v2/runPipelineV2.js --profiles extra --out output/rag_v2_extra
+  //   node src/rag/v2/auditV2.js --out output/rag_v2_extra --golden src/rag/v2/goldenChecks_none.json
+  //   node src/rag/milvus/ingestMilvus.js --out output/rag_v2_extra --collection datasheet_chunks_all_v2
+  extra: {
+    id: "extra",
+    label: "Rochester datasheets added individually",
+    pdfDir: path.join(RAG_ROOT, "datasheets_extra"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "extra"),
+    mappingPath: path.join(RAG_ROOT, "datasheets_extra", "datasheet_mapping.json"),
+    defaultManufacturer: "MIXED",
+    chromaCollection: "all_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+  // Rochester datasheets of docs/datasheet_urls_az.json that were NOT in Milvus (2026-11-25):
+  // tools/downloadMissingDatasheets.mjs → datasheets_rest/, tools/buildRestMapping.mjs → mapping.
+  // Indexed on the AE cluster (Rochester cluster is ~4.4/5 GB): collection
+  // rochester_datasheet_chunks_extra_v2 (target rochester_extra). npm run rest:*
+  rest: {
+    id: "rest",
+    label: "Rochester datasheets not in the Rochester cluster (AE cluster collection)",
+    pdfDir: path.join(RAG_ROOT, "datasheets_rest"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "rest"),
+    mappingPath: path.join(RAG_ROOT, "datasheets_rest", "datasheet_mapping.json"),
+    defaultManufacturer: "MIXED",
+    chromaCollection: "all_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
   // Advanced Energy (advancedenergy.com) — crawled by
   // src/advancedEnergy/crawlAeDatasheets.js into perplexity/datasheets_AE
   // (pdfs/<category>/AE_<SERIES>_datasheet_<guid8>.pdf). Kept apart from every

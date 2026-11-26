@@ -98,6 +98,12 @@ export function loadLittelfuseMilvusConfig(env = process.env) {
   return loadAeClusterManufacturerConfig(env, { target: "littelfuse", prefix: "LITTELFUSE", defaultCollection: LITTELFUSE_DEFAULT_COLLECTION, label: "Littelfuse" });
 }
 
+// Rochester datasheets that did not fit on the Rochester cluster (5 GB free tier), on the AE cluster.
+export const ROCHESTER_EXTRA_DEFAULT_COLLECTION = "rochester_datasheet_chunks_extra_v2";
+export function loadRochesterExtraMilvusConfig(env = process.env) {
+  return loadAeClusterManufacturerConfig(env, { target: "rochester_extra", prefix: "ROCHESTER_EXTRA", defaultCollection: ROCHESTER_EXTRA_DEFAULT_COLLECTION, label: "Rochester extra" });
+}
+
 /** target "ae" → AE collection; "miller" / "sei" / "littelfuse" → their collections on the AE cluster; anything else → Rochester cluster. */
 export function loadMilvusConfig(env = process.env, { target } = {}) {
   const t = String(target || "").toLowerCase();
@@ -105,6 +111,7 @@ export function loadMilvusConfig(env = process.env, { target } = {}) {
   if (t === "miller") return loadMillerMilvusConfig(env);
   if (t === "sei") return loadSeiMilvusConfig(env);
   if (t === "littelfuse") return loadLittelfuseMilvusConfig(env);
+  if (t === "rochester_extra") return loadRochesterExtraMilvusConfig(env);
   const endpoint = String(env.MILVUS_URI || env.Public_Endpoint || "").trim().replace(/\/$/, "");
   const token = String(env.MILVUS_TOKEN || env.Token || "").trim();
   // Single collection: ingest target and default for one-collection tools.
