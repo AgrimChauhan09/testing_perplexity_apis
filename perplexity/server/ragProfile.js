@@ -11,17 +11,8 @@
  * exactly the behaviour these modules had before.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import fs from "node:fs";
 
-// Crawler output (datasheets_* folders) is gitignored and not in the Docker
-// image, so a copy of each mapping is bundled in server/rag_mappings/.
-// Local crawler output wins when present (fresh re-crawl); deploys use the copy.
-// Refresh the copy after a re-crawl: cp <crawler mapping> server/rag_mappings/
-const mapping = (rel) => {
-  const crawled = new URL(rel, import.meta.url);
-  if (fs.existsSync(crawled)) return crawled;
-  return new URL(`./rag_mappings/${rel.split("/").pop()}`, import.meta.url);
-};
+const mapping = (rel) => new URL(rel, import.meta.url);
 
 export const RAG_PROFILES = {
   ae: {

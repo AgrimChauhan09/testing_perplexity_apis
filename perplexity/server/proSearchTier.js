@@ -1349,7 +1349,7 @@ export async function streamProTierAnswer({
   }
   // Miller MMIC: requirement matching against the millermmic.com catalogue, part identity
   // (driver vs power amplifier), category overview, GaN / GaAs summary.
-  if (advancedEnergy && !rochesterConversationalAnswer && currentRagProfile().id === "miller") {
+  if (advancedEnergy && !rochesterConversationalAnswer && currentRagProfile().id === "miller" && process.env.MILLER_CATALOG === "1") {
     try {
       const mc = buildMillerCatalogBlock({ question: searchQuery || userQuery, userQuery, messages });
       if (mc.block) {
@@ -1924,6 +1924,16 @@ export async function streamProTierAnswer({
   // Advanced Energy: datasheet chunks from the AE Milvus collection, fetched in
   // parallel with the web search and placed FIRST in the evidence list.
   const aeRetrievalMode = advancedEnergy ? resolveAeRetrievalMode(requestPayload) : null;
+  // Selection turn without a part ("need an LNA for a 60 GHz link that covers 45-90 GHz,
+  // which product fits?"): the raw question's filler words pulled attenuator / plot
+  // chunks; the classifier's datasheet-worded query ("Low Noise Amplifier LNA 45 - 90 GHz")
+  // ranks the matching part's Features page first. Profiles: AE_RETRIEVAL_REWRITE_PROFILES.
+  const rewriteProfiles = String(process.env.AE_RETRIEVAL_REWRITE_PROFILES ?? "miller").split(/[\s,]+/).filter(Boolean);
+  const aeMilvusQuery =
+    advancedEnergy && aeIntent?.retrievalQuery && !(aeIntent.products || []).length && rewriteProfiles.includes(currentRagProfile().id)
+      ? aeIntent.retrievalQuery
+      : searchQuery || userQuery;
+  if (aeMilvusQuery !== (searchQuery || userQuery)) console.info("[AE retrieval query] " + JSON.stringify({ query: String(userQuery).slice(0, 120), retrieval: aeMilvusQuery }));
   const aeMilvusLookup =
     aeRetrievalMode === "milvus_rag" && !rochesterConversationalAnswer
       ? aeIntent?.intent === "comparison" && aeIntent.products.length >= 2
@@ -1931,7 +1941,7 @@ export async function streamProTierAnswer({
         : millerCandidateParts.length && !(aeIntent?.products || []).length
           ? // Miller selection turn: the catalogue-matched parts' own datasheets are the evidence
             searchAeComparisonMilvus(millerCandidateParts.slice(0, 4), searchQuery || userQuery)
-        : searchAeDatasheetsMilvus(searchQuery || userQuery, { series: aeIntent?.products?.[0] || "" })
+        : searchAeDatasheetsMilvus(aeMilvusQuery, { series: aeIntent?.products?.[0] || "" })
       : Promise.resolve(null);
   let aeMilvusOut = null;
   // Structured spec rows from each product's own datasheet / TRN (aeSpecGrounding.js),
