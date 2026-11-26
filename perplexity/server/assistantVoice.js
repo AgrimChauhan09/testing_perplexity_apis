@@ -34,7 +34,7 @@ const REPLACEMENTS = [
     "I could not find additional $1.",
   ],
   [
-    /\bNot specified in available [^.\n]+\.?/gi,
+    /\bNot specified in available (?:[^.(|\n]|\.(?=\d))+\.?/gi,
     `${NOT_VERIFIED_IN_SOURCES}.`,
   ],
   [
@@ -46,7 +46,8 @@ const REPLACEMENTS = [
     `${NOT_VERIFIED_IN_SOURCES}.`,
   ],
   [
-    /\bnot (?:stated|specified|published|listed) in (?:the )?(?:retrieved |available )?(?:snippets?|search results?|catalogue|documentation|excerpts?|datasheet)[^.\n]*\.?/gi,
+    // stop at "(" and never at a decimal point ("34.5 dBm" must stay whole)
+    /\bnot (?:stated|specified|published|listed) in (?:the )?(?:retrieved |available )?(?:snippets?|search results?|catalogue|documentation|excerpts?|datasheet)(?:[^.(|\n]|\.(?=\d))*\.?/gi,
     `${NOT_VERIFIED_IN_SOURCES}.`,
   ],
   [

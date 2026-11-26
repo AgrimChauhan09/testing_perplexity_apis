@@ -10,8 +10,9 @@
 import fs from "node:fs";
 
 import { extractPartCandidates } from "./partNumbers.js";
-import { aeDocumentsForModel } from "./aeConversation.js";
+import { aeDocumentIndex, aeDocumentsForModel } from "./aeConversation.js";
 import { currentRagProfile, profileEnv } from "./ragProfile.js";
+import { cleanLittelfuseDocName, isArchivedLittelfuseCopy, isJunkLittelfuseDoc, liveLittelfuseUrl } from "./lfUrls.js";
 
 const RAG_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 
@@ -58,6 +59,8 @@ function joinAeModelNames(query = "") {
     .replace(/\b([A-Za-z]{2,6})[\s-]+(\d{2,5}[A-Za-z]{0,3})\b(?![/.\d-])/g, (m, a, b) => {
       // Keep ordinary words + numbers ("over 300", "class 2") untouched.
       if (/^(over|under|than|class|type|ip|iec|en|ul|mil|std|vita|at|to|of|for|and|with|up|from|watt|watts|volt|volts|series|model|page)$/i.test(a)) return m;
+      // Parameter / comparison words before a value ("power 1500 W", "below 710 V") are not model names.
+      if (/^(power|voltage|current|capacitance|tolerance|resistance|rating|rated|below|above|least|most|less|more|clamping|hold|trip|energy|frequency|temperature|input|output|maximum|minimum|max|min|peak|pulse|surge|between|around|about|approx|only|value|size)$/i.test(a)) return m;
       return `${a.toUpperCase()}${b.toUpperCase()}`;
     })
     .replace(/\s+/g, " ")
@@ -101,6 +104,16 @@ function aeSeriesIndex(profile = currentRagProfile()) {
   return seriesIndex;
 }
 
+// A bare number next to a unit or after a parameter word is a rating, not a
+// numeric catalogue series: "Input Voltage 440 V" must not pick Littelfuse "440".
+const UNIT_WORD = /^(v|vac|vdc|vrms|kv|mv|a|ma|ka|ua|w|kw|mw|f|uf|nf|pf|mf|mfd|hz|khz|mhz|ghz|ohm|ohms|kohm|mohm|c|degc|h|uh|mh|nh|s|ms|us|mm|cm|in|inch|j|percent|pcs|pieces|units|hp|db|dbm|amps?|volts?|watts?|farads?|microfarads?)$/;
+const PARAM_WORD = /^(voltage|volt|volts|current|capacitance|tolerance|power|rating|rated|resistance|temperature|temp|frequency|energy|inductance|input|output|value|of|is|at|than|max|min|maximum|minimum|about|around|under|over)$/;
+function numericRatingAt(words, i, n) {
+  const span = words.slice(i, i + n + 1).join("");
+  if (!/^\d+$/.test(span)) return false;
+  return UNIT_WORD.test(words[i + n + 1] || "") || PARAM_WORD.test(words[i - 1] || "");
+}
+
 /** Catalogue series named in the query (1-4 consecutive words joined), longest match. */
 export function aeCatalogSeries(query = "") {
   const index = aeSeriesIndex();
@@ -113,7 +126,7 @@ export function aeCatalogSeries(query = "") {
     for (let n = 0; n < 4 && i + n < words.length; n++) {
       joined += words[i + n];
       const hit = index.get(joined);
-      if (hit && joined.length > bestLen) {
+      if (hit && joined.length > bestLen && !numericRatingAt(words, i, n)) {
         best = hit;
         bestLen = joined.length;
       }
@@ -176,7 +189,14 @@ export function aeMilvusRowToSearchResult(r) {
   const where = [r.section_path || r.section, pageLabel(r)].filter(Boolean).join(", ");
   // The chunk header names the real document kind ("[CSV2000 technical
   // reference | Advanced Energy | …]") — a TRN page is not "the datasheet".
-  const docName = (String(r.text || "").match(/^\[([^|\]]+?)\s+\|/) || [])[1]?.trim() || `${series} datasheet`;
+  let docName = (String(r.text || "").match(/^\[([^|\]]+?)\s+\|/) || [])[1]?.trim() || `${series} datasheet`;
+  // Littelfuse: legacy /media links are 404 — use the live (or archived) copy.
+  let url = r.datasheet_url || "";
+  if (currentRagProfile().id === "littelfuse") {
+    url = liveLittelfuseUrl(url);
+    docName = cleanLittelfuseDocName(docName);
+    if (url && isArchivedLittelfuseCopy(url)) docName = `${docName} (archived copy)`;
+  }
   return {
     title: `${docName}${where ? ` — ${where}` : ""}`,
     docName,
@@ -184,7 +204,7 @@ export function aeMilvusRowToSearchResult(r) {
     // Product (series) page — shown next to the PDF. A bare site root (SEI has no
     // per-series page URL) is not a product page.
     productUrl: isSiteRoot(r.product_url) ? "" : r.product_url || "",
-    url: r.datasheet_url || "",
+    url,
     snippet: String(r.text || "").trim(),
     sourceType: "datasheet",
     officialTechnicalPdf: true,
@@ -197,6 +217,218 @@ export function aeMilvusRowToSearchResult(r) {
     isTable: Boolean(r.is_table),
     score: typeof r.distance === "number" ? r.distance : null,
   };
+}
+
+// Spec values with units in a question ("10 µF", "3%", "440 V"). A value after
+// "below / under / max of / at least …" is a bound, not an exact cell value.
+const SPEC_VALUE_RE = /(\d+(?:\.\d+)?)\s*(µf|μf|uf|mfd|microfarads?|nf|pf|%|v(?:ac|dc)?|volts?|a|amps?|ma|w|watts?|hz|ohms?|Ω|j|joules?|ka)(?![a-z])/gi;
+const BOUND_BEFORE_RE = /(below|under|less\s+than|lower\s+than|smaller\s+than|at\s+most|up\s+to|not\s+exceeding|no\s+more\s+than|max(?:imum)?\s+of|above|over|more\s+than|greater\s+than|higher\s+than|at\s+least|min(?:imum)?\s+of|<=?|≤|>=?|≥)\s*$/i;
+// Ranges ("between 3–6%", "10-20 µF", "12 to 24 V", "between 10 and 20 uF") are a
+// min + max bound, never two exact values.
+const RANGE_RE = new RegExp(
+  String.raw`(?:between\s+)?(\d+(?:\.\d+)?)\s*(?:µf|μf|uf|%|v(?:ac|dc)?|a|ma|w|hz|ohms?|Ω)?\s*(?:–|—|-|to|and)\s*(\d+(?:\.\d+)?)\s*(µf|μf|uf|mfd|nf|pf|%|v(?:ac|dc)?|volts?|a|amps?|ma|w|watts?|hz|ohms?|Ω|j|ka)(?![a-z])`,
+  "gi"
+);
+export function querySpecRequirements(query = "") {
+  let q = String(query);
+  const eq = [];
+  const bounds = [];
+  const withUnit = [];
+  const ranges = [];
+  q = q.replace(RANGE_RE, (whole, lo, hi, unit) => {
+    // "12V-24V" style is still a range; a part-like "CAP-10/440" never reaches here (needs a unit after)
+    const a = Number(lo);
+    const b = Number(hi);
+    if (!(a < b)) return whole;
+    ranges.push({ min: String(a), max: String(b), unit });
+    bounds.push({ value: String(a), op: "min" }, { value: String(b), op: "max" });
+    return " ".repeat(whole.length);
+  });
+  // Dual values ("25+5 µF"): both sections are exact values.
+  q = q.replace(/(\d+(?:\.\d+)?)\s*\+\s*(\d+(?:\.\d+)?)\s*(µf|μf|uf|mfd)(?![a-z])/gi, (whole, a, b, unit) => {
+    for (const v of [a, b]) {
+      const num = String(Number(v));
+      if (!eq.includes(num)) {
+        eq.push(num);
+        withUnit.push({ value: num, unit });
+      }
+    }
+    return " ".repeat(whole.length);
+  });
+  for (const m of q.matchAll(SPEC_VALUE_RE)) {
+    const num = String(Number(m[1]));
+    const b = q.slice(Math.max(0, m.index - 24), m.index).match(BOUND_BEFORE_RE);
+    if (b) {
+      const op = /below|under|less|lower|smaller|most|up\s+to|exceed|no\s+more|max|<|≤/i.test(b[1]) ? "max" : "min";
+      if (!bounds.some((x) => x.value === num)) bounds.push({ value: num, op });
+    } else if (!eq.includes(num)) {
+      eq.push(num);
+      withUnit.push({ value: num, unit: m[2] });
+    }
+  }
+  return { eq, bounds, withUnit, ranges };
+}
+
+// Series-level ratings ("1500 W" peak pulse power, "50 kA") are printed in the
+// features text as value + unit, not in every table row.
+const SERIES_LEVEL_UNIT_RE = /^(w|watts?|kw|j|joules?|ka)$/i;
+
+/**
+ * Littelfuse: documents of the asked product type whose text prints a series-level
+ * rating the user asked for ("TVS … peak pulse power 1500 W" → the 1500 W series:
+ * SMCJ, 1.5SMC …), for a scoped vector search. [] when none / too many.
+ */
+async function lfSeriesRatingDocs(query, { target } = {}) {
+  const typeRx = lfProductTypePattern(query);
+  if (!typeRx) return [];
+  const { withUnit = [] } = querySpecRequirements(query);
+  const ratings = withUnit.filter((x) => SERIES_LEVEL_UNIT_RE.test(x.unit) && x.value.length >= 2);
+  if (!ratings.length) return [];
+  const typed = aeDocumentIndex().filter((d) => d.sha256 && typeRx.test(String(d.localPdfStem || "").toLowerCase()));
+  if (!typed.length) return [];
+  const { findDocumentsWithTextMilvus } = await milvusModule();
+  let ids = null;
+  for (const r of ratings) {
+    const u = r.unit.toLowerCase().startsWith("w") ? "W" : r.unit.toLowerCase().startsWith("j") ? "J" : "kA";
+    const found = await findDocumentsWithTextMilvus([`${r.value}${u}`, `${r.value} ${u}`], {
+      target,
+      documentIds: typed.map((d) => d.sha256).slice(0, 400),
+    });
+    const set = new Set(found);
+    ids = ids ? new Set([...ids].filter((x) => set.has(x))) : set;
+  }
+  const out = [...(ids || [])];
+  return out.length && out.length <= 50 ? out : [];
+}
+export function querySpecValues(query = "") {
+  const { eq, bounds } = querySpecRequirements(query);
+  return [...new Set([...eq, ...bounds.map((b) => b.value)])];
+}
+
+function rowNumbers(line) {
+  return line
+    .split("|")
+    .map((c) => (c.trim().match(/^[±+]?(\d+(?:\.\d+)?)\s*(?:%|[a-zµμΩ ]{0,6})$/i) || [])[1])
+    .filter(Boolean)
+    .map((n) => String(Number(n)));
+}
+
+/** Table lines ("a | b | c") whose cells hold every value (a cell "10", "3%", "440 V ac"). */
+export function tableRowMatchesValues(text = "", values = []) {
+  return bestMatchingRow(text, values) !== null;
+}
+function bestMatchingRow(text = "", values = [], bounds = []) {
+  if (values.length < 2) return null;
+  let best = null;
+  for (const line of String(text).split("\n")) {
+    if (!line.includes("|")) continue;
+    const list = rowNumbers(line);
+    // The asked values are the row's leading ratings (Ihold | Itrip | Vmax …): a "2"
+    // in the 8th numeric column is some other parameter.
+    const lead = new Set(list.slice(0, values.length + 3));
+    if (!values.every((v) => lead.has(v))) continue;
+    const nums = new Set(list);
+    // A bound written as the exact limit ("below 710 V" → a 710 V cell) ranks first.
+    const score = bounds.filter((b) => nums.has(b.value)).length;
+    if (!best || score > best.score) best = { line, score };
+  }
+  return best;
+}
+
+/**
+ * Littelfuse parametric questions ("varistor 275 V AC, 350 V DC, clamping below
+ * 710 V"): vector search finds similar tables (BA/BB 275 | 369 V) but not the
+ * rows with those numbers. Find chunks whose text holds every exact value
+ * (Milvus LIKE), keep those with ONE table row carrying all of them, prefer the
+ * asked product type, and put them in front.
+ */
+async function addSpecRowChunks(query, rows, { target, max = 4 } = {}) {
+  const { eq, bounds } = querySpecRequirements(query);
+  const values = eq.length >= 2 ? eq : eq.length === 1 && bounds.length ? [eq[0], bounds[0].value] : [];
+  if (values.length < 2) return rows;
+  const { findChunksContainingAllMilvus } = await milvusModule();
+  const typeRx = lfProductTypePattern(query);
+  const typedIds = typeRx
+    ? aeDocumentIndex()
+        .filter((d) => d.sha256 && typeRx.test(String(d.localPdfStem || "").toLowerCase()))
+        .map((d) => d.sha256)
+    : [];
+  // A named type with no indexed documents: nothing to add.
+  if (typeRx && !typedIds.length) return rows;
+  const cands = await findChunksContainingAllMilvus(values, { target, limit: 400, documentIds: typedIds.slice(0, 400) });
+  const have = new Set(rows.map((r) => r.chunkId));
+  let matched = cands
+    .map((c) => ({ c, row: bestMatchingRow(c.text, values, bounds) }))
+    .filter((x) => x.row && !have.has(x.c.chunk_id));
+  if (typeRx) {
+    // already scoped to the type's documents
+  } else {
+    // No product type named: only documents the vector search already found.
+    const docs = new Set(rows.map((r) => r.documentId));
+    matched = matched.filter((x) => docs.has(x.c.document_id));
+  }
+  matched.sort((a, b) => b.row.score - a.row.score);
+  const perDoc = new Map();
+  const extra = [];
+  for (const x of matched) {
+    const n = perDoc.get(x.c.document_id) || 0;
+    if (n >= 2) continue;
+    perDoc.set(x.c.document_id, n + 1);
+    const r = aeMilvusRowToSearchResult(x.c);
+    if (r.snippet) extra.push(r);
+    if (extra.length >= max) break;
+  }
+  if (!extra.length) return rows;
+  return [...extra, ...rows];
+}
+
+// Littelfuse product types: query words → datasheet file-name pattern.
+const LF_PRODUCT_TYPES = [
+  [/\bcapacitors?\b/i, /capacitor|hard-start/],
+  [/\binductors?\b|\bchokes?\b|\bemi\s+filters?\b/i, /inductor|emi-filter|emc-component/],
+  [/\bresistors?\b|\bshunts?\b/i, /resistor|shunt/],
+  [/\bconnectors?\b|\bsockets?\b|\bplugs?\b|\bbackshells?\b/i, /connector|socket|plug|backshell|savers|spacesplice|pole-cable|adapters/],
+  [/\bheaters?\b/i, /heater/],
+  [/\bcontactors?\b/i, /contactor/],
+  [/\btransformers?\b/i, /transformer/],
+  [/\brelays?\b/i, /relay/],
+  [/\bcircuit\s+breakers?\b/i, /circuit-breaker|breaker/],
+  [/\bfuse\s*holders?\b/i, /fuse-?holder|inlineholder/],
+  [/\bfuse\s*blocks?\b/i, /fuse-?block|fuseblock/],
+  [/\bbattery\s+(?:disconnect|switch)/i, /battery-(?:disconnect|switch)|battery-switch/],
+  [/\bpilot\s+lights?\b|\bindicators?\b/i, /pilot-light|indicator/],
+  [/\bshunt\s+trip\b|\bdisconnect\s+switch\b|\bpanels?\b/i, /^lps|shunt-trip|panel/],
+  [/\bsolenoids?\b/i, /solenoid/],
+  [/\bvaristors?\b|\bmovs?\b/i, /varistor|mov/],
+  [/\bgas\s+discharge\b|\bgdts?\b/i, /gas-discharge|gdt/],
+  [/\bsidactor/i, /sidactor/],
+  [/\btvs\b/i, /tvs/],
+  [/\bptcs?\b|\bresettable\b/i, /ptc|polyfuse|resettable/],
+];
+
+/** File-name pattern of the product type a question names, or null. */
+export function lfProductTypePattern(query = "") {
+  const hit = LF_PRODUCT_TYPES.find(([rx]) => rx.test(String(query)));
+  return hit ? hit[1] : null;
+}
+const QUALIFIER_STOP = new Set(["recommend", "suggest", "need", "with", "between", "least", "maximum", "minimum", "voltage", "current", "rating", "rated", "terminals", "input", "output", "number", "littelfuse", "series", "type", "that", "have", "which", "what", "from", "than", "more"]);
+
+/** Datasheets of the product type the question names (≤ 50), narrowed by its other words. */
+export function lfProductTypeDocs(query = "") {
+  const q = String(query);
+  const hit = LF_PRODUCT_TYPES.find(([rx]) => rx.test(q));
+  if (!hit) return [];
+  const docs = aeDocumentIndex().filter((d) => d.sha256 && hit[1].test(String(d.localPdfStem || "").toLowerCase()));
+  if (!docs.length) return [];
+  const words = [...new Set(q.toLowerCase().match(/[a-z]{4,}/g) || [])].filter((w) => !QUALIFIER_STOP.has(w) && !hit[0].test(w));
+  // "vehicle connector" → connector datasheets whose file name also says "vehicle"
+  let narrowed = docs;
+  for (const w of words) {
+    const stemW = w.replace(/s$/, "");
+    const sub = narrowed.filter((d) => String(d.localPdfStem || "").toLowerCase().includes(stemW));
+    if (sub.length >= 2) narrowed = sub;
+  }
+  return narrowed.length <= 50 ? narrowed : [];
 }
 
 /**
@@ -226,10 +458,49 @@ export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv
     });
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`${profile.logTag} Milvus timeout after ${timeoutMs} ms`)), timeoutMs));
     const { results, mpnKey, mpnFiltered } = await Promise.race([work, timeout]);
-    const rows = results.map(aeMilvusRowToSearchResult).filter((r) => r.snippet);
+    let rows = results.map(aeMilvusRowToSearchResult).filter((r) => r.snippet);
+    // littelfuse.com test uploads ("PROD-TEST", "TEST-ITEM-WITH-ATTACHEMENT") are not product documents
+    if (profile.id === "littelfuse") rows = rows.filter((r) => !isJunkLittelfuseDoc(r.docName));
+    let specRows = 0;
+    let typeRows = 0;
+    // Littelfuse: "recommend a vehicle connector with 12-24 V" — the spec words pull
+    // contactor / battery-combiner tables; search the named product type's own
+    // datasheets too and put those first.
+    if (profile.id === "littelfuse" && !series && !documentIds.length) {
+      // Series-level rating asked ("TVS … 1500 W") → that type's documents printing it;
+      // else the type's documents narrowed by the query words (≤ 50).
+      const ratingIds = await lfSeriesRatingDocs(q, { target: profile.milvusTarget }).catch(() => []);
+      const typeDocs = ratingIds.length ? ratingIds.map((sha256) => ({ sha256 })) : lfProductTypeDocs(q);
+      if (typeDocs.length) {
+        try {
+          const scoped = await searchDatasheetChunks({
+            query: q,
+            documentIds: typeDocs.map((d) => d.sha256),
+            topK: 4,
+            target: profile.milvusTarget,
+          });
+          const have = new Set(rows.map((r) => r.chunkId));
+          const extra = (scoped.results || []).map(aeMilvusRowToSearchResult).filter((r) => r.snippet && !have.has(r.chunkId));
+          typeRows = extra.length;
+          const typeIds = new Set(typeDocs.map((d) => d.sha256));
+          // Same-type rows of the general search stay; other types go to the back.
+          rows = [...extra, ...rows.filter((r) => typeIds.has(r.documentId)), ...rows.filter((r) => !typeIds.has(r.documentId))].slice(0, Math.max(topK, 6) + 2);
+        } catch (err) {
+          console.warn(`[${profile.logTag} RAG] product-type search failed:`, err?.message || err);
+        }
+      }
+    }
+    if (profile.id === "littelfuse") {
+      const before = rows.length;
+      rows = await addSpecRowChunks(q, rows, { target: profile.milvusTarget }).catch((err) => {
+        console.warn(`[${profile.logTag} RAG] spec-row expansion failed:`, err?.message || err);
+        return rows;
+      });
+      specRows = rows.length - before;
+    }
     console.info(
       `[${profile.logTag} RAG] milvus retrieve`,
-      JSON.stringify({ query: q.slice(0, 160), series: mpnKey, mpnFiltered, hits: rows.length, ms: Date.now() - t0 })
+      JSON.stringify({ query: q.slice(0, 160), series: mpnKey, mpnFiltered, hits: rows.length, specRows, typeRows, ms: Date.now() - t0 })
     );
     return { rows, ms: Date.now() - t0, series: mpnKey, mpnFiltered, error: null };
   } catch (err) {

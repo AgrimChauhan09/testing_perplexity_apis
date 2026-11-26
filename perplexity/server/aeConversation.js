@@ -98,15 +98,24 @@ export function aeDocumentIndex(profile = currentRagProfile()) {
 const MODEL_RE = /\b([A-Za-z]{2,8}[- ]?\d{2,5}[A-Za-z0-9]*(?:[-/][A-Za-z0-9]{1,6})*)\b/g;
 const NOT_MODEL = /^(iec|en|ul|csa|mil|vita|iso|cispr|fcc|rs|usb|pmbus|awg|ip|class|page|step|rev|release|ver|version)[- ]?\d/i;
 // English words before a number ("of 3425L200/60", "is 600") are not model names.
-const NOT_MODEL_WORD = /^(of|is|for|the|and|to|in|on|at|with|vs|or|from|than|about|under|over|between|by|per|its|it|a|an|has|have|are|was|be|up|max|min|typ)\s+\d/i;
+// Parameter names before a value ("Voltage 440", "Capacitance 10") are not model names either.
+const NOT_MODEL_WORD = /^(of|is|for|the|and|to|in|on|at|with|vs|or|from|than|about|under|over|between|by|per|its|it|a|an|has|have|are|was|be|up|max|min|typ|voltage|volts?|current|capacitance|tolerance|power|rating|rated|resistance|temperature|temp|frequency|energy|inductance|input|output|value|quantity|qty)\s+\d/i;
 
 /** Model / series tokens in a text: "CSV2000BP-3", "LCM 300", "MINT1275". */
-export function aeModelMentions(text = "") {
+export function aeModelMentions(text = "", { strictSpaced = false } = {}) {
   const out = [];
+  const at = new Map();
   for (const m of String(text).matchAll(MODEL_RE)) {
     const raw = m[1].trim();
     if (NOT_MODEL.test(raw) || NOT_MODEL_WORD.test(raw)) continue;
-    if (!out.includes(raw)) out.push(raw);
+    // Assistant prose: "fits 12-24 V", "uses 6" are words + values. A spaced model
+    // name there is written with a capital ("LCM 300", "Trek 20/20C").
+    // Non-AE catalogues have no spaced model names: "covers 45", "link 60" are prose.
+    if ((strictSpaced || currentRagProfile().id !== "ae") && /^[a-z]+\s/.test(raw)) continue;
+    if (!out.includes(raw)) {
+      out.push(raw);
+      at.set(raw, m.index);
+    }
   }
   // Littelfuse part numbers the generic pattern misses: one letter + digits
   // ("M0280S/R#200", "Q6012LH5", "T0340VB45G") and digit-led parts with a code
@@ -115,18 +124,32 @@ export function aeModelMentions(text = "") {
     const LF_PART = /(?<![A-Za-z0-9])([A-Z]\d{3,5}[A-Z0-9]*(?:[/#-][A-Z0-9]{1,6})*|\d{3,5}[A-Z]+\d[A-Z0-9]*(?:[/#-][A-Z0-9]{1,6})*)(?![A-Za-z0-9])/g;
     for (const m of String(text).matchAll(LF_PART)) {
       const raw = m[1];
-      if (!out.some((o) => keyOf(o) === keyOf(raw) || keyOf(o).includes(keyOf(raw)))) out.push(raw);
+      // "SAE J560", "ISO 7638", "DIN 72570": standard numbers, not parts.
+      if (/\b(?:SAE|ISO|DIN|IEC|EN|UL|CSA|ANSI|ASTM|NEMA|MIL|JIS|JASO|IP)[\s-]*$/i.test(String(text).slice(Math.max(0, m.index - 6), m.index))) continue;
+      if (!out.some((o) => keyOf(o) === keyOf(raw) || keyOf(o).includes(keyOf(raw)))) {
+        out.push(raw);
+        at.set(raw, m.index);
+      }
     }
   }
   // Digit-less catalogue series written in capitals ("CSR", "RMCF", "RV") —
   // only for profiles whose mapping lists them (SEI); AE / Miller unchanged.
   const series = catalogueSeriesKeys();
+  const lf = currentRagProfile().id === "littelfuse";
   if (series.size) {
-    for (const m of String(text).matchAll(/\b[A-Z][A-Z-]{1,9}\b/g)) {
+    // Littelfuse product names without digits are often long and hyphenated
+    // ("HD-BATTERY-COMBINER", "hd-battery-combiner"); SEI keeps short capitals.
+    const SERIES_RE = lf ? /\b(?:[A-Z][A-Z-]{1,39}|[A-Za-z]{2,}(?:-[A-Za-z]{2,}){1,5})\b/g : /\b[A-Z][A-Z-]{1,9}\b/g;
+    for (const m of String(text).matchAll(SERIES_RE)) {
       const raw = m[0];
-      if (series.has(keyOf(raw)) && !out.some((o) => keyOf(o).startsWith(keyOf(raw)))) out.push(raw);
+      if (series.has(keyOf(raw)) && !out.some((o) => keyOf(o).startsWith(keyOf(raw)))) {
+        out.push(raw);
+        at.set(raw, m.index);
+      }
     }
   }
+  // Littelfuse: text order, so "this part" resolves to the first product named.
+  if (lf) out.sort((a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0));
   return out;
 }
 
@@ -178,7 +201,7 @@ export function aeDocumentsForModel(model = "") {
 }
 
 const DOC_WORD_RE =
-  /\b(data\s?-?sheets?|pdfs?|evidence|proof|source|documents?|documentation|manuals?|technical\s+reference(?:\s+notes?)?|trn|app(?:lication)?\s+notes?|brochures?|user\s+guide|guide|download|links?)\b/i;
+  /\b(data\s?-?sheets?|pdfs?|evidence|proof|source|documents?|documentation|manuals?|technical\s+reference(?:\s+notes?)?|trn|app(?:lication)?\s+notes?|brochures?|user\s+guide|guide|download|links?(?=\s+(?:to|for|of)\b)|links?\s*\??$)\b/i;
 const ASK_RE =
   /\b(give|share|send|provide|show|attach|link|get|need|want|download|where|can\s+i\s+(?:get|find|see)|do\s+you\s+have|is\s+there)\b/i;
 // A spec question that merely mentions the datasheet goes to RAG ("what does the datasheet say about ripple").
@@ -194,20 +217,47 @@ export function isAeDocumentRequest(text = "") {
 }
 
 /** Most recent model named in the thread (current turn first, then earlier user, then assistant turns). */
-export function resolveThreadModel(userQuery = "", messages = []) {
-  const now = aeModelMentions(userQuery);
-  if (now.length) return now[0];
+const messageText = (m) =>
+  typeof m?.content === "string" ? m.content : Array.isArray(m?.content) ? m.content.map((c) => c?.text || "").join(" ") : "";
+
+/**
+ * Most recent model named in the thread (current turn first, then earlier user, then assistant turns).
+ * accept(model): optional check (e.g. "has indexed documents"); the first accepted
+ * mention wins, else the first mention found.
+ */
+export function resolveThreadModel(userQuery = "", messages = [], { accept = null } = {}) {
+  const candidates = [...aeModelMentions(userQuery)];
+  if (candidates.length && !accept) return candidates[0];
   const prior = Array.isArray(messages) ? messages.slice(0, -1) : [];
   for (const role of ["user", "assistant"]) {
     for (let i = prior.length - 1; i >= 0; i--) {
       const m = prior[i];
       if (m?.role !== role) continue;
-      const text = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c) => c?.text || "").join(" ") : "";
-      const found = aeModelMentions(text.replace(/\n(?:#{1,3}\s*)?(?:Official sources|Related questions|Sources)\s*\n[\s\S]*$/i, ""));
-      if (found.length) return found[0];
+      const found = aeModelMentions(messageText(m).replace(/\n(?:#{1,3}\s*)?(?:Official sources|Related questions|Sources)\s*\n[\s\S]*$/i, ""), {
+        strictSpaced: role === "assistant",
+      });
+      if (!accept && found.length) return found[0];
+      candidates.push(...found);
     }
   }
+  if (accept) return candidates.find((c) => accept(c)) || candidates[0] || "";
   return "";
+}
+
+/** Datasheet links listed under "Official sources" in the last assistant answer. */
+function lastAnswerSourceLinks(messages = []) {
+  const prior = Array.isArray(messages) ? messages.slice(0, -1) : [];
+  for (let i = prior.length - 1; i >= 0; i--) {
+    if (prior[i]?.role !== "assistant") continue;
+    const block = (messageText(prior[i]).match(/\n(?:#{1,3}\s*)?Official sources\s*\n([\s\S]*)$/i) || [])[1] || "";
+    const links = [];
+    for (const m of block.matchAll(/\[([^\]]+?)\]\((https?:\/\/[^)\s]+)\)/g)) {
+      const url = m[2].replace(/#page=\d+$/, "");
+      if (!links.some((l) => l.url === url)) links.push({ label: m[1], url });
+    }
+    return links;
+  }
+  return [];
 }
 
 function wantedTypes(q) {
@@ -223,7 +273,38 @@ function wantedTypes(q) {
 
 export function buildAeDocumentAnswer(userQuery = "", messages = [], modelOverride = "") {
   const P = currentRagProfile();
-  const model = String(modelOverride || "").trim() || resolveThreadModel(userQuery, messages);
+  const lf = P.id === "littelfuse";
+  // Littelfuse: skip thread mentions without an indexed document ("SAE J560" in prose)
+  // and, for "this part", fall back to the previous answer's cited datasheets.
+  const model =
+    String(modelOverride || "").trim() ||
+    resolveThreadModel(userQuery, messages, lf ? { accept: (m) => aeDocumentsForModel(m).docs.length > 0 } : {});
+  if (lf && !String(modelOverride || "").trim() && !aeModelMentions(userQuery).length && (!model || !aeDocumentsForModel(model).docs.length)) {
+    // Only the sources whose product the answer body actually talks about
+    // ("7-POLE-TRACTOR-TRAILER-CONNECTORS" for "7-Pole Tractor Trailer Connectors"),
+    // not every retrieved document listed under Official sources.
+    let links = lastAnswerSourceLinks(messages);
+    const prevBody = (() => {
+      const prior = Array.isArray(messages) ? messages.slice(0, -1) : [];
+      for (let i = prior.length - 1; i >= 0; i--) if (prior[i]?.role === "assistant") return messageText(prior[i]).replace(/\n(?:#{1,3}\s*)?Official sources\s*\n[\s\S]*$/i, "").toLowerCase();
+      return "";
+    })();
+    const talkedAbout = links.filter((l) => {
+      const words = (l.label.replace(/\s*datasheet.*$/i, "").toLowerCase().match(/[a-z]{4,}/g) || []).filter((w) => w !== "series");
+      return words.length > 0 && words.filter((w) => prevBody.includes(w)).length / words.length >= 0.99;
+    });
+    if (talkedAbout.length) links = talkedAbout;
+    links = links.slice(0, 6);
+    if (links.length) {
+      return [
+        `These are the official ${P.brand} datasheets my previous answer was based on:`,
+        "",
+        ...links.map((l) => `- [${l.label}](${mdUrl(l.url)})`),
+        "",
+        `Tell me the exact part or series if you need one specific datasheet.`,
+      ].join("\n");
+    }
+  }
   if (!model) {
     return (
       `Which ${P.brand} model do you need the documentation for? ` +
@@ -348,6 +429,9 @@ export function routeAeIntent(intent, userQuery = "", messages = []) {
       if (intent.products?.length || resolveThreadModel(userQuery, messages)) return null;
       return { kind: "clarification", reply: aeClarificationReply(intent.clarificationQuestion) };
     case "datasheet":
+      // Only an actual document request ("datasheet / PDF / manual …") gets the link reply;
+      // "which LNA covers 45–90 GHz" classified as datasheet goes to RAG instead.
+      if (!DOC_WORD_RE.test(String(userQuery || ""))) return null;
       return { kind: "document_request", reply: buildAeDocumentAnswer(userQuery, messages, intent.products?.[0] || "") };
     default:
       return null;

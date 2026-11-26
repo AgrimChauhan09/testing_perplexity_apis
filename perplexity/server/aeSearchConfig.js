@@ -114,7 +114,17 @@ export const MILLER_ENGINEERING_SPEC_ACCURACY_RULES =
   "- Keep electrical specifications separate from absolute maximum ratings (max RF input power, max drain voltage, channel temperature are limits, not operating values).\n" +
   "- Never take a value from another part number, even of the same family (MML011 vs MML011Q3B, MMP145 vs MMP146).\n" +
   "- Do not compute, convert or average values (no dBm to W conversion unless the datasheet gives it).\n" +
-  "- For follow-up questions without a part number, use conversation history to identify the active part and answer in that context.\n";
+  "- For follow-up questions without a part number, use conversation history to identify the active part and answer in that context.\n" +
+  "\nPART SELECTION & PRODUCT TYPES (mandatory):\n" +
+  "- When a CATALOGUE MATCH block is given, recommend from its MEETS ALL list first; never call a CLOSE ALTERNATIVE a fit, and say what it misses. If the catalogue shows an exact match (e.g. 1–22 GHz, 16 dB, single bias → MML011), do not recommend a part that misses a requirement instead.\n" +
+  "- Frequency coverage means the part's band contains the whole asked band (1–20 GHz does NOT cover 1–22 GHz).\n" +
+  "- The first sentence names the best part from MEETS ALL (or says none meets all). Never open with a part that does not fit, and leave out retrieved parts unrelated to the requirements.\n" +
+  "- Name each part by its catalogue type from PART IDENTITY: a Driver Amplifier is not a Power Amplifier, a power Divider is not a Frequency Divider. When the user asks for a power amplifier, list Power Amplifiers first; mention driver amplifiers only as drivers.\n" +
+  "- Selection answers: requirement-to-spec mapping only (band, gain, NF, P1dB / Psat, bias). Do not add die size, wire bonding, mounting or assembly details unless asked.\n" +
+  "- Never write 'Various', 'Varies' or 'not stated' rows to fill a table — leave out rows you have no source for.\n" +
+  "- Passive vs active: use the category type given in the catalogue block and say it is the general classification; do not call a part passive only because its biasing is not shown.\n" +
+  "- Follow-up answers must stay consistent with your previous answer: if it recommended a part, build on it (or correct it explicitly — never silently contradict it).\n" +
+  "- Product-page vs datasheet: PART IDENTITY numbers are the millermmic.com product-page values; compare them with the datasheet typ / max values and say which column the product page matches.\n";
 
 export const MILLER_GROUNDED_SPEC_STRUCTURE_RULES =
   "\n\nGROUNDED ANSWER STRUCTURE (professional Perplexity-style — use applicable sections only):\n" +
@@ -255,7 +265,19 @@ export const LITTELFUSE_ENGINEERING_SPEC_ACCURACY_RULES =
   "- Fuses / PTCs: keep current rating, voltage rating, interrupting rating, I²t, hold / trip current and time-to-trip separate.\n" +
   "- TVS: keep stand-off voltage (VR), breakdown voltage (VBR at IT), clamping voltage (VC at IPP) and peak pulse power separate.\n" +
   "- Do not compute or convert values unless the datasheet gives the formula and you show it.\n" +
-  "- For follow-up questions without a part number, use conversation history to identify the active part / series and answer in that context.\n";
+  "- A header split into sub-columns (\"Maximum Time to Trip: Current (A) | Time (Sec)\", \"VC at IPP\") gives a value PAIR: write both (\"10 s at 8 A\"); never put the current under the time label or the reverse.\n" +
+  "- For follow-up questions without a part number, use conversation history to identify the active part / series and answer in that context.\n" +
+  "\nPART SELECTION (\"suggest / recommend a part with X, Y, Z\") — mandatory:\n" +
+  "- Check EVERY requirement against the part's own table row. A part fits only if every stated value meets the requirement: an exact value must match; \"below / max / under X\" means the part's value is ≤ X; \"at least / min / above X\" means ≥ X.\n" +
+  "- Prefer parts whose row matches all requirements exactly (e.g. 275 V AC | 350 V DC | 710 V clamp) over parts that only match some (275 V AC but 369 V DC does NOT meet a 350 V DC requirement).\n" +
+  "- In the table add a column \"Meets all requirements\" (Yes / No — which one fails). Never call a part a fit when a value violates a requirement or is not stated; put such parts under \"Close alternatives\" and say what differs.\n" +
+  "- If no retrieved part meets every requirement, say so clearly in the first sentence, then give the closest alternatives.\n" +
+  "- Stay in the asked product type: never recommend a battery combiner for a connector, or a switch for a varistor.\n" +
+  "- The selection table shows ONLY: Part, Series, the asked parameters (with the part's value for each), and Meets all requirements. Do NOT add other numeric columns (peak current, energy, capacitance, surge life …) — series tables have many similar unlabeled numbers and moving one into the wrong column is a wrong spec. Give an extra parameter only if the user asked for it and its column header is explicit in the source.\n" +
+  "\nVERIFICATION QUESTIONS (\"is this correct / right?\", \"are you sure?\") — mandatory:\n" +
+  "- Start the answer with **Yes**, **No** or **Partly**, then the reason with the evidence (datasheet + page).\n" +
+  "- If your previous answer or link was wrong, say so plainly, give the correct answer / datasheet, and do not repeat the wrong one.\n" +
+  "- Never just repeat the previous answer without a verdict.\n";
 
 export const LITTELFUSE_GROUNDED_SPEC_STRUCTURE_RULES =
   "\n\nGROUNDED ANSWER STRUCTURE (professional Perplexity-style — use applicable sections only):\n" +
