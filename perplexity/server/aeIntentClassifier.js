@@ -65,6 +65,7 @@ Return ONLY a JSON object:
  "products": ["<${P.shortBrand} model / series / part numbers this turn is about, exactly as written in the conversation, most relevant first; [] if none>"],
  "is_follow_up": <true | false>,
  "standalone_query": "<the latest message rewritten as one self-contained question with every reference replaced by the product name; keep the user's exact ask; do not answer it>",
+ "retrieval_query": "<a short keyword query (max 14 words) for searching ${P.brand} datasheets, in datasheet wording: the part numbers if any, the device type spelled out followed by its abbreviation (e.g. 'Low Noise Amplifier LNA', 'Power Amplifier PA'), the required ranges and values written like a datasheet ('45 - 90 GHz', '16 dB gain'), the asked parameters; drop filler words, questions, politeness and the end application ('for a 60 GHz link')>",
  "clarification_question": "<only for clarification_needed: one short question asking for the missing detail; else empty>",
  "answer_depth": "<short | detailed>"}
 
@@ -119,11 +120,15 @@ export function parseAeIntentJson(text = "") {
     .filter((p) => p && p.length <= 64)
     .slice(0, 4);
   const standalone = String(obj.standalone_query || "").replace(/\s+/g, " ").trim().slice(0, 400);
+  // Datasheet-worded search query: "need an LNA for a 60 GHz link that covers 45-90 GHz,
+  // which product fits?" retrieved attenuators; "Low Noise Amplifier LNA 45 - 90 GHz" → MML806 first.
+  const retrieval = String(obj.retrieval_query || "").replace(/\s+/g, " ").trim().slice(0, 200);
   return {
     intent,
     products,
     isFollowUp: obj.is_follow_up === true || String(obj.is_follow_up).toLowerCase() === "true",
     standaloneQuery: standalone,
+    retrievalQuery: retrieval,
     clarificationQuestion: intent === "clarification_needed" ? String(obj.clarification_question || "").trim().slice(0, 300) : "",
     answerDepth: String(obj.answer_depth || "").toLowerCase() === "short" ? "short" : "detailed",
   };
@@ -144,7 +149,7 @@ export async function classifyAeTurnWithLlm({ userQuery, messages = [], callChat
   try {
     const text = await callChat({
       temperature: 0,
-      max_tokens: 260,
+      max_tokens: 340,
       messages: [
         { role: "system", content: systemPromptFor() },
         { role: "user", content: JSON.stringify({ conversation: tail, latest_message: q }) },
