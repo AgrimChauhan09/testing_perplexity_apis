@@ -284,12 +284,27 @@ const SPEC_SYMBOL_RE = /^(?:I[DCSFT]M?|IDSS|IGSS|V(?:DS|GS|CE|CES|GE|RRM|DRM|BR|
  * Lookup spellings for a classifier product name: "EV1K series fuses" → EV1K;
  * "HV PDU" → HV-PDU, HVPDU, PDU. Milvus text lookup only takes one token.
  */
+const GENERIC_NAME_WORDS =
+  /\b(?:series|family|parts?|fuses?|diodes?|arrays?|devices?|modules?|components?|products?|units?|relays?|switch(?:es)?|varistors?|thyristors?|mosfets?|igbts?|sensors?|suppressors?|protectors?|breakers?|holders?|blocks?|chips?|types?|options?)\b/gi;
+
+function nameTokens(name = "") {
+  return String(name).replace(GENERIC_NAME_WORDS, " ").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+}
+
+/**
+ * A product/series CODE ("LCFE", "EV1K series fuses", "HV PDU", "SP4203"), not a
+ * category phrase ("TVS diode arrays", "automotive fuses"). Only codes can be
+ * checked against the index as one token — a phrase is never "unknown".
+ */
+function isCodeLikeName(name = "") {
+  const tokens = nameTokens(name);
+  if (!tokens.length) return false;
+  if (tokens.every((t) => NOT_SERIES_WORD.has(t.toUpperCase()))) return false;
+  return tokens.every((t) => /\d/.test(t) || /^[A-Z][A-Z0-9\-/#.+]*$/.test(t));
+}
+
 function lookupVariants(name = "") {
-  const clean = String(name)
-    .replace(/\b(?:series|family|parts?|fuses?|diodes?|devices?|modules?|components?|products?|units?|relays?|switch(?:es)?|varistors?|thyristors?|mosfets?|igbts?)\b/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  const tokens = clean.split(" ").filter(Boolean);
+  const tokens = nameTokens(name);
   const out = new Set();
   if (tokens.length > 1) {
     out.add(tokens.join("-"));
@@ -317,13 +332,14 @@ export async function answerLittelfuseUnknownSeries({ userQuery = "", intent = n
   }
   // "LCFE series" (classifier) and "LCFE" (query) are one name
   const names = [...new Set([...named].map((n) => n.replace(/\s+(?:series|family|parts?)$/i, "").trim()))].filter(
-    (n) => keyOf(n).length >= 3 && !NOT_SERIES_WORD.has(n.toUpperCase())
+    (n) => keyOf(n).length >= 3 && !NOT_SERIES_WORD.has(n.toUpperCase()) && isCodeLikeName(n)
   );
   if (!names.length) return null;
   const { byKey } = docIndexes();
   const unknown = [];
   for (const n of names) {
-    if (byKey.has(keyOf(n)) || aeCatalogSeries(n)) return null;
+    // No mapping-file shortcut here: the mapping is not deployed, so local and
+    // deploy must decide from the same evidence — the Milvus chunks.
     const variants = lookupVariants(n);
     if (prior && [n, ...variants].some((v) => keyOf(v).length >= 3 && prior.includes(keyOf(v)))) return null;
     // A name we cannot look up as one token: never claim it is missing.
