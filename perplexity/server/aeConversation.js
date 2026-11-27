@@ -42,20 +42,10 @@ const typeKey = (t) => keyOf(t || "DataSheet") || "datasheet";
 
 // Per RAG profile (AE, Miller …): { docs, mtime }.
 const docIndexes = new Map();
-/** Mapping rows with the model keys each document covers. Reloaded when the file changes. */
-export function aeDocumentIndex(profile = currentRagProfile()) {
-  const cached = docIndexes.get(profile.id) || { docs: null, mtime: 0 };
-  let mtime = 0;
-  try {
-    mtime = fs.statSync(profile.mappingPath).mtimeMs;
-  } catch {
-    return cached.docs || [];
-  }
-  if (cached.docs && mtime === cached.mtime) return cached.docs;
-  let docs = cached.docs;
-  try {
-    const rows = JSON.parse(fs.readFileSync(profile.mappingPath, "utf8")).mapping || [];
-    docs = rows
+
+/** Crawler-mapping-shaped rows → indexed documents (model keys, series keys, file-stem keys). */
+function indexMappingRows(rows = []) {
+  return rows
       .filter((r) => r.datasheetUrl)
       .map((r) => {
         const file = decodeURIComponent(String(r.datasheetUrl).split("/").pop() || "").replace(/\.pdf$/i, "");
@@ -87,10 +77,82 @@ export function aeDocumentIndex(profile = currentRagProfile()) {
         }
         return { ...r, productUrl, typeKey: typeKey(r.documentType), keys: [...keys], seriesKey, seriesKeys, stemKeys };
       });
+}
+
+// Same index built from Milvus (one row per document) for a deploy without the
+// crawler mapping file: per profile { docs | null, loading: Promise | null, at }.
+const milvusDocIndexes = new Map();
+const RAG_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
+const MILVUS_DOC_INDEX_TTL_MS = 6 * 60 * 60 * 1000;
+
+function milvusRowsToMappingRows(list = []) {
+  return list.map((d) => ({
+    sha256: d.documentId,
+    datasheetUrl: d.datasheetUrl,
+    productUrl: d.productUrl,
+    productName: d.productName,
+    series: d.productGeneric || d.productName,
+    documentTitle: d.title,
+    localPdfStem: d.stem,
+    otherPartNumbers: d.documentParts || [],
+    source: "milvus",
+  }));
+}
+
+/** Load (or refresh) the Milvus-built document index for a profile; resolves to its docs. */
+export function warmAeDocumentIndex(profile = currentRagProfile()) {
+  const cur = milvusDocIndexes.get(profile.id) || { docs: null, loading: null, at: 0 };
+  if (cur.loading) return cur.loading;
+  if (cur.docs && Date.now() - cur.at < MILVUS_DOC_INDEX_TTL_MS) return Promise.resolve(cur.docs);
+  const loading = import(RAG_MILVUS_URL)
+    .then(({ listDocumentsMilvus }) => listDocumentsMilvus({ target: profile.milvusTarget }))
+    .then((list) => {
+      const docs = indexMappingRows(milvusRowsToMappingRows(list));
+      milvusDocIndexes.set(profile.id, { docs, loading: null, at: Date.now() });
+      console.log(`[${profile.logTag} conversation] document index from Milvus: ${docs.length} documents`);
+      return docs;
+    })
+    .catch((err) => {
+      console.warn(`[${profile.logTag} conversation] Milvus document index failed:`, err?.message || err);
+      milvusDocIndexes.set(profile.id, { ...cur, loading: null });
+      return cur.docs || [];
+    });
+  milvusDocIndexes.set(profile.id, { ...cur, loading });
+  return loading;
+}
+
+// AE_DOC_INDEX=milvus: use the Milvus-built index even when the mapping file exists
+// (run locally exactly like the deploy).
+const forceMilvusIndex = () => /^milvus$/i.test(String(process.env.AE_DOC_INDEX || "").trim());
+
+function milvusDocIndex(profile) {
+  const cur = milvusDocIndexes.get(profile.id);
+  if (!cur?.docs || Date.now() - (cur.at || 0) >= MILVUS_DOC_INDEX_TTL_MS) warmAeDocumentIndex(profile);
+  return cur?.docs || [];
+}
+
+/**
+ * Documents with the model keys each one covers: from the crawler mapping file when
+ * it exists (reloaded when it changes), else from Milvus (warmAeDocumentIndex at start-up).
+ */
+export function aeDocumentIndex(profile = currentRagProfile()) {
+  if (forceMilvusIndex()) return milvusDocIndex(profile);
+  const cached = docIndexes.get(profile.id) || { docs: null, mtime: 0 };
+  let mtime = 0;
+  try {
+    mtime = fs.statSync(profile.mappingPath).mtimeMs;
+  } catch {
+    return cached.docs || milvusDocIndex(profile);
+  }
+  if (cached.docs && mtime === cached.mtime) return cached.docs;
+  let docs = cached.docs;
+  try {
+    const rows = JSON.parse(fs.readFileSync(profile.mappingPath, "utf8")).mapping || [];
+    docs = indexMappingRows(rows);
     docIndexes.set(profile.id, { docs, mtime });
   } catch (err) {
     console.warn(`[${profile.logTag} conversation] mapping unavailable:`, err?.message || err);
-    docs = docs || [];
+    docs = docs || milvusDocIndex(profile);
   }
   return docs;
 }

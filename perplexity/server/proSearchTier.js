@@ -1286,6 +1286,17 @@ export async function streamProTierAnswer({
           timeoutMs: Number(process.env.AE_INTENT_TIMEOUT_MS || 4_000),
         }),
     });
+    // Littelfuse: a product category ("automotive fuse", "PTC resettable fuse") is not
+    // a product — as one it scoped retrieval to a few documents and switched off the
+    // datasheet-worded search. Keep only code-like names (EV1K, TMOV, HV PDU, SMBJ24A).
+    if (aeIntent && currentRagProfile().id === "littelfuse" && Array.isArray(aeIntent.products)) {
+      const isCodeLike = (p) => {
+        const tokens = String(p || "").trim().split(/\s+/).filter(Boolean);
+        return tokens.length > 0 && tokens.every((t) => /\d/.test(t) || /^[A-Z][A-Z0-9\-/#.+®™]*$/.test(t));
+      };
+      const kept = aeIntent.products.filter(isCodeLike);
+      if (kept.length !== aeIntent.products.length) aeIntent = { ...aeIntent, products: kept };
+    }
     console.info("[AE intent] " + JSON.stringify({ query: String(userQuery).slice(0, 120), intent: aeIntent }));
     // Littelfuse: datasheet / "is this correct?" turns resolve every part by its exact
     // part number in the datasheet text (prefix matching sent V271BA60 to the V2 switch).
@@ -1948,7 +1959,12 @@ export async function streamProTierAnswer({
         : millerCandidateParts.length && !(aeIntent?.products || []).length
           ? // Miller selection turn: the catalogue-matched parts' own datasheets are the evidence
             searchAeComparisonMilvus(millerCandidateParts.slice(0, 4), searchQuery || userQuery)
-        : searchAeDatasheetsMilvus(aeMilvusQuery, { series: aeIntent?.products?.[0] || "" })
+        : searchAeDatasheetsMilvus(aeMilvusQuery, {
+            series: aeIntent?.products?.[0] || "",
+            // Littelfuse selection turns: also search the classifier's datasheet-worded query.
+            altQuery:
+              currentRagProfile().id === "littelfuse" && !(aeIntent?.products || []).length ? aeIntent?.retrievalQuery || "" : "",
+          })
       : Promise.resolve(null);
   let aeMilvusOut = null;
   // Structured spec rows from each product's own datasheet / TRN (aeSpecGrounding.js),
