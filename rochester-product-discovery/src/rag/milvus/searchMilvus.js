@@ -404,6 +404,50 @@ function demoteFigureCaptionChunks(rows = []) {
  * All chunks of the given documents (whole-datasheet evidence pass), in the
  * row shape the retrieval layer uses ({ chunk_id, text, metadata }).
  */
+/** Descriptive file stem of a datasheet URL: ".../assetdocs/varistors-tmov-datasheet?assetguid=…" → "varistors-tmov-datasheet". */
+export function datasheetUrlStem(url = "") {
+  const raw = String(url || "").replace(/&amp;/g, "&");
+  try {
+    const u = new URL(raw);
+    const fname = u.searchParams.get("filename");
+    const base = fname || decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || "");
+    return base.replace(/\.pdf$/i, "").toLowerCase();
+  } catch {
+    return raw.split(/[/?#]/).filter(Boolean).pop()?.replace(/\.pdf$/i, "").toLowerCase() || "";
+  }
+}
+
+/**
+ * One row per indexed document (its first chunk): the document index the server
+ * otherwise read from a crawler mapping file — built from Milvus itself, so the
+ * deploy (no mapping file) and local runs see the same documents.
+ */
+export async function listDocumentsMilvus({ collection, target } = {}) {
+  const { client, cfg } = deps(target);
+  const rows = await queryAll(
+    client,
+    targetCollections(collection, cfg),
+    "chunk_index == 0",
+    ["document_id", "datasheet_url", "product_url", "product_name", "product_generic", "manufacturer", "document_parts", "text"],
+    16384
+  );
+  const byDoc = new Map();
+  for (const r of rows) {
+    if (!r.document_id || byDoc.has(r.document_id)) continue;
+    byDoc.set(r.document_id, {
+      documentId: r.document_id,
+      datasheetUrl: r.datasheet_url || "",
+      productUrl: r.product_url || "",
+      productName: r.product_name || "",
+      productGeneric: r.product_generic || "",
+      documentParts: Array.isArray(r.document_parts) ? r.document_parts : String(r.document_parts || "").split(/[,;\s]+/).filter(Boolean),
+      title: (String(r.text || "").match(/^\[([^|\]]+?)\s+\|/) || [])[1]?.trim() || "",
+      stem: datasheetUrlStem(r.datasheet_url),
+    });
+  }
+  return [...byDoc.values()];
+}
+
 export async function loadDocumentRowsMilvus(documentIds = [], { collection, target } = {}) {
   const ids = [...new Set(documentIds.filter(Boolean))];
   if (!ids.length) return [];
