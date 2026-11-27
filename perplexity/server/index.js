@@ -36,6 +36,7 @@ import {
 } from "./sessionDocCodec.js";
 import {
   companyChromaUsersCollectionName,
+  dedupeSessionTurns as dedupeCompanySessionTurns,
   deleteCompanySession,
   ensureCompanyUser,
   loadCompanySessionsFromChroma,
@@ -51,6 +52,9 @@ import {
   createCompanyUser,
   getCompanyUserByEmail,
   getCompanyUserById,
+  deleteCompanySessionMongo,
+  loadCompanySessionsMongo,
+  saveCompanySessionMongo,
   touchCompanyUserLogin,
   updateCompanyUserPlan,
   usesCompanyMongoUsers,
@@ -483,18 +487,25 @@ function companyAuthError(res, err, fallback) {
  * accounts: an account created there earlier lives in the shared store. Move
  * it (same id, so its chat history stays) when the password matches AND the
  * company's Chroma users collection shows it belongs to this site.
+ *
+ * Littelfuse always signed in against the shared store (it had no users
+ * collection of its own), so a matching shared account moves on password alone.
  */
+const SHARED_STORE_ACCOUNT_CLIENTS = new Set(["litt_0259c6c4"]);
+
 async function migrateLegacyCompanyUser(clientId, email, password) {
   const legacy = await getUserByEmail(email);
   if (!legacy?.passwordHash) return null;
   if (!(await bcrypt.compare(password, legacy.passwordHash))) return null;
-  const store = companyQueryLogStore(clientId);
-  if (!store?.users) return null;
-  try {
-    const hit = await store.users.get({ ids: [legacy.id] });
-    if (!hit?.ids?.length) return null;
-  } catch {
-    return null;
+  if (!SHARED_STORE_ACCOUNT_CLIENTS.has(clientId)) {
+    const store = companyQueryLogStore(clientId);
+    if (!store?.users) return null;
+    try {
+      const hit = await store.users.get({ ids: [legacy.id] });
+      if (!hit?.ids?.length) return null;
+    } catch {
+      return null;
+    }
   }
   const created = await createCompanyUser(clientId, { ...legacy, migratedFrom: "shared_user_store" });
   if (created.user) console.log(`[companyUsers] migrated ${legacy.id} into ${companyUsersCollectionName(clientId)}`);
@@ -969,6 +980,27 @@ app.post("/api/company/sessions/save", authMiddleware, async (req, res) => {
       return res.status(401).json({ error: "Please sign in again for this site." });
     }
     const store = await resolveCompanyStore(clientId);
+    if (usesCompanyMongoUsers(clientId)) {
+      // Miller / SEI / Littelfuse: threads live in Mongo next to the accounts,
+      // so they survive restarts / deploys even when Chroma is unreachable.
+      const sessionData = {
+        ...session,
+        id: normalizeCompanySessionId(session.id),
+        messages: dedupeCompanySessionTurns(Array.isArray(session.messages) ? session.messages : []),
+      };
+      const saved = await saveCompanySessionMongo(clientId, req.user.id, sessionData);
+      if (store?.sessions) {
+        // Best-effort copy for the Chroma-based admin views; never blocks the save.
+        saveCompanySession({
+          clientId,
+          sessionsCollection: store.sessions,
+          userId: req.user.id,
+          getEmbedding,
+          sessionData,
+        }).catch((e) => console.warn(`[${clientId}] Chroma session copy failed:`, e.message));
+      }
+      return res.json({ message: "Session saved", session: saved });
+    }
     if (!store?.sessions) {
       return res.status(503).json({ error: "Company session storage is not configured" });
     }
@@ -991,6 +1023,7 @@ app.post("/api/company/sessions/save", authMiddleware, async (req, res) => {
     });
     return res.json({ message: "Session saved", session: saved });
   } catch (err) {
+    if (err instanceof CompanyUserStoreUnavailable) return res.status(503).json({ error: err.message });
     console.error("Company session save error:", err);
     return res.status(500).json({ error: "Failed to save session" });
   }
@@ -1007,6 +1040,13 @@ app.delete("/api/company/sessions/:sessionId", authMiddleware, async (req, res) 
       return res.status(401).json({ error: "Please sign in again for this site." });
     }
     const store = await resolveCompanyStore(clientId);
+    if (usesCompanyMongoUsers(clientId)) {
+      await deleteCompanySessionMongo(clientId, req.user.id, normalizeCompanySessionId(sessionId));
+      if (store?.sessions) {
+        deleteCompanySession({ clientId, sessionsCollection: store.sessions, userId: req.user.id, sessionId }).catch(() => {});
+      }
+      return res.json({ message: "Session deleted", id: sessionId });
+    }
     if (!store?.sessions) {
       return res.status(503).json({ error: "Company session storage is not configured" });
     }
@@ -1033,6 +1073,21 @@ app.get("/api/company/sessions", authMiddleware, async (req, res) => {
       return res.status(401).json({ error: "Please sign in again for this site." });
     }
     const store = await resolveCompanyStore(clientId);
+    if (usesCompanyMongoUsers(clientId)) {
+      const sessions = await loadCompanySessionsMongo(clientId, req.user.id);
+      if (store?.sessions) {
+        // Threads saved before the Mongo switch (Chroma only) still come back.
+        const have = new Set(sessions.map((s) => s.id));
+        const older = await loadCompanySessionsFromChroma({
+          clientId,
+          sessionsCollection: store.sessions,
+          userId: req.user.id,
+        }).catch(() => []);
+        for (const s of older) if (s?.id && !have.has(s.id)) sessions.push(s);
+        sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      }
+      return res.json({ sessions });
+    }
     if (!store?.sessions) {
       return res.json({ sessions: [] });
     }

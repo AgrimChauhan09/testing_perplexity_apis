@@ -1293,7 +1293,9 @@ export async function streamProTierAnswer({
         return null;
       });
       // Every series the user names is missing from the index → say so (no invented specs).
-      if (!lfDocTurn && aeIntent?.intent !== "conversational") {
+      // Only on the Milvus tiers: Standard answers from web search (Serper), so
+      // "not in the indexed datasheets" is no reason to stop it there.
+      if (!lfDocTurn && aeIntent?.intent !== "conversational" && resolveAeRetrievalMode(requestPayload) === "milvus_rag") {
         lfDocTurn = await answerLittelfuseUnknownSeries({ userQuery, intent: aeIntent }).catch((err) => {
           console.warn("[Littelfuse docs] unknown-series check failed:", err?.message || err);
           return null;

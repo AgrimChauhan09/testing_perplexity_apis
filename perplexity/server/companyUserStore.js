@@ -6,11 +6,12 @@
  *
  *   miller_mmic_users        (client_id "miller-mmic")
  *   sei_electronics_users    (client_id "sei-electronics")
+ *   litt_0259c6c4_users      (client_id "litt_0259c6c4", Littelfuse)
  *
  * Same database as the usage dashboard (USAGE_MONGODB_URI / MONGODB_URI,
  * MONGODB_DB_NAME). Advanced Energy and Rochester keep the shared user store
  * (userStore.js). Which clients use Mongo accounts: COMPANY_MONGO_USER_CLIENTS
- * (comma list, default "miller-mmic,sei-electronics").
+ * (comma list, default "miller-mmic,sei-electronics,litt_0259c6c4").
  *
  * Document: { _id: userId, email (unique per collection), passwordHash,
  *             firstName, lastName, plan, clientId, createdAt, lastLoginAt }
@@ -18,7 +19,7 @@
 import { MongoClient } from "mongodb";
 import { normalizeUserPlan } from "./userStore.js";
 
-const DEFAULT_CLIENTS = "miller-mmic,sei-electronics";
+const DEFAULT_CLIENTS = "miller-mmic,sei-electronics,litt_0259c6c4";
 
 let db = null;
 let connecting = null;
@@ -164,4 +165,85 @@ export async function updateCompanyUserPlan(clientId, userId, plan) {
   const col = await usersCollection(clientId);
   await col.updateOne({ _id: String(userId) }, { $set: { plan: normalizeUserPlan(plan) } });
   return getCompanyUserById(clientId, userId);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Chat threads for the same company sites (Miller, SEI, Littelfuse …).       */
+/*                                                                           */
+/* One Mongo document per thread in <client>_sessions (same database as the  */
+/* accounts), so a thread saved locally is there after a deploy and at the   */
+/* next sign-in. Chroma *_sessions is only a fallback for older data.        */
+/* ------------------------------------------------------------------------- */
+
+/** "miller-mmic" → "miller_mmic_sessions". */
+export function companySessionsCollectionName(clientId) {
+  return companyUsersCollectionName(clientId).replace(/_users$/, "_sessions");
+}
+
+const sessionsIndexed = new Set();
+
+async function sessionsCollection(clientId) {
+  const d = await getDb();
+  const name = companySessionsCollectionName(clientId);
+  const col = d.collection(name);
+  if (!sessionsIndexed.has(name) && typeof col.createIndex === "function") {
+    sessionsIndexed.add(name);
+    col.createIndex({ userId: 1, createdAt: -1 }).catch((err) => {
+      sessionsIndexed.delete(name);
+      console.warn(`[companySessions] index create failed on ${name}:`, err.message);
+    });
+  }
+  return col;
+}
+
+function sessionDocId(userId, sessionId) {
+  return `${String(userId)}::${String(sessionId)}`;
+}
+
+function sessionFromDoc(doc) {
+  return {
+    id: doc.sessionId,
+    userId: doc.userId,
+    title: doc.title || "Untitled project",
+    createdAt: Number(doc.createdAt) || Date.now(),
+    pinned: Boolean(doc.pinned),
+    messages: Array.isArray(doc.messages) ? doc.messages : [],
+  };
+}
+
+/** Upsert one thread ({ id, title, createdAt, pinned, messages }) for a user. */
+export async function saveCompanySessionMongo(clientId, userId, session) {
+  const col = await sessionsCollection(clientId);
+  const messages = Array.isArray(session?.messages) ? session.messages : [];
+  const doc = {
+    sessionId: String(session.id),
+    userId: String(userId),
+    clientId,
+    title: String(session?.title || "Untitled project").slice(0, 200),
+    createdAt: Number(session?.createdAt) || Date.now(),
+    pinned: Boolean(session?.pinned),
+    messages,
+    updatedAt: Date.now(),
+  };
+  const _id = sessionDocId(userId, doc.sessionId);
+  try {
+    await col.replaceOne({ _id }, doc, { upsert: true });
+  } catch (err) {
+    // Mongo's 16 MB document limit: keep every answer, drop sources/related.
+    if (!/too large|BSONObjectTooLarge|16793600/i.test(String(err?.message || "")) && err?.code !== 10334) throw err;
+    doc.messages = messages.map((m) => ({ ...m, sources: [], related: [] }));
+    await col.replaceOne({ _id }, doc, { upsert: true });
+  }
+  return sessionFromDoc(doc);
+}
+
+export async function loadCompanySessionsMongo(clientId, userId) {
+  const col = await sessionsCollection(clientId);
+  const docs = await col.find({ userId: String(userId) }).sort({ createdAt: -1 }).toArray();
+  return docs.map(sessionFromDoc);
+}
+
+export async function deleteCompanySessionMongo(clientId, userId, sessionId) {
+  const col = await sessionsCollection(clientId);
+  await col.deleteOne({ _id: sessionDocId(userId, sessionId) });
 }

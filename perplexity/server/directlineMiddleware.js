@@ -350,10 +350,11 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const datasheetRag = Boolean(ragProfile);
         if (datasheetRag) {
           enterRagProfile(ragProfile);
-          // Tiers: Standard = web search API + LLM; Pro = Milvus datasheet RAG
-          // + LLM (web search only as a fallback); Max = Perplexity Agent API.
+          // Tiers: Standard = web search API (Serper) + LLM; Pro = Milvus datasheet
+          // RAG + LLM (web search only as a fallback); Max = Perplexity Agent API.
+          // Milvus runs ONLY on Pro.
           const ragTier = normalizeSearchMode(requestPayload.search_mode || requestPayload.searchMode);
-          requestPayload.ae_retrieval_mode = ragTier === "standard" ? "web" : "milvus_rag";
+          requestPayload.ae_retrieval_mode = ragTier === "pro" ? "milvus_rag" : "web";
         }
         // "RAG Milvus" mode works like Rochester: evidence comes only from our
         // own datasheet RAG, so no Serper / Perplexity search key is required.
