@@ -384,8 +384,12 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         }
         res.statusCode = 200;
         res.setHeader("Content-Type", "text/event-stream");
-        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
         res.setHeader("Connection", "keep-alive");
+        // Proxies in front of the deploy (nginx / CDN) must not buffer the SSE
+        // stream: Max (Agent API) sends no text for ~30-60 s, only heartbeats.
+        res.setHeader("X-Accel-Buffering", "no");
+        if (typeof res.flushHeaders === "function") res.flushHeaders();
         res.write(": connected\n\n");
         const heartbeat = setInterval(() => {
           try { res.write(": keepalive\n\n"); } catch (_) {}

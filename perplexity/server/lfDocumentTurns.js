@@ -280,8 +280,34 @@ const SPEC_SYMBOL_RE = /^(?:I[DCSFT]M?|IDSS|IGSS|V(?:DS|GS|CE|CES|GE|RRM|DRM|BR|
  * series the user names is unknown — no catalogue key and not printed in any
  * datasheet — reply that plainly and point to the closest indexed names.
  */
-export async function answerLittelfuseUnknownSeries({ userQuery = "", intent = null } = {}) {
+/**
+ * Lookup spellings for a classifier product name: "EV1K series fuses" → EV1K;
+ * "HV PDU" → HV-PDU, HVPDU, PDU. Milvus text lookup only takes one token.
+ */
+function lookupVariants(name = "") {
+  const clean = String(name)
+    .replace(/\b(?:series|family|parts?|fuses?|diodes?|devices?|modules?|components?|products?|units?|relays?|switch(?:es)?|varistors?|thyristors?|mosfets?|igbts?)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const tokens = clean.split(" ").filter(Boolean);
+  const out = new Set();
+  if (tokens.length > 1) {
+    out.add(tokens.join("-"));
+    out.add(tokens.join(""));
+  }
+  for (const t of tokens) {
+    const w = t.replace(/[^A-Za-z0-9\-/#.+]/g, "");
+    if (w.length >= 3 && (/\d/.test(w) || /^[A-Z0-9-]+$/.test(w)) && !NOT_SERIES_WORD.has(w.toUpperCase())) out.add(w);
+  }
+  return [...out].filter((v) => /^[A-Za-z0-9][A-Za-z0-9\-/#.+]*$/.test(v));
+}
+
+export async function answerLittelfuseUnknownSeries({ userQuery = "", intent = null, messages = [] } = {}) {
   if (currentRagProfile().id !== "littelfuse") return null;
+  // A follow-up about parts OUR previous answer named ("which of those …") is
+  // never "unknown": that answer was built from the indexed datasheets.
+  const priorTurns = Array.isArray(messages) ? messages.slice(0, -1) : [];
+  const prior = keyOf(priorTurns.filter((m) => m?.role === "assistant").map(messageText).join(" "));
   const q = String(userQuery || "");
   const named = new Set();
   for (const p of intent?.products || []) named.add(String(p).trim());
@@ -298,13 +324,24 @@ export async function answerLittelfuseUnknownSeries({ userQuery = "", intent = n
   const unknown = [];
   for (const n of names) {
     if (byKey.has(keyOf(n)) || aeCatalogSeries(n)) return null;
-    // "Unknown" is decided by the Milvus chunks alone: the name printed in any
+    const variants = lookupVariants(n);
+    if (prior && [n, ...variants].some((v) => keyOf(v).length >= 3 && prior.includes(keyOf(v)))) return null;
+    // A name we cannot look up as one token: never claim it is missing.
+    if (!variants.length) return null;
+    // "Unknown" is decided by the Milvus chunks alone: any spelling printed in an
     // indexed chunk → normal RAG answer. A failed lookup never blocks the answer.
     let printed = true;
     try {
       const { findPartTextHitsMilvus } = await milvusModule();
-      printed = (await findPartTextHitsMilvus(n, { target: currentRagProfile().milvusTarget })).length > 0;
+      printed = false;
+      for (const v of variants) {
+        if ((await findPartTextHitsMilvus(v, { target: currentRagProfile().milvusTarget })).length) {
+          printed = true;
+          break;
+        }
+      }
     } catch (err) {
+      printed = true;
       console.warn("[Littelfuse docs] unknown-series check skipped:", err?.message || err);
     }
     if (printed) return null;
