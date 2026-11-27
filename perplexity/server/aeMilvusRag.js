@@ -77,9 +77,11 @@ function aeSeriesIndex(profile = currentRagProfile()) {
   let seriesIndex = seriesIndexes.get(profile.id);
   if (seriesIndex) return seriesIndex;
   seriesIndex = new Map();
-  seriesIndexes.set(profile.id, seriesIndex);
   try {
-    const rows = JSON.parse(fs.readFileSync(profile.mappingPath, "utf8")).mapping || [];
+    // Crawler mapping when present, else the Milvus-built document index (deploy).
+    const rows = aeDocumentIndex(profile);
+    // Not loaded yet (Milvus index still warming): do not cache an empty index.
+    if (rows.length) seriesIndexes.set(profile.id, seriesIndex);
     for (const r of rows) {
       const name = String(r.series || r.productName || "").trim();
       if (!name) continue;
@@ -164,8 +166,17 @@ export function aeRequestedSeries(query = "") {
   for (const m of q.matchAll(/\b([A-Z]{2,6}\d{2,5}[A-Z]{0,3})\b/g)) {
     if (!notSeries.test(m[1])) return m[1];
   }
-  const cand = extractPartCandidates(q, { max: 3 }).find((c) => !notSeries.test(String(c).toUpperCase()));
+  // A requirement value ("32V", "20A", "600W", "5mΩ") is never a series: as the MPN
+  // filter it scoped "automotive fuse 20 A 32 V DC" to one shunt document.
+  const cand = extractPartCandidates(q, { max: 3 }).find((c) => !notSeries.test(String(c).toUpperCase()) && !isValueUnitToken(c));
   return cand || "";
+}
+
+/** Value + unit tokens: "32V", "32VDC", "20A", "600W", "2.5mA", "10kA", "5mΩ", "125°C". */
+const VALUE_UNIT_TOKEN_RE =
+  /^[±+]?\d+(?:[.,]\d+)?(?:-\d+(?:\.\d+)?)?\s*(?:v(?:ac|dc|rms)?|kv|mv|a(?:ac|dc)?|ma|ka|ua|µa|w|kw|mw|j|kj|mj|hz|khz|mhz|ghz|Ω|ohms?|mΩ|kΩ|mohms?|kohms?|uf|µf|μf|nf|pf|mh|uh|µh|nh|°c|degc|mm|cm|ms|us|µs|ns|db|lux|%|pcs)$/i;
+export function isValueUnitToken(token = "") {
+  return VALUE_UNIT_TOKEN_RE.test(String(token).replace(/\s+/g, ""));
 }
 
 function pageLabel(r) {
@@ -221,7 +232,9 @@ export function aeMilvusRowToSearchResult(r) {
 
 // Spec values with units in a question ("10 µF", "3%", "440 V"). A value after
 // "below / under / max of / at least …" is a bound, not an exact cell value.
-const SPEC_VALUE_RE = /(\d+(?:\.\d+)?)\s*(µf|μf|uf|mfd|microfarads?|nf|pf|%|v(?:ac|dc)?|volts?|a|amps?|ma|w|watts?|hz|ohms?|Ω|j|joules?|ka)(?![a-z])/gi;
+// Units a Littelfuse question may state: V / kV / mV, A / mA / kA, W / kW, J, Hz…GHz,
+// Ω / mΩ / kΩ (RDS(on), shunts), µF…pF, µH / mH (inductors), °C (temperature), %.
+const SPEC_VALUE_RE = /(\d+(?:\.\d+)?)\s*(µf|μf|uf|mfd|microfarads?|nf|pf|%|kv|mv|v(?:ac|dc|rms)?|volts?|ka|ma|a|amps?|kw|mw|w|watts?|ghz|mhz|khz|hz|mΩ|kΩ|mohms?|kohms?|ohms?|Ω|mh|µh|μh|uh|nh|j|joules?|°c|degc)(?![a-z])/gi;
 const BOUND_BEFORE_RE = /(below|under|less\s+than|lower\s+than|smaller\s+than|at\s+most|up\s+to|not\s+exceeding|no\s+more\s+than|max(?:imum)?\s+of|above|over|more\s+than|greater\s+than|higher\s+than|at\s+least|min(?:imum)?\s+of|<=?|≤|>=?|≥)\s*$/i;
 // Ranges ("between 3–6%", "10-20 µF", "12 to 24 V", "between 10 and 20 uF") are a
 // min + max bound, never two exact values.
@@ -396,8 +409,40 @@ const ROW_QUERY_STOPWORDS = new Set(
  * documents and put first the chunks whose ONE table row carries all asked
  * numbers and the most asked words. Milvus only — no mapping file.
  */
-async function addDocumentRowChunks(query, rows, { target, maxDocs = 5, max = 2 } = {}) {
-  const { eq } = querySpecRequirements(query);
+// Unit → pattern of how a datasheet prints it ("32V", "32 VDC", "32 Volt", "600 W", "50 kA", "5 mΩ").
+function unitPattern(unit = "") {
+  const u = String(unit).toLowerCase();
+  if (/^(ka)$/.test(u)) return "ka";
+  if (/^(ma)$/.test(u)) return "ma";
+  if (/^(kv)$/.test(u)) return "kv";
+  if (/^(mv)$/.test(u)) return "mv";
+  if (/^v|^volt/.test(u)) return "v(?:ac|dc|rms|olts?)?";
+  if (/^a|^amp/.test(u)) return "a(?:mps?)?";
+  if (/^(kw)$/.test(u)) return "kw";
+  if (/^w|^watt/.test(u)) return "w(?:atts?)?";
+  if (/^j|^joule/.test(u)) return "j(?:oules?)?";
+  if (/hz$/.test(u)) return u;
+  if (/^(mΩ|mohms?)$/.test(u)) return "(?:mΩ|m\\s?ohms?)";
+  if (/^(kΩ|kohms?)$/.test(u)) return "(?:kΩ|k\\s?ohms?)";
+  if (/ohm|Ω/.test(u)) return "(?:Ω|ohms?)";
+  if (/f$/.test(u)) return `${u.replace(/[µμu]/, "[µμu]")}`;
+  if (u === "%") return "%";
+  return u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Values printed WITH their unit anywhere in a document (title, header, ratings table). */
+function documentValues(text = "", withUnit = []) {
+  const found = new Set();
+  const t = String(text);
+  for (const { value, unit } of withUnit) {
+    const re = new RegExp(`(?<![\\d.])${value.replace(".", "\\.")}(?:\\.0+)?\\s*${unitPattern(unit)}(?![a-z])`, "i");
+    if (re.test(t)) found.add(value);
+  }
+  return found;
+}
+
+async function addDocumentRowChunks(query, rows, { target, maxDocs = 6, max = 3 } = {}) {
+  const { eq, withUnit = [] } = querySpecRequirements(query);
   if (!eq.length || !rows.length) return rows;
   const words = [...new Set((String(query).toLowerCase().match(/[a-z][a-z-]{2,}/g) || []).filter((w) => !ROW_QUERY_STOPWORDS.has(w)))];
   const docIds = [...new Set(rows.map((r) => r.documentId).filter(Boolean))].slice(0, maxDocs);
@@ -405,21 +450,41 @@ async function addDocumentRowChunks(query, rows, { target, maxDocs = 5, max = 2 
   const { loadDocumentRowsMilvus } = await milvusModule();
   const chunks = await loadDocumentRowsMilvus(docIds, { target });
   const productUrlByDoc = new Map(rows.filter((r) => r.productUrl).map((r) => [r.documentId, r.productUrl]));
-  const scoreLine = (line) => {
+  // Series-level ratings (32 V on a blade-fuse datasheet, 600 W on a TVS datasheet)
+  // are printed once per document, not in each part's row.
+  const docText = new Map();
+  for (const c of chunks) {
+    const id = c.metadata?.documentId;
+    docText.set(id, `${docText.get(id) || ""}\n${c.text || ""}`);
+  }
+  const docVals = new Map([...docText].map(([id, t]) => [id, documentValues(t, withUnit)]));
+  // Same quantity, other unit in the table column: 500 mA ↔ 0.5 A.
+  const alts = new Map(eq.map((v) => [v, new Set([v])]));
+  for (const { value, unit } of withUnit) {
+    const n = Number(value);
+    if (/^ma$/i.test(unit)) alts.get(value)?.add(String(n / 1000));
+    if (/^a(mps?)?$/i.test(unit) && n < 10) alts.get(value)?.add(String(n * 1000));
+  }
+  const inLine = (v, nums) => [...(alts.get(v) || [v])].some((x) => nums.has(x));
+  const scoreLine = (line, docId) => {
     if (!line.includes("|")) return -1;
     const nums = new Set(rowNumbers(line));
-    if (!eq.every((v) => nums.has(v))) return -1;
+    const inRow = eq.filter((v) => inLine(v, nums));
+    if (!inRow.length) return -1;
+    const dv = docVals.get(docId) || new Set();
+    // every asked value: in this row, or (series-level) printed in the document
+    if (!eq.every((v) => inLine(v, nums) || dv.has(v))) return -1;
     const low = line.toLowerCase();
-    return words.filter((w) => new RegExp(`(?<![a-z])${w}(?![a-z])`).test(low)).length;
+    return inRow.length * 3 + words.filter((w) => new RegExp(`(?<![a-z])${w}(?![a-z])`).test(low)).length;
   };
-  const bestScore = (text) => Math.max(-1, ...String(text || "").split("\n").map(scoreLine));
+  const bestScore = (text, docId) => Math.max(-1, ...String(text || "").split("\n").map((l) => scoreLine(l, docId)));
   // What the current evidence already covers: only add chunks with a better row.
-  const haveBest = Math.max(-1, ...rows.map((r) => bestScore(r.snippet)));
+  const haveBest = Math.max(-1, ...rows.map((r) => bestScore(r.snippet, r.documentId)));
   const have = new Set(rows.map((r) => r.chunkId));
   const found = [];
   for (const c of chunks) {
     if (have.has(c.chunk_id)) continue;
-    const score = bestScore(c.text);
+    const score = bestScore(c.text, c.metadata?.documentId);
     if (score < 0 || score <= haveBest) continue;
     const md = c.metadata || {};
     found.push({
@@ -499,7 +564,7 @@ export function lfProductTypeDocs(query = "") {
  * Top datasheet chunks for an AE question. Never throws — a Milvus outage
  * falls back to the web-search evidence path.
  */
-export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv("MILVUS_TOP_K", 6)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)), series: seriesHint = "" } = {}) {
+export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv("MILVUS_TOP_K", 6)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)), series: seriesHint = "", altQuery = "" } = {}) {
   const profile = currentRagProfile();
   const q = normalizeAeQuery(query);
   if (!q) return { rows: [], ms: 0, error: null };
@@ -520,9 +585,22 @@ export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv
       topK: Math.min(Math.max(1, topK), 12),
       target: profile.milvusTarget,
     });
+    // Selection questions ("suggest a fuse with 20 A and 32 V DC") match datasheet
+    // tables poorly as typed; the classifier's datasheet-worded query ("Automotive
+    // blade fuse 32 VDC 20 A") finds the right series. Search both, rewrite first.
+    const alt = normalizeAeQuery(altQuery);
+    const altWork =
+      alt && alt.toLowerCase() !== q.toLowerCase() && !series && !documentIds.length
+        ? searchDatasheetChunks({ query: alt, topK: Math.min(Math.max(1, topK), 12), target: profile.milvusTarget }).catch(() => null)
+        : Promise.resolve(null);
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`${profile.logTag} Milvus timeout after ${timeoutMs} ms`)), timeoutMs));
-    const { results, mpnKey, mpnFiltered } = await Promise.race([work, timeout]);
+    const [{ results, mpnKey, mpnFiltered }, altOut] = await Promise.race([Promise.all([work, altWork]), timeout]);
     let rows = results.map(aeMilvusRowToSearchResult).filter((r) => r.snippet);
+    if (altOut?.results?.length) {
+      const altRows = altOut.results.map(aeMilvusRowToSearchResult).filter((r) => r.snippet);
+      const seen = new Set();
+      rows = [...altRows, ...rows].filter((r) => (seen.has(r.chunkId) ? false : seen.add(r.chunkId))).slice(0, Math.max(topK, 6) + 2);
+    }
     // littelfuse.com test uploads ("PROD-TEST", "TEST-ITEM-WITH-ATTACHEMENT") are not product documents
     if (profile.id === "littelfuse") rows = rows.filter((r) => !isJunkLittelfuseDoc(r.docName));
     let specRows = 0;

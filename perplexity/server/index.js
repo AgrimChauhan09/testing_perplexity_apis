@@ -2006,6 +2006,31 @@ app.listen(PORT, "0.0.0.0", () => {
       });
   }
 
+  // Document index per datasheet-RAG profile: built from Milvus when the crawler
+  // mapping file is not deployed (or AE_DOC_INDEX=milvus), so product-type scoping,
+  // series detection and datasheet links work the same as locally.
+  setTimeout(async () => {
+    try {
+      const fsMod = await import("node:fs");
+      const { RAG_PROFILES } = await import("./ragProfile.js");
+      const { warmAeDocumentIndex } = await import("./aeConversation.js");
+      const force = /^milvus$/i.test(String(process.env.AE_DOC_INDEX || "").trim());
+      for (const profile of Object.values(RAG_PROFILES)) {
+        if (!profile?.milvusTarget) continue;
+        const hasMapping = (() => {
+          try {
+            return fsMod.statSync(profile.mappingPath).isFile();
+          } catch {
+            return false;
+          }
+        })();
+        if (force || !hasMapping) await warmAeDocumentIndex(profile);
+      }
+    } catch (err) {
+      console.warn("[doc index] warm-up failed:", err?.message || err);
+    }
+  }, 1_000);
+
   // AE Pro warm-up: one real Milvus RAG search loads the exact models the first
   // user query needs (bge-small query embedder, fp32 BGE reranker, Zilliz
   // client). Without it the first AE question paid ~10 s of model loading on
