@@ -56,7 +56,9 @@ export function normalizeAeQuery(query = "") {
 function joinAeModelNames(query = "") {
   return String(query)
     // Not when the number continues ("Trek 20/20C-HS", "IGA 6/23", "5.2").
-    .replace(/\b([A-Za-z]{2,6})[\s-]+(\d{2,5}[A-Za-z]{0,3})\b(?![/.\d-])/g, (m, a, b) => {
+    .replace(/\b([A-Za-z]{2,6})[\s-]+(\d{2,5}[A-Za-z]{0,3})\b(?![/.\d-])/g, (m, a, b, off, str) => {
+      // A value with its unit ("fuse 24 V", "diode 600 W") is not a model name ("FUSE24").
+      if (/^\d+$/.test(b) && /^\s*(?:[kmµuμn]?(?:v|a|w|j|hz|Ω|ohms?|f|h)(?:ac|dc|rms)?|°c|%|volts?|amps?|watts?)\b/i.test(str.slice(off + m.length))) return m;
       // Keep ordinary words + numbers ("over 300", "class 2") untouched.
       if (/^(over|under|than|class|type|ip|iec|en|ul|mil|std|vita|at|to|of|for|and|with|up|from|watt|watts|volt|volts|series|model|page)$/i.test(a)) return m;
       // Parameter / comparison words before a value ("power 1500 W", "below 710 V") are not model names.
@@ -321,7 +323,12 @@ export function querySpecValues(query = "") {
 function rowNumbers(line) {
   return line
     .split("|")
-    .map((c) => (c.trim().match(/^[±+]?(\d+(?:\.\d+)?)\s*(?:%|[a-zµμΩ ]{0,6})$/i) || [])[1])
+    .flatMap((c) => {
+      // Dual capacitor cell "35+1" holds two values.
+      const dual = c.trim().match(/^(\d+(?:\.\d+)?)\s*\+\s*(\d+(?:\.\d+)?)\s*(?:[a-zµμ]{0,4})$/i);
+      if (dual) return [dual[1], dual[2]];
+      return [(c.trim().match(/^[±+]?(\d+(?:\.\d+)?)\s*(?:%|[a-zµμΩ ]{0,6})$/i) || [])[1]];
+    })
     .filter(Boolean)
     .map((n) => String(Number(n)));
 }
@@ -511,8 +518,130 @@ async function addDocumentRowChunks(query, rows, { target, maxDocs = 6, max = 3 
   return [...extra, ...rows];
 }
 
+/**
+ * Littelfuse capacitors (HCK motor-run): one datasheet whose ordering rows
+ * ("Dual | 35+1 | 3% | 440 | 50/60 | CAP-35/1/440R | HCKS350D010R440850Z") are spread
+ * over pages 2-9. Vector search returned only some pages: 35+1 µF was "not listed",
+ * an oval request got the round CAP-70/5/440R, a range missed the oval rows and the
+ * writer invented CAP-17.5/440R. Read every ordering row of the capacitor datasheet(s),
+ * filter them deterministically and put the result first as a CATALOGUE MATCH row.
+ * Case comes from the catalog number: "…R" = round, otherwise oval.
+ */
+const CAP_ROW_RE = /^\s*\|?\s*(Single|Dual)\s*\|\s*(\d+(?:\.\d+)?)(?:\s*\+\s*(\d+(?:\.\d+)?))?\s*\|\s*±?(\d+(?:\.\d+)?)\s*%\s*\|\s*(\d+)\s*\|\s*([\d/]+)\s*\|\s*(CAP-[A-Za-z0-9./-]+)\s*\|\s*([A-Z0-9]+)/i;
+
+async function addCapacitorCatalogMatch(query, rows, { target } = {}) {
+  const q = String(query || "");
+  if (!/\bcapacitors?\b|\bµf\b|\bμf\b|\buf\b|\bmfd\b/i.test(q)) return rows;
+  const { eq, ranges, withUnit = [] } = querySpecRequirements(q);
+  const capRange = ranges.find((r) => /f|mfd/i.test(r.unit));
+  const tolRange = ranges.find((r) => r.unit === "%");
+  const capVals = withUnit.filter((x) => /f|mfd/i.test(x.unit)).map((x) => Number(x.value));
+  const dualAsk = q.match(/(\d+(?:\.\d+)?)\s*\+\s*(\d+(?:\.\d+)?)\s*(?:µf|μf|uf|mfd)/i);
+  if (!capRange && !capVals.length) return rows;
+  const volt = withUnit.find((x) => /^v/i.test(x.unit));
+  const tol = withUnit.find((x) => x.unit === "%");
+  const docIds = [
+    ...new Set(
+      rows
+        .filter((r) => /capacitor|hck/i.test(`${r.docName || ""} ${r.series || ""}`))
+        .map((r) => r.documentId)
+        .filter(Boolean)
+    ),
+  ].slice(0, 2);
+  if (!docIds.length) return rows;
+  const { loadDocumentRowsMilvus } = await milvusModule();
+  const chunks = await loadDocumentRowsMilvus(docIds, { target });
+  const byCatalog = new Map();
+  for (const c of chunks) {
+    for (const line of String(c.text || "").split("\n")) {
+      const m = line.match(CAP_ROW_RE);
+      if (!m) continue;
+      const [, construction, c1, c2, tolerance, voltage, freq, catalog, ordering] = m;
+      if (byCatalog.has(catalog)) continue;
+      byCatalog.set(catalog, {
+        construction: construction[0].toUpperCase() + construction.slice(1).toLowerCase(),
+        c1: Number(c1),
+        c2: c2 ? Number(c2) : null,
+        tolerance: Number(tolerance),
+        voltage: Number(voltage),
+        freq,
+        catalog,
+        ordering,
+        kase: /R$/i.test(catalog) ? "Round" : "Oval",
+        page: c.metadata?.page ?? null,
+        chunk: c,
+      });
+    }
+  }
+  const all = [...byCatalog.values()];
+  if (!all.length) return rows;
+  const wantCase = /\boval\b/i.test(q) ? "Oval" : /\bround\b/i.test(q) ? "Round" : "";
+  const wantConstruction = dualAsk || /\bdual\b/i.test(q) ? "Dual" : /\bsingle\b/i.test(q) ? "Single" : "";
+  const fits = (r) => {
+    if (volt && r.voltage !== Number(volt.value)) return false;
+    if (tol && !tolRange && r.tolerance !== Number(tol.value)) return false;
+    if (tolRange && (r.tolerance < Number(tolRange.min) || r.tolerance > Number(tolRange.max))) return false;
+    if (wantCase && r.kase !== wantCase) return false;
+    if (wantConstruction && r.construction !== wantConstruction) return false;
+    if (dualAsk) return r.c1 === Number(dualAsk[1]) && r.c2 === Number(dualAsk[2]);
+    if (capRange) return r.c1 >= Number(capRange.min) && r.c1 <= Number(capRange.max);
+    // one exact capacitance: the single-section part with that value
+    return r.construction === "Single" && capVals.includes(r.c1);
+  };
+  const matched = all
+    .filter(fits)
+    .sort((a, b) => (a.construction === b.construction ? 0 : a.construction === "Single" ? -1 : 1) || a.c1 - b.c1 || (a.c2 ?? 0) - (b.c2 ?? 0) || a.kase.localeCompare(b.kase));
+  const fmt = (r) =>
+    `${r.construction} | ${r.c2 != null ? `${r.c1}+${r.c2}` : r.c1} | ${r.tolerance}% | ${r.voltage} | ${r.freq} | ${r.kase} | ${r.catalog} | ${r.ordering} | p. ${r.page ?? "?"}`;
+  const header = "Construction | Capacitance (µF) | Tolerance | Voltage (V AC) | Frequency (Hz) | Case | Littelfuse catalog number | Ordering number | Page";
+  let body;
+  if (matched.length) {
+    body =
+      `CATALOGUE MATCH — every ordering row of this capacitor datasheet that meets the asked values (${matched.length} of ${all.length} rows checked; Case from the catalog number: suffix R = round case, no R = oval case). ` +
+      `Recommend exactly these rows, all of them, and no other part number.\n${header}\n${matched.slice(0, 40).map(fmt).join("\n")}`;
+  } else {
+    const target1 = dualAsk ? Number(dualAsk[1]) : capRange ? (Number(capRange.min) + Number(capRange.max)) / 2 : capVals[0];
+    const near = all
+      .filter((r) => (!volt || r.voltage === Number(volt.value)) && (!wantCase || r.kase === wantCase))
+      .sort((a, b) => Math.abs(a.c1 - target1) - Math.abs(b.c1 - target1))
+      .slice(0, 4);
+    body =
+      `CATALOGUE MATCH — NO ordering row of this capacitor datasheet meets every asked value (${all.length} rows checked). Say so in the first sentence; the closest rows are below (name what differs). Case from the catalog number: suffix R = round, no R = oval.\n${header}\n${near.map(fmt).join("\n")}`;
+  }
+  const first = (matched[0] || all[0]).chunk;
+  const md = first.metadata || {};
+  const base = aeMilvusRowToSearchResult({
+    chunk_id: `capacitor-catalog-match:${md.documentId}`,
+    text: first.text,
+    document_id: md.documentId,
+    product_name: md.productName,
+    product_generic: md.productGeneric,
+    section: "Ordering Information",
+    page: (matched[0] || all[0]).page,
+    is_table: true,
+    datasheet_url: md.datasheetUrl,
+  });
+  const header0 = (String(first.text || "").match(/^\[[^\]]*\]/) || [`[${base.docName}]`])[0];
+  console.info(`[${currentRagProfile().logTag} RAG] capacitor catalogue match`, JSON.stringify({ rows: all.length, matched: matched.map((r) => r.catalog).slice(0, 20) }));
+  return [{ ...base, snippet: `${header0}\n${body}` }, ...rows];
+}
+
 // Littelfuse product types: query words → datasheet file-name pattern.
 const LF_PRODUCT_TYPES = [
+  // Specific families first (checked before the generic relay / switch words).
+  [/\bsurge\s+protective\s+devices?\b|\bspds?\b|\bsurge\s+protection\s+devices?\b/i, /spd|surge-protect/],
+  [/\bthermistors?\b|\btemperature[-\s]+(?:sensors?|probes?)\b|\bthermistor\s+probes?\b|\brtds?\b/i, /thermistor|probe|rtd|temperature-sensor/],
+  [/\breed\s+(?:switch(?:es)?|sensors?|relays?)\b/i, /reed/],
+  [/\bignition\s+switch/i, /ignition/],
+  [/\btoggle\s+switch/i, /toggle/],
+  [/\brocker\s+switch/i, /rocker/],
+  [/\btactile\s+switch|\bkeyswitch/i, /tactile|keyswitch/],
+  [/\bpush\s*buttons?\b/i, /pushbutton/],
+  [/\bgate\s+drivers?\b/i, /gate-driver|ix4\d/],
+  [/\bigbts?\b/i, /igbt/],
+  [/\bsic\s+(?:mosfets?|diodes?|schottky)|\bsilicon\s+carbide\b/i, /sic|lsic/],
+  [/\bthyristors?\b|\bscrs?\b/i, /thyristor/],
+  [/\brectifier\s+(?:diode\s+)?modules?\b|\bdiode\s+modules?\b/i, /diode-module|rectifier|power-semiconductors-vu|power-semiconductors-vbo/],
   [/\bcapacitors?\b/i, /capacitor|hard-start/],
   [/\binductors?\b|\bchokes?\b|\bemi\s+filters?\b/i, /inductor|emi-filter|emc-component/],
   [/\bresistors?\b|\bshunts?\b/i, /resistor|shunt/],
@@ -526,7 +655,8 @@ const LF_PRODUCT_TYPES = [
   [/\bfuse\s*blocks?\b/i, /fuse-?block|fuseblock/],
   [/\bbattery\s+(?:disconnect|switch)/i, /battery-(?:disconnect|switch)|battery-switch/],
   [/\bpilot\s+lights?\b|\bindicators?\b/i, /pilot-light|indicator/],
-  [/\bshunt\s+trip\b|\bdisconnect\s+switch\b|\bpanels?\b/i, /^lps|shunt-trip|panel/],
+  // "panel fuse holder" / "panel disconnect" — not "limited panel space" or "control panel"
+  [/\bshunt\s+trip\b|\bdisconnect\s+switch\b|\bpanel[-\s]+(?:mount(?:ed)?\s+)?(?:fuse|disconnect|switch)/i, /^lps|shunt-trip|panel/],
   [/\bsolenoids?\b/i, /solenoid/],
   [/\bvaristors?\b|\bmovs?\b/i, /varistor|mov/],
   [/\bgas\s+discharge\b|\bgdts?\b/i, /gas-discharge|gdt/],
@@ -564,7 +694,7 @@ export function lfProductTypeDocs(query = "") {
  * Top datasheet chunks for an AE question. Never throws — a Milvus outage
  * falls back to the web-search evidence path.
  */
-export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv("MILVUS_TOP_K", 6)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)), series: seriesHint = "", altQuery = "" } = {}) {
+export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv("MILVUS_TOP_K", 6)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)), series: seriesHint = "", altQuery = "", facetQueries = [], resourceQuestion = false } = {}) {
   const profile = currentRagProfile();
   const q = normalizeAeQuery(query);
   if (!q) return { rows: [], ms: 0, error: null };
@@ -632,7 +762,106 @@ export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv
         }
       }
     }
-    if (profile.id === "littelfuse") {
+    // Category / application questions ("24 V DC control panel with vibration — which
+    // product categories should I prioritize?"): one long query finds one product type
+    // (relays). One search per classifier facet ("surface mount fuse vibration",
+    // "PTC resettable fuse 24 V", "TVS diode 24 V") covers every category.
+    const facets = [...new Set((Array.isArray(facetQueries) ? facetQueries : []).map(normalizeAeQuery).filter(Boolean))].slice(0, 5);
+    let facetRows = 0;
+    if (profile.id === "littelfuse" && facets.length >= 2 && !series && !documentIds.length) {
+      const perFacet = await Promise.all(
+        facets.map(async (f) => {
+          let typeDocs = lfProductTypeDocs(f);
+          // "surface mount fuse 24 V DC vibration": vector search ranks PTC catalogs first;
+          // search the fuse datasheets themselves (~330 sheets: fuse-440, nano2, pico …).
+          if (!typeDocs.length && /\bfuses?\b/i.test(f) && !/\bptcs?\b|resettable|polyfuse|polyswitch|holders?|blocks?/i.test(f)) {
+            typeDocs = aeDocumentIndex().filter((d) => {
+              const s = String(d.localPdfStem || "").toLowerCase();
+              return (
+                d.sha256 &&
+                /(^|[-_])fuses?([-_]|$)|nano2|(^|[-_])pico|(^|[-_])\d*ev(1k)?([-_]|$)|(^|[-_])hev|high-?voltage-fuse|highcurrent/.test(s) &&
+                !/ptc|holder|block|resettable|polyfuse|telenetwork|clip|kit|tester|shunt/.test(s)
+              );
+            }).slice(0, 400);
+          }
+          const out = await searchDatasheetChunks({
+            query: f,
+            ...(typeDocs.length ? { documentIds: typeDocs.map((d) => d.sha256) } : {}),
+            topK: 10,
+            target: profile.milvusTarget,
+          }).catch(() => null);
+          // A protection facet ("varistor 24 V surge") must not bring relay / switch /
+          // transformer sheets that only share the voltage words; a fuse facet must not
+          // bring PTC catalogs or fuse holders, and the other way round.
+          const offTypes = [/relay|switch|pushbutton|transformer|contactor|pilot-light|indicator|solenoid|heater|connector/i];
+          if (/\bfuses?\b/i.test(f) && !/\bptcs?\b|resettable|polyfuse|polyswitch/i.test(f)) offTypes.push(/ptc|polyswitch|resettable|telenetwork|polyfuse/i);
+          if (/\bfuses?\b/i.test(f) && !/holders?|blocks?/i.test(f)) offTypes.push(/holder|fuse-?block|fuseblock/i);
+          const got = (out?.results || [])
+            .map(aeMilvusRowToSearchResult)
+            .filter((r) => r.snippet && !isJunkLittelfuseDoc(r.docName) && offTypes.every((rx) => rx.test(f) || !rx.test(String(r.docName || ""))));
+          // Distinct datasheets first: three series of one category beat three chunks of one sheet.
+          const seenDoc = new Set();
+          const distinct = got.filter((r) => (seenDoc.has(r.documentId) ? false : seenDoc.add(r.documentId)));
+          return [...distinct, ...got.filter((r) => !distinct.includes(r))].slice(0, 3);
+        })
+      );
+      const merged = [];
+      for (let i = 0; i < 3; i++) for (const list of perFacet) if (list[i]) merged.push(list[i]);
+      const seen = new Set();
+      const before = rows.length;
+      rows = [...merged, ...rows.slice(0, 3)].filter((r) => (seen.has(r.chunkId) ? false : seen.add(r.chunkId))).slice(0, 14);
+      facetRows = merged.length;
+      console.info(`[${profile.logTag} RAG] facet search`, JSON.stringify({ facets, perFacet: perFacet.map((l) => l.map((r) => r.docName).join(" | ")), kept: rows.length, before }));
+    }
+    // Littelfuse resource questions (application notes, white papers, guides, fuseology …):
+    // the ingested technical resources answer them — search those documents first.
+    let resourceHits = 0;
+    if (profile.id === "littelfuse" && resourceQuestion && !series && !documentIds.length) {
+      const resourceDocs = aeDocumentIndex().filter(
+        (d) =>
+          d.sha256 &&
+          (/^(?:whitepaper|technicalpaper|applicationnote|guide|catalog|applicationsolutionbrief)$/i.test(String(d.documentType || "").replace(/[^a-z]/gi, "")) ||
+            /\b(?:white paper|technical paper|application note|application brief|guide|catalog)$/i.test(String(d.documentTitle || "")))
+      );
+      const ids = resourceDocs.map((d) => d.sha256);
+      if (ids.length) {
+        // Documents whose title / file name carries the question's topic words
+        // ("battery energy storage", "BESS", "fuseology") — vector search alone ranked
+        // big catalogs above the 5-page BESS white paper.
+        const STOP = /^(?:littelfuse|which|what|that|this|with|from|for|the|and|technical|paper|papers|resource|resources|document|documents|specifically|addresses|address|explain|explains|find|summarize|design|principles|key|each|application|note|notes|white|guide|guides|catalog|comprehensive|circuit|protection)$/i;
+        const words = [...new Set((q.toLowerCase().match(/[a-z][a-z0-9-]{2,}/g) || []).filter((w) => !STOP.test(w)))];
+        // "BESS", "BESSs", "SPD", "TVS" — topic acronyms count double
+        const acronyms = (q.match(/\b[A-Z]{3,6}s?\b/g) || []).map((a) => a.replace(/s$/, "").toLowerCase());
+        const topical = resourceDocs
+          .map((d) => {
+            const name = `${d.documentTitle || ""} ${d.localPdfStem || ""}`.toLowerCase();
+            const hits = words.filter((w) => name.includes(w.replace(/s$/, ""))).length + acronyms.filter((a) => new RegExp(`(?:^|[^a-z])${a}s?(?:[^a-z]|$)`).test(name)).length * 2;
+            return { d, hits };
+          })
+          .filter((x) => x.hits >= 2)
+          .sort((a, b) => b.hits - a.hits)
+          .slice(0, 8)
+          .map((x) => x.d.sha256);
+        const askedKind = /white\s*paper|technical\s+paper/i.test(q) ? /(?:white|technical) paper/i : /application\s+note|app\s+note/i.test(q) ? /application note/i : /guide/i.test(q) ? /guide/i : /catalog/i.test(q) ? /catalog/i : null;
+        const [out, topicOut] = await Promise.all([
+          searchDatasheetChunks({ query: q, documentIds: ids.slice(0, 400), topK: 10, target: profile.milvusTarget }).catch(() => null),
+          topical.length ? searchDatasheetChunks({ query: q, documentIds: topical, topK: 6, target: profile.milvusTarget }).catch(() => null) : Promise.resolve(null),
+        ]);
+        const topicalSet = new Set(topical);
+        const got = [...(topicOut?.results || []), ...(out?.results || [])].map(aeMilvusRowToSearchResult).filter((r) => r.snippet);
+        // topic-named documents first, then the asked document kind, then vector order
+        const rank = (r) => (topicalSet.has(r.documentId) ? 2 : 0) + (askedKind && askedKind.test(r.docName || "") ? 1 : 0);
+        const ordered = got.map((r, i) => ({ r, i })).sort((a, b) => rank(b.r) - rank(a.r) || a.i - b.i).map((x) => x.r);
+        const seenDoc = new Set();
+        const distinct = ordered.filter((r) => (seenDoc.has(r.documentId) ? false : seenDoc.add(r.documentId)));
+        const picked = [...distinct, ...ordered.filter((r) => !distinct.includes(r))].slice(0, 6);
+        const seen = new Set();
+        rows = [...picked, ...rows].filter((r) => (seen.has(r.chunkId) ? false : seen.add(r.chunkId))).slice(0, 14);
+        resourceHits = picked.length;
+        console.info(`[${profile.logTag} RAG] resource search`, JSON.stringify({ resources: ids.length, picked: picked.map((r) => r.docName) }));
+      }
+    }
+    if (profile.id === "littelfuse" && !facetRows && !resourceHits) {
       const before = rows.length;
       rows = await addSpecRowChunks(q, rows, { target: profile.milvusTarget }).catch((err) => {
         console.warn(`[${profile.logTag} RAG] spec-row expansion failed:`, err?.message || err);
@@ -644,6 +873,12 @@ export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv
         return rows;
       });
       specRows = rows.length - before;
+    }
+    if (profile.id === "littelfuse") {
+      rows = await addCapacitorCatalogMatch(q, rows, { target: profile.milvusTarget }).catch((err) => {
+        console.warn(`[${profile.logTag} RAG] capacitor catalogue match failed:`, err?.message || err);
+        return rows;
+      });
     }
     console.info(
       `[${profile.logTag} RAG] milvus retrieve`,

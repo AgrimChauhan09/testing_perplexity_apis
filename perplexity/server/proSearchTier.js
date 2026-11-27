@@ -62,7 +62,7 @@ import { applyLittelfuseRequirementCheck, dropFailedSelectionRows, isSelfContain
 import { addLittelfusePartNumberLine, addLittelfusePartNumbers } from "./lfPartNumbers.js";
 import { liveLittelfuseUrl, rewriteLittelfuseLinks } from "./lfUrls.js";
 import { answerAeStockTurn, resolveStockPartNumber } from "./aeStockLookup.js";
-import { aeIntentClassifierEnabled, aeTurnStyleInstructions, classifyAeTurnWithLlm } from "./aeIntentClassifier.js";
+import { aeIntentClassifierEnabled, aeTurnStyleInstructions, classifyAeTurnWithLlm, LF_RESOURCE_QUESTION_RE } from "./aeIntentClassifier.js";
 import { buildCatalogFacts } from "./aeCatalogFacts.js";
 import { buildMillerCatalogBlock, millerPartsIn } from "./millerCatalog.js";
 import { polishRagAnswer } from "./answerPolish.js";
@@ -1283,7 +1283,7 @@ export async function streamProTierAnswer({
           synthesisApiKey,
           synthesisModel,
           payload,
-          timeoutMs: Number(process.env.AE_INTENT_TIMEOUT_MS || 4_000),
+          timeoutMs: Number(process.env.AE_INTENT_TIMEOUT_MS || 8_000),
         }),
     });
     // Littelfuse: a product category ("automotive fuse", "PTC resettable fuse") is not
@@ -1294,8 +1294,32 @@ export async function streamProTierAnswer({
         const tokens = String(p || "").trim().split(/\s+/).filter(Boolean);
         return tokens.length > 0 && tokens.every((t) => /\d/.test(t) || /^[A-Z][A-Z0-9\-/#.+®™]*$/.test(t));
       };
-      const kept = aeIntent.products.filter(isCodeLike);
+      let kept = aeIntent.products.filter(isCodeLike);
+      // Topic change in the same session: "I need a high-voltage fuse for a 400 V EV
+      // battery disconnect" kept JLLS / JLLN from the previous topic and searched only
+      // the JLLS datasheet (300 V DC). Earlier products stay only when the latest
+      // message names them or points back to them.
+      if (kept.length) {
+        const latest = String(userQuery || "");
+        const latestKey = latest.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const named = kept.filter((p) => {
+          const k = String(p).toLowerCase().replace(/[^a-z0-9]/g, "");
+          return k.length >= 2 && latestKey.includes(k);
+        });
+        const pointsBack =
+          /\b(?:it|its|it's|this|that|these|those|they|them|their|above|same|mentioned|recommended|suggested|listed|previous|earlier|former|latter|either|both|one|ones)\b|\byou\s+(?:said|gave|named|mentioned|suggested|recommended|listed)\b/i.test(latest);
+        if (!named.length && !pointsBack) kept = [];
+      }
       if (kept.length !== aeIntent.products.length) aeIntent = { ...aeIntent, products: kept };
+    }
+    // Category search only for open category / application questions ("which product
+    // categories should I prioritize", "how do I protect a 48 V pack") — "suggest a
+    // 600 W TVS diode for 24 V lines" is one product type and keeps the selection table.
+    if (aeIntent?.searchFacets?.length) {
+      const q = String(aeIntent.standaloneQuery || userQuery);
+      const categoryAsk =
+        /\b(?:product\s+)?categor(?:y|ies)\b|\b(?:types?|kinds?|families)\s+of\b|\bprioriti[sz]e\b|\bhow\s+(?:do|should|can|would)\s+(?:i|we)\s+protect\b|\bwhat\s+(?:circuit[-\s]+)?protection\b|\bwhich\s+(?:littelfuse\s+)?(?:products|components|devices|solutions)\b|\bwhat\s+(?:littelfuse\s+)?(?:products|components|devices|solutions)\b|\bprotection\s+(?:strategy|scheme|approach|architecture|layers?)\b|\b(?:components?|products?|devices?|solutions?)\b[^?]{0,40}\b(?:recommended|suitable|relevant|used|needed|required)\s+(?:for|in|at)\b|\b(?:list|identify|map)\b[^?]{0,40}\b(?:families|products|categories|components|technologies)\b|\b(?:product\s+)?families\b|\btechnologies\b[^?]{0,30}\b(?:relevant|used|suitable)\b/i.test(q);
+      if (!categoryAsk) aeIntent = { ...aeIntent, searchFacets: [] };
     }
     console.info("[AE intent] " + JSON.stringify({ query: String(userQuery).slice(0, 120), intent: aeIntent }));
     // Littelfuse: datasheet / "is this correct?" turns resolve every part by its exact
@@ -1950,8 +1974,66 @@ export async function streamProTierAnswer({
   const aeMilvusQuery =
     advancedEnergy && aeIntent?.retrievalQuery && !(aeIntent.products || []).length && rewriteProfiles.includes(currentRagProfile().id)
       ? aeIntent.retrievalQuery
-      : searchQuery || userQuery;
+      : advancedEnergy && currentRagProfile().id === "littelfuse"
+        ? // Littelfuse: the history-prefixed search query ("AT500 Can you identify …
+          // Littelfuse official datasheet specifications") guessed a series from the
+          // thread. The classifier's self-contained question resolves references with
+          // the real product names; without a classifier result, the user's own words.
+          (aeIntent?.standaloneQuery && aeIntent.isFollowUp ? aeIntent.standaloneQuery : userQuery) || searchQuery
+        : searchQuery || userQuery;
   if (aeMilvusQuery !== (searchQuery || userQuery)) console.info("[AE retrieval query] " + JSON.stringify({ query: String(userQuery).slice(0, 120), retrieval: aeMilvusQuery }));
+  // Littelfuse Pro, resource questions (application notes, white papers, guides,
+  // fundamentals, TechPoint, support): the Milvus index holds product datasheets
+  // only, so a littelfuse.com-only Perplexity search runs next to it (stop-gap until
+  // those documents are ingested; LF_RESOURCE_WEB_SEARCH=0 turns it off).
+  const lfResourceQuery = String(aeIntent?.standaloneQuery || userQuery || "");
+  const lfResourceTurn =
+    advancedEnergy &&
+    currentRagProfile().id === "littelfuse" &&
+    searchMode === "pro" &&
+    aeRetrievalMode === "milvus_rag" &&
+    !rochesterConversationalAnswer &&
+    !/^(0|false|off|no)$/i.test(String(process.env.LF_RESOURCE_WEB_SEARCH ?? "").trim()) &&
+    isUsablePerplexitySearchApiKey(rochesterSiteSearchKey) &&
+    LF_RESOURCE_QUESTION_RE.test(lfResourceQuery);
+  const lfResourceLookup = lfResourceTurn
+    ? fetchPerplexitySearchResults({
+        query: `Littelfuse ${lfResourceQuery.replace(/\bLittelfuse('s)?\b/gi, "").replace(/\s+/g, " ").trim()}`.slice(0, 300),
+        apiKey: rochesterSiteSearchKey,
+        searchUrl: "https://api.perplexity.ai/search",
+        domains: ["littelfuse.com"],
+        maxResults: 8,
+      })
+        .then((rows) =>
+          (rows || [])
+            .filter((r) => {
+              const u = String(r?.url || "");
+              // live littelfuse.com pages only — no legacy /media links, no archive copies
+              return /^https?:\/\/(?:www\.)?littelfuse\.com\//i.test(u) && !/littelfuse\.com\/media\?/i.test(u) && String(r?.snippet || r?.content || "").trim();
+            })
+            .slice(0, 6)
+            .map((r) => ({
+              // "www.littelfuse.com › bessRenewable Energy | … - Littelfuse" → "Renewable Energy | …"
+              title: `${
+                String(r.title || "Littelfuse page")
+                  .replace(/^(?:https?:\/\/)?(?:www\.)?littelfuse\.com(?:\s*›\s*[a-z0-9-]*)*(?=[A-Z\s]|$)/, "")
+                  .replace(/^\s*\[?PDF\]?\s+/i, "")
+                  .replace(/\s*[|–-]\s*Littelfuse\s*$/i, "")
+                  .replace(/\s*\|\s*Littelfuse.*$/i, "")
+                  .trim() || "Littelfuse page"
+              } (littelfuse.com)`,
+              url: r.url,
+              snippet: String(r.snippet || r.content || "").trim(),
+              sourceType: "web",
+              lfResource: true,
+            }))
+        )
+        .catch((err) => {
+          console.warn("[Littelfuse resource search] failed:", err?.message || err);
+          return [];
+        })
+    : Promise.resolve([]);
+  let lfResourceRows = [];
   const aeMilvusLookup =
     aeRetrievalMode === "milvus_rag" && !rochesterConversationalAnswer
       ? aeIntent?.intent === "comparison" && aeIntent.products.length >= 2
@@ -1964,6 +2046,11 @@ export async function streamProTierAnswer({
             // Littelfuse selection turns: also search the classifier's datasheet-worded query.
             altQuery:
               currentRagProfile().id === "littelfuse" && !(aeIntent?.products || []).length ? aeIntent?.retrievalQuery || "" : "",
+            // Littelfuse category / application questions: one search per product category.
+            facetQueries:
+              currentRagProfile().id === "littelfuse" && !(aeIntent?.products || []).length ? aeIntent?.searchFacets || [] : [],
+            // Littelfuse resource questions: search the ingested application notes / white papers / guides first.
+            resourceQuestion: currentRagProfile().id === "littelfuse" && LF_RESOURCE_QUESTION_RE.test(lfResourceQuery),
           })
       : Promise.resolve(null);
   let aeMilvusOut = null;
@@ -2781,6 +2868,12 @@ export async function streamProTierAnswer({
       aeMilvusOut = await aeMilvusLookup;
       aeSpecOut = await aeSpecLookup;
       if (aeMilvusOut?.rows?.length) searchResults = [...aeMilvusOut.rows, ...(searchResults || [])];
+      // Littelfuse resource question: littelfuse.com pages first, then the datasheets.
+      lfResourceRows = await lfResourceLookup;
+      if (lfResourceRows.length) {
+        searchResults = [...lfResourceRows, ...(searchResults || [])];
+        console.info("[Littelfuse resource search] " + JSON.stringify({ query: String(userQuery).slice(0, 120), pages: lfResourceRows.map((r) => r.url) }));
+      }
       // Pro fallback: no datasheet evidence in Milvus (timeout / not indexed) →
       // official advancedenergy.com pages via the Perplexity search API.
       if (
@@ -3791,7 +3884,7 @@ ${accumulatedText}`;
       }
       // Catalog number (littelfuse.com "CAP-10/440R") + factory ordering number ("HCKS100R440850Z").
       const numbered = await addLittelfusePartNumbers(accumulatedText, {
-        selectionTurn: /(suggest|recommend|which[^?]{0,60}(?:match|meets?|fits?)|find\s+(?:me\s+)?a|looking\s+for)/i.test(userQuery),
+        selectionTurn: /\b(suggest|recommend|which\b[^?]{0,60}\b(?:match|meets?|fits?)|find\s+(?:me\s+)?a|looking\s+for)\b/i.test(userQuery),
       });
       if (numbered.added) accumulatedText = numbered.text;
       const oneLine = await addLittelfusePartNumberLine(accumulatedText, userQuery);
@@ -3811,7 +3904,18 @@ ${accumulatedText}`;
     } catch {
       websiteLinks = [];
     }
-    const aeBlock = buildAeOfficialSources(searchResults || [], { extraLinks: websiteLinks });
+    // Littelfuse resource pages are listed outside the datasheet cap (they are the answer).
+    for (const r of lfResourceRows.slice(0, 4)) websiteLinks.push({ label: r.title.replace(/\s*\(littelfuse\.com\)$/i, ""), url: r.url });
+    let aeBlock = buildAeOfficialSources(searchResults || [], { extraLinks: websiteLinks });
+    // Resource question: the littelfuse.com resources answer it — list them first.
+    if (aeBlock && lfResourceRows.length) {
+      const resourceUrls = new Set(lfResourceRows.map((r) => r.url));
+      const [head, ...items] = aeBlock.split("\n");
+      const isResource = (l) => [...resourceUrls].some((u) => l.includes(u));
+      aeBlock = [head, ...items.filter(isResource), ...items.filter((l) => !isResource(l))]
+        .join("\n")
+        .replace(/\s*\(littelfuse\.com\)\]/g, "]");
+    }
     aeSourceUrls = officialSourceUrls(aeBlock);
     if (aeBlock) {
       accumulatedText = rewriteMarkdownDatasheetLinksForBrowser(

@@ -1,19 +1,42 @@
 /**
- * Littelfuse datasheet links that open. littelfuse.com's legacy /media?...&filename=
- * links (www. and m.) return 404 ("page-not-found?url=/media…"). The mapping
- * (tools/apply_url_fixes.py) now holds a live link per document — the official
- * /assetdocs/ URL, or the archived copy the PDF was taken from — plus the dead
- * legacyUrls. Milvus chunks still carry the old links, so every URL shown to the
- * user goes through liveLittelfuseUrl().
+ * Littelfuse datasheet links shown to the user: ONLY live littelfuse.com links.
+ *
+ * littelfuse.com's legacy /media?...&filename= links (www. and m.) return 404, and
+ * ~1,760 of the 7,172 indexed documents (Milvus datasheet_url) still carry one. A
+ * web.archive.org copy is not a Littelfuse source either (and its nested
+ * "https://…littelfuse.com/media?…" URL broke the widget's link HTML). So:
+ *   - a legacy link with a known live /assetdocs/ link → that live link
+ *     (lfLiveUrls.json, committed, generated from the crawler mapping — works on
+ *     deploy, where the gitignored mapping file is absent);
+ *   - otherwise "" → the document is still evidence for the answer, but it is not
+ *     listed as a source and no link to it is shown.
  */
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { RAG_PROFILES } from "./ragProfile.js";
 
 const keyOf = (u) => String(u || "").replace(/#.*$/, "").replace(/^https?:\/\/(?:www\.|m\.)?/i, "").toLowerCase();
 const DEAD_RE = /^https?:\/\/(?:www\.|m\.)?littelfuse\.com\/media\?/i;
+const ARCHIVE_RE = /^https?:\/\/web\.archive\.org\//i;
+const LIVE_RE = /^https?:\/\/(?:www\.)?littelfuse\.com\/(?!media\?)/i;
 
-let cache = { mtime: 0, map: null, byStem: null, archived: null, noAnchor: null };
-function load() {
+let bundled = null;
+function bundledMap() {
+  if (bundled) return bundled;
+  bundled = { map: new Map(), noAnchor: new Set() };
+  try {
+    const j = JSON.parse(fs.readFileSync(fileURLToPath(new URL("./lfLiveUrls.json", import.meta.url)), "utf8"));
+    for (const [k, v] of Object.entries(j.byUrl || {})) bundled.map.set(k, v);
+    for (const k of j.noAnchor || []) bundled.noAnchor.add(k);
+  } catch (err) {
+    console.warn("[Littelfuse urls] lfLiveUrls.json unavailable:", err?.message || err);
+  }
+  return bundled;
+}
+
+// Local runs may also have the crawler mapping: use its live /assetdocs/ links only.
+let cache = { mtime: 0, map: null, byStem: null, noAnchor: null };
+function loadMapping() {
   const path = RAG_PROFILES.littelfuse?.mappingPath;
   if (!path) return cache;
   let mtime = 0;
@@ -25,55 +48,69 @@ function load() {
   if (cache.map && cache.mtime === mtime) return cache;
   const map = new Map();
   const byStem = new Map();
-  const archived = new Set();
   const noAnchor = new Set();
   try {
     const rows = JSON.parse(fs.readFileSync(path, "utf8")).mapping || [];
     for (const r of rows) {
-      const live = r.noLiveLink ? "" : r.datasheetUrl || "";
-      if (r.archivedCopy && live) archived.add(keyOf(live));
-      if (r.urlRevisionMayDiffer && live) noAnchor.add(keyOf(live));
+      const live = !r.noLiveLink && !r.archivedCopy && LIVE_RE.test(r.datasheetUrl || "") ? r.datasheetUrl : "";
+      if (!live) continue;
+      if (r.urlRevisionMayDiffer) noAnchor.add(keyOf(live));
       for (const u of [...(r.legacyUrls || []), ...(r.sourceUrls || [])]) if (u && u !== live) map.set(keyOf(u), live);
       if (r.localPdfStem) byStem.set(String(r.localPdfStem).toLowerCase(), live);
     }
   } catch (err) {
     console.warn("[Littelfuse urls] mapping unavailable:", err?.message || err);
   }
-  cache = { mtime, map, byStem, archived, noAnchor };
+  cache = { mtime, map, byStem, noAnchor };
   return cache;
 }
 
-/** Live link for a Littelfuse datasheet URL ("" when there is none). Keeps #page=. */
+/**
+ * Live littelfuse.com link for a Littelfuse datasheet URL, or "" when there is none
+ * (legacy /media link without a live replacement, or a web.archive.org copy). Keeps #page=.
+ */
 export function liveLittelfuseUrl(url = "") {
-  const u = String(url || "");
-  if (!/littelfuse\.com/i.test(u) || /^https?:\/\/web\.archive\.org\//i.test(u)) return u;
+  let u = String(url || "").trim();
+  if (!u) return "";
+  // web.archive.org/web/<ts>id_/https://www.littelfuse.com/media?… → the original link
+  if (ARCHIVE_RE.test(u)) {
+    const inner = u.match(/^https?:\/\/web\.archive\.org\/web\/[^/]+\/(https?:\/\/.+)$/i);
+    if (!inner || !/littelfuse\.com/i.test(inner[1])) return "";
+    u = inner[1];
+  }
+  if (!/littelfuse\.com/i.test(u)) return u;
   const frag = (u.match(/#.*$/) || [""])[0];
-  const { map, byStem, noAnchor } = load();
-  // a newer revision on littelfuse.com: the old page number may point elsewhere
-  const withFrag = (live) => (live ? live + (noAnchor?.has(keyOf(live)) ? "" : frag) : "");
-  if (map?.has(keyOf(u))) return withFrag(map.get(keyOf(u)));
+  const b = bundledMap();
+  const m = loadMapping();
+  const withFrag = (live) => (live ? live + (b.noAnchor.has(keyOf(live)) || m.noAnchor?.has(keyOf(live)) ? "" : frag) : "");
+  const k = keyOf(u);
+  if (b.map.has(k)) return withFrag(b.map.get(k));
+  if (m.map?.has(k)) return withFrag(m.map.get(k));
   if (DEAD_RE.test(u)) {
     const stem = (u.match(/[?&]filename=([^&#]+)/i) || [])[1];
-    return withFrag(stem ? byStem?.get(decodeURIComponent(stem).toLowerCase()) : "");
+    const live = stem ? m.byStem?.get(decodeURIComponent(stem).toLowerCase()) : "";
+    return withFrag(live || "");
   }
   return u;
 }
 
-/** True when the live link is an archived copy (label it so the user knows). */
-export function isArchivedLittelfuseCopy(url = "") {
-  return Boolean(load().archived?.has(keyOf(url)));
+/** Archived copies are never shown any more (kept for callers). */
+export function isArchivedLittelfuseCopy() {
+  return false;
 }
 
+const LINK_RE = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+
 /**
- * Rewrites every littelfuse.com /media link in an answer (markdown links and the
- * /api/datasheet/view?url= proxy) to its live link; a link with no live target is
- * removed, keeping its text.
+ * Every littelfuse.com link in an answer (markdown links, the /api/datasheet/view?url=
+ * proxy, bare URLs) → its live link. A link with no live target keeps its text only,
+ * and an "Official sources" entry without a live link is dropped.
  */
 export function rewriteLittelfuseLinks(text = "") {
   let out = String(text || "");
-  if (!/littelfuse\.com|datasheet\/view/i.test(out)) return out;
-  out = out.replace(/\(archived copy\) \(PDF\)/g, "(archived copy, PDF)");
-  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (whole, label, href) => {
+  if (!/littelfuse\.com|datasheet\/view|web\.archive\.org/i.test(out)) return out;
+  out = out.replace(/\s*\(archived copy(?:, PDF)?\)/gi, (m) => (/PDF/i.test(m) ? " (PDF)" : ""));
+  out = out.replace(LINK_RE, (whole, label, href) => {
     let target = href;
     let proxied = false;
     const m = href.match(/\/api\/datasheet\/view\?url=([^&#)]+)[^#)]*(#[^)]*)?/i);
@@ -85,15 +122,20 @@ export function rewriteLittelfuseLinks(text = "") {
         return whole;
       }
     }
-    if (!/littelfuse\.com/i.test(target)) return whole;
+    if (!/littelfuse\.com|web\.archive\.org/i.test(target)) return whole;
     const live = liveLittelfuseUrl(target);
-    if (!live) return label; // no working link: keep the name, drop the 404
-    if (!proxied && live === target && !(isArchivedLittelfuseCopy(live) && !/archived/i.test(label))) return whole;
-    const lab = isArchivedLittelfuseCopy(live) && !/archived/i.test(label) ? `${label.replace(/\s*\(PDF\)\s*$/i, "")} (archived copy, PDF)` : label;
-    return `[${lab}](${live.replace(/\(/g, "%28").replace(/\)/g, "%29")})`;
+    if (!live) return label; // no live Littelfuse link: keep the name, drop the link
+    if (!proxied && live === target) return whole;
+    return `[${label}](${live.replace(/\(/g, "%28").replace(/\)/g, "%29")})`;
   });
-  // bare dead URLs
-  out = out.replace(/(?<!id_\/)https?:\/\/(?:www\.|m\.)?littelfuse\.com\/media\?[^\s)\]]+/gi, (u) => liveLittelfuseUrl(u) || "");
+  // bare archived / dead URLs
+  out = out.replace(/https?:\/\/web\.archive\.org\/web\/\S+?(?=[\s)\]"'<]|$)/gi, (u) => liveLittelfuseUrl(u) || "");
+  out = out.replace(/https?:\/\/(?:www\.|m\.)?littelfuse\.com\/media\?[^\s)\]"'<]+/gi, (u) => liveLittelfuseUrl(u) || "");
+  // Official sources: only entries that still carry a link.
+  out = out.replace(/(\n#{1,3}\s*Official sources\s*\n)([\s\S]*?)(?=\n#{1,3}\s|\s*$)/i, (whole, head, body) => {
+    const kept = body.split("\n").filter((l) => !/^\s*[-*•]\s+/.test(l) || /\]\(https?:\/\//.test(l));
+    return kept.some((l) => /^\s*[-*•]\s+/.test(l)) ? `${head}${kept.join("\n")}` : "";
+  });
   return out;
 }
 
@@ -103,9 +145,12 @@ export function rewriteLittelfuseLinks(text = "") {
  */
 export function cleanLittelfuseDocName(name = "") {
   let n = String(name || "").trim();
-  const m = n.match(/^(.*?)\s+(datasheet|technical reference|catalog|brochure|manual|document)$/i);
+  // Technical resources ingested next to the datasheets keep their kind in the name.
+  const m = n.match(/^(.*?)\s+(datasheet|technical reference|catalog|brochure|manual|document|white paper|technical paper|application note|application brief|guide)$/i);
   let base = m ? m[1] : n;
-  const kind = m ? m[2] : "datasheet";
+  let kind = m ? m[2] : "datasheet";
+  // "BATTERY ENERGY STORAGE SYSTEMS CAPABILITY GUIDE guide" → no repeated kind word
+  if (m && kind !== "datasheet" && new RegExp(`\\b${kind}$`, "i").test(base)) kind = "";
   base = base
     .replace(/[-_\s]*(?:data[-_\s]?sheets?|datasheet)(?:[-_\s]*rd\d+)?(?:[-_\s]*\d{4,8})?(?:[-_\s]*final)?$/i, "")
     .replace(/[-_\s]*(?:final|update|rev[-_]?\w{1,3})$/i, "")

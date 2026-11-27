@@ -173,6 +173,18 @@ export async function answerLittelfuseDocumentTurn({ userQuery = "", messages = 
   const verify = VERIFY_RE.test(q) && prev && prevLinks.length > 0 && (mentionsDoc || DOC_LIST_ANSWER_RE.test(prev.trim()));
   const docReq = !verify && (intent?.intent === "datasheet" || isAeDocumentRequest(q) || (mentionsDoc && MULTI_RE.test(q)));
   if (!verify && !docReq) return null;
+  // "What documentation should I consult…", "Which resources explain coordination…",
+  // "What selection tools / 3D models…", "Which pages or datasheets would you use to
+  // verify…" are research questions, not "send me the datasheet" — the shortcut gave
+  // one link labelled with the wrong part (LFT60 holder for JLLS). Only a question
+  // that names a part number keeps the shortcut.
+  if (
+    !verify &&
+    /\b(?:documentation|resources?|application\s+notes?|app\s+notes?|white\s*papers?|technical\s+(?:papers?|documents?)|selection\s+(?:guides?|tools?)|guides?|catalogs?|catalogues?|pages|3d\s+models?|tools)\b/i.test(q) &&
+    !partsIn(q).length
+  ) {
+    return null;
+  }
 
   const multi = MULTI_RE.test(q);
   let cands = partsIn(q);
@@ -267,7 +279,8 @@ export async function answerLittelfuseDocumentTurn({ userQuery = "", messages = 
 const NOT_SERIES_WORD = new Set(
   ("TVS ESD EMI EMC PTC NTC MOV MOVS GDT SMD SMT THT PCB AC DC RMS LED IGBT MOSFET MOSFETS SIC GAN IC ICS USB CAN LIN " +
     "SPST SPDT DPDT DPST NO NC IP UL CSA IEC ISO SAE DIN AEC ROHS REACH OEM RF VAC VDC AWG PWM MCU SCR TRIAC FET JFET BJT " +
-    "ID VDS VGS RDS ON OFF THE AND FOR WITH MAX MIN TYP HZ KHZ MHZ SOT SOD DO TO QFN DFN SOIC SMA SMB SMC LITTELFUSE IXYS CK").split(" ")
+    "ID VDS VGS RDS ON OFF THE AND FOR WITH MAX MIN TYP HZ KHZ MHZ SOT SOD DO TO QFN DFN SOIC SMA SMB SMC LITTELFUSE IXYS CK " +
+    "RAG LLM AI API FAQ PLC ECU BMS BESS EV HEV PHEV PV SPD SPDS UPS HVAC PDU OCPD GFCI AFCI NEC NFPA IEEE ANSI CE UKCA TUV VDE CCC KC PSE EMS ESS DCFC EVSE OBC ADAS MV LV HV FAQ PDF URL").split(" ")
 );
 
 // Datasheet parameter symbols with a temperature / index suffix ("ID25", "IC110",
