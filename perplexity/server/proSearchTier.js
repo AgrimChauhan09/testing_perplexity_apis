@@ -1171,8 +1171,11 @@ export async function streamProTierAnswer({
   let rochesterConversationalAnswer = null;
   let rochesterRagRequestOpts = null;
   if (clientConfig.clientId === "rochester-electronics") {
-    const { resolveRochesterRetrievalModeFromRequest, logRochesterRetrievalModeChoice } =
+    const { resolveRochesterRetrievalModeFromRequest, logRochesterRetrievalModeChoice, enterRochesterWebOnlyTier } =
       await import("./rochesterRetrievalModeContext.js");
+    // Tiers: Standard = Serper + LLM (no datasheet RAG); Pro = datasheet RAG +
+    // Perplexity Search API + LLM; Max = Perplexity Agent API (not this path).
+    if (searchMode === "standard") enterRochesterWebOnlyTier();
     const effectiveMode = resolveRochesterRetrievalModeFromRequest(requestPayload);
     rochesterRagRequestOpts = { retrievalModeOverride: effectiveMode };
     logRochesterRetrievalModeChoice({
@@ -1880,9 +1883,11 @@ export async function streamProTierAnswer({
     // RAG in Milvus — no web search provider / API key involved.
     siteSearchFetch = async () => [];
   }
-  if (isRochesterClient) {
-    // Rochester product facts come only from the commerce crawler. Policy
-    // turns use Perplexity explicitly below; no Tavily request is permitted.
+  // Rochester Standard = Serper (rocelec.com) + LLM: keep the tier's web search.
+  const rochesterStandardWeb = isRochesterClient && searchMode === "standard";
+  if (isRochesterClient && !rochesterStandardWeb) {
+    // Rochester Pro: product facts come from the datasheet RAG / commerce crawler.
+    // Policy turns use Perplexity explicitly below; no Tavily request is permitted.
     siteSearchFetch = async () => [];
   }
 
@@ -2455,9 +2460,9 @@ export async function streamProTierAnswer({
             clientConfig,
             maxSearchResults,
           }).catch(() => [])
-        : isRochesterClient
+        : isRochesterClient && !rochesterStandardWeb
           ? Promise.resolve([])
-          : // AE / other clients: the tier's web search (Standard = Serper). This call
+          : // AE / other clients + Rochester Standard: the tier's web search (Serper). This call
             // was dropped in 065f4e3, which left AE Standard answering with no search.
             (async () => {
               let hits = await runSearch(searchQuery).catch((err) => {
@@ -2743,7 +2748,15 @@ export async function streamProTierAnswer({
 
   if (clientConfig.clientId === "rochester-electronics") {
     if (!rochesterDatasheetRagMode) {
-      searchResults = rochesterEvidenceForGroq(catalogResults, searchResults, userQuery);
+      const catalogEvidence = rochesterEvidenceForGroq(catalogResults, searchResults, userQuery);
+      // Standard: the Serper rocelec.com pages ARE the evidence (not catalog / datasheet rows).
+      if (rochesterStandardWeb) {
+        const have = new Set(catalogEvidence.map((r) => r?.url).filter(Boolean));
+        const webRows = (searchResults || []).filter((r) => r?.url && !have.has(r.url));
+        searchResults = [...catalogEvidence, ...webRows].slice(0, 12);
+      } else {
+        searchResults = catalogEvidence;
+      }
     }
     catalogResults = dedupeCatalogSearchResults(catalogResults, 24);
   } else {

@@ -3,7 +3,24 @@
  * Request body wins over ROCHESTER_RETRIEVAL_MODE env when set from the UI.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 export const ROCHESTER_RETRIEVAL_VECTOR = "datasheet_rag";
+/** Standard tier: no datasheet RAG — web search (Serper) + LLM only. */
+export const ROCHESTER_RETRIEVAL_WEB = "web";
+
+// Per-request tier: Standard forces web retrieval for every mode check in this
+// request (many callers read the mode without the request payload).
+const tierStore = new AsyncLocalStorage();
+
+/** Standard tier request: datasheet RAG off for the rest of this async chain. */
+export function enterRochesterWebOnlyTier() {
+  tierStore.enterWith({ webOnly: true });
+}
+
+export function isRochesterWebOnlyTier() {
+  return Boolean(tierStore.getStore()?.webOnly);
+}
 export const ROCHESTER_RETRIEVAL_VECTORLESS = "vectorless_rag";
 /** Milvus / Zilliz v2 collection: dense (bge) + BM25 hybrid, typed MPN filters. */
 export const ROCHESTER_RETRIEVAL_MILVUS = "milvus_rag";
@@ -44,6 +61,7 @@ function envRochesterRetrievalMode() {
  * @param {string} [requestOverride] normalized mode from client
  */
 export function resolveRochesterRetrievalMode(requestOverride = "") {
+  if (isRochesterWebOnlyTier()) return ROCHESTER_RETRIEVAL_WEB;
   const override = normalizeRochesterRetrievalMode(requestOverride);
   if (override) return override;
   return envRochesterRetrievalMode();
