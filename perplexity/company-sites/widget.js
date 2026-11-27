@@ -708,6 +708,14 @@
   function handleAuthChanged(event) {
     const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
     if (event?.detail?.signedOut || !tier?.token) {
+      if (event?.detail?.expired) {
+        // Session expired: switch to the guest view but keep the account's
+        // threads on this device (se_projects_<client>_u_<id>) for re-login.
+        loadProjects();
+        renderProjects();
+        renderChat();
+        return;
+      }
       if (event?.detail?.signedOut) resetSessionStateAfterSignOut();
       return;
     }

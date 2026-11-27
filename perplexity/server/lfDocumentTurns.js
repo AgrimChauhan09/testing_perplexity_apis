@@ -123,7 +123,12 @@ export async function resolveLittelfusePartDocs(part = "") {
     const { findPartTextHitsMilvus } = await milvusModule();
     const hits = await findPartTextHitsMilvus(part, { target: P.milvusTarget });
     for (const h of hits.slice(0, 3)) {
-      const doc = bySha.get(h.documentId);
+      // Mapping file is optional (not shipped on deploy): the chunk carries the PDF URL.
+      const doc =
+        bySha.get(h.documentId) ||
+        (h.datasheetUrl
+          ? { datasheetUrl: h.datasheetUrl, series: h.productName || "", productName: h.productName || "", sha256: h.documentId }
+          : null);
       if (doc && !out.some((o) => o.doc.datasheetUrl === doc.datasheetUrl)) out.push({ doc, pages: h.pages, how: "printed" });
     }
   } catch (err) {
@@ -265,6 +270,10 @@ const NOT_SERIES_WORD = new Set(
     "ID VDS VGS RDS ON OFF THE AND FOR WITH MAX MIN TYP HZ KHZ MHZ SOT SOD DO TO QFN DFN SOIC SMA SMB SMC LITTELFUSE IXYS CK").split(" ")
 );
 
+// Datasheet parameter symbols with a temperature / index suffix ("ID25", "IC110",
+// "VCES", "QG", "TJ150") are specs the user asks about, not series names.
+const SPEC_SYMBOL_RE = /^(?:I[DCSFT]M?|IDSS|IGSS|V(?:DS|GS|CE|CES|GE|RRM|DRM|BR|F|Z|DSS)|RDS|Q[GRS]?|P[DT]|T[JC]|E[AS]|TRR|CISS|COSS|CRSS)\d{0,4}$/;
+
 /**
  * "Suggest an LCFE chip EMI filter": LCFE is NOT indexed (only LCFEA is), and the
  * writer described LCFE from LCFEA / unrelated chunks ("0603 = 8.0 mm"). When every
@@ -278,7 +287,7 @@ export async function answerLittelfuseUnknownSeries({ userQuery = "", intent = n
   for (const p of intent?.products || []) named.add(String(p).trim());
   for (const m of q.matchAll(/(?<![A-Za-z0-9])([A-Z][A-Z0-9-]{2,11})(?![A-Za-z0-9])/g)) {
     const w = m[1].replace(/-+$/, "");
-    if (!NOT_SERIES_WORD.has(w) && !/^\d/.test(w)) named.add(w);
+    if (!NOT_SERIES_WORD.has(w) && !/^\d/.test(w) && !SPEC_SYMBOL_RE.test(w)) named.add(w);
   }
   // "LCFE series" (classifier) and "LCFE" (query) are one name
   const names = [...new Set([...named].map((n) => n.replace(/\s+(?:series|family|parts?)$/i, "").trim()))].filter(
@@ -289,8 +298,16 @@ export async function answerLittelfuseUnknownSeries({ userQuery = "", intent = n
   const unknown = [];
   for (const n of names) {
     if (byKey.has(keyOf(n)) || aeCatalogSeries(n)) return null;
-    const docs = await resolveLittelfusePartDocs(n).catch(() => [{}]);
-    if (docs.length) return null;
+    // "Unknown" is decided by the Milvus chunks alone: the name printed in any
+    // indexed chunk → normal RAG answer. A failed lookup never blocks the answer.
+    let printed = true;
+    try {
+      const { findPartTextHitsMilvus } = await milvusModule();
+      printed = (await findPartTextHitsMilvus(n, { target: currentRagProfile().milvusTarget })).length > 0;
+    } catch (err) {
+      console.warn("[Littelfuse docs] unknown-series check skipped:", err?.message || err);
+    }
+    if (printed) return null;
     unknown.push(n);
   }
   // closest indexed names: catalogue keys that start with the asked name (LCFE → LCFEA)

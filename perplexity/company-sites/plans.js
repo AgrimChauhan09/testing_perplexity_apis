@@ -1039,7 +1039,9 @@
       };
         searchMode = "standard";
         save();
-        window.dispatchEvent(new CustomEvent("se-auth-changed", { detail: { signedOut: true } }));
+        // Expired / other-site token: NOT a user sign-out, so the widget keeps
+        // this device's threads; they show (and sync) again at the next sign-in.
+        window.dispatchEvent(new CustomEvent("se-auth-changed", { detail: { signedOut: true, expired: true } }));
         render();
         return;
       }
