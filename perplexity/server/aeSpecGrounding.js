@@ -866,7 +866,9 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
     cleaned.push(out[i]);
   }
   let result = cleaned.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
-  if (removed.length && !off(process.env.AE_GROUNDING_NOTE)) {
+  // The note reads like an internal tool to users — opt-in only (AE_GROUNDING_NOTE=1);
+  // what was removed is logged by the caller ("[AE grounding]").
+  if (removed.length && /^(1|true|on|yes)$/i.test(String(process.env.AE_GROUNDING_NOTE ?? "").trim())) {
     result += `\n\n> Grounding check: ${removed.length} value${removed.length > 1 ? "s" : ""} not supported by the retrieved ${currentRagProfile().brand} documents ${removed.length > 1 ? "were" : "was"} removed.`;
   }
   return { text: tail ? `${result}\n${tail}` : result, removed };

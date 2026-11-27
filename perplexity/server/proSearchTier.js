@@ -58,7 +58,7 @@ import { aeRequestedSeries, resolveAeRetrievalMode, searchAeComparisonMilvus, se
 import { aeGroundingEnabled, aeSpecRowsMissing, formatAeSpecRowsBlock, loadAeSpecRows, verifyAeAnswerGrounding } from "./aeSpecGrounding.js";
 import { buildAeNoEvidenceReply, classifyAeUserTurn, routeAeIntent } from "./aeConversation.js";
 import { answerLittelfuseDocumentTurn, answerLittelfuseUnknownSeries } from "./lfDocumentTurns.js";
-import { applyLittelfuseRequirementCheck, isSelfContainedLfQuestion, verifyLittelfuseSelectionRows } from "./lfRequirementCheck.js";
+import { applyLittelfuseRequirementCheck, dropFailedSelectionRows, isSelfContainedLfQuestion, reviseLittelfuseSelection, verifyLittelfuseSelectionRows } from "./lfRequirementCheck.js";
 import { addLittelfusePartNumberLine, addLittelfusePartNumbers } from "./lfPartNumbers.js";
 import { liveLittelfuseUrl, rewriteLittelfuseLinks } from "./lfUrls.js";
 import { answerAeStockTurn, resolveStockPartNumber } from "./aeStockLookup.js";
@@ -3731,6 +3731,47 @@ ${accumulatedText}`;
       if (rowChecked.changed.length) {
         console.info("[Littelfuse row check] " + JSON.stringify({ query: String(userQuery).slice(0, 120), changed: rowChecked.changed }));
         accumulatedText = rowChecked.text;
+      }
+      // Parts that failed the check: rewrite the answer into one coherent reply
+      // (only parts that fit; near misses named once with the reason). Fallback:
+      // drop the failed rows. Never a pasted correction note.
+      const failedParts = [...checked.changed, ...rowChecked.changed];
+      if (failedParts.length) {
+        const checkAgain = async (text) => {
+          const a = applyLittelfuseRequirementCheck(text, userQuery);
+          const b = await verifyLittelfuseSelectionRows(a.text, userQuery, { target: currentRagProfile().milvusTarget });
+          return { text: b.text, changed: [...a.changed, ...b.changed] };
+        };
+        let revised = null;
+        try {
+          revised = await reviseLittelfuseSelection({
+            question: userQuery,
+            draft: accumulatedText,
+            changed: failedParts,
+            evidence: searchBlock,
+            call: (payload) => callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs: 25_000 }),
+          });
+        } catch (err) {
+          console.warn("[Littelfuse selection revise] failed:", err?.message || err);
+        }
+        if (revised) {
+          const again = await checkAgain(revised);
+          accumulatedText = again.changed.length ? dropFailedSelectionRows(again.text, again.changed) : again.text;
+          if (aeGroundingCheck) {
+            const regrounded = verifyAeAnswerGrounding(accumulatedText, {
+              evidenceText: aeCatalogFactsBlock ? `${searchBlock}\n${aeCatalogFactsBlock}` : searchBlock,
+              rows: aeMilvusOut?.rows || [],
+              products: aeSpecProducts,
+              specByProduct: aeSpecOut?.products || null,
+              question: userQuery,
+              undocumentedFeature: aeSpecRowsMissing(aeSpecOut),
+            });
+            accumulatedText = regrounded.text;
+          }
+          console.info("[Littelfuse selection revise] " + JSON.stringify({ query: String(userQuery).slice(0, 120), failed: failedParts.map((c) => c.part), stillFailing: again.changed.map((c) => c.part) }));
+        } else {
+          accumulatedText = dropFailedSelectionRows(accumulatedText, failedParts);
+        }
       }
       // Catalog number (littelfuse.com "CAP-10/440R") + factory ordering number ("HCKS100R440850Z").
       const numbered = await addLittelfusePartNumbers(accumulatedText, {

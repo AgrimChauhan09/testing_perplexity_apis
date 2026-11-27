@@ -81,7 +81,9 @@ Intent definitions:
 - conversational: greetings, thanks, goodbyes, declining further help ("no I don't want anything", "leave it"), acknowledgements.
 - other: anything else about ${P.brand} (company, support contacts, general engineering concepts related to ${P.shortBrand} products).
 
-answer_depth is "short" for a single value or yes/no question, "detailed" for explanations, comparisons, discovery and troubleshooting.`;
+answer_depth is "short" for a single value or yes/no question, "detailed" for explanations, comparisons, discovery and troubleshooting.
+
+Challenge / verification turns: when the user questions or doubts a product ("X is not suitable for my requirements??", "isn't X the right one?", "why not X?", "is X correct?"), do NOT accept the user's claim as a premise. Write standalone_query as a check of X against the requirements the user stated earlier in the conversation, listing them, e.g. "Does PL-624-R meet the stated requirements: 24 V DC input and red lens color?". intent is "specification".`;
 }
 
 const CACHE_TTL_MS = 120_000;
@@ -182,6 +184,12 @@ export function aeTurnStyleInstructions(intent) {
   const products = intent.products?.length ? intent.products.join(", ") : "";
   if (intent.standaloneQuery && intent.isFollowUp) {
     lines.push(`LATEST MESSAGE, RESOLVED AGAINST THE CONVERSATION: "${intent.standaloneQuery}". Answer exactly that.`);
+    // "Does X meet the stated requirements …?" (challenge turns): verdict first.
+    if (/^(?:does|do|is|are|can|will)\b[^?]{0,160}\b(?:meet|meets|suit|suitable|fit|fits|match|matches|satisf\w*|right|correct)\b/i.test(intent.standaloneQuery)) {
+      lines.push(
+        "VERIFICATION TURN: open with a clear verdict — **Yes**, **No** or **Partly** — then check each requirement the user stated against the sources (one line or table row per requirement: required value, the datasheet value, match / no match, page). Do not invent reasons it might not fit; only name a mismatch the sources show. If it fits, say so plainly."
+      );
+    }
   }
   if (products) lines.push(`Product(s) this turn is about: ${products}. Only report facts the sources attribute to them.`);
   switch (intent.intent) {
