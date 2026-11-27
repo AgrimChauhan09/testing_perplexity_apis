@@ -66,7 +66,8 @@ Return ONLY a JSON object:
  "is_follow_up": <true | false>,
  "standalone_query": "<the latest message rewritten as one self-contained question with every reference replaced by the product name; keep the user's exact ask; do not answer it>",
  "retrieval_query": "<a short keyword query (max 14 words) for searching ${P.brand} datasheets, in datasheet wording: the part numbers if any, the device type spelled out followed by its abbreviation (e.g. 'Low Noise Amplifier LNA', 'Power Amplifier PA'), the required ranges and values written like a datasheet ('45 - 90 GHz', '16 dB gain'), the asked parameters; drop filler words, questions, politeness and the end application ('for a 60 GHz link')>",
- "clarification_question": "<only for clarification_needed: one short question asking for the missing detail; else empty>",
+${P.id === "littelfuse" ? ` "search_facets": ["<ONLY for open application / category questions that name no part and no single product type (\"which product categories should I prioritize for a 24 V DC control panel with vibration\", \"how do I protect a 48 V battery pack\", \"what components are recommended for an EV traction inverter\", \"list the major Littelfuse switch families\", \"which temperature-sensor products suit industrial monitoring\"): 3-5 short datasheet-worded queries, one per Littelfuse product category that fits the application, each = category name + the application's key ratings / constraints, e.g. \"surface mount fuse 32 VDC vibration shock MIL-STD-202\", \"PTC resettable fuse 24 V DC hold current\", \"TVS diode 24 V standoff voltage surge\", \"Class CC fuse DIN rail fuse holder\". Use only the product groups the question asks about: circuit protection (fuses, high-voltage EV fuses, PTCs, TVS diodes, varistors, GDTs, surge protective devices SPD, fuse holders), protection relays, power semiconductors (SiC MOSFET, IGBT module, thyristor, rectifier diode module, gate driver), switches (toggle, rocker, pushbutton, tactile, reed, ignition, battery disconnect), sensors (thermistor probe, RTD, reed / Hall sensor). [] for every other question, including a single product type with ratings (\"suggest a 20 A 32 V automotive fuse\")>"],
+` : ""} "clarification_question": "<only for clarification_needed: one short question asking for the missing detail; else empty>",
  "answer_depth": "<short | detailed>"}
 
 Intent definitions:
@@ -76,12 +77,16 @@ Intent definitions:
 - pinout: pin assignment, connector, signal or wiring question.
 - comparison: compare two or more products, or "difference between X and Y", or "which is better for ...".
 - troubleshooting: something is not working, a fault / alarm / LED / shutdown / unexpected behaviour, or how to diagnose / fix / configure.
-- clarification_needed: a technical question that cannot be answered because the product is not named and cannot be resolved from the conversation, e.g. "what is the efficiency?" as the first message. Do NOT use it when the conversation already identifies the product.
+- clarification_needed: a technical question that cannot be answered because the product is not named and cannot be resolved from the conversation, e.g. "what is the efficiency?" as the first message. Do NOT use it when the conversation already identifies the product. Never use it when the user asks you to list / explain the possible interpretations, the ambiguity, the clarifying questions, the categories to search or the details needed ("identify the possible product interpretations", "does relay more likely mean …", "what details would resolve the ambiguity") — that is product_discovery or other, answered from the sources. Never use it when the previous assistant turn already asked a clarifying question.
 - out_of_scope: not about ${P.brand} products or ${DOMAIN_WORDS[P.id] || DOMAIN_WORDS.ae} (weather, sports, general chit-chat questions, coding help, other companies' products, personal advice).
 - conversational: greetings, thanks, goodbyes, declining further help ("no I don't want anything", "leave it"), acknowledgements.
 - other: anything else about ${P.brand} (company, support contacts, general engineering concepts related to ${P.shortBrand} products).
 
 answer_depth is "short" for a single value or yes/no question, "detailed" for explanations, comparisons, discovery and troubleshooting.
+
+Products and topic changes: "products" lists only products the LATEST message names or clearly points to ("it", "those", "the TVS arrays you mentioned", "the recommended fuse"). A new self-contained question that does not point back ("I need a high-voltage fuse for a 400 V EV battery-disconnect application …", "Which sensor type is preferable for motor-winding temperature?") gets "products": [] and "is_follow_up": false even when earlier turns named products — do not carry earlier products into it.
+
+"RAG" / "the RAG" / "a RAG system" in a question means this assistant (a retrieval-augmented answer system), never a Littelfuse product; such questions are "other".
 
 Challenge / verification turns: when the user questions or doubts a product ("X is not suitable for my requirements??", "isn't X the right one?", "why not X?", "is X correct?"), do NOT accept the user's claim as a premise. Write standalone_query as a check of X against the requirements the user stated earlier in the conversation, listing them, e.g. "Does PL-624-R meet the stated requirements: 24 V DC input and red lens color?". intent is "specification".`;
 }
@@ -133,6 +138,11 @@ export function parseAeIntentJson(text = "") {
     retrievalQuery: retrieval,
     clarificationQuestion: intent === "clarification_needed" ? String(obj.clarification_question || "").trim().slice(0, 300) : "",
     answerDepth: String(obj.answer_depth || "").toLowerCase() === "short" ? "short" : "detailed",
+    // Littelfuse category / application questions: one datasheet search per product category.
+    searchFacets: (Array.isArray(obj.search_facets) ? obj.search_facets : [])
+      .map((q) => String(q || "").replace(/\s+/g, " ").trim().slice(0, 160))
+      .filter(Boolean)
+      .slice(0, 5),
   };
 }
 
@@ -149,15 +159,27 @@ export async function classifyAeTurnWithLlm({ userQuery, messages = [], callChat
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
   const t0 = Date.now();
   try {
-    const text = await callChat({
-      temperature: 0,
-      max_tokens: 340,
-      messages: [
-        { role: "system", content: systemPromptFor() },
-        { role: "user", content: JSON.stringify({ conversation: tail, latest_message: q }) },
-      ],
-    });
-    const parsed = parseAeIntentJson(text);
+    // Two attempts: a long thread sometimes came back cut off / not JSON ("intent": null),
+    // and the turn then fell back to regex series guessing from the history.
+    let parsed = null;
+    for (let attempt = 0; attempt < 2 && !parsed; attempt++) {
+      let text = "";
+      try {
+        text = await callChat({
+          temperature: 0,
+          max_tokens: 700,
+          messages: [
+            { role: "system", content: systemPromptFor() },
+            { role: "user", content: JSON.stringify({ conversation: attempt ? tail.slice(-4) : tail, latest_message: q }) },
+          ],
+        });
+      } catch (err) {
+        console.warn("[AE intent] classifier call failed:", err?.message || err);
+        continue;
+      }
+      parsed = parseAeIntentJson(text);
+      if (!parsed) console.warn("[AE intent] unparseable classifier output:", JSON.stringify(String(text || "").slice(0, 400)));
+    }
     if (!parsed) return null;
     const value = { ...parsed, source: "llm", ms: Date.now() - t0 };
     const now = Date.now();
@@ -168,6 +190,14 @@ export async function classifyAeTurnWithLlm({ userQuery, messages = [], callChat
     return null;
   }
 }
+
+/**
+ * Littelfuse questions about technical resources (application notes, white papers,
+ * guides, fundamentals, TechPoint, catalogs, support channels, standards material):
+ * the datasheet index cannot answer them, so Pro adds a littelfuse.com web search.
+ */
+export const LF_RESOURCE_QUESTION_RE =
+  /\b(?:application\s+notes?|app\s+notes?|white\s*papers?|technical\s+(?:papers?|resources?|documents?|articles?|library|support)|selection\s+(?:guides?|tools?)|guides?|fundamentals|fuseology|techpoint|knowledge\s+hub|catalogs?|catalogues?|3d\s+models?|resources?|documentation|support\s+channels?|design\s+(?:workflow|guide|principles)|architecture)\b/i;
 
 /**
  * Writer instructions for this turn (added to the AE synthesis prompt). They
@@ -192,7 +222,44 @@ export function aeTurnStyleInstructions(intent) {
     }
   }
   if (products) lines.push(`Product(s) this turn is about: ${products}. Only report facts the sources attribute to them.`);
-  switch (intent.intent) {
+  // "What must be known before a RAG system can safely recommend a part?" — the
+  // writer expanded RAG as "Reliability, Availability, and Growth".
+  if (/\bRAG\b/.test(intent.standaloneQuery || "")) {
+    lines.push(
+      "\"RAG\" in this question means a retrieval-augmented generation assistant like you (an AI that answers from retrieved datasheets) — never expand it as anything else. Answer as guidance for such an assistant: what requirements it must collect from the user (ratings, application, environment, approvals) and what it must verify in the datasheets before naming a part number, using the sources for concrete examples."
+    );
+  }
+  // The Littelfuse index holds product datasheets only — no application notes, white
+  // papers, selection guides or TechPoint articles. A datasheet was presented as "the
+  // technical paper for BESS protection".
+  if (semi && LF_RESOURCE_QUESTION_RE.test(intent.standaloneQuery || "")) {
+    lines.push(
+      "RESOURCE QUESTION: sources whose title ends with \"(littelfuse.com)\" are Littelfuse web pages found for this question (application notes, white papers, technical articles, selection guides, product / support pages). Use them first: name each resource by its exact title and summarise what it explains, with the values it gives. The other sources are product datasheets — never call a datasheet an application note / white paper / technical paper / guide. If no littelfuse.com page covers part of the ask, say so plainly for that part and point to Littelfuse technical support. Do not invent document titles."
+    );
+  }
+  // Littelfuse category / application turns (classifier facets): categories + series +
+  // constraints, not a strict "meets every requirement" part table.
+  const categoryTurn =
+    semi && (intent.searchFacets || []).length >= 2 && !products && !["comparison", "pinout", "troubleshooting", "datasheet"].includes(intent.intent);
+  const protectionFacets = (intent.searchFacets || []).some((f) => /fuse|ptc|tvs|varistor|gdt|gas discharge|surge|spd|protect/i.test(f));
+  if (categoryTurn && protectionFacets) {
+    lines.push(
+      "CATEGORY / APPLICATION TURN: the user asks which Littelfuse product categories and selection constraints fit an application — not for one exact part. " +
+        "Open with 1-2 sentences naming the categories to prioritize and why (for the stated voltage, space and environment). " +
+        "Then ## Recommended product categories: ONE table (Category | Littelfuse series in the sources | Why it fits this application | Key ratings to check), one row per category the sources support — circuit-protection categories, plus power semiconductors / protection relays / sensors / switches when the user asks for them (e.g. surface-mount / board fuses, PTC resettable fuses, TVS diodes, cartridge fuses with DIN-rail holders). Name only series printed in the sources, with the values the sources give (voltage rating, current range, package / size, vibration / shock test standard). A series fits only when its own source values cover the stated system voltage (TVS reverse standoff voltage at or above it, fuse / PTC maximum voltage above it): never list a series whose rating is below the system voltage (e.g. a 15-22 V standoff TVS array for a 24 V DC bus) — for such a category name the ratings to look for instead of a series. " +
+        "Then ## Selection constraints to prioritize: 5-8 bullets tailored to the application — a DC voltage rating above the system voltage with margin (only a DC rating covers a DC bus — an AC-only rating does not; give a margin value only when it is a rating printed in the sources), DC interrupting / breaking rating at the available fault current, current rating with temperature derating, time-current characteristic vs inrush (fast-acting vs time-delay, I²t), footprint / mounting (SMD, DIN rail, panel), vibration / shock (cite the test standard the sources give, e.g. MIL-STD-202 methods; soldered SMD parts avoid clip / holder contact fretting), operating temperature, and approvals (UL / IEC). " +
+        "Then ## What this means for your design: 2-4 bullets with a practical layering (e.g. board-level fuse or PTC per branch + TVS at the 24 V input). " +
+        "Do NOT recommend non-protection products (relays, solid-state relays, switches, contactors, lights) as circuit protection, and do not build a part number. If the sources lack a category, mention it once without series names."
+    );
+  } else if (categoryTurn) {
+    lines.push(
+      "CATEGORY / FAMILY TURN: the user asks which Littelfuse product families / technologies fit an application or use case — not for one exact part. " +
+        "Open with 1-2 sentences naming the families and how they differ. " +
+        "Then ## Product families: ONE table (Family / technology | Littelfuse series in the sources | Typical use case | Key ratings from the sources), one row per family the sources support. Name only series printed in the sources, with the values the sources give (voltage, current / power, package, sealing / IP rating, sensing or output type). " +
+        "Then ## How to choose: 3-6 bullets tied to the user's application. " +
+        "Do not list products of an unrelated type (e.g. a fuse or TVS in a switch / sensor / semiconductor question) and do not build a part number. If the sources lack a family the user asked about, say so once."
+    );
+  } else switch (intent.intent) {
     case "comparison":
       lines.push(
         "COMPARISON TURN: open with 1-2 sentences naming the key difference, then ONE markdown table: first column Parameter, then exactly one column per product with the product name as the column header, one row per spec that the sources give for at least one product (write \"not stated\" for the other). Then at most 3 bullets on when to choose which. Do not pad with unrelated sections.\n" +

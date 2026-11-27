@@ -1086,6 +1086,28 @@ app.get("/api/company/sessions", authMiddleware, async (req, res) => {
         for (const s of older) if (s?.id && !have.has(s.id)) sessions.push(s);
         sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       }
+      // Littelfuse threads saved earlier still hold web.archive.org / dead littelfuse.com
+      // /media links: show them with live littelfuse.com links only (as new answers are).
+      try {
+        const { ragProfileForClient } = await import("./ragProfile.js");
+        if (ragProfileForClient(clientId)?.id === "littelfuse") {
+          const { rewriteLittelfuseLinks, liveLittelfuseUrl } = await import("./lfUrls.js");
+          for (const s of sessions) {
+            if (!Array.isArray(s?.messages)) continue;
+            s.messages = s.messages.map((m) => {
+              if (!m || typeof m !== "object") return m;
+              const sources = Array.isArray(m.sources)
+                ? m.sources
+                    .map((src) => (typeof src === "string" ? liveLittelfuseUrl(src) : src && src.url ? { ...src, url: liveLittelfuseUrl(src.url) } : src))
+                    .filter((src) => (typeof src === "string" ? src : src?.url))
+                : m.sources;
+              return { ...m, ...(typeof m.answer === "string" ? { answer: rewriteLittelfuseLinks(m.answer) } : {}), ...(sources ? { sources } : {}) };
+            });
+          }
+        }
+      } catch (err) {
+        console.warn("[company sessions] Littelfuse link cleanup skipped:", err?.message || err);
+      }
       return res.json({ sessions });
     }
     if (!store?.sessions) {

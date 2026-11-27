@@ -634,7 +634,15 @@ function checkedNumbers(text = "") {
     .replace(/\[[^\]]*\]\([^)]*\)/g, (m) => m.replace(/\([^)]*\)$/, "")) // link targets
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/\b(?:pp?\.|pages?|table|figure|fig\.|note|section|step|option|rev\.?|edition|ed\.)\s*\d+(?:\s*[-–]\s*\d+)?/gi, " ")
-    .replace(/\b(?:19|20)\d{2}\b/g, " ");
+    .replace(/\b(?:19|20)\d{2}\b/g, " ")
+    // Phone numbers ("1-800-TEC-FUSE (1-800-832-3873)") and standard designations
+    // ("UL 248-14", "IEC 61000-4-5", "MIL-STD-202 Method 107", "ISO 16750-3", "AEC-Q200")
+    // are not spec values; checking them deleted whole sentences (support contact line).
+    .replace(/(?:\+?1[\s.-]?)?\(?\b\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b|\b1[\s.-]?8\d\d[\s.-][A-Z0-9]{3}[\s.-][A-Z0-9]{4}\b/g, " ")
+    .replace(
+      /\b(?:UL|cUL|IEC|EN|ISO|MIL[-\s]?STD|STD|SAE(?:\s*J)?|ANSI|IEEE|EIA|RS|NFPA|CSA(?:\s*C22\.2(?:\s*No\.?)?)?|AEC[-\s]?Q|JESD|IPC|NEMA|DIN|VDE|J)[\s-]*[A-Z]?\d+[A-Z]?(?:[.\-/]\d+[A-Z]?)*(?:\s*,?\s*(?:Method|Condition|No\.?|Part|Level|Class)\s*[A-Z]?\d*[A-Z-]*\d*)*/g,
+      " "
+    );
   const out = [];
   for (const m of cleaned.matchAll(NUM_RE)) {
     const v = normNum(m[1], m[2]);

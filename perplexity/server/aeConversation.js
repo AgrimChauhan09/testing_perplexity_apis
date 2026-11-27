@@ -461,13 +461,24 @@ const smallTalkReply = (P = currentRagProfile()) => `I'm here to help with ${P.b
 /**
  * @returns {{ kind: "greeting"|"acknowledgement"|"small_talk"|"document_request"|"none", reply?: string, skipRetrieval: boolean }}
  */
+// Littelfuse research questions about documentation ("What documentation — datasheet,
+// application note, or selection guide — should I consult…", "Which resources explain
+// coordination…") are not "send me the datasheet": the link reply named a part from the
+// previous answer (IX4351NE gate driver for an HV fuse question). Unless the question
+// names a part, they go to RAG.
+const RESOURCE_QUESTION_RE =
+  /\b(?:documentation|resources?|application\s+notes?|app\s+notes?|white\s*papers?|technical\s+(?:papers?|documents?)|selection\s+(?:guides?|tools?)|guides?|catalogs?|catalogues?|pages|3d\s+models?|tools)\b/i;
+function isLfResourceQuestion(q = "") {
+  return currentRagProfile().id === "littelfuse" && RESOURCE_QUESTION_RE.test(String(q)) && !aeModelMentions(String(q)).length;
+}
+
 export function classifyAeUserTurn(userQuery = "", messages = []) {
   const q = String(userQuery || "").trim();
   if (isConversationalGreeting(q)) return { kind: "greeting", reply: greetingReply(), skipRetrieval: true };
   if (isAeFarewellOrDismissal(q)) return { kind: "farewell", reply: farewellReply(), skipRetrieval: true };
   if (isPureConversationalAcknowledgement(q)) return { kind: "acknowledgement", reply: thanksReply(), skipRetrieval: true };
   if (isObviousOutOfScope(q)) return { kind: "out_of_scope", reply: outOfScopeReply(), skipRetrieval: true };
-  if (isAeDocumentRequest(q)) return { kind: "document_request", reply: buildAeDocumentAnswer(q, messages), skipRetrieval: true };
+  if (isAeDocumentRequest(q) && !isLfResourceQuestion(q)) return { kind: "document_request", reply: buildAeDocumentAnswer(q, messages), skipRetrieval: true };
   if (isConversationalSmallTalk(q)) return { kind: "small_talk", reply: smallTalkReply(), skipRetrieval: true };
   return { kind: "none", skipRetrieval: false };
 }
@@ -489,11 +500,20 @@ export function routeAeIntent(intent, userQuery = "", messages = []) {
     case "clarification_needed":
       // Only when nothing in the turn or thread names a product.
       if (intent.products?.length || resolveThreadModel(userQuery, messages)) return null;
+      // Never two clarifying questions in a row ("relay for motor protection" asked
+      // back three times): after one, answer from the sources.
+      {
+        const prior = Array.isArray(messages) ? messages.slice(0, -1) : [];
+        const lastBot = [...prior].reverse().find((m) => m?.role === "assistant");
+        const lastText = messageText(lastBot).trim();
+        if (lastText && lastText.length < 400 && /\?\s*$/.test(lastText)) return null;
+      }
       return { kind: "clarification", reply: aeClarificationReply(intent.clarificationQuestion) };
     case "datasheet":
       // Only an actual document request ("datasheet / PDF / manual …") gets the link reply;
       // "which LNA covers 45–90 GHz" classified as datasheet goes to RAG instead.
       if (!DOC_WORD_RE.test(String(userQuery || ""))) return null;
+      if (isLfResourceQuestion(userQuery)) return null;
       return { kind: "document_request", reply: buildAeDocumentAnswer(userQuery, messages, intent.products?.[0] || "") };
     default:
       return null;

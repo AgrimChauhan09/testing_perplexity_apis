@@ -890,20 +890,25 @@
       }
       const href = resolveMarkdownHref(rawUrl);
       if (!/^https?:\/\//i.test(href)) return `[${label}](${rawUrl})`;
+      // renderMarkdown already HTML-escaped the text ("&" → "&amp;"); escaping the href
+      // again gave "&amp;amp;" and a broken "…&amp;itemid=…" link.
       return stash(
-        `<a class="se-inline-link" href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${label}</a>`
+        `<a class="se-inline-link" href="${href.replace(/"/g, "&quot;")}" target="_blank" rel="noreferrer">${label}</a>`
       );
     });
     s = s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
     s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
     s = s.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<em>$2</em>$3");
     s = s.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, "$1<em>$2</em>$3");
-    s = unstash(s);
-    s = s.replace(/(^|[^"'>=])(https?:\/\/[^\s<]+)/g, (_, pre, url) => {
+    // Bare URLs are linked while the markdown links are still stashed: linking after
+    // unstash matched the nested "https://…" inside an href (web.archive.org/web/…/https://…)
+    // and printed the raw URL plus `" target="_blank" rel="noreferrer">` as text.
+    s = s.replace(/(^|[^"'>=\w/])(https?:\/\/[^\s<]+)/g, (_, pre, url) => {
       const clean = url.replace(/[),.;]+$/, "");
       const tail = url.slice(clean.length);
-      return `${pre}<a class="se-inline-link" href="${clean}" target="_blank" rel="noreferrer">${clean}</a>${tail}`;
+      return `${pre}${stash(`<a class="se-inline-link" href="${clean}" target="_blank" rel="noreferrer">${clean}</a>`)}${tail}`;
     });
+    s = unstash(s);
     return s;
   }
 

@@ -70,6 +70,7 @@ const DOCUMENT_KIND = {
   manual: "manual",
   applicationnote: "application note",
   whitepaper: "white paper",
+  technicalpaper: "technical paper",
   guide: "guide",
   operatinginstructions: "operating instructions",
   installationnote: "installation note",
