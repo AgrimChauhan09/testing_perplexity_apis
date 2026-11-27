@@ -474,13 +474,20 @@ export async function findPartTextHitsMilvus(part = "", { collection, target, li
   // so the token-boundary check still sees the real hits.
   limit = limit || (p.length <= 5 ? 400 : 80);
   const { client, cfg } = deps(target);
-  const rows = await queryAll(client, targetCollections(collection, cfg), `text like ${exprString(`%${p}%`)}`, ["document_id", "page", "text"], limit);
+  const rows = await queryAll(client, targetCollections(collection, cfg), `text like ${exprString(`%${p}%`)}`, ["document_id", "page", "text", "datasheet_url", "product_name"], limit);
   const esc = p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   const re = new RegExp(`(?<![A-Za-z0-9])${esc}(?![A-Za-z0-9])`, "i");
   const byDoc = new Map();
   for (const r of rows) {
     if (!re.test(String(r.text || ""))) continue;
-    const d = byDoc.get(r.document_id) || { documentId: r.document_id, pages: new Set(), hits: 0 };
+    // datasheetUrl / productName come straight from the chunk: callers need no mapping file.
+    const d = byDoc.get(r.document_id) || {
+      documentId: r.document_id,
+      datasheetUrl: r.datasheet_url || "",
+      productName: r.product_name || "",
+      pages: new Set(),
+      hits: 0,
+    };
     d.hits += 1;
     if (Number(r.page) > 0) d.pages.add(Number(r.page));
     byDoc.set(r.document_id, d);
