@@ -578,11 +578,25 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               advancedEnergy: false,
             });
             if (topicHint) {
-              agentEvidence = await collectPartEvidence({
-                query: searchQuery,
-                clientConfig,
-                keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
-              });
+              // Verified-URL hints for the agent: optional, so a slow search /
+              // datasheet lookup must not hold the Max answer (AGENT_EVIDENCE_MS).
+              const evidenceStart = Date.now();
+              const evidenceMs = Math.max(1000, Number(process.env.AGENT_EVIDENCE_MS) || 8000);
+              let evidenceTimer;
+              agentEvidence = await Promise.race([
+                collectPartEvidence({
+                  query: searchQuery,
+                  clientConfig,
+                  keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
+                }).catch(() => []),
+                new Promise((resolve) => {
+                  evidenceTimer = setTimeout(() => resolve([]), evidenceMs);
+                }),
+              ]).finally(() => clearTimeout(evidenceTimer));
+              console.info(
+                "[Agent timing] evidence " +
+                  JSON.stringify({ clientId: clientConfig.clientId, ms: Date.now() - evidenceStart, rows: agentEvidence.length, capMs: evidenceMs })
+              );
               const block = formatEvidenceForAgent(
                 agentEvidence,
                 clientConfig.defaultSource?.title || clientConfig.clientId
@@ -823,6 +837,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         }
 
         let pRes;
+        const upstreamStart = Date.now();
         try {
           pRes = await fetch(upstreamUrl, {
             method: "POST",
@@ -830,6 +845,19 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             body: JSON.stringify(upstreamPayload),
             signal: AbortSignal.timeout(upstreamTimeout),
           });
+          if (searchMode === "agent") {
+            // Where Max time goes: before the call (evidence) vs Perplexity's own run.
+            console.info(
+              "[Agent timing] upstream headers " +
+                JSON.stringify({
+                  clientId: clientConfig.clientId,
+                  preset: upstreamPayload?.preset || "",
+                  status: pRes.status,
+                  sinceRequestMs: Date.now() - queryStartTime,
+                  upstreamMs: Date.now() - upstreamStart,
+                })
+            );
+          }
         } catch (fetchErr) {
           stopHeartbeat();
           const timedOut = fetchErr?.name === "TimeoutError" || fetchErr?.name === "AbortError";
