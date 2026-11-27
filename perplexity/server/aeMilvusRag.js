@@ -382,6 +382,70 @@ async function addSpecRowChunks(query, rows, { target, max = 4 } = {}) {
   return [...extra, ...rows];
 }
 
+const ROW_QUERY_STOPWORDS = new Set(
+  ("the and for with from that this which what who how suggest recommend need want find give show list part parts " +
+    "product products series datasheet input output voltage current rated rating value values type types color colour " +
+    "lens size please any some one can could would should littelfuse about between under over less more than").split(" ")
+);
+
+/**
+ * Selection questions with ONE number + attributes ("indicator light, 24 V DC,
+ * red lens"): vector search found the right datasheet but only some of its table
+ * chunks — the PL-624-R row (24V DC | Red) sat in a sibling chunk, and the writer
+ * mislabeled a 12 V part as 24 V. Read every chunk of the top retrieved
+ * documents and put first the chunks whose ONE table row carries all asked
+ * numbers and the most asked words. Milvus only — no mapping file.
+ */
+async function addDocumentRowChunks(query, rows, { target, maxDocs = 5, max = 2 } = {}) {
+  const { eq } = querySpecRequirements(query);
+  if (!eq.length || !rows.length) return rows;
+  const words = [...new Set((String(query).toLowerCase().match(/[a-z][a-z-]{2,}/g) || []).filter((w) => !ROW_QUERY_STOPWORDS.has(w)))];
+  const docIds = [...new Set(rows.map((r) => r.documentId).filter(Boolean))].slice(0, maxDocs);
+  if (!docIds.length) return rows;
+  const { loadDocumentRowsMilvus } = await milvusModule();
+  const chunks = await loadDocumentRowsMilvus(docIds, { target });
+  const productUrlByDoc = new Map(rows.filter((r) => r.productUrl).map((r) => [r.documentId, r.productUrl]));
+  const scoreLine = (line) => {
+    if (!line.includes("|")) return -1;
+    const nums = new Set(rowNumbers(line));
+    if (!eq.every((v) => nums.has(v))) return -1;
+    const low = line.toLowerCase();
+    return words.filter((w) => new RegExp(`(?<![a-z])${w}(?![a-z])`).test(low)).length;
+  };
+  const bestScore = (text) => Math.max(-1, ...String(text || "").split("\n").map(scoreLine));
+  // What the current evidence already covers: only add chunks with a better row.
+  const haveBest = Math.max(-1, ...rows.map((r) => bestScore(r.snippet)));
+  const have = new Set(rows.map((r) => r.chunkId));
+  const found = [];
+  for (const c of chunks) {
+    if (have.has(c.chunk_id)) continue;
+    const score = bestScore(c.text);
+    if (score < 0 || score <= haveBest) continue;
+    const md = c.metadata || {};
+    found.push({
+      score,
+      row: aeMilvusRowToSearchResult({
+        chunk_id: c.chunk_id,
+        text: c.text,
+        document_id: md.documentId,
+        product_name: md.productName,
+        product_generic: md.productGeneric,
+        section: md.section,
+        section_path: md.sectionPath,
+        page: md.page,
+        page_end: md.pageEnd,
+        is_table: md.isTable,
+        datasheet_url: md.datasheetUrl,
+        product_url: productUrlByDoc.get(md.documentId) || "",
+      }),
+    });
+  }
+  if (!found.length) return rows;
+  found.sort((a, b) => b.score - a.score);
+  const extra = found.slice(0, max).map((x) => x.row).filter((r) => r.snippet);
+  return [...extra, ...rows];
+}
+
 // Littelfuse product types: query words → datasheet file-name pattern.
 const LF_PRODUCT_TYPES = [
   [/\bcapacitors?\b/i, /capacitor|hard-start/],
@@ -494,6 +558,11 @@ export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv
       const before = rows.length;
       rows = await addSpecRowChunks(q, rows, { target: profile.milvusTarget }).catch((err) => {
         console.warn(`[${profile.logTag} RAG] spec-row expansion failed:`, err?.message || err);
+        return rows;
+      });
+      // One number + attributes: complete the table from the found datasheets' other chunks.
+      rows = await addDocumentRowChunks(q, rows, { target: profile.milvusTarget }).catch((err) => {
+        console.warn(`[${profile.logTag} RAG] document-row expansion failed:`, err?.message || err);
         return rows;
       });
       specRows = rows.length - before;

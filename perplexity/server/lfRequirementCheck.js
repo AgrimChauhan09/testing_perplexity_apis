@@ -71,14 +71,9 @@ export function applyLittelfuseRequirementCheck(answer = "", question = "") {
     }
     i = j;
   }
-  if (!changed.length) return { text, changed };
-  let out = lines.join("\n");
-  const note =
-    `\n\n> Requirement check: ${changed.map((c) => `**${c.part}**`).join(", ")} ${changed.length > 1 ? "do" : "does"} not meet every stated requirement ` +
-    `(${changed.map((c) => `${c.part}: ${c.fails.join(", ")}`).join("; ")}) — marked "No" in the table below.`;
-  // At the top: the prose below may still claim these parts fit.
-  out = note.trim() + "\n\n" + out;
-  return { text: out, changed };
+  // No note pasted into the answer: the caller rewrites it (reviseLittelfuseSelection)
+  // or drops the failed rows (dropFailedSelectionRows).
+  return { text: changed.length ? lines.join("\n") : text, changed };
 }
 
 const RAG_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
@@ -137,9 +132,12 @@ export async function verifyLittelfuseSelectionRows(answer = "", question = "", 
           };
           const best = src.map((s) => ({ s, missing: missingIn(s) })).sort((a, b) => a.missing.length - b.missing.length)[0];
           if (best.missing.length) {
-            const shown = best.s.line.split("|").map((c) => c.trim()).filter(Boolean).slice(0, 7).join(" | ");
-            cells[meetsCol] = "No (datasheet row differs)";
-            changed.push({ part, fails: [`its datasheet row (${best.s.product} p. ${best.s.page}) is "${shown}" — ${best.missing.join(" / ")} not in it`] });
+            cells[meetsCol] = "No";
+            changed.push({
+              part,
+              fails: [`${best.missing.join(" / ")} not in its datasheet row`],
+              row: { line: best.s.line, product: best.s.product, page: best.s.page, notMet: best.missing },
+            });
           }
         }
         lines[j] = `| ${cells.join(" | ")} |`;
@@ -148,13 +146,82 @@ export async function verifyLittelfuseSelectionRows(answer = "", question = "", 
     }
     i = j;
   }
-  if (!changed.length) return { text, changed };
-  let out = lines.join("\n");
-  const note =
-    `> **Correction after checking the datasheets:** ${changed.map((c) => `**${c.part}** — ${c.fails.join("; ")}`).join(". ")}. ` +
-    `Ignore ${changed.length > 1 ? "these parts" : "this part"} where the text below says ${changed.length > 1 ? "they meet" : "it meets"} the requirements.`;
-  out = note + "\n\n" + out;
-  return { text: out, changed };
+  return { text: changed.length ? lines.join("\n") : text, changed };
+}
+
+/**
+ * Fallback when the answer cannot be rewritten: drop the table rows of parts that
+ * failed the datasheet check and say once, in plain words, why they are not
+ * recommended. No raw datasheet rows, no "correction" wording.
+ */
+export function dropFailedSelectionRows(answer = "", changed = []) {
+  const failed = new Map();
+  for (const c of changed || []) {
+    const part = String(c?.part || "").replace(/\*\*/g, "").trim();
+    if (part && part !== "—" && part !== "-") failed.set(part.toUpperCase(), c);
+  }
+  if (!failed.size) return String(answer || "");
+  const lines = String(answer || "").split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // a table body row: has pipes, is not the separator, and is not the header (followed by the separator)
+    if (line.includes("|") && !isSeparator(line) && !isSeparator(lines[i + 1] || "")) {
+      const first = String(splitRow(line)[0] || "").replace(/\*\*/g, "").trim().toUpperCase();
+      const verdictNo = /\|\s*\**\s*no\b[^|]*\|\s*$/i.test(line);
+      if (failed.has(first) || verdictNo) continue;
+    }
+    out.push(line);
+  }
+  // A table left with only its header + separator goes too.
+  const cleaned = [];
+  for (let i = 0; i < out.length; i++) {
+    if (out[i].includes("|") && isSeparator(out[i + 1] || "") && !(out[i + 2] || "").includes("|")) {
+      i += 1;
+      continue;
+    }
+    cleaned.push(out[i]);
+  }
+  const names = [...failed.keys()].map((p) => `**${p}**`);
+  const reasons = [...new Set([...failed.values()].flatMap((c) => c.row?.notMet || []))];
+  const sentence =
+    `${names.join(", ")} ${names.length > 1 ? "do" : "does"} not meet all of your requirements` +
+    (reasons.length ? ` (the datasheet does not list ${reasons.map((v) => `${v}`).join(" / ")} for ${names.length > 1 ? "them" : "it"})` : "") +
+    `, so ${names.length > 1 ? "they are" : "it is"} not recommended here.`;
+  const text = cleaned.join("\n");
+  const at = text.search(/\n#{1,3}\s*(?:What this means|Official sources|Related questions)/i);
+  return at >= 0 ? `${text.slice(0, at).trimEnd()}\n\n${sentence}\n${text.slice(at)}` : `${text.trimEnd()}\n\n${sentence}`;
+}
+
+/**
+ * Rewrite a selection answer after the datasheet check found parts that do not
+ * meet the requirements: one coherent answer (only parts that fit, near misses
+ * named once with the exact reason), instead of a pasted correction note.
+ * `call(payload)` → reply text (the pipeline's synthesis model).
+ */
+export async function reviseLittelfuseSelection({ question = "", draft = "", changed = [], evidence = "", call }) {
+  if (typeof call !== "function" || !changed.length) return null;
+  const body = String(draft).replace(/\n#{1,3}\s*(?:Official sources|Related questions)\s*\n[\s\S]*$/i, "").trim();
+  const facts = changed.map((c) => ({
+    part: String(c.part || "").replace(/\*\*/g, ""),
+    problem: c.fails,
+    ...(c.row ? { datasheet_row: c.row.line, document: `${c.row.product} p. ${c.row.page}`, values_not_in_row: c.row.notMet } : {}),
+  }));
+  const system = [
+    "You revise a Littelfuse product-selection answer. A check against the datasheets found that the parts listed in FAILED_PARTS do NOT meet the user's requirements.",
+    "Rewrite the whole answer as the Littelfuse product expert:",
+    "1. Recommend ONLY parts whose datasheet values (in SOURCES) meet EVERY stated requirement. Table: Part | Series | one column per asked parameter | Meets all requirements (Yes).",
+    "2. Do not recommend the FAILED_PARTS. Mention them at most once, in one plain sentence, with the exact reason (e.g. \"rated 369 V DC, above the 350 V DC you asked for\").",
+    "3. If SOURCES show no part that meets every requirement, say that first in one sentence, then give the closest options and exactly what differs.",
+    "4. Use only values present in SOURCES or FAILED_PARTS. Never invent part numbers or values.",
+    "5. Never mention checks, corrections, verification, grounding, 'datasheet row' or that the answer was revised. No raw table rows with pipes in the prose.",
+    "6. Keep the format: short direct opening, the table, then '## What this means for your design' with 2-3 bullets. Do not add Official sources or Related questions sections.",
+    "7. A datasheet maximum equal to the user's limit meets it (\"clamping below 710 V\" is met by a 710 V maximum clamping voltage); only a value beyond the limit fails.",
+  ].join("\n");
+  const user = JSON.stringify({ question, draft_answer: body, FAILED_PARTS: facts, SOURCES: String(evidence).slice(0, 14000) });
+  const reply = await call({ temperature: 0.1, max_tokens: 1800, messages: [{ role: "system", content: system }, { role: "user", content: user }] });
+  const text = String(reply || "").trim();
+  return text.length > 80 ? text : null;
 }
 
 // Words that point back into the thread ("this part", "same voltage", "the above").
