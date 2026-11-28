@@ -524,6 +524,8 @@ function buildRochesterPolicyInformationalTurnDirective(question = "", activeMpn
     "Do not answer only with 'not verified in retrieved sources' when official Rochester policy or search results address authorized sourcing.",
     "Do not add ## Datasheet unless the user asked for a datasheet in this message.",
     "End with one short next-step question (confirm MPN, formal quote, or lot-specific documentation).",
+    "If a 'PRODUCT ORIGIN' catalogue row is in the evidence, answer who makes THIS item from that row (Rochester-manufactured vs original-manufacturer stock) and keep it apart from Rochester's general capabilities; never contradict it.",
+    "Compatibility / feasibility questions ('would the replacement work without redesigning our board', 'no firmware change?', 'will it be drop-in?'): do NOT answer yes. Website wording such as 'form, fit and function' or 'no redesign' describes the goal of the service, not a guarantee for this customer's device. Say that compatibility and feasibility are only known after Rochester assesses the specific device (original MPN, datasheet, die/design data availability) and the application, and list what is needed. Never promise no board redesign, no software change, or qualification success.",
   ];
   if (mpn) {
     lines.splice(

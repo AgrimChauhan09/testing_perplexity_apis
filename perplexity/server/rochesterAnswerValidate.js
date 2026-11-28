@@ -45,6 +45,7 @@ const UNSUPPORTED_ABSOLUTE_REPLACEMENTS = [
   {
     re: /\bRochester guarantees?\s+100\s*%\s*traceable\b/gi,
     rep: "Rochester describes authorized, traceable sourcing; order-specific traceability should be confirmed with Rochester sales",
+    sentence: "Rochester describes authorized, traceable sourcing; order-specific traceability should be confirmed with Rochester sales.",
   },
   {
     re: /\bevery shipment includes a (?:certificate of conformance|coc)\b/gi,
@@ -53,14 +54,24 @@ const UNSUPPORTED_ABSOLUTE_REPLACEMENTS = [
   {
     re: /\b100\s*%\s*software compatibility\b/gi,
     rep: "software compatibility must be verified against the original MPN and firmware requirements",
+    sentence: "Software and firmware compatibility must be verified against the original MPN and your firmware before it can be relied on.",
   },
   {
     re: /\bguaranteed for (?:the next )?\d+\s*years?\b/gi,
     rep: "long-term supply must be confirmed through a commercial agreement with Rochester",
+    sentence: "Long-term supply must be confirmed through a commercial agreement with Rochester.",
   },
   {
     re: /\b(drop[- ]in replacement|pin[- ]compatible replacement)\b/gi,
     rep: "potential replacement (compatibility must be verified for MPN, package, pinout, and firmware)",
+    sentence: "Whether it works as a drop-in on your board is not confirmed — compatibility (package, pinout, electrical behaviour and firmware) must be verified against the original device first.",
+  },
+  {
+    // "ensuring a replacement … without requiring software changes" promises the outcome
+    // of a feasibility assessment that has not happened.
+    re: /\b(?:without|with\s+no|no)\s+(?:requiring\s+|requirement\s+for\s+|any\s+|the\s+need\s+for\s+)?(?:board\s+)?(?:re-?designs?|software\s+changes?|firmware\s+changes?|requalification)\b/gi,
+    rep: "whether the board and firmware can stay unchanged is only known after Rochester's feasibility assessment",
+    sentence: "Whether your board and firmware can stay unchanged is only known after Rochester's feasibility assessment of the specific device.",
   },
   {
     re: /\bRochester will arrange shipment\b/gi,
@@ -75,6 +86,53 @@ const UNSUPPORTED_ABSOLUTE_REPLACEMENTS = [
     rep: "portal workflow (confirm supported formats with Rochester support)",
   },
 ];
+
+const NEGATED_CLAIM_RE = /\b(?:not|never|no|cannot|can't|can not|isn't|is not|won't|without\s+(?:verif|confirm)\w*|before\s+anyone|unless|until)\b/i;
+
+/**
+ * Replace the whole SENTENCE that makes an unsupported absolute claim. Swapping only the
+ * phrase broke the grammar ("with the goal of providing software compatibility must be
+ * verified against the original MPN … and no errata"). Negated sentences ("it is not a
+ * drop-in replacement") and table rows are kept.
+ */
+export function replaceUnsupportedClaimSentences(text = "") {
+  const sentenceOf = (rep) => {
+    const s = rep.trim();
+    return `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? "" : "."}`;
+  };
+  return String(text || "")
+    .split("\n")
+    .map((line) => {
+      if (/^\s*\|/.test(line)) return line;
+      const parts = line.split(/(?<=[.!?])\s+(?=[A-Z*"(])/);
+      const used = new Set();
+      const outParts = [];
+      for (const sentence of parts) {
+        let matchAt = -1;
+        const rule = UNSUPPORTED_ABSOLUTE_REPLACEMENTS.find(({ re }) => {
+          re.lastIndex = 0;
+          const m = re.exec(sentence);
+          re.lastIndex = 0;
+          if (m) matchAt = m.index;
+          return Boolean(m);
+        });
+        // Negation right before the claim ("is not a drop-in replacement") keeps the sentence;
+        // "no errata" elsewhere in the sentence does not.
+        const before = rule ? sentence.slice(Math.max(0, matchAt - 25), matchAt) : "";
+        if (!rule || NEGATED_CLAIM_RE.test(before)) {
+          outParts.push(sentence);
+          continue;
+        }
+        // One replacement sentence per rule per line; a bullet keeps its marker.
+        if (used.has(rule.rep)) continue;
+        used.add(rule.rep);
+        const bullet = (sentence.match(/^\s*(?:[-*•]|\d+\.)\s+/) || [""])[0];
+        outParts.push(`${bullet}${rule.sentence || sentenceOf(rule.rep)}`);
+      }
+      return outParts.join(" ");
+    })
+    .join("\n");
+}
 
 const INVENTED_BOM_WORKFLOW =
   /\b(CSV|Excel)\b.*\b(upload|Upload)\b|\bautomatic(?:ally)? validates?\b|\badd the items to your cart\b/i;
@@ -268,9 +326,7 @@ export function enforceParametricAnswerConstraints(text = "", options = {}) {
 /** Soften unsupported guarantee / workflow language. */
 export function softenUnsupportedClaims(text = "") {
   let out = String(text || "");
-  for (const { re, rep } of UNSUPPORTED_ABSOLUTE_REPLACEMENTS) {
-    out = out.replace(re, rep);
-  }
+  out = replaceUnsupportedClaimSentences(out);
   if (INVENTED_BOM_WORKFLOW.test(out)) {
     out = out.replace(
       /How to upload[\s\S]*?(?=\n\n##|\n\nOfficial|\n\n## Related|$)/i,
@@ -337,7 +393,14 @@ export function validateRochesterAnswer(text = "", options = {}) {
     // "guaranteed maximum operating frequency" / "guaranteed by design" is a
     // technical fact and rewriting it produced broken sentences.
     let rewrote = false;
-    out = out.replace(/[^.!?\n]*\bguarantee(?:d|s)?\b[^.!?\n]*[.!?]?/gi, (sentence) => {
+    // A "." between digits ("3.3 V") is not a sentence end — it split "a 3.3 V regulator …"
+    // into "a 3." + rewritten text.
+    out = out.replace(/(?:[^.!?\n]|\.(?=\d))*\bguarantee(?:d|s)?\b(?:[^.!?\n]|\.(?=\d))*[.!?]?/gi, (sentence) => {
+      // Datasheet guarantees ("guaranteed to operate down to −40 °C", "guaranteed over
+      // temperature") are technical facts even when the sentence also says "supplying 500 mA".
+      if (/\bguaranteed\s+(?:to\s+(?:operate|work|function|meet|start)|over|across|by\s+design|down\s+to|up\s+to|from\s+-?\d|for\s+operation|at\s+-?\d)/i.test(sentence)) {
+        return sentence;
+      }
       if (!COMMERCIAL_GUARANTEE_RE.test(sentence) || /\b(do not|cannot|can't|not|no) guarantee/i.test(sentence)) {
         return sentence;
       }

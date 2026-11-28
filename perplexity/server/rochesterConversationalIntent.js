@@ -28,8 +28,62 @@ export const ROCHESTER_CONVERSATIONAL_INTENT = {
   COMPARISON_CLARIFY: "comparison_clarify",
   QUANTITY_CLARIFY: "quantity_clarify",
   CONFIRM_PART_MATCH: "confirm_part_match",
+  REPLACEMENT_NEEDS_ORIGINAL: "replacement_needs_original",
   NONE: "none",
 };
+
+/**
+ * "Our current microcontroller is obsolete. Find a drop-in replacement." → "We cannot
+ * change the PCB." → "We also cannot change the firmware.": no part was ever named, so
+ * any search returns an unrelated device (the parametric fallback recommended
+ * STM32L151VCT6TR as the "best match"). Without the original MPN nothing can be called a
+ * replacement — collect the constraints and ask for the original device instead.
+ */
+const REPLACEMENT_REQUEST_RE =
+  /\b(?:drop[-\s]?in|pin[-\s]?(?:to[-\s]?pin\s+)?compatible|replacements?|replace|substitutes?|alternatives?|equivalents?|cross[-\s]?reference|second[-\s]source)\b/i;
+const REPLACEMENT_CONTEXT_RE =
+  /\b(?:obsolete|discontinued|end[-\s]of[-\s]life|eol|no\s+longer\s+(?:available|made|produced)|current\s+(?:device|part|chip|component|microcontroller|mcu|processor|ic)|existing\s+(?:board|design|device|part)|our\s+(?:current|existing)|this\s+part|find|need|looking\s+for|recommend|suggest|show)\b/i;
+// Questions about Rochester's own services ("Can Rochester replicate …", "Would the
+// replacement work …") are answered by the policy path, not by this clarifier.
+const SERVICE_QUESTION_RE = /\b(?:rochester|replicat\w*|licensed\s+manufactur\w*|tls\s*360|would\s+the\s+replacement|feasib\w*)\b/i;
+
+function partsInThread(messages = []) {
+  for (const m of Array.isArray(messages) ? messages : []) {
+    if (!m || (m.role !== "user" && m.role !== "assistant")) continue;
+    if (extractPartCandidates(String(m.content || ""), { max: 1 }).length) return true;
+  }
+  return false;
+}
+
+export function isReplacementWithoutOriginalPart(userQuery = "", messages = []) {
+  const q = String(userQuery || "").trim();
+  if (!q || extractPartCandidates(q, { max: 1 }).length) return false;
+  const userTurns = (Array.isArray(messages) ? messages : []).filter((m) => m?.role === "user").map((m) => String(m.content || ""));
+  if (!userTurns.length || userTurns[userTurns.length - 1].trim() !== q) userTurns.push(q);
+  const replacementTurn = userTurns.find((t) => REPLACEMENT_REQUEST_RE.test(t) && REPLACEMENT_CONTEXT_RE.test(t) && !SERVICE_QUESTION_RE.test(t));
+  if (!replacementTurn) return false;
+  if (SERVICE_QUESTION_RE.test(q)) return false;
+  return !partsInThread(messages);
+}
+
+function buildReplacementNeedsOriginalReply(userQuery = "", messages = []) {
+  const text = [...(Array.isArray(messages) ? messages : []).filter((m) => m?.role === "user").map((m) => String(m.content || "")), String(userQuery || "")].join("\n");
+  const device = (text.match(/\b(microcontroller|mcu|processor|microprocessor|fpga|memory|sram|flash|regulator|op[-\s]?amp|transceiver|asic|dsp|sensor|adc|dac)\b/i) || [])[1] || "device";
+  const constraints = [];
+  if (/\b(?:pcb|board|footprint|layout)\b/i.test(text)) constraints.push("**PCB cannot change** → the replacement must have the same package, footprint and pinout (pin-for-pin).");
+  if (/\b(?:firmware|software|code|binary)\b/i.test(text)) constraints.push("**Firmware cannot change** → it must have the same core/architecture, instruction set, memory map, peripherals and boot behaviour.");
+  if (/[-−–]\s?40\s?°?\s?c|industrial|automotive|military|extended\s+temp/i.test(text)) constraints.push("**Temperature grade** must match the original.");
+  const constraintBlock = constraints.length ? `\n\nYour constraints so far:\n${constraints.map((c) => `- ${c}`).join("\n")}` : "";
+  return (
+    `I can't name a drop-in replacement yet — you haven't told me which ${device} you are using, and without the original part number any suggestion would be a guess, not a verified replacement.${constraintBlock}\n\n` +
+    `${constraints.length >= 2 ? "With both the board and the firmware fixed, the" : "For a true drop-in, the"} safest option is usually the **same part number** from an authorized source: Rochester carries authorized end-of-life stock and, for many discontinued devices, licensed-manufactured versions built to the original datasheet. I'll check that first.\n\n` +
+    `To check it, please send:\n` +
+    `- the **exact original manufacturer part number** (with all suffixes — package, temperature and packing codes)\n` +
+    `- the **manufacturer**, and the datasheet if you have it\n` +
+    `- your **annual quantity** and how long you need supply\n\n` +
+    `Only after that can a different part be compared — and it would still need pinout, electrical and firmware compatibility confirmed against both datasheets before anyone calls it drop-in.`
+  );
+}
 
 const TOPIC_SWITCH_RE =
   /\b(?:let'?s|lets)\s+(?:talk\s+about|discuss|switch|change|move\s+on\s+to)\s+(?:something\s+)?(?:else|different|another|a\s+different)\b/i;
@@ -443,6 +497,15 @@ export function classifyRochesterUserTurn(userQuery = "", messages = []) {
       reply: buildRochesterConversationalReply(ROCHESTER_CONVERSATIONAL_INTENT.NEW_PART_REQUEST, {
         messages,
       }),
+    };
+  }
+
+  if (isReplacementWithoutOriginalPart(q, messages)) {
+    return {
+      intent: ROCHESTER_CONVERSATIONAL_INTENT.REPLACEMENT_NEEDS_ORIGINAL,
+      skipRetrieval: true,
+      clearTopicContext: false,
+      reply: buildReplacementNeedsOriginalReply(q, messages),
     };
   }
 

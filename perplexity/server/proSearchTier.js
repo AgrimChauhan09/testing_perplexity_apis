@@ -47,6 +47,146 @@ import {
 import {
   policyEvidenceForRochesterQuery,
 } from "./rochesterPolicyEvidence.js";
+import { isRochesterSiteIndexEnabled, searchRochesterSite } from "./rochesterSiteIndex.js";
+
+/**
+ * Rochester informational turns read our crawled rocelec.com index; the web search
+ * API (Perplexity / Serper) runs only when ROCHESTER_SITE_WEB_SEARCH=1, or when the
+ * site index is switched off (ROCHESTER_SITE_INDEX=0) / missing.
+ */
+function rochesterSiteWebSearchAllowed() {
+  return /^(1|true|on|yes)$/i.test(String(process.env.ROCHESTER_SITE_WEB_SEARCH ?? "").trim());
+}
+
+/**
+ * True when the evidence has no row for the requested part: no catalogue row with that
+ * MPN (or a Rochester house SKU of it), and no datasheet row naming it.
+ */
+function isRochesterUnmatchedPartLookup(results = [], part = "") {
+  const key = String(part || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (key.length < 4) return false;
+  for (const r of Array.isArray(results) ? results : []) {
+    const blob = `${r?.title || ""} ${String(r?.snippet || "").slice(0, 600)} ${r?.listProductMpn || ""} ${r?.metadata?.productName || ""}`
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "");
+    if (blob.includes(key)) return false;
+  }
+  return true;
+}
+
+function buildRochesterPartNotFoundAnswer(part = "", userQuery = "", messages = []) {
+  const again = /\b(?:sure|again|really|double[-\s]?check|recheck)\b/i.test(String(userQuery || ""));
+  const replacementAsk = /\b(?:closest|replacement|alternative|substitute|equivalent|similar)\b/i.test(String(userQuery || ""));
+  const lead = again
+    ? `Yes — I checked again: **${part}** is not in Rochester's catalogue, and there is no listing with a close spelling (for example a missing suffix) either.`
+    : `I could not find **${part}** in Rochester's catalogue — there is no exact listing and no listing with a close spelling (for example a missing or extra suffix).`;
+  const replacement = replacementAsk
+    ? `\n\nI can't name a closest replacement without knowing what the part is: an unrelated catalogue line would only be a guess. If you tell me the device type and key specs (or the manufacturer and datasheet), I can search for parts that match those requirements.`
+    : `\n\nI won't guess a substitute for a part number I can't identify.`;
+  const followUp = again || replacementAsk;
+  const ask = followUp
+    ? `If you can share the number exactly as it is printed on the device or BOM, who makes it, or its datasheet / marking, I'll run the search again with that.`
+    : `To search again, please send:\n` +
+      `- the part number exactly as printed on the label or BOM (all characters and suffixes)\n` +
+      `- the **manufacturer**\n` +
+      `- a datasheet, the device marking, or the device type and key specs`;
+  return (
+    `${lead}${replacement}\n\n${ask}\n\n` +
+    `For a discontinued part, Rochester's sales team can also check authorized sources through the [Contact Us](https://www.rocelec.com/contact-us) page.`
+  );
+}
+
+const ROCHESTER_ITEM_ORIGIN_QUESTION_RE =
+  /\b(?:manufactur\w*|made\s+by|who\s+makes|original\s+(?:manufacturer|stock|parts?)|remaining\s+stock|broker\w*|sourc\w*|origin|genuine|authentic\w*|counterfeit|documentation|documents?|certificates?|coc|traceab\w*|licensed|replicat\w*)\b/i;
+
+/**
+ * Catalogue facts about where one part comes from. A catalogue manufacturer of
+ * "Rochester Electronics" (code REI) or a "-ROC" Rochester SKU marks a Rochester-built
+ * (licensed manufacturing) device; any other manufacturer = original OCM product that
+ * Rochester distributes as an authorized source.
+ */
+export function buildRochesterProductOriginRow(catalogRow, part = "") {
+  const s = String(catalogRow?.snippet || "");
+  if (!s) return null;
+  const field = (name) => (s.match(new RegExp(`^${name}:\\s*(.+)$`, "im")) || [])[1]?.trim() || "";
+  const mpn = field("Manufacturer OPN") || part;
+  const sku = field("Rochester SKU");
+  const mfr = field("Manufacturer");
+  const datasheet = field("Datasheet");
+  const rochesterBuilt = /rochester/i.test(mfr) || /^REI$/i.test(mfr) || /-ROC[A-Z0-9]*$/i.test(sku) || /RE_DSHEET/i.test(datasheet);
+  const origin = rochesterBuilt ? "rochester_manufactured" : "ocm_original";
+  const lines = [
+    `PRODUCT ORIGIN (Rochester catalogue record for ${mpn}) — use this for any question about who makes THIS item:`,
+    `Manufacturer OPN: ${mpn}`,
+    sku ? `Rochester SKU: ${sku}` : "",
+    `Catalogue manufacturer: ${mfr || "Not specified in available data."}`,
+    field("Description") ? `Description: ${field("Description")}` : "",
+    field("Availability") ? `Availability: ${field("Availability")}` : "",
+    rochesterBuilt
+      ? `Origin: the catalogue lists ROCHESTER ELECTRONICS as the manufacturer${sku ? ` (Rochester SKU ${sku})` : ""} — this line is a Rochester-manufactured device (licensed / authorized manufacturing to the original datasheet), not leftover stock from the original component manufacturer. Say so plainly. Lot-specific documents (CoC, test data) still come with the order.`
+      : `Origin: the catalogue lists ${mfr || "the original component manufacturer"} as the manufacturer — Rochester supplies this line as an authorized distributor of original manufacturer (OCM) product; nothing in the record says Rochester manufactures it. Do not claim Rochester builds it.`,
+    "General capability pages (licensed manufacturing, replication) describe services; they do not change this item's origin. Shipment- or lot-specific proof must be confirmed for the actual order.",
+  ].filter(Boolean);
+  return {
+    title: `${mpn} – product origin (Rochester catalogue)`,
+    url: catalogRow.url || "",
+    snippet: lines.join("\n"),
+    sourceType: "catalog",
+    officialCatalogRecord: true,
+    productOrigin: origin,
+  };
+}
+
+/**
+ * The PRODUCT ORIGIN row says an OCM makes this item (STM32L151VCT6TR → STMicroelectronics),
+ * yet the writer still wrote "Rochester operates as a licensed manufacturer … producing
+ * and supplying parts using original design data". Replace sentences that say Rochester
+ * builds the item; for a Rochester-built item, drop "remaining original stock" claims.
+ */
+export function enforceRochesterProductOrigin(text = "", results = []) {
+  const row = (Array.isArray(results) ? results : []).find((r) => r?.productOrigin);
+  if (!row || !text) return text;
+  const mpn = (String(row.snippet || "").match(/^Manufacturer OPN:\s*(.+)$/im) || [])[1]?.trim() || "this part";
+  const MFR_NAMES = { STM: "STMicroelectronics", TIS: "Texas Instruments", ONS: "onsemi", NXP: "NXP", ANA: "Analog Devices", ADI: "Analog Devices", MAX: "Analog Devices (Maxim)", INF: "Infineon", CYP: "Infineon (Cypress)", RNS: "Renesas", MCH: "Microchip", ATM: "Microchip (Atmel)", NEX: "Nexperia", ROH: "ROHM" };
+  const mfrRaw = (String(row.snippet || "").match(/^Catalogue manufacturer:\s*(.+)$/im) || [])[1]?.trim() || "";
+  const mfr = MFR_NAMES[mfrRaw.toUpperCase()] || mfrRaw || "the original manufacturer";
+  const wrong =
+    row.productOrigin === "ocm_original"
+      ? /\b(?:Rochester\b[^.\n]{0,80}\b(?:licensed\s+(?:semiconductor\s+)?manufacturer|manufactur(?:es|ing|ed)|produc(?:es|ing|ed)|builds?|replicat\w*)[^.\n]*(?:part|device|product|design|wafer|die|process)|(?:produced|manufactured|built)\s+(?:by|under\s+license\s+by)\s+Rochester)/i
+      : /\b(?:remaining|leftover)\s+original\s+(?:manufacturer\s+)?stock\b|\bdoes\s+not\s+manufacture\b|\bnot\s+(?:a\s+)?Rochester[-\s]manufactured\b/i;
+  const fix =
+    row.productOrigin === "ocm_original"
+      ? `${mpn} is original ${mfr} product that Rochester supplies as an authorized distributor; Rochester does not manufacture this part.`
+      : `${mpn} is listed with Rochester Electronics as the manufacturer, i.e. it is a Rochester-manufactured device built under license to the original datasheet.`;
+  let replaced = false;
+  const out = String(text)
+    .split("\n")
+    .map((line) => {
+      if (/^\s*\|/.test(line)) return line;
+      return line
+        .split(/(?<=[.!?])\s+(?=[A-Z*"(])/)
+        .map((s) => {
+          if (!wrong.test(s) || /\b(?:not|never)\b[^.]{0,30}\b(?:manufactur|produc|build)/i.test(s) === (row.productOrigin === "ocm_original")) return s;
+          if (replaced) return "";
+          replaced = true;
+          return fix;
+        })
+        .filter(Boolean)
+        .join(" ");
+    })
+    .join("\n");
+  return out;
+}
+
+async function rochesterSiteIndexRows(query, { topK = 6 } = {}) {
+  if (!isRochesterSiteIndexEnabled()) return [];
+  try {
+    return (await searchRochesterSite(query, { topK })).map((r) => ({ ...r, rochesterSiteEvidence: true }));
+  } catch (err) {
+    console.warn("[Rochester site index] search failed:", err?.message || err);
+    return [];
+  }
+}
 import {
   appendRagNumericHint,
   ragGroqBudget,
@@ -414,6 +554,36 @@ export async function fetchPerplexitySearchResults({
 }
 
 /** Perplexity Search + optional static policy pages for Rochester informational turns. */
+/** "I need a flash memory device … What can you find?" — a new request, not a refinement. */
+export function isSelfContainedPartRequest(q = "") {
+  const s = String(q || "").trim();
+  return s.length >= 60 && /^(?:i\s+(?:need|want|am|have|require)|we\s+need|find|looking\s+for|recommend|suggest|my\s+(?:bom|board|design|customer))\b/i.test(s);
+}
+
+/**
+ * Site-index query for policy / service turns. "If only EOL stock remains, can Rochester
+ * support continued production?" after an ADSP-21xx search found medical / Microchip news
+ * and the answer invented a "Last Time Buy service"; the Agent API found the ADSP-21xx
+ * licensed-manufacturing page. Add the device families the user named earlier and the
+ * service words Rochester's pages use for that need.
+ */
+const LIFECYCLE_NEED_RE =
+  /\b(?:continu\w*\s+(?:production|supply|manufactur\w*)|keep\s+(?:producing|building|manufacturing)|eol|end[-\s]of[-\s]life|discontinu\w*|obsolete|no\s+longer\s+(?:made|manufactured|produced)|last[-\s]time[-\s]buy|five\s+more\s+years|\d+\s+more\s+years)\b/i;
+const FAMILY_TOKEN_RE = /\b[A-Za-z]{0,6}-?\d{2,6}[A-Za-z0-9]*(?:-?x{1,3})?\b/g;
+export function expandRochesterSiteQuery(searchQ = "", userQuery = "", messages = []) {
+  const extra = [];
+  if (LIFECYCLE_NEED_RE.test(String(userQuery || ""))) extra.push("licensed manufacturing design and authorized replication end-of-life continued production");
+  const prior = (Array.isArray(messages) ? messages : [])
+    .filter((m) => m?.role === "user")
+    .slice(-3, -1)
+    .map((m) => String(m.content || ""))
+    .join(" ");
+  const fams = [...new Set((prior.match(FAMILY_TOKEN_RE) || []).filter((t) => /[a-z]/i.test(t) && /\d/.test(t) && !/^\d+(?:v|a|ma|mhz|bit|kbit|mbit|mbps)$/i.test(t)))].slice(0, 3);
+  const q = String(searchQ || "");
+  for (const f of fams) if (!q.toLowerCase().includes(f.toLowerCase())) extra.push(f);
+  return extra.length ? `${q} ${extra.join(" ")}`.trim() : q;
+}
+
 async function fetchRochesterInformationalEvidence({
   userQuery,
   topicHint,
@@ -423,13 +593,22 @@ async function fetchRochesterInformationalEvidence({
   clientConfig,
   maxSearchResults,
   searchFn = fetchPerplexitySearchResults,
+  messages = [],
 }) {
   const staticPolicy =
     queryRoute?.kind === "service_policy" ? policyEvidenceForRochesterQuery(userQuery) : [];
-  if (!perplexityApiKey) {
-    return staticPolicy.length ? staticPolicy : [];
-  }
   const searchQ = buildRochesterInformationalSearchQuery(userQuery, queryRoute, topicHint);
+  // Our own rocelec.com index first (no search API cost).
+  const siteRows = await rochesterSiteIndexRows(expandRochesterSiteQuery(searchQ, userQuery, messages), {
+    topK: Math.min(8, Math.max(4, maxSearchResults || 6)),
+  });
+  if (siteRows.length && !rochesterSiteWebSearchAllowed()) {
+    console.info("[Rochester retrieval] " + JSON.stringify({ strategy: "site_index", kind: queryRoute?.kind, hits: siteRows.length }));
+    return dedupeSearchResultsByUrl([...siteRows, ...staticPolicy]);
+  }
+  if (!perplexityApiKey || (isRochesterSiteIndexEnabled() && !rochesterSiteWebSearchAllowed())) {
+    return siteRows.length || staticPolicy.length ? dedupeSearchResultsByUrl([...siteRows, ...staticPolicy]) : [];
+  }
   const domainFilter = perplexityDomainFilterForQueryRoute(queryRoute, clientConfig);
   let hits = [];
   try {
@@ -444,8 +623,8 @@ async function fetchRochesterInformationalEvidence({
   } catch (err) {
     console.warn("[Rochester informational search] Perplexity failed:", err.message);
   }
-  if (!hits.length && staticPolicy.length) return staticPolicy;
-  return dedupeSearchResultsByUrl([...staticPolicy, ...hits]);
+  if (!hits.length && (siteRows.length || staticPolicy.length)) return dedupeSearchResultsByUrl([...siteRows, ...staticPolicy]);
+  return dedupeSearchResultsByUrl([...siteRows, ...staticPolicy, ...hits]);
 }
 
 /** Placeholder when Rochester runs commerce-only without a real Search API key. */
@@ -480,7 +659,6 @@ export async function fetchRochesterRagPerplexityFallback({
   queryRoute = null,
   searchFn = fetchPerplexitySearchResults,
 }) {
-  if (!isUsablePerplexitySearchApiKey(perplexityApiKey)) return [];
   const effectiveRoute =
     queryRoute && typeof queryRoute === "object"
       ? queryRoute
@@ -492,6 +670,17 @@ export async function fetchRochesterRagPerplexityFallback({
   const searchQ = useInformationalQuery
     ? buildRochesterInformationalSearchQuery(userQuery, effectiveRoute, topicHint)
     : buildRochesterRagPerplexityFallbackQuery(userQuery, messages, topicHint);
+  // Our rocelec.com index replaces the web search API (ROCHESTER_SITE_WEB_SEARCH=1 re-enables it).
+  if (isRochesterSiteIndexEnabled() && !rochesterSiteWebSearchAllowed()) {
+    const siteQ = useInformationalQuery ? searchQ : [topicHint, userQuery].filter(Boolean).join(" ");
+    const rows = (await rochesterSiteIndexRows(siteQ, { topK: 5 }))
+      // Datasheet-gap turns: only clearly related pages (news items share generic words).
+      .filter((r) => useInformationalQuery || r.siteIndexCosine == null || r.siteIndexCosine >= 0.35)
+      .map((r) => ({ ...r, ragPerplexityFallback: true }));
+    console.info("[Rochester retrieval] " + JSON.stringify({ strategy: "site_index_fallback", kind: effectiveRoute.kind, hits: rows.length }));
+    return rows;
+  }
+  if (!isUsablePerplexitySearchApiKey(perplexityApiKey)) return [];
   const domainFilter = perplexityDomainFilterForQueryRoute(effectiveRoute, clientConfig);
   try {
     const hits = await searchFn({
@@ -2157,13 +2346,25 @@ export async function streamProTierAnswer({
           isStockPriceTableRequest(userQuery) ||
           isQuantityComparisonRequest(userQuery));
 
-      const { partFinderApplies, runRochesterPartFinder } = await import("./rochesterPartFinder.js");
-      const partFinderOut = partFinderApplies(rochesterLlmIntent)
-        ? await runRochesterPartFinder({ intent: rochesterLlmIntent, userQuery, clientConfig, messages }).catch((err) => {
-            console.warn("[Rochester part finder] failed:", err?.message || err);
-            return null;
-          })
-        : null;
+      const { partFinderApplies, runRochesterPartFinder, isShownPartsFollowUp, runShownPartsFollowUp } = await import(
+        "./rochesterPartFinder.js"
+      );
+      // "Which of these are TVS diodes?" / "Compare the top three": about the listed parts.
+      const shownFollowUp =
+        !["policy", "other"].includes(String(rochesterLlmIntent?.intent || "")) && isShownPartsFollowUp(userQuery, messages)
+          ? await runShownPartsFollowUp({ userQuery, messages, clientConfig }).catch((err) => {
+              console.warn("[Rochester shown-parts follow-up] failed:", err?.message || err);
+              return null;
+            })
+          : null;
+      const partFinderOut =
+        shownFollowUp ||
+        (partFinderApplies(rochesterLlmIntent)
+          ? await runRochesterPartFinder({ intent: rochesterLlmIntent, userQuery, clientConfig, messages }).catch((err) => {
+              console.warn("[Rochester part finder] failed:", err?.message || err);
+              return null;
+            })
+          : null);
       if (partFinderOut) {
         partFinderTurn = true;
         searchResults = partFinderOut.rows;
@@ -2206,6 +2407,7 @@ export async function streamProTierAnswer({
         if (rochesterQueryRoute?.llmIntent?.needsSiteInfo) {
           const siteRows = await fetchRochesterInformationalEvidence({
             userQuery,
+            messages,
             topicHint,
             queryRoute: { ...rochesterQueryRoute, kind: "service_policy" },
             perplexityApiKey: rochesterSiteSearchKey,
@@ -2233,6 +2435,7 @@ export async function streamProTierAnswer({
         searchResults = (
           await fetchRochesterInformationalEvidence({
             userQuery,
+            messages,
             topicHint,
             queryRoute: rochesterQueryRoute,
             perplexityApiKey: rochesterSiteSearchKey,
@@ -2243,6 +2446,20 @@ export async function streamProTierAnswer({
           })
         ).map(markRochesterSiteEvidence);
         rochesterSiteRowsForSources = searchResults;
+        // Item-specific policy question about the active part ("Do you manufacture this
+        // device or sell remaining original stock?", "documentation for this item"): the
+        // policy pages alone made the writer guess the origin ("Rochester does not
+        // manufacture this device" for the Rochester-built MC68040FE40A-ROC). Add the
+        // part's catalogue record as a PRODUCT ORIGIN row.
+        const originPart = extractPartCandidates(userQuery, { max: 1 })[0] || topicHint || "";
+        if (originPart && ROCHESTER_ITEM_ORIGIN_QUESTION_RE.test(userQuery)) {
+          const originRows = await fetchRochesterCatalogEvidence({ query: originPart, clientConfig }).catch(() => []);
+          const originRow = buildRochesterProductOriginRow(originRows[0], originPart);
+          if (originRow) {
+            searchResults = [originRow, ...searchResults];
+            console.info("[Rochester retrieval] " + JSON.stringify({ strategy: "product_origin", part: originPart, origin: originRow.productOrigin }));
+          }
+        }
         ragPolicyTurn = rochesterQueryRoute?.kind === "service_policy";
         ragTheoryOnlyTurn = rochesterQueryRoute?.kind === "general_theory";
         if (isRochesterPipelineDebug()) {
@@ -2556,6 +2773,7 @@ export async function streamProTierAnswer({
         ? fetchRochesterInformationalEvidence({
             searchFn: webSearchFn,
             userQuery,
+            messages,
             topicHint,
             queryRoute: rochesterQueryRoute,
             perplexityApiKey,
@@ -2992,6 +3210,16 @@ export async function streamProTierAnswer({
     !rochesterDeterministicAnswer &&
     isRochester &&
     rochesterUseOrchestrator &&
+    // Part finder / shown-parts follow-up turns already have their evidence (a
+    // "For each recommendation … current stock" turn was answered for one part only).
+    !partFinderTurn &&
+    // Policy / service turns are answered from the site evidence: the orchestrator only
+    // sees its inventory tool and invented a "Last Time Buy service" for an EOL question.
+    rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED &&
+    // Item-origin question with a PRODUCT ORIGIN catalogue row: the tool-calling
+    // orchestrator only sees its inventory tool and guessed "Rochester does not
+    // manufacture MC68040FE40A" — let the writer answer from the evidence.
+    !(searchResults || []).some((r) => r?.productOrigin) &&
     !isRochesterCompliancePolicyQuery(userQuery) &&
     !isRochesterFulfillmentGuaranteeQuery(userQuery) &&
     !isRochesterPriorAnswerRecallTurn(userQuery) &&
@@ -3037,6 +3265,7 @@ export async function streamProTierAnswer({
   }
   if (
     !rochesterDeterministicAnswer &&
+    !partFinderTurn &&
     isRochester &&
     commerceSupplement &&
     isRochesterProductListTurn(userQuery, messages)
@@ -3090,7 +3319,7 @@ export async function streamProTierAnswer({
       );
     }
   }
-  if (!rochesterDeterministicAnswer && datasheetTurn) {
+  if (!rochesterDeterministicAnswer && datasheetTurn && !partFinderTurn) {
     searchResults = await ensureDatasheetEvidence(searchResults, topicHint, clientConfig);
     rochesterDeterministicAnswer = buildRochesterDatasheetAnswer(searchResults, topicHint);
   }
@@ -3133,6 +3362,27 @@ export async function streamProTierAnswer({
         userQuery
       );
       rochesterNearMissDeterministic = Boolean(rochesterDeterministicAnswer);
+    } else if (reqPart && !em.exact && !em.listedPart && isRochesterUnmatchedPartLookup(searchResults, reqPart)) {
+      // Named part with no exact listing and no close spelling: the keyword search still
+      // returns *some* catalogue row (crystal 017149 for ROCHESTER-TEST-NOT-A-REAL-PART-001),
+      // which the writer then described as the requested part. Say "not found" instead.
+      rochesterDeterministicAnswer = buildRochesterPartNotFoundAnswer(reqPart, userQuery, messages);
+    }
+  }
+  // "Just give me the closest replacement." for a part that does not exist: the
+  // alternatives-research route only reads website pages and the writer proposed NXP
+  // PowerPC parts from a news article. Check the catalogue for the active part first.
+  if (
+    !rochesterDeterministicAnswer &&
+    isRochester &&
+    topicHint &&
+    !partFinderTurn &&
+    /\b(?:closest|replacement|alternative|substitute|equivalent|similar)\b/i.test(userQuery) &&
+    !extractPartCandidates(userQuery, { max: 1 }).length
+  ) {
+    const rows = await fetchRochesterCatalogEvidence({ query: topicHint, clientConfig }).catch(() => null);
+    if (Array.isArray(rows) && isRochesterUnmatchedPartLookup(rows, topicHint) && !resolveEvidencePartMatch(rows, topicHint).listedPart) {
+      rochesterDeterministicAnswer = buildRochesterPartNotFoundAnswer(topicHint, userQuery, messages);
     }
   }
   // Part finder ran on fresh catalogue evidence this turn: a canned memory reply must not replace it.
@@ -3163,7 +3413,16 @@ export async function streamProTierAnswer({
   if (
     isRochesterClient &&
     !rochesterDeterministicAnswer &&
+    // Part finder / shown-parts turns cover several parts ("which have the largest
+    // stock?" became a one-part "179,959 units for CAV24C512WE-GT3" reply).
+    !partFinderTurn &&
+    // "If only EOL stock remains, can Rochester support continued production?" is a
+    // service question: the word "stock" made it a "274 units in stock" reply.
+    rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED &&
     !isRochesterTechnicalAndCommerceQuery(userQuery) &&
+    // "Do you manufacture this device, or are you selling remaining original stock?" is an
+    // origin question; the word "stock" made it a canned "215 units in stock" reply.
+    !(searchResults || []).some((r) => r?.productOrigin) &&
     (isProcurementQuantityFollowUp(userQuery) ||
       isStockOrPriceFollowUp(userQuery) ||
       isCommerceConfirmationFollowUp(userQuery) ||
@@ -3411,7 +3670,12 @@ export async function streamProTierAnswer({
     ragPerplexityFallbackTurn,
     productListCount: rochesterProductListCount,
     conversationConstraintsText: [
-      rochesterActiveConstraints ? formatConstraintsForSynthesis(rochesterActiveConstraints) : "",
+      // A new self-contained part search (or a question about the listed parts) carries
+      // its own requirements: the −40 °C of an earlier ARM-processor search leaked into
+      // the next multiplexer and flash searches ("… with industrial temperature rating").
+      rochesterActiveConstraints && !(partFinderTurn && (partFinderContext?.mode === "shown_parts" || isSelfContainedPartRequest(userQuery)))
+        ? formatConstraintsForSynthesis(rochesterActiveConstraints)
+        : "",
       engineeringCheckNote,
       // D + F: verified MPN relationship and datasheet evidence coverage.
       clientConfig.clientId === "rochester-electronics"
@@ -3697,6 +3961,7 @@ export async function streamProTierAnswer({
       policyInformationalTurn: ragPolicyTurn,
     });
     accumulatedText = validated.text;
+    accumulatedText = enforceRochesterProductOrigin(accumulatedText, searchResults);
     // Policy / delivery / sourcing answers grounded on Rochester's site: show
     // which pages they came from (the model does not reliably link them).
     accumulatedText = appendRochesterSiteSources(accumulatedText, rochesterSiteRowsForSources, userQuery);
@@ -3769,7 +4034,16 @@ export async function streamProTierAnswer({
       // emptied Official sources on follow-ups.
       topicHint: ragPolicyTurn || partFinderTurn || (advancedEnergy && aeMilvusOut?.rows?.length) ? "" : topicHint,
       // Part finder answers ARE a table of several parts: never trim them as a narrow follow-up.
-      narrowFollowUp: narrowFollowUp && !rochesterCommerceSynthesisTurn && !advancedEnergy && !partFinderTurn,
+      // Policy / sourcing follow-ups ("Would the replacement work without redesigning our
+      // board?") were condensed to 520 characters: the caveat paragraph was cut mid-word
+      // ("… detailed fe…") and bullet lists were dropped.
+      narrowFollowUp:
+        narrowFollowUp &&
+        !rochesterCommerceSynthesisTurn &&
+        !advancedEnergy &&
+        !partFinderTurn &&
+        !ragPolicyTurn &&
+        !(rochesterSiteRowsForSources || []).length,
       commerceProseTurn: rochesterCommerceSynthesisTurn,
       datasheetOnly: datasheetTurn,
       priorAnswerRecall: isRochesterPriorAnswerRecallTurn(userQuery),

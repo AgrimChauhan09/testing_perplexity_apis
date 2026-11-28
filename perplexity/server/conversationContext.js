@@ -210,6 +210,16 @@ export function isStandaloneTopicAnchor(text = "", messages = []) {
   }
   if (isExplicitTopicSwitchRequest(q)) return true;
   if (isCatalogListPaginationRequest(q)) return false;
+  // "Find a DSP for legacy audio processing. I need an ADSP-21xx family device …" after a
+  // flash search: a long, self-contained request with no reference back is a new subject
+  // (it was resolved to the previous flash MPN and answered about that part).
+  if (
+    q.length >= 60 &&
+    /^(?:i\s+(?:need|want|am|have|require)|we\s+need|find|looking\s+for|recommend|suggest|my\s+(?:bom|board|design|customer))\b/i.test(q) &&
+    !/\b(?:these|those|them|it|that\s+part|this\s+part|same|above|previous|earlier|listed)\b/i.test(q)
+  ) {
+    return true;
+  }
   // A part number the thread has never seen opens a new subject, whatever the
   // phrasing ("We need 3,000 pieces of X shipped to our CM" reads like a
   // commerce follow-up, but earlier RoHS / temperature filters were about a
