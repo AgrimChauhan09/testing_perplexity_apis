@@ -36,7 +36,7 @@ needs_site_info is true when a correct answer depends on Rochester Electronics' 
 
 Intent definitions:
 - commerce: availability, stock, price, quote, quantity, minimum order, ordering, delivery / shipping timing, arrival dates, lead time, or whether Rochester can supply or ship a quantity of a specific part. Any question about WHEN or WHETHER goods can reach the customer is commerce.
-- policy: questions about Rochester itself and its services or processes, not about a part's specifications (this includes sourcing / documentation / certificate / traceability questions even when a part is named): obsolescence / lifecycle support, long-term or multi-year supply needs (annual volumes over several years, "for another N years" — even when a quantity is given, this is a supply-program question, not a stock check), licensed manufacturing, replication, authorized sourcing vs brokers, certificates, traceability, quality, returns, warranty, website / account workflows (uploading a part or BOM list, handling shortfalls, requesting quotes or help).
+- policy: questions about Rochester itself and its services or processes, not about a part's specifications (this includes sourcing / documentation / certificate / traceability questions even when a part is named): obsolescence / lifecycle support, long-term or multi-year supply needs (annual volumes over several years, "for another N years" — even when a quantity is given, this is a supply-program question, not a stock check), licensed manufacturing, replication, authorized sourcing vs brokers, certificates, traceability, quality, returns, warranty, website / account workflows (uploading a part or BOM list, handling shortfalls, requesting quotes or help, payment methods, order tracking, invoices), Rochester programs, services, markets, locations, careers, news and white papers. "TLS360" / "Through Life Support 360" is a Rochester lifecycle program, NOT a part number (part stays empty).
 - parametric: the user wants candidate parts found, recommended, listed or compared by requirements (device type, voltage, current, temperature, package, manufacturer, stock, power) and has not fixed one specific part; also refinements of such a search ("only ST", "include other manufacturers", "compare the closest matches").
   A message that only adds or changes requirements during such a search ("Single 5 V supply, rail-to-rail, low offset", "must work at -40 °C") is parametric too, even if an earlier answer recommended a part — the search must be re-run with the new requirements.
 - part_technical: a technical, specification, datasheet, pinout, package, power, compatibility or comparison question about specific identified part(s) — the user is asking ABOUT a part, not adding search requirements.
@@ -57,9 +57,9 @@ function resolutionPrompt(groups = []) {
 Also resolve the request into a catalogue query (add these keys to the same JSON):
  "task": "find_parts" when the user wants parts listed / found / recommended by type or requirements; "replacement" when they want an alternative, replacement, substitute, equivalent, cross-reference or second source for a specific part; else "none",
  "device_type": "<the device type in catalogue words, e.g. gate driver, supervisory circuit, LDO regulator, op amp, MOSFET; empty if none>",
- "technology_groups": [<0-3 names copied EXACTLY from CATALOGUE_GROUPS below that this device type belongs to>],
- "must_terms": [<short words that must appear in a matching part's catalogue description, e.g. "high side", "half bridge", "dual", "rail-to-rail", "N-channel"; only what the user required; NEVER numbers with units>],
- "spec_requirements": [<numeric requirements the user stated, checked against datasheets: {"parameter": "<datasheet parameter, e.g. high-side offset voltage, output current, supply voltage, frequency>", "value": <number>, "unit": "<V | A | mA | W | Hz | kHz | MHz | °C | ...>", "comparison": "<at_least | at_most | about>"}; e.g. "600V high-side gate drivers" → {"parameter": "high-side offset voltage", "value": 600, "unit": "V", "comparison": "at_least"}>],
+ "technology_groups": [<0-3 names copied EXACTLY from CATALOGUE_GROUPS below that this device type belongs to; when the device kind the user named spans several groups, list them (flash → "Serial Flash", "Parallel Flash"; non-volatile memory → "Serial EEPROMs", "Parallel Flash", "Non-Volatile SRAMs"; diode or protection device → "ESD/TVS/Surge/OVP", "Zener Diodes/ Volt Ref", "Rectifier/Schottky Diodes"; optocoupler → "Optocouplers"); pick "Serial …" / "Parallel …" only when the user said so>],
+ "must_terms": [<short words a matching part's catalogue description or part number literally contains: a device family / architecture / part-number stem ("68000", "80C186", "74HC4067", "ADSP-21xx", "ARM", "Cortex-A"), an interface ("SPI", "I2C"), or a device-defining feature ("high side", "half bridge", "rail-to-rail", "N-channel", "TVS"); only what the user required. NEVER numbers with units, manufacturer names (use "manufacturer"), generic words ("device", "component", "logic device", "family", "compatible"), or application / use words ("legacy", "industrial controller", "firmware storage", "ambient", "gateway", "motor drive", "isolation", "long-term availability"). An "embedded Linux" processor is an application processor: "Cortex-A", not a Cortex-M MCU>],
+ "spec_requirements": [<numeric requirements the user stated (memory size too: "at least 512 Kbit" → {"parameter": "capacity", "value": 512, "unit": "Kbit", "comparison": "at_least"}; "4 Mbit" → unit "Mbit"), checked against datasheets: {"parameter": "<datasheet parameter, e.g. high-side offset voltage, output current, supply voltage, frequency>", "value": <number>, "unit": "<V | A | mA | W | Hz | kHz | MHz | °C | ...>", "comparison": "<at_least | at_most | about>"}; e.g. "600V high-side gate drivers" → {"parameter": "high-side offset voltage", "value": 600, "unit": "V", "comparison": "at_least"}>],
  "package": "<package the user required, e.g. 8-SOIC, else empty>",
  "manufacturer": "<manufacturer the user required, else empty>",
  "in_stock_required": <true when the user asks for parts in stock / available stock / available now>,
@@ -69,6 +69,8 @@ Also resolve the request into a catalogue query (add these keys to the same JSON
  "different_manufacturer": <true when the user wants parts from a different manufacturer than the ones already listed>
 
 A follow-up such as "any other part?", "from a different manufacturer?", "cheaper ones?", "only 8-SOIC" right after a part list keeps the same task and target (same replacement_for / device type) with the new constraint.
+In a follow-up of the same search ("It needs to operate at −40 °C", "Which options have the lowest dropout?", "Now include other manufacturers"), the resolution must carry EVERY requirement from the user's earlier messages in that search — device type, all spec_requirements (e.g. output voltage 3.3 V, output current ≥ 500 mA, input 5 V), package, manufacturer, in_stock_required — plus the new one. Drop or change a requirement only when the user explicitly removes or changes it ("include other manufacturers" removes only the manufacturer).
+For a fixed-output regulator name the output voltage parameter "output voltage" (comparison "about") and the input "input voltage"; an operating-temperature minimum such as −40 °C is {"parameter": "operating temperature", "value": -40, "unit": "°C", "comparison": "at_most"}.
 
 CATALOGUE_GROUPS: ${groups.join(" | ")}`;
 }
@@ -87,7 +89,7 @@ async function catalogueGroups() {
 }
 
 const NUMERIC_TERM_RE = /^\s*[<>≥≤]?\s*\d+(?:\.\d+)?\s*(?:k|m|µ|u)?(?:v|a|w|hz|ohm|Ω|°c|c|f|h)\b/i;
-const UNIT_RE = /^(k|m|µ|u)?(v|a|w|hz|ohm|Ω|°c|f|h)$/i;
+const UNIT_RE = /^(?:(k|m|µ|u)?(v|a|w|hz|ohm|Ω|°c|f|h)|(?:k|m|g)?(?:bits?|b|bytes?)|(?:kilo|mega|giga)(?:bits?|bytes?))$/i;
 
 /** [{ parameter, value, unit, comparison }] from the resolver, plus numeric must_terms it misplaced. */
 export function parseSpecRequirements(raw, mustTerms = []) {
@@ -136,6 +138,9 @@ export function parseResolution(obj = {}, groups = []) {
     differentManufacturer: obj.different_manufacturer === true || String(obj.different_manufacturer).toLowerCase() === "true",
   };
 }
+
+const PART_SEARCH_RE =
+  /\b(?:i\s+need|we\s+need|find|recommend|suggest|looking\s+for|what\s+(?:parts|options)|which\s+(?:parts|devices)|do\s+you\s+have)\b/i;
 
 const CACHE_TTL_MS = 120_000;
 const cache = new Map();
@@ -222,14 +227,35 @@ export async function classifyRochesterTurnWithLlm({ userQuery, messages = [], c
   try {
     const text = await callChat({
       temperature: 0,
-      max_tokens: groups.length ? 460 : 220,
+      max_tokens: groups.length ? 640 : 220,
       messages: [
         { role: "system", content: SYSTEM_PROMPT + resolutionPrompt(groups) },
         { role: "user", content: JSON.stringify({ conversation, latest_message: q }) },
       ],
     });
-    const parsed = parseIntentJson(text, groups);
+    let parsed = parseIntentJson(text, groups);
     if (!parsed) return null;
+    // Seen in one long session: "Find a DSP … ADSP-21xx family device" after a flash search
+    // came back with no resolution, the finder did not run, and the answer was about the
+    // previous flash part. A self-contained part search is resolved again on its own.
+    if (
+      groups.length &&
+      !parsed.resolution &&
+      ["parametric", "commerce", "general_theory"].includes(parsed.intent) &&
+      PART_SEARCH_RE.test(q) &&
+      q.length >= 40
+    ) {
+      const retryText = await callChat({
+        temperature: 0,
+        max_tokens: 640,
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT + resolutionPrompt(groups) },
+          { role: "user", content: JSON.stringify({ conversation: [], latest_message: q }) },
+        ],
+      }).catch(() => "");
+      const retry = retryText ? parseIntentJson(retryText, groups) : null;
+      if (retry?.resolution) parsed = { ...parsed, resolution: retry.resolution, resolutionRetried: true };
+    }
     // Plain stock / price / quantity checks never need the website search.
     if (parsed.needsSiteInfo && !requiresSiteInfo(parsed, q)) {
       parsed.needsSiteInfo = false;

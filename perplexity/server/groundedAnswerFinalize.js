@@ -567,11 +567,11 @@ export function condenseNarrowFollowUpAnswer(text = "") {
   if (!body) {
     body = polishGroundedAnswerBody(stripOfficialSourcesSection(String(text))).trim();
   }
-  if (body.length > 520) {
-    const cut = body.slice(0, 520);
-    const lastEnd = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"));
-    body = (lastEnd > 80 ? cut.slice(0, lastEnd + 1) : cut.trim()).trim();
-    if (body.length > 500) body = `${body.slice(0, 497).trim()}…`;
+  // Keep whole sentences only — a hard 500-char cut ended answers mid-word ("… detailed fe…").
+  if (body.length > 900) {
+    const cut = body.slice(0, 900);
+    const lastEnd = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"), cut.lastIndexOf("? "), cut.lastIndexOf("?\n"));
+    if (lastEnd > 200) body = cut.slice(0, lastEnd + 1).trim();
   }
   return body;
 }

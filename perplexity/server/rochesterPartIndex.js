@@ -42,6 +42,22 @@ export function textTokens(text = "") {
 }
 
 /** Phrase match on normalised text: "high side" matches "High-Side", "highside". */
+/**
+ * A term that names a part family / architecture ("68000", "80C186", "74HC4067",
+ * "ADSP-21xx", "Cortex-A9", "ARM") — kept as a hard filter. Everything else
+ * ("low noise", "rail-to-rail", "16-channel", "high-speed") ranks, and only
+ * filters while enough parts remain (rochesterPartSource.requirementCandidates).
+ */
+export function isIdentifierTerm(term = "") {
+  const s = String(term || "").trim();
+  if (!s) return false;
+  if (/^\d+(?:\.\d+)?\s*-?\s*(?:v|mv|a|ma|ua|w|mw|bit|bits|ch|channel|channels|mhz|khz|ghz|mbps|kbps|gbps|kbit|mbit|gbit|ns|us|ms|pin|pins|°c|c)$/i.test(s)) return false;
+  // one token ("80C186", "ADSP-21xx", "Cortex-A9"); "single 5 V supply" is a phrase, not a family
+  if (!/\s/.test(s) && /\d/.test(s) && /[a-z]/i.test(s) && s.replace(/[^a-z0-9]/gi, "").length >= 4) return true;
+  if (/^\d{4,}$/.test(s)) return true;
+  return /^(?:arm|cortex(?:-?[amr])?|powerpc|power\s*architecture|mips|risc-?v|x86|sparc|8051|avr|pic|msp430|coldfire|powerquicc|transputer|hotlink)$/i.test(s);
+}
+
 export function phraseIn(text = "", phrase = "") {
   const norm = (s) => ` ${String(s || "").toLowerCase().replace(/[^a-z0-9.%µ]+/g, " ").replace(/\s+/g, " ").trim()} `;
   const t = norm(text);
@@ -197,6 +213,23 @@ function manufacturerMatches(p, name) {
   return `${p.manufacturer} ${p.description}`.toLowerCase().includes(String(name).toLowerCase());
 }
 
+const isRochesterBuilt = (p) => /(?:^|[;,\s])REI(?:$|[;,\s])/i.test(String(p.manufacturer || ""));
+
+/**
+ * A must / prefer term in the description, group, subcategory or — for family
+ * terms — inside the part number: "68000" ↔ "MC68000 Family", "80C186" ↔ "EN80C186XL-20",
+ * "ADSP-21xx" ↔ "ADSP21xx".
+ */
+export function mustTermHit(p, term = "") {
+  if (p._blob == null) p._blob = `${p.description || ""} ${p.group || ""} ${p.subcategory || ""}`;
+  if (phraseIn(p._blob, term)) return true;
+  if (!isIdentifierTerm(term)) return false;
+  const key = String(term).toUpperCase().replace(/X+$/i, "").replace(/[^A-Z0-9]/g, "");
+  if (key.length < 3) return false;
+  const hay = `${partKey(p.mpn)} ${partKey(p.generic)} ${String(p.description || "").toUpperCase().replace(/[^A-Z0-9 ]/g, "")}`;
+  return hay.includes(key);
+}
+
 const inStockSnapshot =(p) => /^in stock/i.test(String(p.stockingOption || "").trim());
 
 /**
@@ -212,6 +245,8 @@ export function findPartsByRequirement(q = {}) {
   const groups = new Set((q.groups || []).map((g) => String(g).toLowerCase()));
   const device = (q.deviceTerms || []).filter(Boolean);
   const must = (q.mustTerms || []).filter(Boolean);
+  const mustIds = must.filter(isIdentifierTerm);
+  const mustWords = must.filter((m) => !isIdentifierTerm(m));
   const any = (q.anyTerms || []).filter(Boolean);
   const exclude = new Set((q.excludeKeys || []).map(partKey));
   const excludeMfr = new Set((q.excludeManufacturers || []).flatMap((m) => [...manufacturerFamilies(m)]));
@@ -225,31 +260,44 @@ export function findPartsByRequirement(q = {}) {
     if (q.requireDocs && !p.documentIds?.length) continue;
     if (exclude.has(partKey(p.mpn))) continue;
     if (excludeMfr.size && sharesFamily(p.manufacturer, excludeMfr)) continue;
-    const inGroup = groups.size && groups.has(String(p.group).toLowerCase());
+    // Resolver "groups" are sometimes catalogue subcategories ("Optocouplers/Photo Ics").
+    const inGroup = groups.size && (groups.has(String(p.group).toLowerCase()) || groups.has(String(p.subcategory).toLowerCase()));
     // Catalogue grouping is noisy (LM5109 half-bridge driver filed under Operational Amplifiers):
     // the device phrase in the description qualifies a part too.
     const deviceHit = device.some((d) => phraseIn(p.description, d));
     if (!inGroup && !deviceHit) continue;
-    if (must.length && !must.every((m) => phraseIn(p._blob, m))) continue;
-    if (mfr && !manufacturerMatches(p, mfr)) continue;
-    let score = (inGroup ? 3 : 0) + (deviceHit ? 3 : 0);
-    for (const a of any) if (phraseIn(p._blob, a)) score += 1;
+    // Family terms are alternatives ("80C186" or "80C188"); descriptive terms all apply.
+    if (mustIds.length && !mustIds.some((m) => mustTermHit(p, m))) continue;
+    if (mustWords.length && !mustWords.every((m) => mustTermHit(p, m))) continue;
+    // Rochester-built (REI) parts are licensed continuations of the original maker's
+    // devices (MC68020 from Motorola, 80C186 from Intel): a family term qualifies them.
+    if (mfr && !manufacturerMatches(p, mfr) && !(isRochesterBuilt(p) && must.some(isIdentifierTerm))) continue;
+    // Catalogue-description spec check (regulators: "Fixed 1 REG 3.3V 500mA"):
+    // false = contradicts the request, "confirmed" = matches, else unknown.
+    const desc = typeof q.descriptionCheck === "function" ? q.descriptionCheck(p) : null;
+    if (desc === false) continue;
+    // In the group already qualifies; the device phrase then only adds a little — otherwise
+    // "Op Amp Standard" (+3) outranked the requested "rail-to-rail" parts (+anyTerms).
+    let score = (inGroup ? 3 : 0) + (deviceHit ? (inGroup ? 1 : 3) : 0) + (desc === "confirmed" ? 4 : 0);
+    for (const a of any) if (mustTermHit(p, a)) score += q.anyWeight || 1.5;
+    // A different device kind filed in the same group (isolated gate drivers among optocouplers).
+    for (const a of q.avoidTerms || []) if (phraseIn(p._blob, a)) score -= 6;
     if (pkg && String(p.package).toLowerCase().replace(/[^a-z0-9]/g, "").includes(pkg)) score += 2;
     if (q.preferInStock !== false && inStockSnapshot(p)) score += 2;
     if (p.datasheetUrl) score += 0.5;
-    scored.push({ p, score });
+    scored.push({ p, score, desc });
   }
   scored.sort((a, b) => b.score - a.score || (b.p.onHandSnapshot || 0) - (a.p.onHandSnapshot || 0));
   // Variety: a few orderable variants per family, not 10 packaging options of one die.
   const perFamily = q.perFamily || 2;
   const seen = new Map();
   const out = [];
-  for (const { p, score } of scored) {
+  for (const { p, score, desc } of scored) {
     const fam = partKey(p.generic) || partKey(p.mpn);
     const n = seen.get(fam) || 0;
     if (n >= perFamily) continue;
     seen.set(fam, n + 1);
-    out.push({ ...p, _score: score });
+    out.push({ ...p, _score: score, ...(desc ? { _desc: desc } : {}) });
     if (out.length >= (q.limit || 30)) break;
   }
   return out;

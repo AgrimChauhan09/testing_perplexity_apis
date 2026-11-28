@@ -693,7 +693,11 @@ export function resolveCatalogMatchForRequest(results = [], requestedPart = "") 
       }
       continue;
     }
-    if (!exact && !best) {
+    // A non-exact row is a "closest match" only when its MPN actually resembles the
+    // request (missing suffix / typo). The commerce keyword search returns *some* row for
+    // any text — "ROCHESTER-TEST-NOT-A-REAL-PART-001" came back with crystal 017149,
+    // which was then offered as the closest match.
+    if (!exact && !best && isPlausibleNearMissKey(reqKey, listedKey)) {
       best = item;
       bestListed = listed;
       bestScore = catalogRowInStockScore(item);
@@ -922,6 +926,15 @@ export function partTokensFromText(text = "", max = 200) {
     if (out.length >= max) break;
   }
   return out;
+}
+
+/** Near-miss suffix/typo match, or a shared prefix covering most of the shorter key. */
+export function isPlausibleNearMissKey(enteredKey = "", listedKey = "") {
+  if (!enteredKey || !listedKey) return false;
+  if (isNearMissPartKey(enteredKey, listedKey)) return true;
+  let i = 0;
+  while (i < enteredKey.length && i < listedKey.length && enteredKey[i] === listedKey[i]) i++;
+  return i >= 5 && i >= 0.6 * Math.min(enteredKey.length, listedKey.length);
 }
 
 function isNearMissPartKey(enteredKey = "", listedKey = "") {

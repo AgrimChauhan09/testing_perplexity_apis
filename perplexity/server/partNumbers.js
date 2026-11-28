@@ -10,6 +10,22 @@ const STANDARD_TOKEN = /^(iec|iso|mil|aec|jedec|ansi|ieee|eccn|astm|ipc|csa|vde|
 const AMBIGUOUS_STANDARD_TOKEN = /^(en|ul|din|jis)\d{4,6}(-\d+)?$/i;
 
 const NON_PART_TOKENS = new Set([
+  // Rochester's "Through Life Support 360" lifecycle program, not an MPN.
+  "tls360",
+  // SAE / IATF quality and anti-counterfeit standards ("stored under AS6496" became a stock lookup).
+  "as6496",
+  "as6081",
+  "as6171",
+  "as6174",
+  "as5553",
+  "as5553a",
+  "as5553b",
+  "as9100",
+  "as9100d",
+  "as9120",
+  "as9120a",
+  "as9120b",
+  "iatf16949",
   "covid19",
   "base64",
   "sha256",
@@ -67,6 +83,8 @@ export function isPartLikeToken(token = "") {
 
   const lower = compact.toLowerCase();
   if (NON_PART_TOKENS.has(lower)) return false;
+  // Family wildcards ("ADSP-21xx", "74HCxx", "LM78xx") name a family, not an orderable part.
+  if (/\dx{2,}$/i.test(compact) || /[a-z]x{2,}\d*$/i.test(compact) && /\d/.test(compact.replace(/x+\d*$/i, ""))) return false;
   if (STANDARD_TOKEN.test(lower)) return false;
   if (AMBIGUOUS_STANDARD_TOKEN.test(lower)) return false;
   if (isJedecPackageToken(raw)) return false;

@@ -19,5 +19,7 @@ eval_reports/
 datasheets_littlefuse/
 datasheets_miller/
 sei_stackpole/
-server/data/
+server/data/*
+!server/data/rochester_site_index.json.gz
+!server/data/rochester_part_meta.json.gz
 datasheets_rest/

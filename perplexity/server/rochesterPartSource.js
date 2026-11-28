@@ -26,6 +26,7 @@ import {
   findPartsByRequirement,
   findReplacementCandidates,
   groupDevicePhrases,
+  isIdentifierTerm,
   loadPartIndex,
   partKey,
   phraseIn,
@@ -197,11 +198,18 @@ async function mongoProfile(part) {
 async function mongoRequirementPool(q) {
   const col = await partsCollection();
   const base = q.requireDocs ? { hasDocs: true } : {};
-  const must = (q.mustTerms || []).map(phraseRegex).filter(Boolean).map((re) => ({ $or: [{ description: re }, { group: re }, { subcategory: re }] }));
+  // Family terms are also in the part number ("68000" → MC68000…, "80C186" → EN80C186XL-20).
+  const fieldsOr = (re) => [{ description: re }, { group: re }, { subcategory: re }, { mpn: re }, { generic: re }];
+  const terms = (q.mustTerms || []).filter(Boolean);
+  // Family terms are alternatives ("80C186" | "80C188"); descriptive terms all apply.
+  const idRes = terms.filter(isIdentifierTerm).map((t) => phraseRegex(String(t).replace(/x+$/i, ""))).filter(Boolean);
+  const must = terms.filter((t) => !isIdentifierTerm(t)).map(phraseRegex).filter(Boolean).map((re) => ({ $or: fieldsOr(re) }));
+  if (idRes.length) must.push({ $or: idRes.flatMap(fieldsOr) });
   if (must.length) base.$and = must;
   const sort = { inStock: -1, onHandSnapshot: -1 };
   const jobs = [];
-  if (q.groups?.length) jobs.push(col.find({ ...base, group: { $in: q.groups } }, { projection: PROJECTION }).sort(sort).limit(POOL_LIMIT).toArray());
+  // Some resolver "groups" are catalogue subcategories ("Optocouplers/Photo Ics").
+  if (q.groups?.length) jobs.push(col.find({ ...base, $or: [{ group: { $in: q.groups } }, { subcategory: { $in: q.groups } }] }, { projection: PROJECTION }).sort(sort).limit(POOL_LIMIT).toArray());
   for (const d of (q.deviceTerms || []).filter(Boolean).slice(0, 3)) {
     jobs.push(col.find({ ...base, $text: { $search: `"${String(d).replace(/"/g, "")}"` } }, { projection: PROJECTION }).sort(sort).limit(POOL_LIMIT).toArray());
   }
@@ -356,12 +364,43 @@ export async function getPartProfile(part = "", { clientConfig } = {}) {
 }
 
 /** findPartsByRequirement over the current source's candidate pool. */
-export async function requirementCandidates(q = {}, { clientConfig } = {}) {
-  const t0 = Date.now();
+async function requirementCandidatesOnce(q, clientConfig) {
   if (partSourceMode() === "file") return findPartsByRequirement(q);
   const pool = await withFallback("requirement pool", () => mongoRequirementPool(q), () => liveRequirementPool(q, clientConfig));
   const out = findPartsByRequirement({ ...q, profiles: pool });
-  console.info(`[part source] ${partSourceMode()} requirement pool ${pool.length} → ${out.length} (${Date.now() - t0} ms)`);
+  return Object.assign(out, { _pool: pool.length });
+}
+
+/**
+ * Resolver must-terms are often words the catalogue never uses ("low offset",
+ * "high-speed", "load-dump", "analog"): as a hard AND they emptied the pool and the
+ * answer said "nothing listed" although 74HC4067 / KTY81 / 6N137 are in stock.
+ * Tier 1: every term filters. Too few parts → tier 2: family / architecture terms
+ * (68000, 80C186, ADSP-21xx, ARM) filter, the rest only rank (anyTerms).
+ */
+const MIN_STRICT_RESULTS = Number(process.env.ROCHESTER_FINDER_MIN_STRICT || 6);
+export async function requirementCandidates(q = {}, { clientConfig } = {}) {
+  const t0 = Date.now();
+  const must = (q.mustTerms || []).filter(Boolean);
+  let out = await requirementCandidatesOnce(q, clientConfig);
+  let tier = "strict";
+  if (must.length && out.length < MIN_STRICT_RESULTS) {
+    const hard = must.filter((t) => isIdentifierTerm(t));
+    const soft = must.filter((t) => !isIdentifierTerm(t));
+    if (soft.length) {
+      const relaxed = await requirementCandidatesOnce(
+        { ...q, mustTerms: hard, anyTerms: [...new Set([...(q.anyTerms || []), ...soft])], anyWeight: 3 },
+        clientConfig
+      );
+      if (relaxed.length > out.length) {
+        // strict matches first, then the relaxed ones
+        const seen = new Set(out.map((p) => partKey(p.mpn)));
+        out = Object.assign([...out, ...relaxed.filter((p) => !seen.has(partKey(p.mpn)))].slice(0, q.limit || 30), { _pool: relaxed._pool });
+        tier = `relaxed(hard=${JSON.stringify(hard)} soft=${JSON.stringify(soft)})`;
+      }
+    }
+  }
+  console.info(`[part source] ${partSourceMode()} requirement pool ${out._pool ?? "-"} → ${out.length} ${tier} (${Date.now() - t0} ms)`);
   return out;
 }
 
