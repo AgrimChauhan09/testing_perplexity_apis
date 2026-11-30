@@ -203,6 +203,118 @@ export async function verifySpecRequirements(candidates = [], requirements = [],
   return out;
 }
 
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight"];
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Any qualitative requirement → a datasheet feature { key, text, pins? }:
+ * "2-terminal" matches "2-terminal", "Two Terminal", "two‑terminal"; "open drain"
+ * matches "open-drain"; LLM-supplied variants ("current output" ↔ "current-output
+ * transducer") are alternatives. A leading count of terminals / pins / leads also
+ * defines the pin count ("2-terminal" → pins 2).
+ */
+export function datasheetFeature(term = "", variants = []) {
+  const phrases = [...new Set([term, ...(Array.isArray(variants) ? variants : [])].map((s) => String(s || "").trim()).filter((s) => s.length >= 2))];
+  const alts = phrases
+    .map((p) => {
+      const words = p.toLowerCase().split(/[^a-z0-9µ+]+/).filter(Boolean);
+      if (!words.length) return "";
+      return words
+        .map((w) => {
+          const n = /^\d$/.test(w) ? Number(w) : NUMBER_WORDS.indexOf(w);
+          return n >= 0 && n < NUMBER_WORDS.length ? `(?:${n}|${NUMBER_WORDS[n]})` : escapeRe(w);
+        })
+        .join("[^a-z0-9]{0,3}");
+    })
+    .filter(Boolean);
+  if (!alts.length) return null;
+  const count = String(term).toLowerCase().match(/^(\d|one|two|three|four|five|six|seven|eight)[^a-z0-9]{0,3}(?:terminals?|pins?|leads?)\b/);
+  const pins = count ? (/^\d$/.test(count[1]) ? Number(count[1]) : NUMBER_WORDS.indexOf(count[1])) : undefined;
+  return {
+    key: String(term).trim().slice(0, 40),
+    text: new RegExp(`(?<![a-z0-9])(?:${alts.join("|")})(?![a-z0-9])`, "i"),
+    ...(pins ? { pins } : {}),
+  };
+}
+
+/**
+ * Device features the catalogue description never states but the datasheet does
+ * ("2-terminal" temperature sensors: AD590 "2-terminal temperature-to-current
+ * transducer", AD592 "Two Terminal Monolithic IC"). Each candidate qualifies by its
+ * description, by its pin count (when the feature defines one) or by a line of its
+ * own datasheet chunks; parts that cannot be confirmed are dropped.
+ * @param {object[]} candidates part profiles
+ * @param {{ key: string, text: RegExp, pins?: number }[]} features
+ * @returns {Promise<object[]>} confirmed candidates with _spec entries
+ */
+const NEGATION_RE = /\b(?:not|no|never|avoid|unlike|instead\s+of|rather\s+than)\b|n['’]t\b/i;
+
+export async function verifyDatasheetFeatures(candidates = [], features = [], { maxDocs = 120 } = {}) {
+  if (!features.length || !candidates.length) return candidates;
+  const quick = (c, f) => {
+    if (f.text.test(String(c.description || ""))) return { requirement: null, found: `${f.key} (catalogue description)`, evidence: c.description, page: null };
+    if (f.pins && Number(c.pins) === f.pins) return { requirement: null, found: `${f.key} (${f.pins}-pin package)`, evidence: c.package || "", page: null };
+    return null;
+  };
+  const needDocs = candidates.filter((c) => features.some((f) => !quick(c, f)) && c.documentIds?.length);
+  const docIds = [...new Set(needDocs.flatMap((c) => c.documentIds || []))].slice(0, maxDocs);
+  const byDoc = new Map();
+  if (docIds.length) {
+    const { loadDocumentRowsMilvus } = await milvus();
+    for (const r of await loadDocumentRowsMilvus(docIds, { target: "rochester" })) {
+      const id = r.metadata?.documentId;
+      if (!id) continue;
+      if (!byDoc.has(id)) byDoc.set(id, []);
+      byDoc.get(id).push(r);
+    }
+  }
+  const famKey = (c) => String(c.generic || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const results = candidates.map((c) => {
+    const chunks = (c.documentIds || []).flatMap((d) => byDoc.get(d) || []);
+    return features.map((f) => {
+      const q = quick(c, f);
+      if (q) return q;
+      // Strong: the device describing itself (page 1-2, no negation). Weak: a later page or
+      // a sentence about another component ("Discrete two terminal diodes are not
+      // recommended", LTC2996 p. 9). Strong evidence wins over weak for the same part.
+      let weak = null;
+      for (const ch of chunks) {
+        const page = ch.metadata?.page ?? null;
+        for (const l of String(ch.text || "").split("\n")) {
+          if (!f.text.test(l)) continue;
+          const hit = { requirement: null, found: `${f.key} (datasheet)`, evidence: l.replace(/\s+/g, " ").trim().slice(0, 140), page };
+          if ((page == null || page <= 2) && !NEGATION_RE.test(l)) return hit;
+          if (!weak) weak = { ...hit, weak: true };
+        }
+      }
+      return weak;
+    });
+  });
+  // Same die, other package / screening: the AD590KH/883B mil datasheet has no
+  // "2-terminal" line, another member of its family (generic AD590) proves it.
+  const famProof = new Map();
+  candidates.forEach((c, i) => {
+    const k = famKey(c);
+    if (!k) return;
+    results[i].forEach((chk, j) => {
+      // A 2-lead package of the same die proves it as well (AD590KF → AD590KH TO-52).
+      const prev = famProof.get(`${k}|${j}`);
+      if (chk && (!prev || (prev.weak && !chk.weak))) famProof.set(`${k}|${j}`, { ...chk, found: `${features[j].key} (same family as ${c.mpn})` });
+    });
+  });
+  const out = [];
+  candidates.forEach((c, i) => {
+    const checks = results[i].map((chk, j) => {
+      const fam = famProof.get(`${famKey(c)}|${j}`);
+      return chk && !chk.weak ? chk : fam && !fam.weak ? fam : chk || fam || null;
+    });
+    if (checks.every(Boolean)) out.push({ ...c, _spec: [...(c._spec || []), ...checks], _weakFeature: checks.some((x) => x.weak) });
+  });
+  // Enough strong matches: weak ones are dropped (else kept, so a sparse result still shows).
+  const strong = out.filter((c) => !c._weakFeature);
+  return strong.length >= 3 ? strong : out;
+}
+
 export function specRequirementText(reqs = []) {
   const sym = { at_least: "≥", at_most: "≤", about: "≈" };
   return reqs.map((r) => `${r.parameter ? `${r.parameter} ` : ""}${sym[r.comparison] || "≥"} ${r.value} ${r.unit}`).join("; ");

@@ -78,6 +78,7 @@ function routingClient(base, byCollection) {
   return new Proxy(base, {
     get(target, prop) {
       if (prop === "hybridSearch") return (args = {}) => pick(args.collectionName).hybridSearch(args);
+      if (prop === "search") return (args = {}) => pick(args.collectionName).search(args);
       if (prop === "query") return (collection, ...rest) => pick(collection).query(collection, ...rest);
       const v = target[prop];
       return typeof v === "function" ? v.bind(target) : v;
@@ -554,6 +555,64 @@ export async function findChunksContainingAllMilvus(values = [], { collection, t
   const scope = ids.length ? `document_id in [${ids.map(exprString).join(", ")}] and ` : "";
   const filter = scope + vals.map((v) => `text like ${exprString(`%${v}%`)}`).join(" and ");
   return queryAll(client, targetCollections(collection, cfg), filter, OUTPUT_FIELDS, limit);
+}
+
+/**
+ * Relevance of each candidate document to a free-text request ("2 terminal temp
+ * sensors"), scoped to those documents only — an unscoped search over 1M chunks
+ * returns the "temperature sensor" section of every MCU / ADC datasheet. One
+ * embedding; dense (cosine) and BM25 searched separately per batch of document ids —
+ * their raw scores are comparable across batches — then one global RRF over the
+ * documents' best ranks in each list.
+ * @returns {Promise<Map<string, { score: number, rank: number, text: string, page: number|null }>>}
+ *   score in (0, 1], 1 = the best document; rank 1 = best.
+ */
+export async function rankDocumentsByQueryMilvus(query = "", documentIds = [], { collection, target, batch = 300, maxDocs = 1200, perBatch = 200 } = {}) {
+  const out = new Map();
+  const ids = [...new Set(documentIds.filter(Boolean).map(String))].slice(0, maxDocs);
+  if (!String(query || "").trim() || !ids.length) return out;
+  const { client, embedder, cfg } = deps(target);
+  const dense = await embedder.embedQuery(query);
+  const base = `content_type not in [${NON_EVIDENCE_CONTENT_TYPES.map(exprString).join(", ")}]`;
+  const jobs = { dense: [], sparse: [] };
+  for (let i = 0; i < ids.length; i += batch) {
+    const filter = `${base} and document_id in [${ids.slice(i, i + batch).map(exprString).join(", ")}]`;
+    for (const c of targetCollections(collection, cfg)) {
+      for (const [kind, data] of [["dense", dense], ["sparse", query]]) {
+        jobs[kind].push(
+          client
+            .search({ collectionName: c, data: [data], annsField: kind, limit: perBatch, filter, outputFields: ["document_id", "text", "page"] })
+            .catch((err) => {
+              console.warn(`[milvus] document ranking (${kind}) on ${c} failed:`, err?.message || err);
+              return [];
+            })
+        );
+      }
+    }
+  }
+  // Best chunk per document in each list, ranked globally → RRF.
+  const evidence = new Map();
+  const fused = new Map();
+  for (const kind of ["dense", "sparse"]) {
+    const best = new Map();
+    for (const r of (await Promise.all(jobs[kind])).flat()) {
+      const d = Number(r.distance) || 0;
+      if (!best.has(r.document_id) || d > best.get(r.document_id).d) best.set(r.document_id, { d, r });
+    }
+    [...best.entries()]
+      .sort((a, b) => b[1].d - a[1].d)
+      .forEach(([id, { r }], i) => {
+        fused.set(id, (fused.get(id) || 0) + 1 / (60 + i + 1));
+        if (!evidence.has(id) || kind === "sparse") evidence.set(id, r);
+      });
+  }
+  const ranked = [...fused.entries()].sort((a, b) => b[1] - a[1]);
+  const top = ranked[0]?.[1] || 1;
+  ranked.forEach(([id, s], i) => {
+    const r = evidence.get(id) || {};
+    out.set(id, { score: s / top, rank: i + 1, text: String(r.text || "").replace(/\s+/g, " ").trim().slice(0, 160), page: r.page ?? null });
+  });
+  return out;
 }
 
 /** Document ids (within documentIds when given) whose chunk text contains any of the phrases. */

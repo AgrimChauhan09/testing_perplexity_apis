@@ -37,7 +37,7 @@ async function mouserListings(query, env) {
   if (!key) return [];
   const response = await fetch(`https://api.mouser.com/api/v1/search/keyword?apiKey=${encodeURIComponent(key)}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(TIMEOUT),
-    body: JSON.stringify({ SearchByKeywordRequest: { keyword: query, records: MAX_RESULTS, startingRecord: 0, searchOptions: "", responseGroup: "None" } }),
+    body: JSON.stringify({ SearchByKeywordRequest: { keyword: query, records: 20, startingRecord: 0, searchOptions: "", responseGroup: "None" } }),
   });
   if (!response.ok) throw new Error(`Mouser returned ${response.status}`);
   const data = await response.json();
@@ -157,6 +157,102 @@ export function configuredMarketProviders(env = process.env) {
   ].filter(Boolean);
 }
 
+/**
+ * "exact" (same MPN without punctuation: MAX708SEUA+ = MAX708SEUA), "suffix variant"
+ * (packaging / RoHS / ordering suffix: P87C51RD2BA → P87C51RD2BA,512, AM27C256-55PC →
+ * AM27C256-55PC-G) or null (a different part).
+ */
+/** Safe normalisation for EXACT identity: case, spaces and separators only — "+" (RoHS) stays. */
+export const exactMpnKey = (value) => clean(value).toUpperCase().replace(/[\s\-_/.,#]/g, "");
+
+export function mpnMatch(listingMpn = "", query = "") {
+  const a = mpnKey(listingMpn);
+  const q = mpnKey(query);
+  if (!a || !q) return null;
+  if (exactMpnKey(listingMpn) === exactMpnKey(query)) return "exact";
+  if (a === q) return "suffix variant"; // differs only by "+" (RoHS) or similar marks
+  if (a.startsWith(q) && a.length - q.length <= 5) return "suffix variant";
+  if (q.startsWith(a) && q.length - a.length <= 3 && a.length >= 6) return "suffix variant";
+  return null;
+}
+
+const money = (n, cur = "USD") => (Number.isFinite(n) ? `${cur === "USD" ? "$" : `${cur} `}${n < 1 ? n.toFixed(4) : n.toFixed(2)}` : "");
+
+/**
+ * One fixed row per supplier: Supplier | Exact MPN matched | Stock | Unit price @1 (lowest
+ * break) | Price breaks | Lead time | Link | Match status — "No exact MPN match" instead of
+ * an unrelated part, so every requested supplier is always shown.
+ */
+/**
+ * What differs between the requested MPN and a variant ("PEF24624E" vs "PEF 24624 E V2.2-G"
+ * → version suffix "V2.2-G"; "DM54165J/883" vs "DM54165J/B" → screening "/B" vs "/883").
+ */
+export function suffixDifference(requested = "", variant = "") {
+  const a = mpnKey(requested);
+  const b = mpnKey(variant);
+  let n = 0;
+  while (n < Math.min(a.length, b.length) && a[n] === b[n]) n++;
+  // Suffixes as written ("V2.1", "V2.2-G"), not the punctuation-free key ("V21").
+  const rawTail = (raw, keyLen) => {
+    let seen = 0;
+    const s = clean(raw);
+    for (let i = 0; i < s.length; i++) {
+      if (/[A-Za-z0-9]/.test(s[i])) seen++;
+      if (seen === keyLen) return s.slice(i + 1).replace(/^[\s\-_/.,#]+/, "");
+    }
+    return keyLen === 0 ? s : "";
+  };
+  const want = rawTail(requested, n) || a.slice(n);
+  const got = rawTail(variant, n) || b.slice(n);
+  const raw = `${clean(variant)} ${got}`;
+  const kind = /V\d/i.test(got) || /\bV\d/i.test(clean(variant))
+    ? "version / revision"
+    : /883|QML|MIL|^B$|\/B\b/i.test(`${want} ${got} ${clean(variant)}`)
+      ? "screening / qualification"
+      : /^(?:G|Z|PBF|LF|E\d?)$|\+$/i.test(got) || /\+$/.test(clean(variant))
+        ? "RoHS / lead-free"
+        : /^(?:T|TR|R\d*|REEL\d*|T\d+)$/i.test(got)
+          ? "packaging (tape & reel / tray)"
+          : "ordering / package code";
+  return {
+    requestedSuffix: want || "(none)",
+    variantSuffix: got || (raw.includes("+") ? "+" : "(none)"),
+    kind,
+    text: `${clean(variant)} vs requested ${clean(requested)} — ${kind} suffix "${got || "(none)"}"${want ? ` (requested has "${want}")` : ""}`,
+  };
+}
+
+const NA = "Not available";
+function rowFromListing(supplier, l, requested) {
+  const breaks = [...(l.priceBreaks || [])].sort((a, b) => a.quantity - b.quantity);
+  return {
+    supplier,
+    mpn: l.manufacturerPartNumber,
+    stock: l.inStock != null ? l.inStock : null,
+    stockText: l.inStock != null ? `${l.inStock} in stock` : l.availabilityText || NA,
+    unitPrice: breaks[0] ? `${money(breaks[0].price, breaks[0].currency)}${breaks[0].quantity > 1 ? ` (min ${breaks[0].quantity})` : ""}` : NA,
+    // Every break, full values — never cut mid-number.
+    priceBreaks: breaks.length ? breaks.map((t) => `${t.quantity}+: ${money(t.price, t.currency)}`).join("; ") : NA,
+    leadTime: l.leadTime && !/^0\s*(?:days?|weeks?)$/i.test(l.leadTime) ? l.leadTime : NA,
+    url: l.url || "",
+    ...(l.matchStatus !== "exact" ? { difference: suffixDifference(requested, l.manufacturerPartNumber).text } : {}),
+  };
+}
+
+/**
+ * Main row = the EXACT requested MPN only ("No exact MPN match" otherwise). Suffix / version
+ * variants (DigiKey "PEF 24624 E V2.2-G" for PEF24624E) go to `variants` — shown in a
+ * separate "Closest variant pricing — not exact requested MPN" section, never as exact.
+ */
+export function supplierRow(supplier, listings = [], settled = null, requested = "") {
+  if (settled?.status === "rejected") return { supplier, matchStatus: "Lookup failed", note: settled.reason?.message || "request failed", variants: [] };
+  const byStock = (x, y) => (y.inStock || 0) - (x.inStock || 0);
+  const exact = listings.filter((l) => l.matchStatus === "exact").sort(byStock)[0];
+  const variants = listings.filter((l) => l.matchStatus !== "exact").sort(byStock).slice(0, 3).map((l) => ({ ...rowFromListing(supplier, l, requested), matchStatus: "Variant — not exact requested MPN" }));
+  if (!exact) return { supplier, matchStatus: "No exact MPN match", variants };
+  return { ...rowFromListing(supplier, exact, requested), matchStatus: "Exact", variants };
+}
+
 export async function getMarketAvailability(partNumber, env = process.env) {
   const query = part(partNumber);
   if (!query) return { partNumber: "", offers: [], stock: [], listings: [], providerErrors: [], enabledProviders: [] };
@@ -168,13 +264,23 @@ export async function getMarketAvailability(partNumber, env = process.env) {
   const settled = await Promise.allSettled(tasks.map(([, task]) => task));
   const results = settled.map((result) => (result.status === "fulfilled" ? result.value : []));
   // Mouser / DigiKey return structured listings; the AE stock source returns plain stock rows.
-  const listings = results.flatMap((rows, i) => (tasks[i][0] === "Advanced Energy stock" ? [] : rows));
+  // Keyword search returns anything sharing a token ("AM27C256-55PC" → JT06A-22-55PC
+  // connectors, "N87C196KC-20" → H8196KDCA): only the same MPN (or a packaging / RoHS
+  // suffix of it) is a listing of the asked part.
+  const listings = results
+    .flatMap((rows, i) => (tasks[i][0] === "Advanced Energy stock" ? [] : rows))
+    .map((l) => ({ ...l, matchStatus: mpnMatch(l.manufacturerPartNumber, query) }))
+    .filter((l) => l.matchStatus);
   const stock = results.flatMap((rows, i) => (tasks[i][0] === "Advanced Energy stock" ? rows : []));
+  const suppliers = tasks
+    .filter(([name]) => name !== "Advanced Energy stock")
+    .map(([name], i) => supplierRow(name, listings.filter((l) => l.distributor === name), settled[tasks.findIndex(([n]) => n === name)], query));
   return {
     partNumber: query,
     offers: listingsToOffers(listings),
     stock,
     listings,
+    suppliers,
     providerErrors: settled.flatMap((result, index) => result.status === "rejected" ? [`${tasks[index][0]}: ${result.reason?.message || "request failed"}`] : []),
     enabledProviders: tasks.map(([name]) => name), checkedAt: new Date().toISOString(),
   };

@@ -338,6 +338,14 @@
           <button type="submit" aria-label="Search">⌕</button>
         </form>
         <div class="se-top-actions">
+          <div class="se-feature-menu" data-se="feature-menu">
+            <button type="button" class="se-feature-btn" data-se="feature-btn" aria-haspopup="menu" aria-expanded="false">New Feature <span class="se-feature-caret">▾</span></button>
+            <div class="se-feature-list" data-se="feature-list" role="menu" aria-label="New features" hidden>
+              <button type="button" role="menuitemcheckbox" data-tool="product_recommendation"><span><b>Product recommendation</b><small>Get ${escapeHtml(cfg.company)} products matched to your requirements</small></span><i>✓</i></button>
+              <button type="button" role="menuitemcheckbox" data-tool="cross_reference"><span><b>Cross reference</b><small>Find ${escapeHtml(cfg.company)} equivalents for competitor parts</small></span><i>✓</i></button>
+              <button type="button" role="menuitemcheckbox" data-tool="market_pricing"><span><b>Market-based pricing</b><small>Find cross references with live supplier pricing</small></span><i>✓</i></button>
+            </div>
+          </div>
           <button type="button" class="se-admin" data-open-admin>Admin Portal</button>
           <button type="button" class="se-back" data-se="close">Back to site</button>
         </div>
@@ -376,6 +384,7 @@
             <div class="se-turns" data-se="turns" hidden></div>
           </div>
           <div class="se-composer-wrap">
+            <div class="se-tool-pill" data-se="tool-pill" hidden></div>
             <form class="se-composer" data-se="form">
               <input data-se="input" type="text" placeholder="${escapeHtml(cfg.placeholder)}" autocomplete="off" />
               <button type="submit">➤</button>
@@ -413,6 +422,163 @@
 
   const $ = (name) => root.querySelector(`[data-se="${name}"]`);
   const input = $("input");
+
+  // ---- Tool modes (same three tools as Advanced Energy): sent as tool_mode with the next question.
+  const TOOL_PLACEHOLDERS = {
+    product_recommendation: "Describe your requirements (device type, specs, package)…",
+    cross_reference: "Enter a competitor part number…",
+    market_pricing: "Enter a part number for cross references + live pricing…",
+  };
+  let toolMode = null;
+  if (!document.getElementById("se-tools-style")) {
+    const st = document.createElement("style");
+    st.id = "se-tools-style";
+    st.textContent = `.se-feature-menu{position:relative;display:inline-flex;align-items:center}
+.se-feature-in-nav .se-feature-btn{background:none;border:0;padding:0 4px;color:inherit;font:inherit;font-weight:inherit;border-radius:0}
+.se-feature-in-nav .se-feature-btn.active{color:inherit;text-decoration:underline;text-underline-offset:4px}
+.se-feature-in-nav .se-feature-list{left:0;right:auto;text-transform:none;letter-spacing:normal;font-weight:400}
+.se-feature-btn{border:1px solid #d0d5dd;background:#fff;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer;color:#1d2939;white-space:nowrap}
+.se-feature-btn.active{border-color:#1d4ed8;color:#1d4ed8}
+.se-feature-caret{font-size:10px;margin-left:4px}
+.se-feature-list{position:absolute;right:0;top:calc(100% + 6px);z-index:100000;width:300px;background:#fff;border:1px solid #e4e7ec;border-radius:10px;box-shadow:0 10px 30px rgba(16,24,40,.14);padding:6px}
+.se-feature-list button{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;border:0;background:none;border-radius:8px;padding:9px 10px;cursor:pointer;color:#1d2939}
+.se-feature-list button:hover{background:#f2f4f7}
+.se-feature-list button.active{background:#eff4ff}
+.se-feature-list b{display:block;font-size:13px}
+.se-feature-list small{display:block;font-size:12px;color:#667085;margin-top:2px}
+.se-feature-list i{font-style:normal;color:#1d4ed8;visibility:hidden}
+.se-feature-list button.active i{visibility:visible}
+.se-tool-pill{display:inline-flex;align-items:center;gap:6px;margin:0 0 8px;background:#eff4ff;color:#1d4ed8;border-radius:999px;padding:4px 10px;font-size:12.5px;font-weight:600}
+.se-tool-pill button{border:0;background:none;color:#1d4ed8;cursor:pointer;font-size:13px;padding:0}
+.se-tool-pill.se-tool-pill-inline{margin:0 0 0 8px;align-self:center;flex:0 0 auto;height:auto;line-height:1.3;white-space:nowrap;padding:5px 10px;font-size:12.5px;border:1px solid #c7d7fe}
+.se-tool-pill[hidden]{display:none!important}
+.se-tool-pill.se-tool-pill-left{margin:0 auto 0 0}
+.se-composer .se-tool-pill button{width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;padding:0 0 0 4px!important;margin:0!important;background:none!important;border:0!important;border-radius:0!important;box-shadow:none!important;color:#1d4ed8!important;font-size:12px!important;line-height:1!important}
+.se-market{margin-top:12px;border:1px solid #e4e7ec;border-radius:10px;padding:10px 12px;font-size:13px}
+.se-market table{width:100%;border-collapse:collapse;margin-top:6px}
+.se-market th,.se-market td{text-align:left;padding:4px 6px;border-bottom:1px solid #f0f1f3}
+.se-market small{color:#667085}`;
+    document.head.appendChild(st);
+  }
+  // Header "New Feature" menu (as on the Advanced Energy site); the chosen tool shows as a
+  // pill above the composer and applies to the next questions until cleared.
+  const TOOL_LABELS = { product_recommendation: "Product recommendation", cross_reference: "Cross reference", market_pricing: "Market-based pricing" };
+  const featureMenu = $("feature-menu");
+  const featureBtn = $("feature-btn");
+  const featureList = $("feature-list");
+  const toolPill = $("tool-pill");
+  // The page's own header is what users see (the widget header is hidden in the site
+  // layouts): mount "New Feature" as the first item of the page nav, like the AE site.
+  // data-feature-nav on the script tag overrides the target selector.
+  const featureMount = document.querySelector(
+    script?.dataset.featureNav || "[data-se-feature-nav], header nav.nav, header nav, header .nav-tools"
+  );
+  if (featureMount) {
+    featureMount.insertBefore(featureMenu, featureMount.firstChild);
+    featureMenu.classList.add("se-feature-in-nav");
+  }
+  const toolButtons = () => featureMenu.querySelectorAll("[data-tool]");
+  const setFeatureMenu = (open) => {
+    featureList.hidden = !open;
+    featureBtn.setAttribute("aria-expanded", String(open));
+  };
+  function setTool(mode) {
+    toolMode = mode || null;
+    toolButtons().forEach((b) => {
+      b.classList.toggle("active", b.dataset.tool === toolMode);
+      b.setAttribute("aria-checked", String(b.dataset.tool === toolMode));
+    });
+    featureBtn.classList.toggle("active", Boolean(toolMode));
+    // Sit inside the composer toolbar, right of the "RAG Milvus" picker (plans.js adds it
+    // after this script runs, so it is located on each change).
+    // Sites without the RAG picker (Miller / SEI / Littelfuse): the same toolbar row, left of
+    // the Deep Research / Model cluster.
+    const ragPicker = root.querySelector(".se-composer .se-rag-picker");
+    const modeCluster = root.querySelector(".se-composer .se-tier-mode-cluster");
+    if (ragPicker) {
+      if (ragPicker.nextElementSibling !== toolPill) ragPicker.after(toolPill);
+    } else if (modeCluster && modeCluster.previousElementSibling !== toolPill) {
+      modeCluster.before(toolPill);
+    }
+    toolPill.classList.toggle("se-tool-pill-inline", Boolean(ragPicker || modeCluster));
+    toolPill.classList.toggle("se-tool-pill-left", Boolean(!ragPicker && modeCluster));
+    toolPill.hidden = !toolMode;
+    toolPill.innerHTML = toolMode ? `${escapeHtml(TOOL_LABELS[toolMode])}<button type="button" title="Turn off" aria-label="Turn off ${escapeHtml(TOOL_LABELS[toolMode])}">✕</button>` : "";
+    input.placeholder = toolMode ? TOOL_PLACEHOLDERS[toolMode] : cfg.placeholder;
+  }
+  featureBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setFeatureMenu(featureList.hidden);
+  });
+  toolButtons().forEach((btn) =>
+    btn.addEventListener("click", () => {
+      setTool(toolMode === btn.dataset.tool ? null : btn.dataset.tool);
+      setFeatureMenu(false);
+      // Picked from the site header while the search is closed: open it on that tool.
+      if (toolMode && root.hidden) openSearch();
+      input.focus();
+    })
+  );
+  toolPill.addEventListener("click", (e) => {
+    if (e.target.closest("button")) setTool(null);
+  });
+  document.addEventListener("click", (e) => {
+    if (!featureList.hidden && !e.target.closest('[data-se="feature-menu"]')) setFeatureMenu(false);
+  });
+  const marketUrl = () => String(cfg.apiUrl || "/api/perplexity/chat").replace(/\/api\/perplexity\/chat.*$/, "/api/market-pricing/lookup");
+  async function loadMarketPricing(turn) {
+    turn.market = { loading: true };
+    renderChat({ keepScroll: true });
+    try {
+      const r = await fetch(`${marketUrl()}?query=${encodeURIComponent(turn.query)}&client_id=${encodeURIComponent(cfg.clientId)}`);
+      const data = await r.json();
+      turn.market = r.ok ? data : { error: data?.error || `HTTP ${r.status}` };
+    } catch (err) {
+      turn.market = { error: err?.message || "lookup failed" };
+    }
+    saveProjects();
+    renderChat({ keepScroll: true });
+  }
+  function renderMarket(mk) {
+    if (!mk) return "";
+    if (mk.loading) return `<div class="se-market"><small>Checking live supplier price and stock…</small></div>`;
+    if (mk.error) return `<div class="se-market"><small>Live price/stock unavailable: ${escapeHtml(mk.error)}</small></div>`;
+    if (Array.isArray(mk.suppliers) && mk.suppliers.length) {
+      // Fixed schema: one row per supplier, "No exact MPN match" instead of an unrelated part.
+      const cellLink = (s) => (s.url ? `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">View</a>` : "—");
+      // Main table: the exact requested MPN only; variants in their own section below.
+      const trs = mk.suppliers
+        .map((s) =>
+          s.matchStatus === "Exact"
+            ? `<tr><td>${escapeHtml(s.supplier)}</td><td>${escapeHtml(s.mpn || "—")}</td><td>${escapeHtml(s.stockText || "Not available")}</td><td>${escapeHtml(s.unitPrice || "Not available")}</td><td>${escapeHtml(s.priceBreaks || "Not available")}</td><td>${escapeHtml(s.leadTime || "Not available")}</td><td>${cellLink(s)}</td><td>Exact</td></tr>`
+            : `<tr><td>${escapeHtml(s.supplier)}</td><td>No exact MPN match</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>${escapeHtml(s.matchStatus || "No exact MPN match")}</td></tr>`
+        )
+        .join("");
+      const variants = mk.suppliers.flatMap((s) => (Array.isArray(s.variants) ? s.variants.filter((v) => v && typeof v === "object") : []));
+      const variantTable = variants.length
+        ? `<strong style="display:block;margin-top:10px">Closest variant pricing — not exact requested MPN</strong><div style="overflow-x:auto"><table><thead><tr><th>Supplier</th><th>Variant MPN</th><th>Stock</th><th>Unit price</th><th>Price breaks</th><th>Version / suffix difference</th><th>Link</th></tr></thead><tbody>${variants
+            .map(
+              (v) =>
+                `<tr><td>${escapeHtml(v.supplier)}</td><td>${escapeHtml(v.mpn || "—")}</td><td>${escapeHtml(v.stockText || "Not available")}</td><td>${escapeHtml(v.unitPrice || "Not available")}</td><td>${escapeHtml(v.priceBreaks || "Not available")}</td><td>${escapeHtml(v.difference || "")}</td><td>${cellLink(v)}</td></tr>`
+            )
+            .join("")}</tbody></table></div>`
+        : "";
+      const checked = mk.checkedAt ? new Date(mk.checkedAt).toLocaleString() : "";
+      return `<div class="se-market"><strong>Live sourcing — exact MPN only: ${escapeHtml(mk.partNumber || "")}</strong>${checked ? ` <small>· live data checked ${escapeHtml(checked)}${mk.cached ? " (cached)" : ""}</small>` : ""}<div style="overflow-x:auto"><table><thead><tr><th>Supplier</th><th>Exact MPN matched</th><th>Stock</th><th>Unit price</th><th>Price breaks</th><th>Lead time</th><th>Link</th><th>Match status</th></tr></thead><tbody>${trs}</tbody></table></div>${variantTable}<small>Only listings of this exact MPN (or a packaging / RoHS suffix of it) are shown. Supplier pricing and inventory change frequently.</small></div>`;
+    }
+    const rows = [...(mk.stock || []), ...(mk.offers || [])];
+    const price = (r) => (Number.isFinite(r.price) ? `${r.currency || "USD"} ${r.price.toFixed(r.price < 1 ? 4 : 2)}` : r.unitPrice || "—");
+    const body = rows.length
+      ? `<table><thead><tr><th>Supplier</th><th>MPN</th><th>Stock</th><th>Unit price</th><th>Qty break</th></tr></thead><tbody>${rows
+          .slice(0, 20)
+          .map(
+            (r) =>
+              `<tr><td>${r.url ? `<a href="${escapeHtml(r.url)}" target="_blank" rel="noopener">${escapeHtml(r.distributor)}</a>` : escapeHtml(r.distributor)}</td><td>${escapeHtml(r.manufacturerPartNumber || "")}</td><td>${escapeHtml(r.availability || "Not published")}</td><td>${escapeHtml(price(r))}</td><td>${escapeHtml(String(r.quantity || "—"))}</td></tr>`
+          )
+          .join("")}</tbody></table>`
+      : `<p><small>No live listing found for ${escapeHtml(mk.partNumber || "this part")} (${escapeHtml((mk.enabledProviders || []).join(", ") || "no supplier configured")}).</small></p>`;
+    return `<div class="se-market"><strong>Live price & stock — ${escapeHtml(mk.partNumber || "")}</strong>${body}<small>Supplier pricing and inventory change frequently; validate electrical, mechanical and compliance fit before ordering.</small></div>`;
+  }
   const headerInput = $("header-input");
   const hero = $("hero");
   const turnsEl = $("turns");
@@ -1325,7 +1491,7 @@
           <div class="se-q"><p>${escapeHtml(m.query)}</p><span class="se-avatar se-avatar-user">☺</span></div>
           <div class="se-a-wrap">
             <span class="se-avatar se-avatar-ai">✦</span>
-            <div class="se-a">${body}${timeBadge}${footer}</div>
+            <div class="se-a">${body}${m.toolMode === "market_pricing" && !m.streaming ? renderMarket(m.market) : ""}${timeBadge}${footer}</div>
           </div>
           ${related}
         </article>`;
@@ -1405,6 +1571,7 @@
       related: [],
       timestamp: Date.now(),
       streaming: true,
+      ...(toolMode ? { toolMode } : {}),
     };
     project.messages.push(turn);
     activeTurnId = turn.id;
@@ -1454,6 +1621,7 @@
           skip_cache: true,
           ...(tier?.mode ? { search_mode: tier.mode } : {}),
           ...(ragMode ? { rochester_retrieval_mode: ragMode } : {}),
+          ...(turn.toolMode ? { tool_mode: turn.toolMode } : {}),
         }),
       });
       if (!response.ok) {
@@ -1542,6 +1710,7 @@
       saveProjects();
       renderChat();
       syncSessionToBackend(project);
+      if (turn.toolMode === "market_pricing") loadMarketPricing(turn);
     } catch (err) {
       turn.answer = sanitizeTurnAnswer(err.message) || "Search failed.";
       turn.streaming = false;

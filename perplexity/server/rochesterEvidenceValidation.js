@@ -181,7 +181,11 @@ export function applyRochesterEvidenceSafeguards(text = "", options = {}) {
   out = stripMalformedMarkdownLinks(out);
 
   const rel = detectUnsupportedRelationshipClaims(out, results);
-  if (rel.flagged) {
+  // Cross-reference answers carry the server's own classification (match status / class
+  // columns from catalogue data); softening there turned the verdict into "drop-in
+  // (compatibility must be verified …)". Their verification warnings are part of the answer.
+  const serverClassified = /\|\s*(?:Rochester match status|Match class|Field\s*\|\s*Value)\s*\|/i.test(out);
+  if (rel.flagged && !serverClassified) {
     out = softenUnsupportedRelationshipClaims(out);
   }
 

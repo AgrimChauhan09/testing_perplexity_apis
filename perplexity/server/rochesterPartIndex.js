@@ -26,6 +26,40 @@ let state = null; // { profiles, byKey, byGeneric, groups, mtime }
 
 export const partKey = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
+/** Same MPN, or the same with an ordering / RoHS / packaging suffix (MAX708SEUA+ , AM27C512-55PI-G). */
+export function sameOrSuffixPart(a = "", b = "") {
+  const x = partKey(a);
+  const y = partKey(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [s, l] = x.length <= y.length ? [x, y] : [y, x];
+  return s.length >= 6 && l.startsWith(s) && l.length - s.length <= 4;
+}
+
+/**
+ * A catalogue line spelled close to the typed MPN (long shared prefix) — never an unrelated
+ * search hit: "DM54165J/883" resolved to the first live result, a SiTime oscillator.
+ */
+export function closeSpelling(a = "", b = "") {
+  const x = partKey(a);
+  const y = partKey(b);
+  if (!x || !y) return false;
+  let n = 0;
+  while (n < Math.min(x.length, y.length) && x[n] === y[n]) n++;
+  return n >= Math.max(6, Math.ceil(Math.min(x.length, y.length) * 0.7));
+}
+
+/** Pick the live catalogue product for a typed MPN: exact, else a close spelling, else none. */
+export function pickLiveProduct(products = [], part = "") {
+  const code = (p) => p?.fields?.ProductCode?.value ?? p?.fields?.ProductCode ?? p?.name ?? "";
+  return (
+    products.find((p) => partKey(code(p)) === partKey(part)) ||
+    products.find((p) => sameOrSuffixPart(code(p), part)) ||
+    products.find((p) => closeSpelling(code(p), part)) ||
+    null
+  );
+}
+
 /** Lowercase words; "High-Side" → "high-side", "highside", "high", "side". */
 export function textTokens(text = "") {
   const out = new Set();
@@ -170,14 +204,62 @@ export function findPartProfile(part = "") {
  * Catalogue manufacturer codes → company after acquisitions ("ANA;MAX" = Analog
  * Devices, original Maxim). "A different manufacturer" must exclude the whole company.
  */
-const MANUFACTURER_FAMILY = {
-  ANA: "ADI", ADI: "ADI", MAX: "ADI", MXM: "ADI", LIN: "ADI", LTC: "ADI", DAL: "ADI", DSC: "ADI", HTT: "ADI", PMI: "ADI",
-  TIS: "TI", NSC: "TI", BUR: "TI", BEN: "TI", UNI: "TI",
-  ONS: "ONSEMI", FSC: "ONSEMI", SNY: "ONSEMI",
-  INF: "INFINEON", IRF: "INFINEON", CYP: "INFINEON", SPA: "INFINEON", SIE: "INFINEON",
-  NXP: "NXP", FRE: "NXP", MOT: "NXP",
-  RNS: "RENESAS", ISL: "RENESAS", IDT: "RENESAS", HAR: "RENESAS", XCR: "RENESAS", ELA: "RENESAS",
-};
+/**
+ * One row per company: catalogue codes (all acquired brands), the names a user
+ * types, and per-brand codes ("Maxim" → MAX parts first, still within ADI).
+ * Codes come from the catalogue (top ~90 by part count, 2026-11-30). A missing
+ * company here made "only Microchip / Toshiba" return nothing (codes MIC / TOS).
+ */
+const COMPANIES = [
+  { fam: "ADI", codes: ["ANA", "ADI", "MAX", "MXM", "LIN", "LTC", "DAL", "DSC", "HTT", "PMI"],
+    names: /\b(analog\s*devices?|adi|maxim(?:\s*integrated)?|linear\s*tech\w*|ltc|dallas|hittite)\b|^analog$/i,
+    brands: [[/\bmaxim\b/i, ["MAX", "MXM"]], [/\blinear\s*tech\w*|\bltc\b/i, ["LIN", "LTC"]], [/\bdallas\b/i, ["DAL", "DSC"]], [/\bhittite\b/i, ["HTT"]]] },
+  { fam: "TI", codes: ["TIS", "NSC", "BUR", "BEN", "UNI", "LMN"],
+    names: /\b(texas\s*instruments?|ti|national\s*semi\w*|burr[\s-]?brown|unitrode|benchmarq|luminary)\b/i,
+    brands: [[/\bnational\b/i, ["NSC"]], [/\bburr/i, ["BUR"]], [/\bunitrode\b/i, ["UNI"]], [/\bbenchmarq\b/i, ["BEN"]]] },
+  { fam: "ONSEMI", codes: ["ONS", "FSC", "SNY", "CSI"],
+    names: /\b(on\s*semi\w*|onsemi|fairchild|sanyo|catalyst)\b/i,
+    brands: [[/\bfairchild\b/i, ["FSC"]], [/\bsanyo\b/i, ["SNY"]], [/\bcatalyst\b/i, ["CSI"]]] },
+  { fam: "INFINEON", codes: ["INF", "IRF", "CYP", "SPA", "SIE", "RAM", "SIM"],
+    names: /\b(infineon|international\s*rectifier|irf|cypress|spansion|siemens|ramtron|simtek)\b/i,
+    brands: [[/\binternational\s*rectifier|\birf\b/i, ["IRF"]], [/\bcypress\b/i, ["CYP"]], [/\bspansion\b/i, ["SPA"]]] },
+  { fam: "NXP", codes: ["NXP", "FRE", "MOT", "PHI"],
+    names: /\b(nxp|freescale|motorola|philips)\b/i,
+    brands: [[/\bfreescale\b/i, ["FRE"]], [/\bmotorola\b/i, ["MOT"]], [/\bphilips\b/i, ["PHI"]]] },
+  { fam: "RENESAS", codes: ["RNS", "ISL", "IDT", "HAR", "XCR", "ELA", "QSI", "NEC"],
+    names: /\b(renesas|intersil|idt|integrated\s*device|harris|xicor|elantec|quality\s*semi\w*|nec)\b/i,
+    brands: [[/\bintersil\b/i, ["ISL"]], [/\bidt\b|integrated\s*device/i, ["IDT"]], [/\bharris\b/i, ["HAR"]]] },
+  { fam: "STM", codes: ["STM"], names: /\b(st\s*micro\w*|stmicro\w*|stm|st)\b/i },
+  { fam: "NEX", codes: ["NEX", "WEE"], names: /\b(nexperia|ween)\b/i },
+  { fam: "MICROCHIP", codes: ["MIC", "ATM", "MCL", "SMC", "MSC", "SST"],
+    names: /\b(microchip|atmel|micrel|smsc|microsemi|supertex|sst|silicon\s*storage)\b/i,
+    brands: [[/\batmel\b/i, ["ATM"]], [/\bmicrel\b/i, ["MCL"]], [/\bsmsc\b/i, ["SMC"]], [/\bmicrosemi\b/i, ["MSC"]]] },
+  { fam: "TOSHIBA", codes: ["TOS"], names: /\btoshiba\b/i },
+  { fam: "ROHM", codes: ["ROH"], names: /\b(rohm|lapis)\b/i },
+  { fam: "SKYWORKS", codes: ["SKY"], names: /\bskyworks\b/i },
+  { fam: "ISSI", codes: ["ISS"], names: /\b(issi|integrated\s*silicon)\b/i },
+  { fam: "SITIME", codes: ["SIT"], names: /\bsitime\b/i },
+  { fam: "ALLEGRO", codes: ["ALL"], names: /\ballegro\b/i },
+  { fam: "AMS", codes: ["AMS"], names: /\b(ams(?:[\s-]*osram)?|osram)\b/i },
+  { fam: "INTEL", codes: ["INT", "ALT"], names: /\b(intel|altera)\b/i, brands: [[/\baltera\b/i, ["ALT"]]] },
+  { fam: "AMD", codes: ["AMD", "XLX"], names: /\b(amd|advanced\s*micro\s*devices|xilinx)\b/i, brands: [[/\bxilinx\b/i, ["XLX"]]] },
+  { fam: "LATTICE", codes: ["LAT", "SLB", "VAN"], names: /\b(lattice|siliconblue|vantis)\b/i },
+  { fam: "MICRON", codes: ["MCN"], names: /\bmicron\b/i },
+  { fam: "NISSHINBO", codes: ["NIS", "RIC"], names: /\b(nisshinbo|njr|new\s*japan\s*radio|ricoh)\b/i, brands: [[/\bricoh\b/i, ["RIC"]]] },
+  { fam: "MAXLINEAR", codes: ["MXL", "SIP", "LAN"], names: /\b(maxlinear|exar|sipex|lantiq)\b/i },
+  { fam: "CIRRUS", codes: ["CIR", "WOL"], names: /\b(cirrus(?:\s*logic)?|wolfson)\b/i, brands: [[/\bwolfson\b/i, ["WOL"]]] },
+  { fam: "SEMTECH", codes: ["SET"], names: /\bsemtech\b/i },
+  { fam: "AMPLEON", codes: ["AMP"], names: /\bampleon\b/i },
+  { fam: "UBLOX", codes: ["UBL"], names: /\bu[\s-]?blox\b/i },
+  { fam: "QORVO", codes: ["QVO"], names: /\b(qorvo|triquint|rfmd)\b/i },
+  { fam: "ZILOG", codes: ["ZLG", "LLF"], names: /\bzilog\b/i },
+  { fam: "BROADCOM", codes: ["BDC", "AVG", "PMA", "AGE", "LUC"], names: /\b(broadcom|avago|agilent|agere|lucent)\b/i },
+  { fam: "WOLFSPEED", codes: ["WOS"], names: /\b(wolfspeed|cree)\b/i },
+  { fam: "ABRACON", codes: ["ABR"], names: /\babracon\b/i },
+  { fam: "DIODES", codes: ["PER", "DIO"], names: /\b(diodes\s*inc\w*|pericom)\b/i },
+  { fam: "GSI", codes: ["GSI", "GAL"], names: /\b(gsi\s*tech\w*|galvantech)\b/i },
+];
+const MANUFACTURER_FAMILY = Object.fromEntries(COMPANIES.flatMap((c) => c.codes.map((code) => [code, c.fam])));
 export function manufacturerFamilies(code = "") {
   return new Set(
     String(code || "")
@@ -190,26 +272,67 @@ export function manufacturerFamilies(code = "") {
 const sharesFamily = (code, families) => [...manufacturerFamilies(code)].some((f) => families.has(f));
 
 /** User-typed manufacturer name → catalogue families ("Texas Instruments" → TI; codes are TIS / NSC / BUR …). */
-const MANUFACTURER_NAME_FAMILY = [
-  [/\b(texas\s*instruments?|ti|national\s*semi\w*|burr[\s-]?brown|unitrode|benchmarq)\b/i, "TI"],
-  [/\b(analog\s*devices?|adi|maxim|linear\s*tech\w*|ltc|dallas|hittite)\b/i, "ADI"],
-  [/\b(on\s*semi\w*|onsemi|fairchild)\b/i, "ONSEMI"],
-  [/\b(infineon|international\s*rectifier|irf|cypress|spansion)\b/i, "INFINEON"],
-  [/\b(nxp|freescale|motorola)\b/i, "NXP"],
-  [/\b(renesas|intersil|idt|harris)\b/i, "RENESAS"],
-  [/\b(st\s*micro\w*|stmicro\w*|stm|st)\b/i, "STM"],
-  [/\b(nexperia)\b/i, "NEX"],
-];
 export function familiesForManufacturerName(name = "") {
   const out = new Set();
-  for (const [re, fam] of MANUFACTURER_NAME_FAMILY) if (re.test(String(name))) out.add(fam);
-  // A catalogue code typed directly ("TIS", "ONS").
-  for (const f of manufacturerFamilies(String(name).trim().split(/\s+/)[0])) if (/^[A-Z]{2,4}$/.test(f) && !out.size) out.add(f);
+  const s = String(name || "").trim();
+  if (!s) return out;
+  for (const c of COMPANIES) if (c.names.test(s)) out.add(c.fam);
+  // A catalogue code typed directly ("TIS", "ONS", "TOS").
+  if (!out.size && /^[A-Z]{3}$/i.test(s) && MANUFACTURER_FAMILY[s.toUpperCase()]) out.add(MANUFACTURER_FAMILY[s.toUpperCase()]);
   return out;
 }
+
+/**
+ * The manufacturer a message asks for ("… from Texas Instruments", "only onsemi",
+ * "Microchip 8-bit MCUs"), or "" — a backstop when the resolver leaves manufacturer
+ * empty (seen: "replacement for STM806SM6F from Texas Instruments" → manufacturer "",
+ * different_manufacturer true → ADI / Renesas parts). Exclusions ("not TI", "other than
+ * onsemi") never count. Short names (TI, ST, ADI, AMD …) need a cue word around them.
+ */
+const MFR_NEGATION_RE = /\b(?:not|no|except|excluding|besides|other\s+than|instead\s+of|apart\s+from|rather\s+than|non|without)\s+(?:from\s+|by\s+|the\s+)?$/i;
+const MFR_CUE_BEFORE_RE = /\b(?:from|by|only|of|made\s+by|manufactured\s+by|brand)\s+$/i;
+const MFR_CUE_AFTER_RE = /^\s*(?:parts?|devices?|chips?|ics?|only|brand|components?)\b/i;
+export function manufacturerNamedInText(text = "") {
+  // Exactly one company asked for; two or more ("TI vs ADI") is not a filter.
+  const found = manufacturersNamedInText(text);
+  return found.length === 1 ? found[0].name : "";
+}
+function manufacturersNamedInText(text = "") {
+  const s = String(text || "");
+  const out = [];
+  for (const c of COMPANIES) {
+    const re = new RegExp(c.names.source, c.names.flags.includes("g") ? c.names.flags : `${c.names.flags}g`);
+    for (const m of s.matchAll(re)) {
+      const name = m[0].trim();
+      if (!name) continue;
+      const before = s.slice(Math.max(0, m.index - 30), m.index);
+      if (MFR_NEGATION_RE.test(before)) continue;
+      const after = s.slice(m.index + m[0].length, m.index + m[0].length + 20);
+      if (name.length <= 4 && !(MFR_CUE_BEFORE_RE.test(before) || MFR_CUE_AFTER_RE.test(after))) continue;
+      out.push({ name, fam: c.fam });
+      break;
+    }
+  }
+  return out;
+}
+
+/** Every catalogue code of the company the user named ("Microchip" → MIC, ATM, MCL …); empty when unknown. */
+export function manufacturerCodesForName(name = "") {
+  const fams = familiesForManufacturerName(name);
+  return COMPANIES.filter((c) => fams.has(c.fam)).flatMap((c) => c.codes);
+}
+
+/** Codes of the brand the user named inside a company ("Maxim" → MAX, MXM); empty for the company itself. */
+export function brandCodesForManufacturerName(name = "") {
+  const out = new Set();
+  for (const c of COMPANIES) for (const [re, codes] of c.brands || []) if (re.test(String(name || ""))) codes.forEach((x) => out.add(x));
+  return out;
+}
+
 function manufacturerMatches(p, name) {
   const fams = familiesForManufacturerName(name);
-  if (fams.size && sharesFamily(p.manufacturer, fams)) return true;
+  if (fams.size) return sharesFamily(p.manufacturer, fams);
+  // Unknown company: its name in the code / description (never everything, never nothing silently).
   return `${p.manufacturer} ${p.description}`.toLowerCase().includes(String(name).toLowerCase());
 }
 
@@ -230,7 +353,8 @@ export function mustTermHit(p, term = "") {
   return hay.includes(key);
 }
 
-const inStockSnapshot =(p) => /^in stock/i.test(String(p.stockingOption || "").trim());
+const RELEVANCE_RANKS = 25;
+const inStockSnapshot = (p) => /^in stock/i.test(String(p.stockingOption || "").trim());
 
 /**
  * Candidate parts for a resolved requirement.
@@ -252,6 +376,8 @@ export function findPartsByRequirement(q = {}) {
   const excludeMfr = new Set((q.excludeManufacturers || []).flatMap((m) => [...manufacturerFamilies(m)]));
   const mfr = String(q.manufacturer || "").toLowerCase();
   const pkg = String(q.packageHint || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  // "Maxim supervisors": all of ADI qualifies, original Maxim parts rank first.
+  const brandCodes = brandCodesForManufacturerName(q.manufacturer);
   if (!groups.size && !device.length) return [];
   const scored = [];
   for (const p of profiles) {
@@ -266,6 +392,8 @@ export function findPartsByRequirement(q = {}) {
     // the device phrase in the description qualifies a part too.
     const deviceHit = device.some((d) => phraseIn(p.description, d));
     if (!inGroup && !deviceHit) continue;
+    // The user named the group ("8-bit", "EPROM"): a description match outside it is not enough.
+    if (q.strictGroups && groups.size && !inGroup) continue;
     // Family terms are alternatives ("80C186" or "80C188"); descriptive terms all apply.
     if (mustIds.length && !mustIds.some((m) => mustTermHit(p, m))) continue;
     if (mustWords.length && !mustWords.every((m) => mustTermHit(p, m))) continue;
@@ -283,22 +411,61 @@ export function findPartsByRequirement(q = {}) {
     // A different device kind filed in the same group (isolated gate drivers among optocouplers).
     for (const a of q.avoidTerms || []) if (phraseIn(p._blob, a)) score -= 6;
     if (pkg && String(p.package).toLowerCase().replace(/[^a-z0-9]/g, "").includes(pkg)) score += 2;
-    if (q.preferInStock !== false && inStockSnapshot(p)) score += 2;
+    if (brandCodes.size && String(p.manufacturer || "").toUpperCase().split(/[;,\s]+/).some((c) => brandCodes.has(c))) score += 4;
+    // Datasheet relevance to the user's own words outweighs stock (+2): the top
+    // document gets +6, falling to 0 at rank 25 (q.docRelevance: Milvus doc ranking).
+    let rel = null;
+    let relBonus = 0;
+    if (q.docRelevance?.size) {
+      for (const d of p.documentIds || []) {
+        const r = q.docRelevance.get(d);
+        if (r && (!rel || r.rank < rel.rank)) rel = r;
+      }
+      // Few ranked documents (4 Renesas regulator datasheets, none rad-hard): rank 1 means little.
+      if (rel) relBonus = Math.max(0, 6 * (1 - (rel.rank - 1) / RELEVANCE_RANKS)) * Math.min(1, q.docRelevance.size / 15);
+      score += relBonus;
+    }
+    const stockBonus = q.preferInStock !== false && inStockSnapshot(p) ? 2 : 0;
+    score += stockBonus;
     if (p.datasheetUrl) score += 0.5;
-    scored.push({ p, score, desc });
+    scored.push({ p, score, desc, rel, stockBonus, relBonus });
   }
-  scored.sort((a, b) => b.score - a.score || (b.p.onHandSnapshot || 0) - (a.p.onHandSnapshot || 0));
+  // Ties: datasheet relevance, then a datasheet at all, then in stock — stock VOLUME only last
+  // (1.8M pcs of a general-purpose part is not a better match than 222 pcs of the right one).
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      (a.rel?.rank ?? 1e9) - (b.rel?.rank ?? 1e9) ||
+      (b.p.documentIds?.length ? 1 : 0) - (a.p.documentIds?.length ? 1 : 0) ||
+      (inStockSnapshot(b.p) ? 1 : 0) - (inStockSnapshot(a.p) ? 1 : 0) ||
+      (b.p.onHandSnapshot || 0) - (a.p.onHandSnapshot || 0)
+  );
   // Variety: a few orderable variants per family, not 10 packaging options of one die.
+  // Relevance decides WHICH device (family order = its best member); stock decides WHICH
+  // orderable variant of that device is shown (AD590KF/883B 38,856 pcs before AD590LH 2 pcs —
+  // same die, same datasheet relevance).
   const perFamily = q.perFamily || 2;
-  const seen = new Map();
+  const families = new Map();
+  for (const s of scored) {
+    const fam = partKey(s.p.generic) || partKey(s.p.mpn);
+    if (!families.has(fam)) families.set(fam, []);
+    families.get(fam).push(s);
+  }
+  // Inside a family the datasheets differ (AD590KF/883B mil spec vs AD590): neither their
+  // relevance nor stock picks the variant first — the request (package, description) does.
+  const withoutStock = (s) => s.score - (s.stockBonus || 0) - (s.relBonus || 0);
   const out = [];
-  for (const { p, score, desc } of scored) {
-    const fam = partKey(p.generic) || partKey(p.mpn);
-    const n = seen.get(fam) || 0;
-    if (n >= perFamily) continue;
-    seen.set(fam, n + 1);
-    out.push({ ...p, _score: score, ...(desc ? { _desc: desc } : {}) });
-    if (out.length >= (q.limit || 30)) break;
+  for (const members of families.values()) {
+    members.sort(
+      (a, b) =>
+        withoutStock(b) - withoutStock(a) ||
+        (inStockSnapshot(b.p) ? 1 : 0) - (inStockSnapshot(a.p) ? 1 : 0) ||
+        (b.p.onHandSnapshot || 0) - (a.p.onHandSnapshot || 0)
+    );
+    for (const { p, score, desc, rel } of members.slice(0, perFamily)) {
+      out.push({ ...p, _score: score, ...(desc ? { _desc: desc } : {}), ...(rel ? { _relevance: rel } : {}) });
+      if (out.length >= (q.limit || 30)) return out;
+    }
   }
   return out;
 }
@@ -363,7 +530,7 @@ export function profileFromCatalogProduct(p = {}) {
 
 export function findReplacementCandidates(
   part = "",
-  { limit = 12, preferInStock = true, originalProfile = null, excludeKeys = [], excludeManufacturers = [], profiles = null } = {}
+  { limit = 12, preferInStock = true, originalProfile = null, excludeKeys = [], excludeManufacturers = [], manufacturer = "", profiles = null } = {}
 ) {
   const pool = profiles || loadPartIndex()?.profiles;
   const orig = originalProfile || (profiles ? null : findPartProfile(part));
@@ -380,6 +547,8 @@ export function findReplacementCandidates(
     const k = partKey(p.mpn);
     if (k === origKey || skip.has(k)) continue;
     if (skipMfr.size && sharesFamily(p.manufacturer, skipMfr)) continue;
+    // "a replacement for X from TI": only that company's parts.
+    if (manufacturer && !manufacturerMatches(p, manufacturer)) continue;
     const sameGroup = orig.group && p.group === orig.group;
     const sameSub = orig.subcategory && p.subcategory === orig.subcategory;
     if (!sameGroup && !sameSub) continue;

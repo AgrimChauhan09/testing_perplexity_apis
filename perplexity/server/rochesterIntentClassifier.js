@@ -60,6 +60,7 @@ Also resolve the request into a catalogue query (add these keys to the same JSON
  "technology_groups": [<0-3 names copied EXACTLY from CATALOGUE_GROUPS below that this device type belongs to; when the device kind the user named spans several groups, list them (flash → "Serial Flash", "Parallel Flash"; non-volatile memory → "Serial EEPROMs", "Parallel Flash", "Non-Volatile SRAMs"; diode or protection device → "ESD/TVS/Surge/OVP", "Zener Diodes/ Volt Ref", "Rectifier/Schottky Diodes"; optocoupler → "Optocouplers"); pick "Serial …" / "Parallel …" only when the user said so>],
  "must_terms": [<short words a matching part's catalogue description or part number literally contains: a device family / architecture / part-number stem ("68000", "80C186", "74HC4067", "ADSP-21xx", "ARM", "Cortex-A"), an interface ("SPI", "I2C"), or a device-defining feature ("high side", "half bridge", "rail-to-rail", "N-channel", "TVS"); only what the user required. NEVER numbers with units, manufacturer names (use "manufacturer"), generic words ("device", "component", "logic device", "family", "compatible"), or application / use words ("legacy", "industrial controller", "firmware storage", "ambient", "gateway", "motor drive", "isolation", "long-term availability"). An "embedded Linux" processor is an application processor: "Cortex-A", not a Cortex-M MCU>],
  "spec_requirements": [<numeric requirements the user stated (memory size too: "at least 512 Kbit" → {"parameter": "capacity", "value": 512, "unit": "Kbit", "comparison": "at_least"}; "4 Mbit" → unit "Mbit"), checked against datasheets: {"parameter": "<datasheet parameter, e.g. high-side offset voltage, output current, supply voltage, frequency>", "value": <number>, "unit": "<V | A | mA | W | Hz | kHz | MHz | °C | ...>", "comparison": "<at_least | at_most | about>"}; e.g. "600V high-side gate drivers" → {"parameter": "high-side offset voltage", "value": 600, "unit": "V", "comparison": "at_least"}>],
+ "datasheet_features": [<qualitative device features the user REQUIRED that a short catalogue description may not state, each {"feature": "<short phrase>", "variants": [<other ways a datasheet writes it>]}: terminal / pin count ("2-terminal" → variants ["two-terminal", "2-lead"]), output type ("open-drain", "push-pull", "current output"), construction or qualification ("hermetic", "AEC-Q100", "radiation hardened"), functional features ("shutdown pin", "power-good", "watchdog", "thermal shutdown"); a feature may also be in must_terms; never numbers with units (spec_requirements), manufacturer names, stock words or application words>],
  "package": "<package the user required, e.g. 8-SOIC, else empty>",
  "manufacturer": "<manufacturer the user required, else empty>",
  "in_stock_required": <true when the user asks for parts in stock / available stock / available now>,
@@ -129,6 +130,14 @@ export function parseResolution(obj = {}, groups = []) {
     // Numbers with units are datasheet values, never catalogue-description words ("600V" matched nothing).
     mustTerms: list(obj.must_terms).filter((t) => !NUMERIC_TERM_RE.test(t)).map((t) => t.slice(0, 40)).slice(0, 4),
     specRequirements: parseSpecRequirements(obj.spec_requirements, list(obj.must_terms)),
+    datasheetFeatures: (Array.isArray(obj.datasheet_features) ? obj.datasheet_features : [])
+      .map((f) => (typeof f === "string" ? { feature: f, variants: [] } : f))
+      .map((f) => ({
+        feature: String(f?.feature || "").trim().slice(0, 40),
+        variants: (Array.isArray(f?.variants) ? f.variants : []).map((v) => String(v || "").trim().slice(0, 40)).filter(Boolean).slice(0, 4),
+      }))
+      .filter((f) => f.feature && !NUMERIC_TERM_RE.test(f.feature))
+      .slice(0, 3),
     packageHint: String(obj.package || "").trim().slice(0, 40),
     manufacturer: String(obj.manufacturer || "").trim().slice(0, 40),
     inStockRequired: obj.in_stock_required === true || String(obj.in_stock_required).toLowerCase() === "true",
@@ -227,7 +236,7 @@ export async function classifyRochesterTurnWithLlm({ userQuery, messages = [], c
   try {
     const text = await callChat({
       temperature: 0,
-      max_tokens: groups.length ? 640 : 220,
+      max_tokens: groups.length ? 760 : 220,
       messages: [
         { role: "system", content: SYSTEM_PROMPT + resolutionPrompt(groups) },
         { role: "user", content: JSON.stringify({ conversation, latest_message: q }) },
@@ -247,7 +256,7 @@ export async function classifyRochesterTurnWithLlm({ userQuery, messages = [], c
     ) {
       const retryText = await callChat({
         temperature: 0,
-        max_tokens: 640,
+        max_tokens: 760,
         messages: [
           { role: "system", content: SYSTEM_PROMPT + resolutionPrompt(groups) },
           { role: "user", content: JSON.stringify({ conversation: [], latest_message: q }) },
