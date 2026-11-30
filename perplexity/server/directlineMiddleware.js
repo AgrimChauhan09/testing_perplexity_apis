@@ -446,7 +446,13 @@ export function createDirectLineMiddleware(initialEnv = {}) {
 
         // Advanced Energy / Miller MMIC have no paid plans: Pro and Max (Deep
         // Research) are open to everyone, guests included. Other clients keep their plan checks.
-        const planGated = !datasheetRag;
+        // OPEN_PLAN_CLIENTS (comma list, default rochester-electronics): no paid plans either —
+        // the site shows no plan cards / locks (rocelec.html data-plans="off").
+        const openPlanClients = String(process.env.OPEN_PLAN_CLIENTS ?? "rochester-electronics")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const planGated = !datasheetRag && !openPlanClients.includes(clientConfig.clientId);
 
         if (planGated && !toolMode && searchMode === "pro") {
           const accessError = proAccessError(userPlan);
