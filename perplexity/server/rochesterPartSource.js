@@ -28,8 +28,10 @@ import {
   groupDevicePhrases,
   isIdentifierTerm,
   loadPartIndex,
+  manufacturerCodesForName,
   partKey,
   phraseIn,
+  pickLiveProduct,
   profileFromCatalogProduct,
   technologyGroups,
   textTokens,
@@ -198,6 +200,12 @@ async function mongoProfile(part) {
 async function mongoRequirementPool(q) {
   const col = await partsCollection();
   const base = q.requireDocs ? { hasDocs: true } : {};
+  // Manufacturer in the query itself: the group pool is capped (POOL_LIMIT, in stock first),
+  // so a smaller maker's parts never reached the JS filter. Codes may be combined ("ANA;ONS").
+  // REI (Rochester-built licensed continuations, MC68000 for Motorola) stays for family terms.
+  const mfrCodes = q.manufacturer ? manufacturerCodesForName(q.manufacturer) : [];
+  if (mfrCodes.length && (q.mustTerms || []).some(isIdentifierTerm)) mfrCodes.push("REI");
+  if (mfrCodes.length) base.manufacturer = { $regex: `(?:^|;)(?:${mfrCodes.join("|")})(?:;|$)` };
   // Family terms are also in the part number ("68000" → MC68000…, "80C186" → EN80C186XL-20).
   const fieldsOr = (re) => [{ description: re }, { group: re }, { subcategory: re }, { mpn: re }, { generic: re }];
   const terms = (q.mustTerms || []).filter(Boolean);
@@ -209,7 +217,14 @@ async function mongoRequirementPool(q) {
   const sort = { inStock: -1, onHandSnapshot: -1 };
   const jobs = [];
   // Some resolver "groups" are catalogue subcategories ("Optocouplers/Photo Ics").
-  if (q.groups?.length) jobs.push(col.find({ ...base, $or: [{ group: { $in: q.groups } }, { subcategory: { $in: q.groups } }] }, { projection: PROJECTION }).sort(sort).limit(POOL_LIMIT).toArray());
+  if (q.groups?.length) {
+    const inGroups = { $or: [{ group: { $in: q.groups } }, { subcategory: { $in: q.groups } }] };
+    jobs.push(col.find({ ...base, ...inGroups }, { projection: PROJECTION }).sort(sort).limit(POOL_LIMIT).toArray());
+    // Stock-sorted + capped, a big group never reached its low-stock specialised parts
+    // (AD590 / AD592 below 2,500 well-stocked sensors). Parts with a datasheet in Milvus
+    // come in regardless of stock: query relevance ranks them.
+    jobs.push(col.find({ ...base, ...inGroups, hasDocs: true }, { projection: PROJECTION }).limit(POOL_LIMIT).toArray());
+  }
   for (const d of (q.deviceTerms || []).filter(Boolean).slice(0, 3)) {
     jobs.push(col.find({ ...base, $text: { $search: `"${String(d).replace(/"/g, "")}"` } }, { projection: PROJECTION }).sort(sort).limit(POOL_LIMIT).toArray());
   }
@@ -290,7 +305,7 @@ async function liveProfiles(ids, clientConfig) {
 async function liveProfile(part, clientConfig) {
   const { fetchRochesterCatalogProducts } = await import("./rochesterCatalog.js");
   const live = await fetchRochesterCatalogProducts({ query: part, clientConfig }).catch(() => []);
-  const exact = live.find((p) => partKey(p?.fields?.ProductCode?.value ?? p?.fields?.ProductCode) === partKey(part)) || live[0];
+  const exact = pickLiveProduct(live, part);
   return exact ? withDocs(profileFromCatalogProduct(exact)) : null;
 }
 
@@ -367,8 +382,34 @@ export async function getPartProfile(part = "", { clientConfig } = {}) {
 async function requirementCandidatesOnce(q, clientConfig) {
   if (partSourceMode() === "file") return findPartsByRequirement(q);
   const pool = await withFallback("requirement pool", () => mongoRequirementPool(q), () => liveRequirementPool(q, clientConfig));
-  const out = findPartsByRequirement({ ...q, profiles: pool });
-  return Object.assign(out, { _pool: pool.length });
+  const docRelevance = q.docRelevance || (await queryDocRelevance(q, pool));
+  const out = findPartsByRequirement({ ...q, profiles: pool, docRelevance });
+  return Object.assign(out, { _pool: pool.length, _docRelevance: docRelevance });
+}
+
+/**
+ * How well each candidate's datasheet matches the user's own words (Milvus hybrid
+ * search scoped to the documents of the parts that pass group / manufacturer).
+ * Without it, ranking inside a group was the stock snapshot: "2 terminal temp
+ * sensors" listed ADM1032 / TMP36 (1.8M / 389k pcs) and never AD590 / AD592.
+ * ROCHESTER_FINDER_RELEVANCE=0 disables.
+ */
+const SEARCH_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
+async function queryDocRelevance(q, pool) {
+  if (!q.relevanceQuery || process.env.ROCHESTER_FINDER_RELEVANCE === "0") return null;
+  const t0 = Date.now();
+  try {
+    const gated = findPartsByRequirement({ ...q, profiles: pool, limit: 100_000, perFamily: 1_000, docRelevance: null });
+    const docs = [...new Set(gated.flatMap((p) => p.documentIds || []))];
+    if (!docs.length) return null;
+    const { rankDocumentsByQueryMilvus } = await import(SEARCH_MILVUS_URL);
+    const rel = await rankDocumentsByQueryMilvus(q.relevanceQuery, docs, { target: "rochester" });
+    console.info(`[part source] relevance: ${gated.length} parts, ${docs.length} docs → ${rel.size} ranked (${Date.now() - t0} ms)`);
+    return rel;
+  } catch (err) {
+    console.warn("[part source] relevance ranking skipped:", err?.message || err);
+    return null;
+  }
 }
 
 /**
@@ -395,7 +436,7 @@ export async function requirementCandidates(q = {}, { clientConfig } = {}) {
       if (relaxed.length > out.length) {
         // strict matches first, then the relaxed ones
         const seen = new Set(out.map((p) => partKey(p.mpn)));
-        out = Object.assign([...out, ...relaxed.filter((p) => !seen.has(partKey(p.mpn)))].slice(0, q.limit || 30), { _pool: relaxed._pool });
+        out = Object.assign([...out, ...relaxed.filter((p) => !seen.has(partKey(p.mpn)))].slice(0, q.limit || 30), { _pool: relaxed._pool, _relaxedSoft: soft });
         tier = `relaxed(hard=${JSON.stringify(hard)} soft=${JSON.stringify(soft)})`;
       }
     }

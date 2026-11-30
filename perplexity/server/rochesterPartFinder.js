@@ -9,7 +9,8 @@
  * search and no datasheet-chunk keyword guessing on these turns.
  */
 import { fetchRochesterCatalogProducts, fetchRochesterCatalogRowsByIds } from "./rochesterCatalog.js";
-import { isIdentifierTerm, partKey, profileFromCatalogProduct } from "./rochesterPartIndex.js";
+import { exactMpnKey, getMarketAvailability, mpnMatch, suffixDifference } from "./marketPricingProviders.js";
+import { closeSpelling, familiesForManufacturerName, isIdentifierTerm, manufacturerNamedInText, partKey, pickLiveProduct, profileFromCatalogProduct, sameOrSuffixPart } from "./rochesterPartIndex.js";
 export { isIdentifierTerm };
 import {
   deviceGroupPhrases,
@@ -18,8 +19,17 @@ import {
   partSourceReady,
   replacementCandidates,
   requirementCandidates,
+  technologyGroupNames,
 } from "./rochesterPartSource.js";
-import { rankAttributeForQuery, readAttributeFromDatasheets, specRequirementText, verifySpecRequirements } from "./rochesterSpecVerify.js";
+import { lookupSourcePartSpecs } from "./rochesterSourcePartSpecs.js";
+import {
+  datasheetFeature,
+  rankAttributeForQuery,
+  readAttributeFromDatasheets,
+  specRequirementText,
+  verifyDatasheetFeatures,
+  verifySpecRequirements,
+} from "./rochesterSpecVerify.js";
 
 const pick = (snippet, label) => (String(snippet || "").match(new RegExp(`^${label}:\\s*(.+)$`, "mi")) || [])[1]?.trim() || "";
 
@@ -126,6 +136,17 @@ export function normalizeFinderResolution(res = {}, userQuery = "") {
     r.mustTerms = [...r.mustTerms.filter((t) => !/^arm$/i.test(t)), "Cortex-A"];
   }
   r.technologyGroups = expandSiblingGroups(r.technologyGroups, r.deviceType, userQuery);
+  // Hard catalogue groups the user named: "8-bit MCU" never lists 32-bit Cortex-M3 parts,
+  // "EPROM" never lists flash, "SRAM" never lists flash / EEPROM.
+  const q = String(userQuery || "");
+  const isMcu = MCU_DEVICE_RE.test(`${q} ${r.deviceType || ""}`) || (r.technologyGroups || []).some((g) => /bit$|mcu/i.test(String(g)));
+  const bits = q.match(/\b(8|16|32|64)[-\s]?bit\b/i);
+  if (isMcu && bits) r.technologyGroups = bits[1] === "32" ? ["32-Bit", "32-Bit, FP"] : [`${bits[1]}-Bit`];
+  else if (!isMcu && /\b(?:eprom|uv[-\s]?prom|otp\s+(?:eprom|prom|memory))\b/i.test(q) && !/\bflash\b/i.test(q)) r.technologyGroups = ["OTP/EPROMs/UVPROMs"];
+  else if (!isMcu && /\bsram\b/i.test(q) && !/\bnon[-\s]?volatile|nvsram\b/i.test(q)) r.technologyGroups = ["SRAM"];
+  // A group the user named is hard: a description match ("microcontroller") outside it
+  // no longer qualifies (3.3 V 8-bit MCU request listed 32-bit LM3S parts).
+  r.strictGroups = Boolean((isMcu && bits) || (r.technologyGroups || []).some((g) => g === "OTP/EPROMs/UVPROMs" || g === "SRAM"));
   r.specRequirements = normalizeSpecRequirements(r.specRequirements, [r.deviceType, ...(r.technologyGroups || [])].join(" | "));
   return r;
 }
@@ -136,7 +157,7 @@ const FILLER_WORD_RE =
   /\b(?:family|families|series|compatible|compatibility|architecture|based|type|style|devices?|components?|parts?|ics?|chips?|or\s+similar|similar|equivalent|legacy|preferably)\b/gi;
 // Whole terms that describe a use, not the part ("logic device", "firmware storage", "ambient").
 const GENERIC_TERM_RE =
-  /^(?:power\s+)?(?:transistors?|devices?|components?|ics?|chips?|parts?|logic)$|^(?:ambient|isolation|isolate|firmware(?:\s+storage)?|storage|long[-\s]?term(?:\s+availability)?|availability|high[-\s]?availability|production|embedded|gateway|linux|industrial|automotive|precision|motor[-\s]?drive)$/i;
+  /^(?:power\s+)?(?:transistors?|devices?|components?|ics?|chips?|parts?|logic)$|^(?:ambient|isolation|isolate|firmware(?:\s+storage)?|storage|long[-\s]?term(?:\s+availability)?|availability|high[-\s]?availability|production|embedded|gateway|digital|signal|control|linux|industrial|automotive|precision|motor[-\s]?drive)$/i;
 
 export function cleanMustTerm(term = "", mfr = "") {
   let s = String(term || "").trim();
@@ -230,6 +251,9 @@ export function normalizeSpecRequirements(reqs = [], deviceType = "") {
       return r;
     }
     if (/^[kmµu]?v$/i.test(unit)) {
+      // A device's SUPPLY voltage is a value it runs at (5 V ±10 %), not a minimum rating:
+      // "at least 5 V" took the largest number in the datasheet ("120 V (p. 17)" for a flash).
+      if (!regulator && /\b(?:supply|vcc|vdd|operating\s+voltage)\b/.test(p)) return { ...r, comparison: "about", ...(vetoKind ? { _descVeto: "vmin" } : {}) };
       if (/\b(?:input|vin|supply)\b/.test(p)) return { ...r, comparison: "at_least", ...(vetoKind ? { _descVeto: "vmin" } : {}) };
       if (regulator && (!p || /\b(?:output|vout|fixed)\b/.test(p))) return { ...r, parameter: "output voltage", comparison: "about", _descField: "vout" };
       // Rating the part must reach (5 V flash, 24 V TVS line, 24 V MOSFET): a description whose
@@ -382,6 +406,16 @@ export function descriptionSpecCheck(reqs = []) {
 export function applyTurnOverrides(res = {}, userQuery = "") {
   const r = { ...res, specRequirements: [...(res.specRequirements || [])] };
   const q = String(userQuery || "");
+  // "Recommend Rochester optocouplers …": Rochester is the distributor, not the maker — as a
+  // manufacturer filter it emptied the pool ("no optocouplers match"). Rochester-built parts
+  // are asked for explicitly ("Rochester-manufactured", "licensed").
+  if (/^rochester(?:\s+electronics)?$/i.test(String(r.manufacturer || "").trim()) && !/rochester[-\s](?:manufactured|built|made)|licensed|replicat/i.test(q)) {
+    r.manufacturer = "";
+  }
+  // A package named as a "datasheet feature" ("DIP-6 package") is a catalogue package constraint.
+  if (Array.isArray(r.datasheetFeatures)) {
+    r.datasheetFeatures = r.datasheetFeatures.filter((f) => !requestedPackage(typeof f === "string" ? f : f?.feature || ""));
+  }
   const temp = q.match(/([-−–])\s?(\d{1,3})\s?°?\s?C\b/i);
   if (temp && !r.specRequirements.some((s) => /°?c$/i.test(String(s.unit || "")) && Number(s.value) < 0)) {
     r.specRequirements.push({ parameter: "operating temperature", value: -Number(temp[2]), unit: "°C", comparison: "at_most" });
@@ -401,6 +435,20 @@ export function applyTurnOverrides(res = {}, userQuery = "") {
       { parameter: "operating temperature", value: hi, unit: "°C", comparison: "at_least" },
     ];
   }
+  // The resolver sometimes leaves the manufacturer out ("replacement for STM806SM6F from
+  // Texas Instruments" → "", different_manufacturer true → ADI / Renesas parts). One company
+  // named with a cue in THIS message wins — unless the user wants a different / any maker.
+  const named = /\b(?:different|other|another|any|alternative)\s+(?:manufacturers?|makers?|vendors?|brands?|suppliers?)\b|\bsecond[-\s]source\b/i.test(q)
+    ? ""
+    : manufacturerNamedInText(q);
+  if (named) {
+    const want = familiesForManufacturerName(named);
+    const have = familiesForManufacturerName(r.manufacturer || "");
+    if (!r.manufacturer || r.differentManufacturer || ![...have].some((f) => want.has(f))) {
+      r.manufacturer = named;
+      r.differentManufacturer = false;
+    }
+  }
   if (/\b(?:include|add|also|any|all)\s+(?:other\s+|the\s+other\s+|all\s+)?manufacturers?\b|\bany\s+manufacturer\b|\bother\s+manufacturers?\s+too\b/i.test(q)) {
     r.manufacturer = "";
     r.differentManufacturer = false;
@@ -409,9 +457,67 @@ export function applyTurnOverrides(res = {}, userQuery = "") {
   return r;
 }
 
+/**
+ * Qualitative requirements the catalogue description does not carry ("2-terminal"
+ * temperature sensors: descriptions say "Analog Current Analog, Local/Remote TO52")
+ * were silently dropped — the answer listed 3- and 8-pin sensors. Any such feature
+ * is checked in each candidate's own datasheet chunks instead (verifyDatasheetFeatures):
+ *   - resolver "datasheet_features" (any feature: open-drain, hermetic, AEC-Q100 …)
+ *   - a terminal / pin / lead count typed in the query (backstop when the resolver misses it)
+ *   - must-terms the catalogue descriptions do not contain (see runRochesterPartFinder)
+ */
+const COUNT_FEATURE_RE = /\b(\d|one|two|three|four|five|six|seven|eight)[-\s]?(terminals?|pins?|leads?)\b/gi;
+export function featuresFor(terms = []) {
+  const out = [];
+  for (const t of terms) {
+    const f = typeof t === "string" ? datasheetFeature(t) : datasheetFeature(t?.feature, t?.variants);
+    if (f && !out.some((x) => x.text.source === f.text.source || x.key.toLowerCase() === f.key.toLowerCase())) out.push(f);
+  }
+  return out;
+}
+export function extractDatasheetFeatures(r = {}, userQuery = "") {
+  const terms = Array.isArray(r.mustTerms) ? r.mustTerms : [];
+  const counted = [...String(userQuery || "").matchAll(COUNT_FEATURE_RE)].map((m) => `${m[1]}-${m[2].toLowerCase().replace(/s$/, "")}`);
+  const features = featuresFor([...(Array.isArray(r.datasheetFeatures) ? r.datasheetFeatures : []), ...counted]);
+  if (!features.length) return { ...r, datasheetFeatures: [] };
+  return {
+    ...r,
+    // A feature also listed as a must-term is checked once, in the datasheet (description counts there too).
+    mustTerms: terms.filter((t) => !features.some((f) => f.text.test(String(t)))),
+    datasheetFeatures: features,
+  };
+}
+
+/**
+ * Catalogue rows with several maker codes ("ANA;ONS" for ADM1032ARMZ-REEL) passed an
+ * "only Analog Devices" filter although the live record's original manufacturer is
+ * OnSemi. The live original manufacturer decides when it names a known family.
+ */
+export function liveManufacturerMatches(liveName = "", wanted = "") {
+  const want = familiesForManufacturerName(wanted);
+  if (!want.size || !String(liveName || "").trim()) return true;
+  const got = familiesForManufacturerName(/^analog$/i.test(String(liveName).trim()) ? "Analog Devices" : liveName);
+  return !got.size || [...got].some((f) => want.has(f));
+}
+
+/** Text for the datasheet-relevance ranking: the resolved request plus the user's own words. */
+export function relevanceQueryFor(r = {}, userQuery = "") {
+  return [
+    r.deviceType,
+    ...(r.datasheetFeatures || []).map((f) => f.key),
+    ...(r.mustTerms || []),
+    r.packageHint,
+    String(userQuery || "").slice(0, 300),
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .slice(0, 400);
+}
+
 export async function runRochesterPartFinder({ intent, userQuery = "", clientConfig, messages = [] }) {
   if (!partFinderApplies(intent)) return null;
-  const r = normalizeFinderResolution(applyTurnOverrides(intent.resolution, userQuery), userQuery);
+  const r = extractDatasheetFeatures(normalizeFinderResolution(applyTurnOverrides(intent.resolution, userQuery), userQuery), userQuery);
+  let features = r.datasheetFeatures || [];
   const t0 = Date.now();
   // Follow-ups: "any other part?" / "from a different manufacturer?" exclude what was already shown.
   const shown = r.excludeShownParts || r.differentManufacturer ? partsShownInLastAnswer(messages) : [];
@@ -425,14 +531,42 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
   let specChecked = null;
   if (r.task === "replacement") {
     const target = r.replacementFor || intent.part;
+    r.replacementTarget = target;
     // The part to replace may have no datasheet in Milvus (not in the index): take its live catalogue record.
     let originalProfile = await getPartProfile(target, { clientConfig }).catch(() => null);
     if (!originalProfile || partKey(originalProfile.mpn) !== partKey(target)) {
       const live = await fetchRochesterCatalogProducts({ query: target, clientConfig }).catch(() => []);
-      const exact = live.find((p) => partKey(p?.fields?.ProductCode?.value ?? p?.fields?.ProductCode) === partKey(target)) || live[0];
+      const exact = pickLiveProduct(live, target);
       if (exact) originalProfile = profileFromCatalogProduct(exact);
     }
-    const out = await replacementCandidates(target, { limit: 14, originalProfile, excludeKeys, excludeManufacturers }, { clientConfig });
+    // Military / screening suffixes ("DM54165J/883", "TL514M/883B", "UCS5801H883"): the
+    // catalogue lists the same die under another suffix (DM54165J/B). Retry on the base part.
+    const base = screeningBase(target);
+    if ((!originalProfile || !closeSpelling(originalProfile.mpn, target)) && base && base !== target) {
+      // Part index first (prefix match finds DM54165J/B), then the live catalogue search.
+      const indexed = await getPartProfile(base, { clientConfig }).catch(() => null);
+      if (indexed && sameOrSuffixPart(indexed.mpn, base)) {
+        originalProfile = indexed;
+        r.screeningBase = base;
+      } else {
+        const live = await fetchRochesterCatalogProducts({ query: base, clientConfig }).catch(() => []);
+        const hit = pickLiveProduct(live, base);
+        if (hit) {
+          originalProfile = profileFromCatalogProduct(hit);
+          r.screeningBase = base;
+        }
+      }
+    }
+    // Not in Rochester's catalogue at all (nor its base part): look the part up on the web,
+    // then search Rochester by its published specifications.
+    if (!originalProfile && !r._bySpecs) {
+      const bySpecs = await crossReferenceBySpecs({ target, r, userQuery, clientConfig }).catch((err) => {
+        console.warn("[Rochester part finder] spec cross-reference failed:", err?.message || err);
+        return null;
+      });
+      if (bySpecs) return bySpecs;
+    }
+    const out = await replacementCandidates(target, { limit: 14, originalProfile, excludeKeys, excludeManufacturers, manufacturer: r.manufacturer }, { clientConfig });
     original = out.original;
     pool = out.candidates;
     if (!original) return null;
@@ -442,12 +576,16 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
     // Requirements the catalogue description settles (regulator output voltage / current)
     // are not re-checked in the datasheet; the rest (input voltage, temperature …) are.
     const dsReqs = descCheck ? specReqs.filter((x) => !x._descField) : specReqs;
-    pool = await requirementCandidates({
+    // The user's own words rank candidates by datasheet relevance (Milvus), not by stock.
+    const relevanceQuery = relevanceQueryFor(r, userQuery);
+    const poolFor = (mustTerms, feats) => requirementCandidates({
+      relevanceQuery,
+      strictGroups: r.strictGroups,
       avoidTerms: avoidTermsFor(r, userQuery),
       groups: r.technologyGroups,
       // The resolver sometimes repeats the group name as device type: add the group's own description phrase.
       deviceTerms: [...new Set([...(r.deviceType ? [r.deviceType] : []), ...deviceGroupPhrases(r.technologyGroups)])],
-      mustTerms: r.mustTerms,
+      mustTerms,
       packageHint: r.packageHint,
       manufacturer: r.manufacturer,
       preferInStock: true,
@@ -455,12 +593,45 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
       excludeManufacturers,
       descriptionCheck: descCheck || undefined,
       // Numeric requirements are checked in the datasheets: start from a wider pool.
-      limit: specReqs.length ? 60 : 24,
+      // Datasheet features ("2-terminal") drop most of the group: start much wider.
+      // Package / access-time constraints filter afterwards: start wider so matches are in the pool.
+      limit: feats.length ? 300 : specReqs.length || catalogueConstraints(userQuery, r).length ? 120 : 24,
+      ...(feats.length ? { perFamily: 4 } : {}),
       // 410k parts, only ~45k with a datasheet in Milvus: without this the 60-part pool
       // was mostly unverifiable parts (600V gate drivers: 10 verified → 1). With a
       // description check, parts without a datasheet stay (flagged "not verified").
       requireDocs: Boolean(dsReqs.length) && !descCheck,
     }, { clientConfig });
+    pool = await poolFor(r.mustTerms, features);
+    // Must-terms no catalogue description contains ("2-terminal", "open-drain", "hermetic")
+    // used to be relaxed into a ranking hint, i.e. ignored. They are datasheet features now:
+    // wide pool on the family terms only, each candidate checked in its own datasheet.
+    const relaxedSoft = (pool._relaxedSoft || []).filter((t) => !features.some((f) => f.text.test(String(t))));
+    if (relaxedSoft.length) {
+      features = [...features, ...featuresFor(relaxedSoft)];
+      r.datasheetFeatures = features;
+      r.mustTerms = (r.mustTerms || []).filter((t) => !relaxedSoft.includes(t));
+      pool = await poolFor(r.mustTerms, features);
+    }
+    if (features.length && pool.length) {
+      const before = pool.length;
+      const unchecked = pool;
+      pool = await verifyDatasheetFeatures(pool, features).catch((err) => {
+        console.warn("[Rochester part finder] feature check failed:", err?.message || err);
+        return [];
+      });
+      // Confirmed in stock first, then by match score (AD590 / AD592 are mostly out of stock).
+      // Relevance score first (stock is already a small part of it), stock volume never.
+      pool.sort((a, b) => (b._score || 0) - (a._score || 0) || (a._relevance?.rank ?? 1e9) - (b._relevance?.rank ?? 1e9));
+      specChecked = { features: features.map((f) => f.key), before, after: pool.length };
+      // Nothing confirmed: list the closest catalogue matches with the feature marked as
+      // not confirmed (the writer must say so) instead of a bare "none found".
+      if (!pool.length) {
+        const note = `${features.map((f) => f.key).join(", ")}: not verified (not found in the indexed datasheet)`;
+        pool = unchecked.slice(0, 16).map((p) => ({ ...p, _spec: [...(p._spec || []), { requirement: null, found: note, evidence: "", page: null }] }));
+        specChecked.unconfirmedFallback = pool.length;
+      }
+    }
     if (descCheck) {
       // Description-confirmed first; "unknown" (adjustable / not stated) only to fill up.
       const confirmed = pool.filter((p) => p._desc === "confirmed");
@@ -494,13 +665,15 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
           return [];
         });
       }
-      specChecked = { before, after: pool.length };
+      specChecked = { ...(specChecked || {}), before, after: pool.length };
     }
     // Nothing verifiable: e.g. "industrial-temperature MCUs, only ST" — 42 ST MCUs in stock,
     // none with a datasheet in the index, so "none found" was false. List the catalogue
     // matches with the requirement marked as not verified instead.
-    if (!pool.length && dsReqs.length && !descCheck) {
+    if (!pool.length && dsReqs.length && !descCheck && !features.length) {
       const unverified = await requirementCandidates({
+        relevanceQuery,
+        strictGroups: r.strictGroups,
         groups: r.technologyGroups,
         deviceTerms: [...new Set([...(r.deviceType ? [r.deviceType] : []), ...deviceGroupPhrases(r.technologyGroups)])],
         mustTerms: r.mustTerms,
@@ -519,7 +692,20 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
       if (pool.length) specChecked = { ...(specChecked || {}), unverifiedFallback: pool.length };
     }
   }
-  if (!pool.length) {
+  // Package / access-time requirements are hard: kept when any candidate meets them,
+  // otherwise relaxed and SAID so ("28-pin DIP, 55 ns EPROM" listed PLCC-32 flash at
+  // 150 ns as the best fit without saying it breaks two requirements).
+  let relaxed = [];
+  if (r.task !== "replacement" && pool.length) {
+    const out = applyCatalogueConstraints(pool, catalogueConstraints(userQuery, r));
+    pool = out.pool;
+    relaxed = out.relaxed;
+    r.catalogueConstraints = out.applied;
+  }
+  r.relaxedConstraints = relaxed;
+  // A cross reference whose part Rochester lists (or lists under another screening suffix,
+  // DM54165J/B for DM54165J/883) still shows that row when no alternative exists.
+  if (!pool.length && !(r.task === "replacement" && original)) {
     return {
       mode: r.task,
       rows: [],
@@ -537,9 +723,11 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
   let candidates = pool
     .map((p) => {
       const row = byKey.get(partKey(p.mpn));
-      return row ? { profile: p, row, live: liveFacts(row) } : null;
+      return row ? { profile: p, row, live: liveFacts(row), origMpn: original?.mpn || "" } : null;
     })
-    .filter(Boolean);
+    .filter(Boolean)
+    .filter((c, i, all) => all.findIndex((x) => partKey(x.live.mpn) === partKey(c.live.mpn)) === i);
+  if (r.manufacturer) candidates = candidates.filter((c) => liveManufacturerMatches(c.live.manufacturer, r.manufacturer));
   const inStock = candidates.filter((c) => (c.live.stock || 0) > 0);
   let stockNote = "";
   const minQty = Number(r.quantity) > 1 ? Number(r.quantity) : 0;
@@ -557,7 +745,8 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
   } else {
     // In stock ranks up, but not over a clearly better match (16-channel muxes out of stock
     // were pushed below in-stock 3-to-8 decoders).
-    const rank = (c) => (c.profile?._score || 0) + ((c.live.stock || 0) > 0 ? 2 : 0);
+    // _score already holds +2 for the stock snapshot; live stock only breaks near-ties.
+    const rank = (c) => (c.profile?._score || 0) + ((c.live.stock || 0) > 0 ? 1 : 0);
     candidates.sort((a, b) => rank(b) - rank(a));
   }
   // "Which options have the lowest dropout voltage?": read that value from each candidate's
@@ -576,6 +765,50 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
       .sort((a, b) => (a._rank == null) - (b._rank == null) || (a._rank ?? 0) - (b._rank ?? 0));
     const got = candidates.filter((c) => c._rank != null).length;
     rankNote = `RANKED BY ${rankAttr.label.toUpperCase()} — the lowest value stated in each part's own datasheet (${got} of ${candidates.length} parts state it; conditions such as load current differ between datasheets, so compare the cited lines). Use only these values; for parts marked 'not stated', say the value must be checked in the datasheet. Never quote a typical value from memory.`;
+  }
+  // Cross reference of a part Rochester itself lists: it is the first row ("Exact"), so the
+  // answer never says "not in the catalogue" next to a table that shows it in stock.
+  if (r.task === "replacement" && origRow) {
+    // "Exact" only for the requested MPN (or its ordering suffix); a close spelling found by
+    // the catalogue (P80C592FFA for P80C592FBA,512) is labelled as such, never as exact.
+    const origLive = liveFacts(origRow);
+    const isExact = sameOrSuffixPart(origLive.mpn, r.replacementTarget || original?.mpn);
+    const screening = !isExact && r.screeningBase && sameOrSuffixPart(origLive.mpn, r.screeningBase) ? r.replacementTarget : "";
+    candidates = [{ profile: original, row: origRow, live: origLive, exact: isExact, closest: !isExact, screening }, ...candidates.filter((c) => partKey(c.live.mpn) !== partKey(liveFacts(origRow).mpn))];
+  }
+  let sourcing = null;
+  if (r.task === "replacement") {
+    const origDesc = origRow ? liveFacts(origRow).description : original?.description || "";
+    const origPkg = origRow ? liveFacts(origRow).package : original?.package || "";
+    // A different density / organisation is never a replacement (AM29F800 8 Mbit for the
+    // 4 Mbit AM29F400BB-55EK) — dropped when the original's density is known.
+    const ob = descriptionBits(origDesc);
+    if (ob.length) {
+      const want = Math.max(...ob);
+      candidates = candidates.filter((c, i) => {
+        if (i === 0 && (c.exact || c.closest)) return true;
+        const cb = descriptionBits(c.live.description);
+        return !cb.length || cb.includes(want);
+      });
+    }
+    for (const c of candidates) {
+      c.origMpn = c.origMpn || original?.mpn || "";
+      c.requestedMpn = r.replacementTarget || original?.mpn || "";
+      c.origPackage = origPkg;
+    }
+    // Cross reference (not the market-pricing tool, whose widget shows the same table):
+    // live exact-MPN sourcing for the REQUESTED part in the answer itself.
+    if (!/separate table/i.test(userQuery)) sourcing = await crossReferenceSourcing(r.replacementTarget || original?.mpn, origRow).catch(() => null);
+  }
+  // The catalogue lookup found only a near spelling / nothing usable (AT28C256-15PU: not
+  // listed, no exact or equivalent row): cross-reference by the part's published specs.
+  if (r.task === "replacement" && !r._triedSpecs) {
+    const credible = candidates.some((c) => c.exact || ["Drop-in", "Functional equivalent"].includes(crossRefClass(c).cls));
+    if (!credible) {
+      r._triedSpecs = true;
+      const bySpecs = await crossReferenceBySpecs({ target: r.replacementTarget, r, userQuery, clientConfig }).catch(() => null);
+      if (bySpecs?.candidates?.length) return bySpecs;
+    }
   }
   candidates = candidates.slice(0, 10);
   const keep = new Set(candidates.map((c) => c.row.url));
@@ -608,7 +841,7 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
     original: original ? { profile: original, live: origRow ? liveFacts(origRow) : null } : null,
     requirements: r,
     addendum: buildAddendum({ r, candidates, original, origRow, stockNote: [stockNote, rankNote].filter(Boolean).join(String.fromCharCode(10)), userQuery }),
-    table: renderCandidateTable(r.task, candidates),
+    table: r.task === "replacement" ? renderCrossReference(r, candidates, sourcing) : renderCandidateTable(r.task, candidates, r),
   };
 }
 
@@ -617,6 +850,7 @@ function requestLine(r) {
     r.deviceType && `device type: ${r.deviceType}`,
     r.technologyGroups?.length && `catalogue groups: ${r.technologyGroups.join(", ")}`,
     r.mustTerms?.length && `required: ${r.mustTerms.join(", ")}`,
+    r.datasheetFeatures?.length && `datasheet-confirmed feature: ${r.datasheetFeatures.map((f) => f.key).join(", ")}`,
     r.specRequirements?.length && `datasheet-verified: ${specRequirementText(r.specRequirements)}`,
     r.packageHint && `package: ${r.packageHint}`,
     r.manufacturer && `manufacturer: ${r.manufacturer}`,
@@ -627,17 +861,524 @@ function requestLine(r) {
     .join("; ");
 }
 
+/**
+ * "Only Analog Devices" / "onsemi parts": the rows are already filtered to that company
+ * (acquired brands included); the writer must not add or recommend other makers' parts
+ * from memory or from earlier turns.
+ */
+function manufacturerRule(r = {}) {
+  const m = String(r.manufacturer || "").trim();
+  if (!m) return [];
+  return [
+    `- MANUFACTURER: the user asked for ${m} parts ONLY. Every row above is ${m} (acquired brands of the same company count, e.g. Maxim / Linear for Analog Devices, Fairchild for onsemi). Never name, list or recommend a part of another manufacturer, and do not suggest other manufacturers unless the user asks.`,
+  ];
+}
+
 function noMatchAddendum(r, original) {
   return [
     "PART FINDER (Rochester catalogue part index):",
     r.task === "replacement"
       ? `No catalogue part in the same technology group with a similar description was found for ${original?.mpn || r.replacementFor}.`
       : `No catalogue part matched: ${requestLine(r)}${r.specRequirements?.length ? " (numeric requirements were checked in each candidate's datasheet)" : ""}.`,
-    "Say that plainly, suggest how to widen the search (other package, without a required word, other manufacturer), and do not list parts that are not in the evidence.",
+    r.manufacturer
+      ? `Say plainly that no ${r.manufacturer} part matched; you may ask whether other manufacturers are acceptable, but do not name or list any other manufacturer's part, and do not list parts that are not in the evidence.`
+      : "Say that plainly, suggest how to widen the search (other package, without a required word, other manufacturer), and do not list parts that are not in the evidence.",
   ].join("\n");
 }
 
+// ---------------------------------------------------------------- hard catalogue constraints
+
+const PACKAGE_FAMILIES = [
+  ["DIP", /\b(?:\d+[-\s]?pin\s+)?(?:p|c|cer|s|sk|plastic\s+)?dip\b|\bdil\b|\bcerdip\b/i, /\b(?:[pcs]?dip|cerdip|dil)\d*\b|\bdip[-\s]?\d+|\d+[-\s]?dip\b|\bdip\b/i],
+  ["PLCC", /\bplcc\b|\bj[-\s]?lead\b/i, /\bplcc|\blcc\b.*j[-\s]?lead|j[-\s]?lead|\bldcc/i],
+  ["LCC", /\b(?:c|ce)?lcc\b(?!.*j[-\s]?lead)/i, /\b(?:c)?lcc\d*\b|\bclcc/i],
+  ["SOIC", /\bsoic\b|\bso[-\s]?\d+\b/i, /\bsoic|\bsop\d|\bso\d+\b|\bso-\d/i],
+  ["TSSOP", /\btssop\b/i, /\btssop/i],
+  ["SSOP", /\b(?<!t)ssop\b/i, /(?<!t)ssop/i],
+  ["QFP", /\b(?:l|t|m)?qfp\b/i, /\b[ltm]?qfp/i],
+  ["QFN", /\b[vwu]?qfn\b|\bdfn\b/i, /qfn|dfn|\bson\b/i],
+  ["BGA", /\b(?:f|p|l|v)?bga\b/i, /bga/i],
+  ["TO-92", /\bto[-\s]?92\b/i, /to[-\s]?92|to-226/i],
+  ["SOT-23", /\bsot[-\s]?23\b/i, /sot[-\s]?23|sc-74/i],
+];
+
+/** Requested package { family, pins } from the message / resolver package ("44-PLCC", "28-pin DIP"). */
+export function requestedPackage(text = "") {
+  const t = String(text || "");
+  const fam = PACKAGE_FAMILIES.find(([, req]) => req.test(t));
+  if (!fam) return null;
+  const pins = t.match(/\b(\d{1,3})[-\s]?(?:pin|lead|ld)s?\b/i) || t.match(new RegExp(`\\b(\\d{1,3})[-\\s]?(?:${fam[0].replace("-", "[-\\s]?")}|p?${fam[0].toLowerCase()})\\b`, "i")) || t.match(new RegExp(`\\b${fam[0].replace("-", "[-\\s]?")}[-\\s]?(\\d{1,3})\\b`, "i"));
+  return { family: fam[0], test: fam[2], pins: pins ? Number(pins[1]) : null };
+}
+
+/** [{ label, test(profile) }] the user stated: package family + pin count, max access time (ns). */
+export function catalogueConstraints(userQuery = "", r = {}) {
+  const out = [];
+  const pkg = requestedPackage(`${userQuery} ${r.packageHint || ""}`);
+  if (pkg) {
+    out.push({
+      label: `package ${pkg.pins ? `${pkg.pins}-pin ` : ""}${pkg.family}`,
+      test: (p) => {
+        const text = `${p.package || ""} ${p.description || ""}`;
+        if (!pkg.test.test(text)) return false;
+        if (!pkg.pins) return true;
+        const n = Number(p.pins) || Number((String(p.package || "").match(/(\d{1,3})(?!.*\d)/) || [])[1]);
+        return n === pkg.pins;
+      },
+    });
+  }
+  // "8-bit MCU": a description that states another width ("Cortex-M0 32Bit" filed under
+  // 8-Bit in the catalogue) is out; one that states none stays.
+  const bits = String(userQuery || "").match(/\b(8|16|32|64)[-\s]?bit\b/i);
+  if (bits && r.strictGroups) {
+    out.push({
+      label: `${bits[1]}-bit`,
+      test: (p) => {
+        const d = String(p.description || "").match(/\b(4|8|16|32|64)[-\s]?bit\b/i);
+        return !d || d[1] === bits[1];
+      },
+    });
+  }
+  const q = String(userQuery || "");
+  const isMcuQuery = MCU_DEVICE_RE.test(q);
+  const unitMult = (u) => (/^g/i.test(u) ? 2 ** 30 : /^m/i.test(u) ? 2 ** 20 : 2 ** 10);
+  if (!isMcuQuery) {
+    // Memory organisation / density ("32K x 8 UV EPROM" listed 8K x 8 parts; "1 Mbit flash"
+    // listed 8 / 4 / 2 Mbit parts and the answer called them 1 Mbit). Plain "1 Mbit" is that
+    // size; only "at least 1 Mbit" accepts bigger.
+    const org = q.match(/\b(\d+)\s?(k|m)\s?x\s?(\d+)\b/i);
+    const cap = org ? null : q.match(/\b(\d+(?:\.\d+)?)\s?-?\s?(k|m|g)\s?-?\s?bits?\b/i);
+    if (org || cap) {
+      const total = org ? Number(org[1]) * unitMult(org[2]) * Number(org[3]) : Number(cap[1]) * unitMult(cap[2]);
+      const width = org ? Number(org[3]) : null;
+      // "at least" must qualify the size itself ("… 1 Mbit …, with at least 70 ns" is about speed).
+      const hit = org || cap;
+      const before = q.slice(Math.max(0, hit.index - 16), hit.index);
+      const after = q.slice(hit.index + hit[0].length, hit.index + hit[0].length + 16);
+      const atLeast = /(?:at\s+least|minimum|min\.?|≥)\s*$/i.test(before) || /^\s*(?:or\s+(?:more|larger|bigger)|minimum|min\b)/i.test(after);
+      out.push({
+        label: org ? `organisation ${org[1]}${org[2].toUpperCase()} x ${org[3]}` : `density ${atLeast ? "≥ " : ""}${cap[1]} ${cap[2].toUpperCase()}bit`,
+        test: (p) => {
+          const d = String(p.description || "");
+          const bitsList = descriptionBits(d);
+          if (!bitsList.length) return false;
+          const stated = d.match(/\b\d+\s?[km]\s?x\s?(\d+)\b/i);
+          if (width && stated && Number(stated[1]) !== width) return false;
+          return atLeast ? Math.max(...bitsList) >= total : bitsList.includes(total);
+        },
+      });
+    }
+  } else {
+    // MCU program memory ("64KB OTP" listed ROM-less 80C32; "at least 16KB flash" listed 8 kB).
+    const mem = q.match(/\b(\d+)\s?(?:KB|kB|K\s?bytes?|kilobytes?)\b(?:\s+(otp|eprom|flash|rom|program))?/i);
+    if (mem) {
+      const kb = Number(mem[1]);
+      const wantOtp = /\b(?:otp|eprom|uv[-\s]?prom)\b/i.test(q);
+      out.push({
+        label: `program memory ≥ ${kb} KB${wantOtp ? " OTP/EPROM" : ""}`,
+        test: (p) => {
+          const d = String(p.description || "");
+          if (/\brom\s?-?less\b/i.test(d)) return false;
+          if (wantOtp && !/\b(?:otp|eprom|uv)\b/i.test(d)) return false;
+          const sizes = [...d.matchAll(/\b(\d+)\s?(?:kB|KB|K\s?bytes?)\b/g)].map((m) => Number(m[1]));
+          return sizes.length ? Math.max(...sizes) >= kb : false;
+        },
+      });
+    }
+  }
+  const ns = q.match(/\b(\d{2,3})\s?ns\b/i);
+  if (ns) {
+    const max = Number(ns[1]);
+    out.push({
+      label: `access time ≤ ${max} ns`,
+      test: (p) => {
+        // Catalogue description ("Parallel 70ns", "128K X 8, 90ns") or the MPN speed grade (AM27C256-55PC).
+        const d = String(p.description || "").match(/\b(\d{2,3})\s?ns\b/i);
+        if (d) return Number(d[1]) <= max;
+        const m = String(p.mpn || "").match(/-(\d{2,3})(?=[A-Z/]|$)/i);
+        return m ? Number(m[1]) <= max : false;
+      },
+    });
+  }
+  // Device identity first (organisation, width, memory, speed), package LAST: as the first
+  // filter "28-pin DIP" kept a lone 28-DIP NVRAM and dropped every parallel EEPROM.
+  return [...out.filter((c) => !c.label.startsWith("package ")), ...out.filter((c) => c.label.startsWith("package "))];
+}
+
+/** Apply each constraint while it leaves candidates; the ones that would empty the list are relaxed. */
+export function applyCatalogueConstraints(pool = [], constraints = []) {
+  let cur = pool;
+  const relaxed = [];
+  const applied = [];
+  for (const c of constraints) {
+    const next = cur.filter((p) => c.test(p));
+    if (next.length) {
+      cur = next;
+      applied.push(c.label);
+    } else relaxed.push(c.label);
+  }
+  return { pool: cur, relaxed, applied };
+}
+
+/**
+ * Cross-reference badge: Drop-in candidate (same family + package family + pin count),
+ * Functional equivalent (same family or same core number / second source), Similar.
+ * "Exact" is only the requested part itself.
+ */
+/** "DM54165J/883" → "DM54165J", "TL514M/883B" → "TL514M", "UCS5801H883" → "UCS5801H"; else "". */
+export function screeningBase(mpn = "") {
+  const m = String(mpn || "").trim();
+  const b = m.replace(/(?:\/(?:883[A-Z]?|B|C|QML|MIL|R)|[-\s]?MIL)$/i, "").replace(/(?<=[A-Z])883[A-Z]?$/i, "");
+  return b !== m && b.length >= 5 ? b : "";
+}
+
+/** "AM29F400BB-70EK" → "AM29F400BB": the part before its speed-grade field. */
+const beforeSpeed = (mpn = "") => partKey(String(mpn || "").replace(/-\d{2,3}[A-Z/#,]*\d*$/i, ""));
+
+const speedGrade = (mpn = "") => {
+  const m = String(mpn || "").match(/-(\d{2,3})(?=[A-Z/]|$)/i);
+  return m ? Number(m[1]) : null;
+};
+
+export function matchClass(c) {
+  const m = c.profile?._match || {};
+  if (c.exact) return "Exact (requested part)";
+  if (c.closest && c.screening) return `Same base part, different screening suffix (${c.live?.mpn} vs ${c.screening}) — verify qualification`;
+  if (c.closest) return "Closest catalogue spelling — NOT the requested MPN";
+  // AM27C512-55PI-G for AM27C512-55PI: the same part with an ordering / RoHS / packaging suffix.
+  const a = partKey(c.live?.mpn || c.profile?.mpn);
+  const o = partKey(c.origMpn);
+  if (a && o && a !== o && (a.startsWith(o) || o.startsWith(a)) && Math.abs(a.length - o.length) <= 4 && Math.min(a.length, o.length) >= 6) {
+    return "Same part — ordering / RoHS suffix variant";
+  }
+  // A slower speed grade of the same family is not a drop-in (AM27C256-70PI for a -55PC).
+  const want = speedGrade(c.origMpn);
+  const got = speedGrade(c.live?.mpn || c.profile?.mpn);
+  const slower = want != null && got != null && got > want;
+  // Same part before the speed field (AM29F400BB-70EK for -55EK) counts as the same family.
+  const sameBase = beforeSpeed(c.origMpn) && beforeSpeed(c.origMpn) === beforeSpeed(c.live?.mpn || c.profile?.mpn);
+  if ((m.sameFamily || m.sameCoreNumber || sameBase) && slower) return `Functional equivalent — slower speed grade (-${got} vs -${want})`;
+  if ((m.sameFamily || m.sameCoreNumber) && m.samePackageFamily && m.samePinCount) return "Drop-in candidate (verify datasheet)";
+  if (m.sameFamily || m.sameCoreNumber) return "Functional equivalent";
+  return "Similar — not drop-in";
+}
+
+// ---------------------------------------------------------------- cross reference (4 classes)
+
+const pkgFamilyOf = (pkg = "") => (PACKAGE_FAMILIES.find(([, , t]) => t.test(String(pkg || ""))) || [""])[0];
+const pinsOf = (pkg = "") => Number((String(pkg || "").match(/(\d{1,3})(?=\D*$)/) || [])[1]) || null;
+
+/**
+ * Drop-in / Functional equivalent / Similar for one row, with the reason.
+ *  Drop-in: the requested MPN, or the same part with an ordering / RoHS suffix.
+ *  Functional equivalent: same base part with a different speed grade, package or
+ *    screening suffix, or a second source (same core number).
+ *  Similar: same category, different variant / density / interface (AM29F400BT for BB).
+ */
+export function crossRefClass(c = {}) {
+  const want = c.requestedMpn || c.origMpn || "";
+  const mpn = c.live?.mpn || c.profile?.mpn || "";
+  // DROP-IN only for the identical MPN (case / spaces / separators ignored, "+" kept) or a
+  // replacement Rochester itself confirms (c.confirmed — no such catalogue field yet).
+  if (exactMpnKey(mpn) === exactMpnKey(want)) return { cls: "Drop-in", label: "Drop-in — exact MPN", confidence: "High", why: "Identical MPN listed by Rochester" };
+  if (c.confirmed) return { cls: "Functional equivalent", label: "Functional equivalent — Rochester-confirmed replacement", confidence: "High", why: c.confirmed };
+  // A suffix / version / screening variant (PEF24624EV2.1 for PEF24624E, DM54165J/B for
+  // DM54165J/883) is NOT automatically a drop-in: it needs verification.
+  if (c.screening || c.exact || (!c.closest && sameOrSuffixPart(mpn, want)) || mpnMatch(mpn, want)) {
+    const d = suffixDifference(want, mpn);
+    return { cls: "Similar", label: "Similar / suffix-variant match — verification required", confidence: "Medium", why: `${mpn} is a ${d.kind} variant of ${want}, not the identical MPN`, suffix: d.text };
+  }
+  const diffs = [];
+  const ws = speedGrade(want);
+  const gs = speedGrade(mpn);
+  // Speed codes mean different things across makers (Microchip -20 = 200 ns): compare only
+  // within the same device stem.
+  const stemW = beforeSpeed(want);
+  const stemM = beforeSpeed(mpn);
+  let stemN = 0;
+  while (stemN < Math.min(stemW.length, stemM.length) && stemW[stemN] === stemM[stemN]) stemN++;
+  if (ws != null && gs != null && ws !== gs && stemN >= 6) diffs.push(gs > ws ? `slower speed grade (-${gs} vs -${ws})` : `faster speed grade (-${gs} vs -${ws})`);
+  const pf = pkgFamilyOf(c.live?.package);
+  const of = pkgFamilyOf(c.origPackage);
+  const pp = pinsOf(c.live?.package);
+  const op = pinsOf(c.origPackage);
+  if ((pf && of && pf !== of) || (pp && op && pp !== op)) diffs.push(`different package (${c.live?.package || "?"} vs ${c.origPackage || "?"})`);
+  const sameBase = beforeSpeed(want) && beforeSpeed(want) === beforeSpeed(mpn);
+  // Without a confirmed replacement relationship these are Similar (spec: speed / package /
+  // version differences are not verified compatibility).
+  if (sameBase) return { cls: "Similar", label: "Similar — same base part", confidence: "Medium", why: `Same base part ${diffs.length ? `— ${diffs.join("; ")}` : "— different ordering code"}; compatibility not confirmed` };
+  if (c.profile?._match?.sameCoreNumber) return { cls: "Similar", label: "Similar — possible second source", confidence: "Medium", why: `Same core number (possible second source)${diffs.length ? ` — ${diffs.join("; ")}` : ""}; compatibility not confirmed` };
+  if (c.closest) return { cls: "Similar", label: "Similar — nearest spelling", confidence: "Low", why: `Nearest catalogue spelling (${mpn}) — a different MPN, not the requested part` };
+  // AM29F400BT vs AM29F400BB: same stem, different variant letters (boot-sector / option code).
+  const bw = beforeSpeed(want);
+  const bm = beforeSpeed(mpn);
+  let n = 0;
+  while (n < Math.min(bw.length, bm.length) && bw[n] === bm[n]) n++;
+  const variant =
+    n >= 6 && bw.length - n <= 3 && bm.length - n <= 3
+      ? `different variant of the same device (${bm.slice(n) || "—"} vs ${bw.slice(n) || "—"}; e.g. boot-sector or option code)`
+      : c.profile?._match?.sameFamily
+        ? "same family, different variant"
+        : "same catalogue category";
+  return { cls: "Similar", label: "Similar", confidence: "Low", why: `${variant}${diffs.length ? `; ${diffs.join("; ")}` : ""} — not a direct replacement` };
+}
+
+/** Catalogue snippet "Not shown" / empty → "Not published" (never an estimate). */
+const publishedPrice = (v) => (!v || /not\s*shown|^\s*[—-]?\s*$/i.test(String(v)) ? "Not published" : v);
+
+/**
+ * Cross reference of a part Rochester does not list: web specifications (Perplexity Search
+ * + extraction, rochesterSourcePartSpecs.js) → Rochester requirement search (all hard
+ * constraints) → "Similar (by specs)" candidates. Null when the part cannot be identified.
+ */
+async function crossReferenceBySpecs({ target, r, userQuery = "", clientConfig }) {
+  const specs = await lookupSourcePartSpecs(target, { groups: technologyGroupNames({ min: 5 }) });
+  if (!specs) return null;
+  const resolution = {
+    task: "find_parts",
+    deviceType: specs.deviceType,
+    technologyGroups: specs.technologyGroups,
+    mustTerms: [],
+    specRequirements: [],
+    datasheetFeatures: [],
+    packageHint: "",
+    manufacturer: "",
+    inStockRequired: false,
+    quantity: null,
+    replacementFor: "",
+    excludeShownParts: false,
+    differentManufacturer: false,
+    _bySpecs: true,
+  };
+  const inner = await runRochesterPartFinder({ intent: { intent: "parametric", resolution }, userQuery: specs.requirement, clientConfig, messages: [] }).catch(() => null);
+  // Same KIND of device only: a PTC resettable fuse (MF-R050) searched in "Other/Misc Pwr
+  // Mgmnt" returned voltage regulators. A candidate stays when it is in a specific (non-Misc)
+  // group the specs named, or its description names the device ("PTC", "fuse", "EPROM").
+  // Every word of the device type must be in the description (or the catalogue group), with
+  // a few catalogue synonyms: "parallel EEPROM" no longer lets FRAM, SPI EEPROM or NVRAM in.
+  const STOP_WORDS = /^(?:ic|ics|bit|device|devices|chip|part|parts|type|single|dual|high|low|standard|general|purpose|with|and|for|family)$/i;
+  const SYNONYMS = {
+    microcontroller: ["microcontroller", "mcu"],
+    microprocessor: ["microprocessor", "mpu", "cpu"],
+    regulator: ["regulator", "reg"],
+    amplifier: ["amplifier", "amp"],
+    operational: ["operational", "op amp"],
+    optocoupler: ["optocoupler", "opto-coupler", "opto coupler", "photocoupler"],
+    eeprom: ["eeprom", "e2prom"],
+  };
+  const deviceWords = String(specs.deviceType || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP_WORDS.test(w));
+  const sameKind = (c) => {
+    if (!deviceWords.length) return true;
+    const text = `${c.live?.description || ""} ${c.profile?.description || ""} ${c.profile?.group || ""} ${c.profile?.subcategory || ""}`.toLowerCase();
+    return deviceWords.every((w) => (SYNONYMS[w] || [w]).some((s) => new RegExp(`\\b${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(text)));
+  };
+  const candidates = (inner?.candidates || []).filter(sameKind).map((c) => ({ ...c, bySpecs: true }));
+  console.info(
+    `[Rochester part finder] by-specs ${target}: "${specs.requirement}" → ${inner?.candidates?.length ?? 0} found, ${candidates.length} same kind (${deviceWords.join("+")}): ${(inner?.candidates || []).slice(0, 6).map((c) => c.live.mpn).join(", ")}`
+  );
+  const sourcing = /separate table/i.test(userQuery) ? null : await crossReferenceSourcing(target, null).catch(() => null);
+  const relaxed = inner?.requirements?.relaxedConstraints || [];
+  const webRows = specs.sources.map((s) => ({ url: s.url, title: s.title, snippet: specs.summary, sourceType: "web" }));
+  return {
+    mode: "replacement",
+    rows: [...(inner?.rows || []), ...webRows],
+    candidates,
+    original: null,
+    requirements: { ...r, ...(inner?.requirements || {}), task: "replacement", replacementTarget: target, bySpecs: true },
+    addendum: bySpecsAddendum(target, specs, candidates, relaxed),
+    table: renderBySpecs(target, specs, candidates, relaxed, sourcing),
+  };
+}
+
+function bySpecsAddendum(target, specs, candidates, relaxed) {
+  const lines = [
+    "CROSS REFERENCE BY SPECIFICATION (the requested part is NOT in Rochester's catalogue).",
+    `REQUESTED PART: ${target} — ${specs.manufacturer || "manufacturer not stated"} — ${specs.summary}`,
+    `Published specifications (web sources): ${specs.specs.map((s) => `${s.name} ${s.value}`).join("; ") || "not stated"}.`,
+    `Rochester was searched for: ${specs.requirement}.${relaxed.length ? ` No Rochester part meets all of it; relaxed: ${relaxed.join(", ")}.` : ""}`,
+    "",
+    ...(candidates.length
+      ? ["ROCHESTER PARTS SIMILAR BY SPECIFICATION (catalogue + live stock):", ...candidates.slice(0, 8).map((c) => `- ${c.live.mpn} — ${c.live.manufacturer} — ${c.live.description} — ${c.live.package} — stock ${c.live.stock ?? "not available"}`)]
+      : ["No Rochester part matched these specifications."]),
+    "",
+    "ANSWER RULES FOR THIS TURN:",
+    `- First sentence: ${target} — say \"Rochester does not carry ${target}\" (that exact wording)${candidates.length ? "; by its published specifications these Rochester parts are similar — NOT drop-in or verified equivalents" : "; no Rochester part matched its published specifications (No match)"}.`,
+    "- Then ONE markdown table with the two columns Field | Value (requested part, status, summary). It is replaced by the server result — write no other table.",
+    "- Then ## Verification warnings — 2-4 bullets: pinout, package, timing / electrical limits and qualification must be checked against the original part's datasheet before any substitution.",
+    "- Use only the specifications above for the requested part; never add specs, prices or stock that are not in the server rows.",
+  ];
+  return lines.join(String.fromCharCode(10));
+}
+
+function renderBySpecs(target, specs, candidates, relaxed, sourcing) {
+  const NL = String.fromCharCode(10);
+  const src = specs.sources.map((s) => `[${cell(s.title || s.url).slice(0, 60)}](${s.url})`).join(", ");
+  const out = [
+    "| Field | Value |",
+    "| --- | --- |",
+    `| Requested part number | ${cell(target)} |`,
+    `| Rochester match status | ${candidates.length ? "Not in Rochester's catalogue — Similar (by specs), not drop-in" : "No match"} |`,
+    `| Requested part (web sources) | ${cell(specs.summary)} |`,
+    `| Original manufacturer | ${cell(specs.manufacturer || "Not available")} |`,
+    `| Rochester searched for | ${cell(specs.requirement)} |`,
+    "",
+    `### Requested part specifications (from ${src || "web sources"})`,
+    "",
+    "| Parameter | Value |",
+    "| --- | --- |",
+    ...(specs.specs.length ? specs.specs.map((s) => `| ${cell(s.name)} | ${cell(s.value)} |`) : ["| — | Not available |"]),
+  ];
+  if (sourcing?.rows?.length) {
+    out.push(
+      "",
+      `### Live sourcing of ${cell(target)} — exact MPN only (checked ${String(sourcing.checkedAt).slice(0, 16).replace("T", " ")} UTC)`,
+      "",
+      "| Supplier | Exact MPN matched | Stock | Unit price | Price breaks | Lead time | Match status |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+      ...sourcing.rows.map(
+        (s) =>
+          `| ${s.url ? `[${s.supplier}](${s.url})` : s.supplier} | ${cell(s.mpn || "No exact MPN match")} | ${cell(s.stockText || "—")} | ${cell(s.unitPrice || "—")} | ${cell(s.priceBreaks || "—")} | ${cell(s.leadTime || "—")} | ${cell(s.matchStatus)} |`
+      )
+    );
+  }
+  if (candidates.length) {
+    out.push(
+      "",
+      "### Rochester parts similar by specification",
+      "",
+      "| MPN | Manufacturer | Description | Package | Match class | Spec match | Stock | Unit price |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      ...candidates.slice(0, 8).map(
+        (c) =>
+          `| ${cell(c.live.mpn)} | ${cell(c.live.manufacturer)} | ${cell(c.live.description)} | ${cell(c.live.package)} | Similar (by specs) | ${relaxed.length ? `Partial — relaxed: ${cell(relaxed.join(", "))}` : "Matches the searched specs"} | ${fmtStock(c.live.stock)} | ${cell(publishedPrice(c.live.unitPrice))} |`
+      )
+    );
+  }
+  return out.join(NL);
+}
+
+/** Live exact-MPN sourcing rows for the requested part: Rochester (catalogue), Mouser, DigiKey. */
+async function crossReferenceSourcing(requested = "", origRow = null) {
+  if (!requested) return null;
+  const market = await getMarketAvailability(requested, process.env);
+  const o = origRow ? liveFacts(origRow) : null;
+  const status = o ? mpnMatch(o.mpn, requested) : null;
+  const NA = "Not available";
+  const rochRow = o
+    ? {
+        supplier: "Rochester Electronics",
+        mpn: o.mpn,
+        stockText: o.stock == null ? NA : `${Number(o.stock).toLocaleString("en-US")} in stock`,
+        unitPrice: publishedPrice(o.unitPrice),
+        priceBreaks: publishedPrice(o.priceTiers),
+        leadTime: (o.stock || 0) > 0 ? "In stock" : NA,
+        url: o.url || "",
+      }
+    : null;
+  // Main row = the EXACT requested MPN; a Rochester suffix variant goes to the variant section.
+  const roch =
+    rochRow && status === "exact"
+      ? { ...rochRow, matchStatus: "Exact", variants: [] }
+      : {
+          supplier: "Rochester Electronics",
+          matchStatus: "No exact MPN match",
+          variants: rochRow && status ? [{ ...rochRow, matchStatus: "Variant — not exact requested MPN", difference: suffixDifference(requested, rochRow.mpn).text }] : [],
+        };
+  return { checkedAt: market.checkedAt || new Date().toISOString(), rows: [roch, ...(market.suppliers || [])] };
+}
+
+// Prices / breaks are never truncated (cell() cuts at 90 chars mid-number).
+const full = (v, dflt = "Not available") => {
+  const s = String(v ?? "").replace(/\|/g, "/").replace(/\s+/g, " ").trim();
+  return s && s !== "—" ? s : dflt;
+};
+const link = (s) => (s.url ? `[Link](${s.url})` : "Not available");
+
+/** Live sourcing (exact MPN only) + closest-variant pricing tables. */
+export function renderSourcingTables(sourcing, requested = "") {
+  if (!sourcing?.rows?.length) return [];
+  const out = [
+    "",
+    `### Live sourcing — exact MPN only (checked ${String(sourcing.checkedAt).slice(0, 16).replace("T", " ")} UTC)`,
+    "",
+    "| Supplier | Exact MPN matched | Stock | Unit price | Price breaks | Lead time | Source link | Match status |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...sourcing.rows.map((s) =>
+      s.matchStatus === "Exact"
+        ? `| ${s.supplier} | ${full(s.mpn)} | ${full(s.stockText)} | ${full(s.unitPrice)} | ${full(s.priceBreaks)} | ${full(s.leadTime)} | ${link(s)} | Exact |`
+        : `| ${s.supplier} | No exact MPN match | — | — | — | — | — | ${full(s.matchStatus, "No exact MPN match")} |`
+    ),
+  ];
+  const variants = sourcing.rows.flatMap((s) => s.variants || []);
+  if (variants.length) {
+    out.push(
+      "",
+      `### Closest variant pricing — not exact requested MPN (${full(requested)})`,
+      "",
+      "| Supplier | Variant MPN | Stock | Unit price | Price breaks | Version / suffix difference | Source link | Match status |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      ...variants.map(
+        (v) => `| ${v.supplier} | ${full(v.mpn)} | ${full(v.stockText)} | ${full(v.unitPrice)} | ${full(v.priceBreaks)} | ${full(v.difference)} | ${link(v)} | Variant — not exact requested MPN |`
+      )
+    );
+  }
+  return out;
+}
+
+/**
+ * Fixed cross-reference format (server-rendered; the writer adds only a one-line verdict and
+ * the verification list): status, closest part, reason, suffix difference, device, sourcing,
+ * variant pricing, alternatives.
+ */
+export function renderCrossReference(r = {}, candidates = [], sourcing = null) {
+  const NL = String.fromCharCode(10);
+  const requested = r.replacementTarget || candidates[0]?.requestedMpn || candidates[0]?.origMpn || "";
+  const classes = candidates.map((c) => ({ c, ...crossRefClass(c) }));
+  const rank = { "Drop-in": 0, "Functional equivalent": 1, Similar: 2 };
+  const conf = { High: 0, Medium: 1, Low: 2 };
+  const first = classes[0];
+  const lead = first && (first.c.exact || first.c.closest) ? first : [...classes].sort((a, b) => rank[a.cls] - rank[b.cls] || conf[a.confidence] - conf[b.confidence])[0];
+  const o = lead?.c?.live || {};
+  const lifecycle = /^(?:\d+|max|min)/i.test(String(o.lifecycle || "")) || !o.lifecycle ? "Not available" : o.lifecycle;
+  const out = [
+    "| Field | Value |",
+    "| --- | --- |",
+    `| Requested part number | ${full(requested)} |`,
+    `| Rochester match status | ${lead ? lead.label : "No match"} |`,
+    `| Confidence | ${lead ? lead.confidence : "None"} |`,
+    `| Closest Rochester part | ${lead ? full(o.mpn) : "Not available"} |`,
+    `| Reason for classification | ${lead ? full(lead.why) : "No credible Rochester exact or equivalent part found"} |`,
+    ...(lead?.suffix ? [`| Suffix / version difference | ${full(lead.suffix)} |`] : []),
+    ...(lead
+      ? [
+          `| Device (catalogue description) | ${full(o.description)} |`,
+          `| Manufacturer | ${full(o.manufacturer)} |`,
+          `| Package | ${full(o.package)} |`,
+          `| Lifecycle | ${full(lifecycle)} |`,
+          `| Live Rochester stock | ${o.stock == null ? "Not available" : Number(o.stock).toLocaleString("en-US")} |`,
+          `| Live Rochester unit price | ${full(publishedPrice(o.unitPrice))} |`,
+        ]
+      : []),
+    ...renderSourcingTables(sourcing, requested),
+  ];
+  const alts = classes.filter((x) => x !== lead).slice(0, 6);
+  if (alts.length) {
+    out.push(
+      "",
+      "### Other Rochester candidates",
+      "",
+      "| MPN | Manufacturer | Package | Match class | Confidence | Reason | Stock | Unit price |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      ...alts.map((x) => `| ${full(x.c.live.mpn)} | ${full(x.c.live.manufacturer)} | ${full(x.c.live.package)} | ${x.label} | ${x.confidence} | ${full(x.why)} | ${fmtStock(x.c.live.stock)} | ${full(publishedPrice(x.c.live.unitPrice))} |`)
+    );
+  }
+  return out.join(NL);
+}
+
+
 function matchText(c) {
+  if (c.exact) return "the part you asked for";
+  if (c.closest) return `${c.live?.mpn} is the nearest spelling in the catalogue; the typed MPN is not listed`;
   const m = c.profile._match || {};
   return (
     [m.sameFamily && "same family", m.sameCoreNumber && "same core part number (likely second source)", m.samePackageFamily && "same package family", m.samePinCount && "same pin count", m.sharedSpecs && `${m.sharedSpecs} shared spec value(s)`]
@@ -653,29 +1394,30 @@ const fmtStock = (n) => (n == null ? "not shown" : Number(n).toLocaleString("en-
  * catalogue returned them). It replaces the writer's table, which sometimes
  * dropped the Stock column or re-ordered rows.
  */
-export function renderCandidateTable(task, candidates = []) {
+export function renderCandidateTable(task, candidates = [], r = {}) {
   const rows = (candidates || []).slice(0, 8);
   if (!rows.length) return "";
   const NL = String.fromCharCode(10);
   if (task === "replacement") {
     return [
-      "| MPN | Manufacturer | Description | Package | Why it is close | Stock | Unit price |",
-      "| --- | --- | --- | --- | --- | --- | --- |",
-      ...rows.map((c) => `| ${cell(c.live.mpn)} | ${cell(c.live.manufacturer)} | ${cell(c.live.description)} | ${cell(c.live.package)} | ${cell(matchText(c))} | ${fmtStock(c.live.stock)} | ${cell(c.live.unitPrice)} |`),
+      "| MPN | Manufacturer | Description | Package | Match class | Why it is close | Stock | Unit price |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
+      ...rows.map((c) => `| ${cell(c.live.mpn)} | ${cell(c.live.manufacturer)} | ${cell(c.live.description)} | ${cell(c.live.package)} | ${matchClass(c)} | ${cell(matchText(c))} | ${fmtStock(c.live.stock)} | ${cell(c.live.unitPrice)} |`),
     ].join(NL);
   }
+  // Requirement match per row: Full only when no requirement was relaxed and every
+  // datasheet-checked requirement was verified for this part.
+  const relaxed = r?.relaxedConstraints || [];
+  const matchCell = (c) => {
+    const unverified = (c.profile?._spec || []).filter((s) => /not verified/i.test(String(s.found || "")));
+    const notes = [...relaxed.map((x) => `relaxed: ${x}`), ...(unverified.length ? ["not verified in datasheet: " + unverified.map((s) => String(s.found).split(":")[0]).join(", ")] : [])];
+    return notes.length ? `Partial — ${notes.join("; ")}` : "Full match";
+  };
+  const withSpecs = rows.some((c) => c.profile?._spec);
   return [
-    ...(rows.some((c) => c.profile?._spec)
-      ? [
-          "| MPN | Manufacturer | Description | Package | Verified specs | Stock | Unit price |",
-          "| --- | --- | --- | --- | --- | --- | --- |",
-          ...rows.map((c) => `| ${cell(c.live.mpn)} | ${cell(c.live.manufacturer)} | ${cell(c.live.description)} | ${cell(c.live.package)} | ${cell(specCell(c))} | ${fmtStock(c.live.stock)} | ${cell(c.live.unitPrice)} |`),
-        ]
-      : [
-          "| MPN | Manufacturer | Description | Package | Stock | Unit price |",
-          "| --- | --- | --- | --- | --- | --- |",
-          ...rows.map((c) => `| ${cell(c.live.mpn)} | ${cell(c.live.manufacturer)} | ${cell(c.live.description)} | ${cell(c.live.package)} | ${fmtStock(c.live.stock)} | ${cell(c.live.unitPrice)} |`),
-        ]),
+    `| MPN | Manufacturer | Description | Package | ${withSpecs ? "Verified specs | " : ""}Requirement match | Stock | Unit price |`,
+    `| --- | --- | --- | --- | ${withSpecs ? "--- | " : ""}--- | --- | --- |`,
+    ...rows.map((c) => `| ${cell(c.live.mpn)} | ${cell(c.live.manufacturer)} | ${cell(c.live.description)} | ${cell(c.live.package)} | ${withSpecs ? `${cell(specCell(c))} | ` : ""}${cell(matchCell(c))} | ${fmtStock(c.live.stock)} | ${cell(c.live.unitPrice || "Not published")} |`),
   ].join(NL);
 }
 
@@ -714,25 +1456,29 @@ function buildAddendum({ r, candidates, original, origRow, stockNote }) {
       "|---|---|---|---|---|---|---|"
     );
     for (const c of candidates) {
-      const m = c.profile._match || {};
-      const match = [m.sameFamily && "same family", m.sameCoreNumber && "same core part number (likely second source)", m.samePackageFamily && "same package family", m.samePinCount && "same pin count", m.sharedSpecs && `${m.sharedSpecs} shared spec value(s)`]
-        .filter(Boolean)
-        .join(", ");
-      lines.push(`| ${cell(c.live.mpn)} | ${cell(c.live.manufacturer)} | ${cell(c.live.description)} | ${cell(c.live.package)} | ${cell(match || "same group")} | ${c.live.stock ?? "not shown"} | ${cell(c.live.unitPrice)} |`);
+      // Same labels as the server table (crossRefClass), so the verdict cannot contradict it.
+      const k = crossRefClass(c);
+      lines.push(`| ${cell(c.live.mpn)} | ${cell(c.live.manufacturer)} | ${cell(c.live.description)} | ${cell(c.live.package)} | ${k.label} (confidence ${k.confidence}) — ${cell(k.why)} | ${c.live.stock ?? "not shown"} | ${cell(publishedPrice(c.live.unitPrice))} |`);
     }
     lines.push(
       "",
       "ANSWER RULES FOR THIS TURN (they override any general rule about omitting stock or price — availability is part of choosing a replacement):",
-      `- Open with 1-2 sentences: what ${original.mpn} is (from its catalogue description) and that these are candidate alternatives from Rochester's catalogue.`,
-      "- Then ## Candidate alternatives — ONE table with EXACTLY these 7 columns: MPN | Manufacturer | Description | Package | Why it is close | Stock | Unit price. The Stock column is required (live stock from the rows above; 0 = out of stock). Use only the rows above, in that order; up to 8 rows.",
-      "- Then ## Before you switch — 2-4 bullets on what to verify in the datasheets (threshold / voltage, timing, pinout, package, temperature grade). Never call a candidate a drop-in replacement unless the table says same family AND same package family.",
-      `- If ${original.mpn} itself is in stock, say so in one sentence (the user may not need a replacement).`,
+      "- CROSS-REFERENCE FORMAT (the server inserts the full result: summary, live exact-MPN sourcing for Rochester / Mouser / DigiKey, and the classified alternatives).",
+      `- First line: one sentence verdict for ${r.replacementTarget || original.mpn} that uses the server match status label verbatim (one of: "Drop-in — exact MPN", "Similar / suffix-variant match — verification required", "Similar — …", "No match"; "Functional equivalent" only when the label says Rochester-confirmed). Never call a suffix / version variant a drop-in. Use only the catalogue description for what the part is.`,
+      "- Then ONE markdown table with the two columns Field | Value (requested part, match status, Rochester part, reason). It is replaced by the server result — write no other table, no sourcing table and no alternatives list.",
+      "- Then ## Verification required — 3-5 bullets for the status shown: for a suffix / version variant: marking, package, firmware / version behaviour, ordering compatibility, RoHS and temperature grade; for other classes: pinout, timing / speed grade, package, electrical limits, qualification. Never upgrade a class.",
+      "- Never quote a price, stock or distributor figure that is not in the server rows; a missing value is \"Not published\" / \"Not available\".",
+      ...manufacturerRule(r),
       "- Stock and prices are live catalogue values; never invent other parts, specs or prices."
     );
   } else {
     lines.push(
       `PART FINDER — CATALOGUE MATCHES (Rochester catalogue part index; live stock / price checked ${checked}).`,
       `REQUEST: ${requestLine(r)}.`,
+      ...(r.relaxedConstraints?.length
+        ? [`NO PART MEETS ALL REQUIREMENTS: no candidate has ${r.relaxedConstraints.join(" and ")}. The rows below RELAX ${r.relaxedConstraints.join(" and ")} — say so in the first sentence, and in the recommendation name the relaxed requirement for the part you suggest; never call a row an exact fit or best fit without that caveat.`]
+        : []),
+      ...(r.catalogueConstraints?.length ? [`Hard requirements met by every row (catalogue description / package): ${r.catalogueConstraints.join(", ")}.`] : []),
       "",
       "| MPN | Manufacturer | Description | Package | Datasheet evidence | Manufacturer lifecycle | Live stock | Unit price |",
       "|---|---|---|---|---|---|---|---|"
@@ -746,7 +1492,8 @@ function buildAddendum({ r, candidates, original, origRow, stockNote }) {
       "",
       "ANSWER RULES FOR THIS TURN (they override any general rule about omitting stock or price):",
       "- Open with 1-2 sentences restating the request (device type and requirements from THIS message).",
-      "- Then ONE table: MPN | Manufacturer | Description | Package | Stock | Unit price — only the rows above, in that order (up to 8). Bold nothing inside the table.",
+      "- Then ONE table: MPN | Manufacturer | Description | Package | Requirement match | Stock | Unit price — only the rows above, in that order (up to 8); the server fills the Requirement match column (Full match / Partial — which requirement is relaxed or unverified). Bold nothing inside the table. Call a row the best fit only if it is a Full match; otherwise name the relaxed requirement.",
+      ...manufacturerRule(r),
       r.inStockRequired ? "- The user asked for available stock: every listed part must show its stock number; do not add out-of-stock parts." : "- Mention which parts are in stock.",
       "- After the table: ## Recommendation — name ONE first choice and say in one sentence why it fits THIS request best (the requirement it meets, stock, lifecycle); then one line each for 1-2 runner-ups and what makes them different (package, speed, manufacturer). Only facts from the rows above.",
       "- Mention the manufacturer lifecycle when the rows show it (e.g. \"obsolete at the manufacturer — Rochester stock / licensed supply\" vs \"active\"); never guess a lifecycle that is not shown.",

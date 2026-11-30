@@ -421,6 +421,7 @@ export function validateRochesterAnswer(text = "", options = {}) {
 
   const policyInformationalTurn =
     Boolean(options.policyInformationalTurn) ||
+    Boolean(options.partFinderTurn) ||
     isRochesterPolicyOnlyTurn(
       String(options.userQuery || ""),
       options.topicHint,

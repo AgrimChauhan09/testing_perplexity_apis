@@ -1,3 +1,4 @@
+import { TOOL_MODES, buildCompanyToolPerplexityPayload, companyToolQuery, companyToolRoute, crossReferenceRagQuery, sourcePartFacts, toolPartNumber } from "./companyTools.js";
 import { enterRagProfile, ragProfileForClient } from "./ragProfile.js";
 import fs from "fs";
 import path from "path";
@@ -348,6 +349,36 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         // target and crawler mapping for the rest of this request (ragProfile.js).
         const ragProfile = ragProfileForClient(clientConfig);
         const datasheetRag = Boolean(ragProfile);
+        // Company sites (Rochester / Miller / SEI / Littelfuse) get AE's three tool modes.
+        // "rag" route: the client's Pro pipeline with the request rephrased for the tool;
+        // "perplexity" route: brand-only cross-reference prompt (see companyTools.js).
+        const companyToolRouteName =
+          !isAdvancedEnergy && TOOL_MODES.includes(requestPayload.tool_mode)
+            ? companyToolRoute(requestPayload.tool_mode, clientConfig)
+            : null;
+        if (companyToolRouteName === "rag" && Array.isArray(requestPayload.messages)) {
+          const last = [...requestPayload.messages].reverse().find((m) => m?.role === "user");
+          if (last) last.content = companyToolQuery(requestPayload.tool_mode, last.content, clientConfig);
+          // A cross reference / pricing lookup is self-contained. With the thread history the
+          // previous turn's part leaked in (R5F104FDAFP10 answered as "closest match
+          // AM29F400BB-55EF" — the part asked one turn earlier) and the near-miss template
+          // replaced the cross-reference finder. Only this turn's request is sent.
+          if (last && requestPayload.tool_mode !== "product_recommendation") requestPayload.messages = [last];
+          requestPayload.search_mode = "pro";
+          console.info(`[Company tool] ${clientConfig.clientId} ${requestPayload.tool_mode} → RAG: ${String(last?.content || "").slice(0, 160)}`);
+        } else if (companyToolRouteName === "rag_facts" && Array.isArray(requestPayload.messages)) {
+          const last = [...requestPayload.messages].reverse().find((m) => m?.role === "user");
+          const part = toolPartNumber(last?.content || "") || String(last?.content || "").trim();
+          const facts = await sourcePartFacts(part, cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")));
+          if (last) last.content = crossReferenceRagQuery(part, facts, clientConfig);
+          if (last) requestPayload.messages = [last];
+          requestPayload.search_mode = "pro";
+          console.info(`[Company tool] ${clientConfig.clientId} ${requestPayload.tool_mode} → web specs (${facts.length} chars) → RAG for ${part}`);
+        } else if (companyToolRouteName === "perplexity") {
+          // The Pro branch runs before the tool branch: send the turn to the tool route.
+          requestPayload.search_mode = "standard";
+          console.info(`[Company tool] ${clientConfig.clientId} ${requestPayload.tool_mode} → Perplexity tool prompt`);
+        }
         if (datasheetRag) {
           enterRagProfile(ragProfile);
           // Tiers: Standard = web search API (Serper) + LLM; Pro = Milvus datasheet
@@ -402,9 +433,10 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const searchMode = normalizeSearchMode(
           requestPayload.search_mode || requestPayload.searchMode
         );
-        const toolMode = ["cross_reference", "product_recommendation", "market_pricing"].includes(requestPayload.tool_mode)
-          ? requestPayload.tool_mode
-          : null;
+        const toolMode =
+          TOOL_MODES.includes(requestPayload.tool_mode) && (isAdvancedEnergy || companyToolRouteName === "perplexity")
+            ? requestPayload.tool_mode
+            : null;
         const jwtSecret =
           readEnvVar("JWT_SECRET") || initialEnv.JWT_SECRET || process.env.JWT_SECRET || "";
         const userPlan = await resolveRequestUserPlanForRequest(req, {
@@ -561,7 +593,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           upstreamUrl = "https://api.perplexity.ai/chat/completions";
           upstreamPayload = isAdvancedEnergy
             ? buildAePerplexityPayload(requestPayload)
-            : withClientPrompt(buildPerplexityPayload(requestPayload, clientConfig), clientConfig);
+            : buildCompanyToolPerplexityPayload(requestPayload, clientConfig);
         } else if (searchMode === "agent") {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;

@@ -3937,6 +3937,9 @@ export async function streamProTierAnswer({
       isRochesterParametricEngineeringQuery(userQuery);
     const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
     const validated = validateRochesterAnswer(accumulatedText, {
+      // Part-finder / cross-reference answers are server-classified: the near-miss template
+      // must not replace them (PEF24624E lost its verdict and verification list to it).
+      partFinderTurn,
       citationUrls: citationsFromSearchResults(
         searchResults,
         searchQuery || userQuery,
