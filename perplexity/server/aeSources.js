@@ -36,7 +36,7 @@ export function buildAeOfficialSources(rows = [], { max = 6, extraLinks = [] } =
     if (!/^https?:\/\//i.test(url)) continue;
     if (r.aeMilvus) {
       if (!docs.has(url)) {
-        docs.set(url, { name: r.docName || String(r.title || "").split(" — ")[0], wheres: [], firstPage: null });
+        docs.set(url, { name: r.docName || String(r.title || "").split(" — ")[0], wheres: [], firstPage: null, pdf: r.isPdf !== false });
       }
       const d = docs.get(url);
       if (r.where && !d.wheres.includes(r.where)) d.wheres.push(r.where);
@@ -50,13 +50,14 @@ export function buildAeOfficialSources(rows = [], { max = 6, extraLinks = [] } =
   const products = new Map();
   for (const r of rows || []) {
     const p = String(r?.productUrl || "").trim();
-    if (r?.aeMilvus && /^https?:\/\//i.test(p) && !products.has(p)) products.set(p, safeLabel(r.series || currentRagProfile().brand));
+    // A product page already listed as evidence (AE product-page rows) is not repeated.
+    if (r?.aeMilvus && /^https?:\/\//i.test(p) && !products.has(p) && !docs.has(p) && !web.some((w) => w.url === p)) products.set(p, safeLabel(r.series || currentRagProfile().brand));
   }
   const lines = [];
   for (const [url, d] of docs) {
-    const link = `${safeUrl(url)}${d.firstPage ? `#page=${d.firstPage}` : ""}`;
+    const link = `${safeUrl(url)}${d.firstPage && d.pdf ? `#page=${d.firstPage}` : ""}`;
     const where = d.wheres.length ? ` — ${d.wheres.slice(0, 4).join("; ")}` : "";
-    lines.push(`- [${safeLabel(d.name)} (PDF)](${link})${where}`);
+    lines.push(`- [${safeLabel(d.name)}${d.pdf ? " (PDF)" : ""}](${link})${where}`);
   }
   for (const [url, series] of products) {
     if (lines.length >= max) break;

@@ -188,6 +188,9 @@ export { sanitizeRelatedQuestions } from "./answerRelatedQuestions.js";
 import { installLlmUsageTracker } from "./usage/llmUsageTracker.js";
 import { appForClient, getUsageContext } from "./usage/usageContext.js";
 import { runUsageTurn } from "./usage/usageTurn.js";
+import { mentionsEolModel } from "./aeEolLookup.js";
+import { productPageFor } from "./aeProductPages.js";
+import { aeDocumentsForModel } from "./aeConversation.js";
 
 // Also installed here so the Vite dev middleware process records usage too.
 installLlmUsageTracker();
@@ -378,6 +381,28 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           // The Pro branch runs before the tool branch: send the turn to the tool route.
           requestPayload.search_mode = "standard";
           console.info(`[Company tool] ${clientConfig.clientId} ${requestPayload.tool_mode} → Perplexity tool prompt`);
+        }
+        // Advanced Energy cross-reference tool: a model of AE's End-of-Life Product
+        // Support database is answered from that table on Pro (aeEolLookup.js, any tier
+        // the user picked); a competitor part on Pro gets its specs from ONE Perplexity
+        // call (the search-API fallback) and is then matched against AE's own RAG.
+        if (isAdvancedEnergy && requestPayload.tool_mode === "cross_reference" && Array.isArray(requestPayload.messages)) {
+          const last = [...requestPayload.messages].reverse().find((m) => m?.role === "user");
+          const text = String(last?.content || "");
+          if (last && mentionsEolModel(text)) {
+            requestPayload.search_mode = "pro";
+            requestPayload.messages = [last];
+            console.info(`[AE tool] cross_reference → EOL database: ${text.slice(0, 120)}`);
+          } else if (last && normalizeSearchMode(requestPayload.search_mode || requestPayload.searchMode) === "pro") {
+            const part = toolPartNumber(text);
+            // A part with an AE product page or AE documents is an AE product, not a competitor.
+            if (part && !aeDocumentsForModel(part).docs.length && !productPageFor(part)) {
+              const facts = await sourcePartFacts(part, cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")));
+              last.content = crossReferenceRagQuery(part, facts, clientConfig);
+              requestPayload.messages = [last];
+              console.info(`[AE tool] cross_reference → web specs (${facts.length} chars) → RAG for ${part}`);
+            }
+          }
         }
         if (datasheetRag) {
           enterRagProfile(ragProfile);

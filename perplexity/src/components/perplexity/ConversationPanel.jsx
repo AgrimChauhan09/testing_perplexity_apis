@@ -320,7 +320,9 @@ export default function ConversationPanel({
                         ) : (
                           <StreamingMarkdown text={turn.answer} />
                         )}
-                        {!turn.streaming && turn.toolMode === "market_pricing" && (
+                        {/* The server stock answer already holds the per-distributor table —
+                            the widget below it only repeated (or contradicted) it. */}
+                        {!turn.streaming && turn.toolMode === "market_pricing" && !/Live distributor stock/i.test(turn.answer || "") && (
                           <MarketAvailabilityWidget query={turn.query} />
                         )}
                         {turn.streaming && turn.answer?.trim() && (

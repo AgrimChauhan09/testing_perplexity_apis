@@ -756,7 +756,13 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
   const evidenceLines = [evidenceText, ...(rows || []).map((r) => r.snippet || "")].join("\n").split(/\n|(?<=\.)\s+(?=[A-Z])/).map((l) => evidenceNumbers(l));
   const all = evidenceNumbers(`${evidenceText}\n${question}\n${products.join(" ")}`);
   for (const r of rows || []) for (const n of evidenceNumbers(r.snippet || "")) all.add(n);
-  const askedNums = numbersIn(question);
+  // Numbers that are part of a model / document name are not asked conditions:
+  // "specifications of NGB250-01.19.23" (the datasheet file name) made "1.19" a
+  // condition and the opening "250 W / 175 W" sentence was removed.
+  const conditionText = String(question || "")
+    .replace(/\b[A-Za-z]{2,8}-?\d{2,6}[A-Za-z0-9]*(?:[-/.][A-Za-z0-9]{1,8})*\b/g, " ")
+    .replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, " ");
+  const askedNums = numbersIn(conditionText);
   const allTemps = temperatureValues([evidenceText, question, ...(rows || []).map((r) => r.snippet || "")].join("\n"));
   const badTemps = (u) => [...temperatureValues(u)].filter((v) => !allTemps.has(v));
   // Numbers inside model names ("a 300 W class supply" for LCM300) pass the

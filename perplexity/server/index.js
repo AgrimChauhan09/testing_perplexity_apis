@@ -176,7 +176,13 @@ app.get("/api/market-pricing/lookup", async (req, res) => {
   // Company widgets send the whole question ("Find an equivalent for LM358DR"): use its part number.
   const { toolPartNumber } = await import("./companyTools.js");
   const rawPart = String(req.query.partNumber || req.query.query || "").trim();
-  const partNumber = /\s/.test(rawPart) ? toolPartNumber(rawPart) || rawPart : rawPart;
+  let partNumber = /\s/.test(rawPart) ? toolPartNumber(rawPart) || rawPart : rawPart;
+  // A part number has letters and digits — an older widget sent "price" from
+  // "show me price table of NGB250S12K" and the reply said "No live offer for price".
+  if (!(/[A-Za-z]/.test(partNumber) && /\d/.test(partNumber))) {
+    const fromQuery = toolPartNumber(String(req.query.query || ""));
+    partNumber = fromQuery && /\d/.test(fromQuery) ? fromQuery : "";
+  }
   const marketClientId = String(req.query.client_id || "").trim();
   if (!partNumber || partNumber.length > 120) {
     return res.status(400).json({ error: "A valid manufacturer part number is required." });
@@ -225,6 +231,26 @@ app.get("/api/market-pricing/lookup", async (req, res) => {
       result.suppliers = [roch, ...(result.suppliers || [])];
       result.stock = [...own, ...(result.stock || [])];
       result.enabledProviders = ["Rochester Electronics", ...(result.enabledProviders || [])];
+    }
+    if (marketClientId === "advanced-energy") {
+      // AE's own stock (advancedenergy.com "Stock Check") is a robots.txt-disallowed
+      // dynamic table — it is never scraped. Shown as its own row, "Not published" unless an
+      // approved AE stock endpoint (AE_STOCK_ENDPOINT_TEMPLATE) returned a row.
+      const { productPageFor } = await import("./aeProductPages.js");
+      const page = productPageFor(partNumber)?.page;
+      const aeRow = (result.stock || []).find((s) => /advanced energy/i.test(s.distributor || ""));
+      result.suppliers = [
+        ...(result.suppliers || []),
+        aeRow
+          ? { supplier: "Advanced Energy (direct)", matchStatus: "Exact", mpn: aeRow.manufacturerPartNumber, stockText: aeRow.availability, unitPrice: "Not published", priceBreaks: "Not published", leadTime: "Not published", url: aeRow.url || page?.url || "" }
+          : {
+              supplier: "Advanced Energy (direct)",
+              matchStatus: "Not published",
+              note: "AE's own stock check on advancedenergy.com is not available to automated lookups — check it on the product page",
+              url: page?.url || "https://www.advancedenergy.com/en-us/products/",
+              variants: [],
+            },
+      ];
     }
     if (!result.providerErrors?.length) {
       marketCache.set(key, { at: Date.now(), result });

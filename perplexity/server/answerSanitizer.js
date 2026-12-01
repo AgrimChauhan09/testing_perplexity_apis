@@ -214,8 +214,10 @@ function formatMarkdownTableRow(cells = []) {
   return `| ${cells.map((c) => String(c ?? "").trim()).join(" | ")} |`;
 }
 
+// Bracketed citation markers ("[3]") are hollow; plain numbers are data. "\[?\d+\]?"
+// also matched "80" / "20", and the stock table lost its whole "In stock" column.
 const HOLLOW_TABLE_CELL =
-  /^(?:\/|-|—|–|\.|n\/?a|n\.a\.|not available|\[?\d+\]?|)$/i;
+  /^(?:\/|-|—|–|\.|n\/?a|n\.a\.|not available|\[\d+\]|)$/i;
 const CITATION_COL_HEADER =
   /^(source|sources|citation|citations|ref\.?|refs\.?|reference|references)$/i;
 

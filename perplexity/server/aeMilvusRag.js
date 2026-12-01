@@ -196,6 +196,28 @@ export function isSiteRoot(url = "") {
   }
 }
 
+// manufacturer_key of the non-datasheet AE rows (see buildAeSiteDocs.js).
+export const AE_SITE_KEY = "advanced_energy_site";
+export const AE_EOL_KEY = "advanced_energy_eol";
+const AE_SITE_KEYS = new Set([AE_SITE_KEY, AE_EOL_KEY, "advanced_energy_product_page"]);
+
+/**
+ * Support / policy / company questions (warranty, terms, RMA / repair, ordering,
+ * privacy, code of conduct, quality / ISO, sustainability, EOL policy, acquisitions …).
+ * Product spec words that look similar ("return loss", "delivers 300 W", UL / CE
+ * certification, the TREK / TEGAM product brands) are not policy.
+ */
+export const AE_POLICY_QUESTION_RE =
+  /\b(?:warrant\w*|guarantee\w*|terms?\s+(?:and|&)\s+conditions|t\s*&\s*c|terms\s+of\s+(?:sale|purchase|use|service)|conditions\s+of\s+(?:sale|purchase|supply)|returns?\s+(?:policy|process|material)|return\s+(?:a|my|the)\s+\w+|rma|repairs?|repair\s+services?|refurbish\w*|calibration\s+(?:service|program|plan)s?|service\s+(?:plans?|cent(?:er|re)s?|contracts?|requests?|locations?|offerings?)|field\s+service|total\s+service\s+plan|trade[-\s]?in|used\s+equipment|retrofit\w*|upgrades?\s+(?:service|program)|shipping|payment\s+terms|invoic\w*|order(?:ing)?\s+(?:support|process|status|online)|online\s+order\w*|how\s+(?:to|do\s+i|can\s+i)\s+(?:buy|order|purchase)|buy\s+online|online\s+store|authori[sz]ed\s+distributors?|sales\s+(?:office|contact|representative|rep)s?|technical\s+support|tech\s+support|customer\s+(?:support|service|experience)|contact\s+(?:ae|advanced\s+energy|support|sales)|privacy|personal\s+data|gdpr|cookies?\s+policy|code\s+of\s+(?:conduct|ethics|ethical\s+conduct)|ethic(?:s|al)\b|supplier\s+code|slavery|human\s+trafficking|conflict\s+minerals?|responsible\s+minerals?|ehs\b|environmental,?\s+health|sustainab\w*|esg\b|carbon\s+(?:neutral|footprint|emissions?)|quality\s+(?:policy|management|system|assurance|manual)|corporate\s+quality|iso\s*-?\s*(?:9001|13485|14001|45001|17025)|iso\s+(?:certif\w*|accredit\w*)|decontaminat\w*|tolerance\s+conformity|decision\s+rules?|eol\s+(?:policy|process|program|notice|notification)s?|end[-\s]of[-\s]life\s+(?:policy|process|program|support|notice|notification)s?|last[-\s]time[-\s]buy\s+(?:policy|process|program)|acquisitions?|acquired\s+(?:companies|brands|technolog\w*)|headquarter\w*|leadership\s+team|\bceo\b|careers?|job\s+openings?|trademarks?|company\s+(?:history|overview|profile|information)|about\s+(?:ae|advanced\s+energy)|who\s+is\s+advanced\s+energy|when\s+was\s+advanced\s+energy)\b/i;
+
+export function isAePolicyQuestion(query = "", intent = null) {
+  const q = String(query || "").replace(/\breturn\s+loss\b/gi, "");
+  if (!AE_POLICY_QUESTION_RE.test(q)) return false;
+  // A spec question that only mentions a datasheet warranty line stays a product
+  // question when the classifier calls it a pinout / comparison / troubleshooting turn.
+  return !["pinout", "comparison", "troubleshooting"].includes(intent?.intent);
+}
+
 /** Milvus row → search-result row (formatSearchResultsBlock / citations shape). */
 export function aeMilvusRowToSearchResult(r) {
   const series = r.product_generic || r.product_name || currentRagProfile().brand;
@@ -210,17 +232,22 @@ export function aeMilvusRowToSearchResult(r) {
     docName = cleanLittelfuseDocName(docName);
     if (url && isArchivedLittelfuseCopy(url)) docName = `${docName} (archived copy)`;
   }
+  // advancedenergy.com support / policy pages and the EOL database (buildAeSiteDocs.js):
+  // not product datasheets — no "series product page" link, PDF only when it is one.
+  const siteRow = AE_SITE_KEYS.has(String(r.manufacturer_key || ""));
+  const isPdf = !siteRow || /\.pdf(?:$|[?#])/i.test(url);
   return {
     title: `${docName}${where ? ` — ${where}` : ""}`,
     docName,
     where,
     // Product (series) page — shown next to the PDF. A bare site root (SEI has no
     // per-series page URL) is not a product page.
-    productUrl: isSiteRoot(r.product_url) ? "" : r.product_url || "",
+    productUrl: siteRow || isSiteRoot(r.product_url) ? "" : r.product_url || "",
     url,
     snippet: String(r.text || "").trim(),
-    sourceType: "datasheet",
-    officialTechnicalPdf: true,
+    sourceType: siteRow ? "official_page" : "datasheet",
+    officialTechnicalPdf: isPdf,
+    ...(siteRow ? { aeSitePage: true, isPdf } : {}),
     aeMilvus: true,
     retrievalBackend: "milvus",
     documentId: r.document_id || null,
@@ -694,13 +721,61 @@ export function lfProductTypeDocs(query = "") {
  * Top datasheet chunks for an AE question. Never throws — a Milvus outage
  * falls back to the web-search evidence path.
  */
-export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv("MILVUS_TOP_K", 6)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)), series: seriesHint = "", altQuery = "", facetQueries = [], resourceQuestion = false } = {}) {
+export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv("MILVUS_TOP_K", 6)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)), series: seriesHint = "", altQuery = "", facetQueries = [], resourceQuestion = false, policyQuestion = false } = {}) {
   const profile = currentRagProfile();
   const q = normalizeAeQuery(query);
   if (!q) return { rows: [], ms: 0, error: null };
   const t0 = Date.now();
   try {
     const { searchDatasheetChunks } = await milvusModule();
+    // AE support / policy question: the advancedenergy.com pages and policy PDFs
+    // (manufacturer_key advanced_energy_site) first, datasheet chunks after —
+    // they used to be the only evidence ("warranty" answered from a datasheet footer).
+    if (profile.id === "ae" && policyQuestion) {
+      const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`${profile.logTag} Milvus timeout after ${timeoutMs} ms`)), timeoutMs));
+      const named = seriesHint && aeDocumentsForModel(seriesHint).docs.length;
+      const [site, general] = await Promise.race([
+        Promise.all([
+          // "How do I return a product for repair?" does not say "RMA" — the RMA Request
+          // page (4 steps) lost to T&C chunks; name the process in the query.
+          searchDatasheetChunks({
+            query: /\b(?:return\w*|send\s+back|repair\w*|defective|faulty|broken)\b/i.test(q) && !/\brma\b/i.test(q) ? `${q} RMA request return material authorization` : q,
+            mpn: null,
+            manufacturerKey: AE_SITE_KEY,
+            topK: 10,
+            target: profile.milvusTarget,
+          }),
+          // A named product (e.g. "warranty of LCM300"): its own documents too.
+          named
+            ? searchDatasheetChunks({ query: q, documentIds: aeDocumentsForModel(seriesHint).docs.map((d) => d.sha256).filter(Boolean), topK: 3, target: profile.milvusTarget }).catch(() => null)
+            : Promise.resolve(null),
+        ]),
+        timeout,
+      ]);
+      const seen = new Set();
+      const perDoc = new Map();
+      // "String Inverter Repair Services LLC" terms (AE's solar-inverter repair business)
+      // outranked AE's own terms for "warranty" — only first when the question is about solar.
+      const solarAsked = /\b(?:solar|inverters?|string\s+inverter|pv)\b/i.test(q);
+      const solar = (r) => /string\s+inverter|solar/i.test(r.docName || "");
+      const all = [...(site?.results || []), ...(general?.results || [])]
+        .map(aeMilvusRowToSearchResult)
+        .filter((r) => r.snippet && (seen.has(r.chunkId) ? false : seen.add(r.chunkId)));
+      // AE's Terms of PURCHASE bind AE's suppliers; the writer quoted them as customer
+      // rights ("AE bears all expenses for returned products"). Only for supplier questions.
+      const supplierAsked = /\b(?:suppliers?|vendors?|purchase\s+orders?|sell(?:ing)?\s+to\s+(?:ae|advanced\s+energy)|terms\s+(?:and|&)\s+conditions\s+of\s+purchase|terms\s+of\s+purchase)\b/i.test(q);
+      const purchaseTerms = (r) => /conditions\s+of\s+purchase/i.test(r.docName || "");
+      const kept = supplierAsked ? all : all.filter((r) => !purchaseTerms(r));
+      const ordered = solarAsked ? kept : [...kept.filter((r) => !solar(r)), ...kept.filter(solar)];
+      // ≤ 3 chunks per document, so the RMA page is not pushed out by four T&C chunks
+      const rows = ordered.filter((r) => {
+        const n = perDoc.get(r.documentId) || 0;
+        perDoc.set(r.documentId, n + 1);
+        return n < 3;
+      }).slice(0, 8);
+      console.info(`[${profile.logTag} RAG] policy search`, JSON.stringify({ query: q.slice(0, 160), hits: rows.length, docs: [...new Set(rows.map((r) => r.docName))].slice(0, 6), ms: Date.now() - t0 }));
+      if (rows.length) return { rows, ms: Date.now() - t0, series: null, mpnFiltered: false, error: null, policy: true };
+    }
     // Product from the turn classifier ("it" → CSV2000BP-3) wins over regex guessing.
     const series = (seriesHint && aeRequestedSeries(seriesHint)) || aeRequestedSeries(q);
     // Known model → its own documents from the crawler mapping (sha256 =
