@@ -502,6 +502,22 @@ async function main() {
       console.warn(`[ae] FAILED ${c.series}: ${err.message}`);
     }
   });
+  // Series pages AE removed from the site (or a page that failed this run): keep their
+  // earlier rows when the PDF is still on disk, flagged delisted — the documents stay
+  // in Milvus and model → document lookups (CSV2000BP-3 → CSV datasheet) keep working.
+  if (!opts.reselect) {
+    const inMapping = new Set(mapping.map((r) => r.guid));
+    let delisted = 0;
+    for (const r of prior) {
+      if (!r?.guid || inMapping.has(r.guid) || !r.localPath) continue;
+      const exists = await fs.stat(path.join(opts.out, ...r.localPath.split("/"))).then(() => true, () => false);
+      if (!exists) continue;
+      mapping.push({ ...r, delisted: true, delistedAt: r.delistedAt || new Date().toISOString() });
+      inMapping.add(r.guid);
+      delisted += 1;
+    }
+    if (delisted) console.log(`[ae] kept ${delisted} documents of series no longer on the site (delisted)`);
+  }
   mapping.sort((a, b) => a.localPath.localeCompare(b.localPath));
 
   // Byte-identical PDFs under two series names would be indexed once anyway
@@ -531,16 +547,21 @@ async function main() {
     ),
     "utf8"
   );
-  // Remove PDFs (and their OCR sidecars) that are no longer in the selection.
-  const keepPaths = new Set(mapping.map((r) => path.join(opts.out, ...r.localPath.split("/"))));
+  // Remove PDFs that are no longer in the selection — ONLY with --reselect. A plain
+  // re-crawl on 2026-12-01 deleted the CSV / UFE / Apex / Paramount Plus documents
+  // because AE took those series pages off the site (404), although the documents
+  // were still indexed and answered from.
   const removed = [];
-  for (const rel of await fs.readdir(path.join(opts.out, "pdfs"), { recursive: true }).catch(() => [])) {
-    const full = path.join(opts.out, "pdfs", String(rel));
-    if (!/\.pdf$/i.test(full) || keepPaths.has(full)) continue;
-    await fs.rm(full, { force: true });
-    removed.push(String(rel));
+  if (opts.reselect) {
+    const keepPaths = new Set(mapping.map((r) => path.join(opts.out, ...r.localPath.split("/"))));
+    for (const rel of await fs.readdir(path.join(opts.out, "pdfs"), { recursive: true }).catch(() => [])) {
+      const full = path.join(opts.out, "pdfs", String(rel));
+      if (!/\.pdf$/i.test(full) || keepPaths.has(full)) continue;
+      await fs.rm(full, { force: true });
+      removed.push(String(rel));
+    }
   }
-  if (removed.length) console.log(`[ae] removed ${removed.length} PDFs no longer selected`);
+  if (removed.length) console.log(`[ae] removed ${removed.length} PDFs no longer selected (--reselect)`);
 
   await fs.writeFile(
     path.join(opts.out, "crawl_report.json"),
