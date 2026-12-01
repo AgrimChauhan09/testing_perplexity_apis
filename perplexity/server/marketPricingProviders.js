@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 
-const MAX_RESULTS = 5;
+// Distributor APIs return at most 50 records per search; show everything they return.
+const MAX_RESULTS = 50;
 const TIMEOUT = 8000;
 const clean = (value) => String(value ?? "").trim();
 const part = (value) => clean(value).replace(/\s+/g, "");
@@ -11,13 +12,19 @@ const price = (value) => {
 
 function uniqueOffers(offers) {
   const seen = new Set();
+  // Cap PER DISTRIBUTOR: a global cap of 5 let Mouser's five price breaks fill the list
+  // and DigiKey (20 in stock for NGB250S12K) never reached the AE widget.
+  const perDistributor = new Map();
   return offers.filter((offer) => {
     if (!offer || !Number.isFinite(offer.price)) return false;
     const key = [offer.distributor, offer.manufacturerPartNumber, offer.quantity, offer.price].join("|");
     if (seen.has(key)) return false;
     seen.add(key);
+    const n = perDistributor.get(offer.distributor) || 0;
+    if (n >= MAX_RESULTS) return false;
+    perDistributor.set(offer.distributor, n + 1);
     return true;
-  }).slice(0, MAX_RESULTS);
+  });
 }
 
 /** Manufacturer part numbers compared without punctuation: "ADH1100-380S50B-4LI" == "ADH1100380S50B4LI". */
@@ -37,7 +44,7 @@ async function mouserListings(query, env) {
   if (!key) return [];
   const response = await fetch(`https://api.mouser.com/api/v1/search/keyword?apiKey=${encodeURIComponent(key)}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(TIMEOUT),
-    body: JSON.stringify({ SearchByKeywordRequest: { keyword: query, records: 20, startingRecord: 0, searchOptions: "", responseGroup: "None" } }),
+    body: JSON.stringify({ SearchByKeywordRequest: { keyword: query, records: MAX_RESULTS, startingRecord: 0, searchOptions: "", responseGroup: "None" } }),
   });
   if (!response.ok) throw new Error(`Mouser returned ${response.status}`);
   const data = await response.json();
@@ -248,7 +255,7 @@ export function supplierRow(supplier, listings = [], settled = null, requested =
   if (settled?.status === "rejected") return { supplier, matchStatus: "Lookup failed", note: settled.reason?.message || "request failed", variants: [] };
   const byStock = (x, y) => (y.inStock || 0) - (x.inStock || 0);
   const exact = listings.filter((l) => l.matchStatus === "exact").sort(byStock)[0];
-  const variants = listings.filter((l) => l.matchStatus !== "exact").sort(byStock).slice(0, 3).map((l) => ({ ...rowFromListing(supplier, l, requested), matchStatus: "Variant — not exact requested MPN" }));
+  const variants = listings.filter((l) => l.matchStatus !== "exact").sort(byStock).map((l) => ({ ...rowFromListing(supplier, l, requested), matchStatus: "Variant — not exact requested MPN" }));
   if (!exact) return { supplier, matchStatus: "No exact MPN match", variants };
   return { ...rowFromListing(supplier, exact, requested), matchStatus: "Exact", variants };
 }

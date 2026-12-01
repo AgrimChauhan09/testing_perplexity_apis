@@ -128,7 +128,9 @@ export const MANUFACTURER_PROFILES = {
   ae: {
     id: "ae",
     label: "Advanced Energy (advancedenergy.com)",
-    pdfDir: path.join(RAG_ROOT, "..", "perplexity", "datasheets_AE", "pdfs"),
+    // AE_PDF_DIR: process only a delta folder (new PDFs of a re-crawl) — same profile,
+    // same mapping, so document ids / chunk shape match the main corpus.
+    pdfDir: process.env.AE_PDF_DIR ? path.resolve(process.env.AE_PDF_DIR) : path.join(RAG_ROOT, "..", "perplexity", "datasheets_AE", "pdfs"),
     pdfDirRecursive: true,
     outputDir: path.join(RAG_ROOT, "output", "rag", "ae"),
     mappingPath: path.join(RAG_ROOT, "..", "perplexity", "datasheets_AE", "ae_datasheet_mapping.json"),

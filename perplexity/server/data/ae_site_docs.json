@@ -1,0 +1,797 @@
+{
+ "builtAt": "2026-12-01T12:19:05.298Z",
+ "docs": [
+  {
+   "documentId": "a7a9189aa0b11cafc682299d81f8446b56bd3a67378596a9f919e33ef9772ff8",
+   "title": "Support",
+   "url": "https://www.advancedenergy.com/en-us/support/",
+   "kind": "Support",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/support/",
+   "chunks": 1
+  },
+  {
+   "documentId": "c7a4fe3b282cae6a6ca3ea860a7f907e2025519f3ac5273b2c96ceefc8f2ba08",
+   "title": "Online Order Support",
+   "url": "https://www.advancedenergy.com/en-us/support/online-order-support/",
+   "kind": "Support",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/support/online-order-support/",
+   "chunks": 5
+  },
+  {
+   "documentId": "029f2af421687002c8c14368df341ad668bca706900f9a55fe870e0f2e5ea533",
+   "title": "Sales & Technical Support",
+   "url": "https://www.advancedenergy.com/en-us/support/sales-technical-support/",
+   "kind": "Support",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/support/sales-technical-support/",
+   "chunks": 9
+  },
+  {
+   "documentId": "d5284a183480929ae6e85d52679725a7e341afe01e2ffc6598f841397b43e866",
+   "title": "How to Buy",
+   "url": "https://www.advancedenergy.com/en-us/how-to-buy/",
+   "kind": "Support",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/how-to-buy/",
+   "chunks": 36
+  },
+  {
+   "documentId": "d098e3a2c64273a22fced20c2a511e26230abe36e8208cabfb7f6ef57ff6abce",
+   "title": "Shop Online",
+   "url": "https://www.advancedenergy.com/en-us/store/",
+   "kind": "Support",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/store/",
+   "chunks": 7
+  },
+  {
+   "documentId": "db7a7ebfaf2b5adeddd46722ba8787bdfb9f9ece2b107fcccb5d088eaee39756",
+   "title": "Service & Global Support Solutions",
+   "url": "https://www.advancedenergy.com/en-us/services/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/",
+   "chunks": 16
+  },
+  {
+   "documentId": "7f88f2c05c9e2bf02efde5649aaeda53493bc1e4d07454182a718aca0c5f5550",
+   "title": "AE Services — Advanced Energy Customer Solutions Lab",
+   "url": "https://www.advancedenergy.com/en-us/services/advanced-energy-customer-solutions-lab/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/advanced-energy-customer-solutions-lab/",
+   "chunks": 2
+  },
+  {
+   "documentId": "855ccf932a1cce1b1150d19c2036fdb4e2329e44d6a6eada8a80debfa21b9b82",
+   "title": "Customer Experience Centers",
+   "url": "https://www.advancedenergy.com/en-us/services/customer-experience-center/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/customer-experience-center/",
+   "chunks": 5
+  },
+  {
+   "documentId": "8a0b92460f80de93115c5cff0a8911f2a4763ce9bc991e3b55cdd9a1b9cae1c9",
+   "title": "PowerInsight by Advanced Energy®",
+   "url": "https://www.advancedenergy.com/en-us/services/powerinsight-by-advanced-energy/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/powerinsight-by-advanced-energy/",
+   "chunks": 2
+  },
+  {
+   "documentId": "44fe63ab230ba7424a1463e5f6ad676bc2aa7e9831bfd3cb22c1bb2d68948cc8",
+   "title": "RMA Request",
+   "url": "https://www.advancedenergy.com/en-us/services/rma-request/",
+   "kind": "Support",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/rma-request/",
+   "chunks": 1
+  },
+  {
+   "documentId": "897ce4ece310ec17f8cd08ab68ff3d3f441c490052ecdd40decaa24f4bfa15f2",
+   "title": "AE Services — AE Repair Services Roi Calculator",
+   "url": "https://www.advancedenergy.com/en-us/services/ae-repair-services-roi-calculator/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/ae-repair-services-roi-calculator/",
+   "chunks": 3
+  },
+  {
+   "documentId": "66d786ab8a8a0b98437480224c562babffca48ea89f7e5f914468fd4ed117655",
+   "title": "AE Services — Calibration Alignment",
+   "url": "https://www.advancedenergy.com/en-us/services/calibration-alignment/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/calibration-alignment/",
+   "chunks": 7
+  },
+  {
+   "documentId": "1486f56ff23b4c8958a7c313fdf74168a32610236b52202b921290a0410f2914",
+   "title": "AE Services — Conversion",
+   "url": "https://www.advancedenergy.com/en-us/services/conversion/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/conversion/",
+   "chunks": 2
+  },
+  {
+   "documentId": "eaa13dec1abae687d3f36b155e57bbdd570fe818c85fd7b06dea5273884d7875",
+   "title": "AE Services — Refurbishments",
+   "url": "https://www.advancedenergy.com/en-us/services/refurbishments/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/refurbishments/",
+   "chunks": 2
+  },
+  {
+   "documentId": "93788287638cadfdcafdab675b3e8e1733d9ce7b51766f9bca21baed58c15a3d",
+   "title": "AE Services — Repair",
+   "url": "https://www.advancedenergy.com/en-us/services/repair/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/repair/",
+   "chunks": 2
+  },
+  {
+   "documentId": "2ba3d85233325ba8776fd0afafe583666e6212af30f029158af8db2da5a14b67",
+   "title": "AE Services — Retrofit",
+   "url": "https://www.advancedenergy.com/en-us/services/retrofit/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/retrofit/",
+   "chunks": 6
+  },
+  {
+   "documentId": "1a4383bcde292fa9d62702c9574ee9be63ae1b0ebf1ceb5d5fe4ce4e4a9230f9",
+   "title": "AE Services — Premium Services",
+   "url": "https://www.advancedenergy.com/en-us/services/premium-services/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/premium-services/",
+   "chunks": 14
+  },
+  {
+   "documentId": "112754e6ccca969bf48e60554a11411e82cdab161254944b5545070c55f11ba6",
+   "title": "AE Services — Trade In",
+   "url": "https://www.advancedenergy.com/en-us/services/trade-in/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/trade-in/",
+   "chunks": 2
+  },
+  {
+   "documentId": "8df287115a4866ca91546edf351281f6dadfd31dd3a3e3b3abd88e1dd1a54cdf",
+   "title": "AE Services — Upgrades Enhancements",
+   "url": "https://www.advancedenergy.com/en-us/services/upgrades-enhancements/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/upgrades-enhancements/",
+   "chunks": 2
+  },
+  {
+   "documentId": "59d00fd7ff13ff92b07d33aeca041e0db9f9d17676dd85af0140b5cb1233b4e3",
+   "title": "AE Services — Used Equipment",
+   "url": "https://www.advancedenergy.com/en-us/services/used-equipment/",
+   "kind": "Services",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/used-equipment/",
+   "chunks": 3
+  },
+  {
+   "documentId": "73bb712c2d8b193fe42c78f2e38a03c8e1c7d159a6483e8d926c5b358c22f1fd",
+   "title": "Terms and Conditions",
+   "url": "https://www.advancedenergy.com/en-us/terms-and-conditions/",
+   "kind": "Policy",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/terms-and-conditions/",
+   "chunks": 1
+  },
+  {
+   "documentId": "01acd44f548615b0887a31333d0d9ffe0bab1278abcdd023d6a66a8b0e7aac1a",
+   "title": "Terms of Use",
+   "url": "https://www.advancedenergy.com/en-us/terms-of-use/",
+   "kind": "Policy",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/terms-of-use/",
+   "chunks": 9
+  },
+  {
+   "documentId": "cf35af8698940ba4aafb94c614b8123e4525c66799f1062afce910960e52ac2a",
+   "title": "Privacy Policy",
+   "url": "https://www.advancedenergy.com/en-us/privacy-policy/",
+   "kind": "Policy",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/privacy-policy/",
+   "chunks": 29
+  },
+  {
+   "documentId": "bc2d20030e8cf51ed675b857f7b458a48023c975469c12add4b3329c3f5bd854",
+   "title": "Code of Conduct",
+   "url": "https://www.advancedenergy.com/en-us/code-of-conduct/",
+   "kind": "Policy",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/code-of-conduct/",
+   "chunks": 1
+  },
+  {
+   "documentId": "654c65b622454ccdf380c75d93397a3a27c4a7cb65fbf42bd378f0dd86cf02aa",
+   "title": "Supplier Code of Conduct",
+   "url": "https://www.advancedenergy.com/en-us/about/supplier-code-of-conduct/",
+   "kind": "Policy",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/supplier-code-of-conduct/",
+   "chunks": 2
+  },
+  {
+   "documentId": "081b694eab402be32b02098a959fdda9eedc4e16b3f4fe6d9c672375137a78da",
+   "title": "Corporate Quality",
+   "url": "https://www.advancedenergy.com/en-us/corporate-quality/",
+   "kind": "Quality",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/corporate-quality/",
+   "chunks": 7
+  },
+  {
+   "documentId": "2ad14c57a568bd235c73efd97b8db3f5e3d76fb301475ecae53da2fce536709a",
+   "title": "AE ISO Accreditations and Certificates",
+   "url": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "kind": "Quality",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 1
+  },
+  {
+   "documentId": "7b0d30b0587907be37fcf8a2f14ed5298ce9ee0d80eaaeac560b710c034189ff",
+   "title": "Decision Rules for Declaring Tolerance Conformity",
+   "url": "https://www.advancedenergy.com/en-us/decision-rules-for-declaring-tolerance-conformity/",
+   "kind": "Policy",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/decision-rules-for-declaring-tolerance-conformity/",
+   "chunks": 8
+  },
+  {
+   "documentId": "11677ef8188e49a27b20e361c8b841318a5ae1f3ba1cc3238f4da48508f14f6c",
+   "title": "About AE",
+   "url": "https://www.advancedenergy.com/en-us/about/",
+   "kind": "Company",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/",
+   "chunks": 86
+  },
+  {
+   "documentId": "da511fcb6f706a54465073e67b97b2bffe606a20577e7618b5fcee574d3e339a",
+   "title": "Sustainability",
+   "url": "https://www.advancedenergy.com/en-us/about/sustainability/",
+   "kind": "Sustainability",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/sustainability/",
+   "chunks": 17
+  },
+  {
+   "documentId": "3c0caacc5c3e502ab2c70f334f682f443286f40e76c435d439d960599ecbe0c6",
+   "title": "Sustainability Reports",
+   "url": "https://www.advancedenergy.com/en-us/sustainability-reports/",
+   "kind": "Sustainability",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/sustainability-reports/",
+   "chunks": 1
+  },
+  {
+   "documentId": "60b9d8d177429865c31c40474cc081893a9d61815868f69c9a0b237806793945",
+   "title": "Acquired Technologies",
+   "url": "https://www.advancedenergy.com/en-us/about/acquired-technologies/",
+   "kind": "Company",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/acquired-technologies/",
+   "chunks": 3
+  },
+  {
+   "documentId": "74de025a7744979af8e928d84dd62dc44fad23c7c20b29ecea095aa14fca38c3",
+   "title": "Leadership",
+   "url": "https://www.advancedenergy.com/en-us/about/leadership/",
+   "kind": "Company",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/leadership/",
+   "chunks": 19
+  },
+  {
+   "documentId": "c759ef3feabc4c88bf7fc8363ae7802edc393905b7129ebc1f8cb15ef7aef3f4",
+   "title": "Working at Advanced Energy",
+   "url": "https://www.advancedenergy.com/en-us/about/working-at-advanced-energy/",
+   "kind": "Company",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/working-at-advanced-energy/",
+   "chunks": 91
+  },
+  {
+   "documentId": "f2b7974e7f4223e69c0ba0e5a4bd9161f9d6e9dda11b95c593ed9b8099d0dc6f",
+   "title": "Artesyn, SL Power, and TEGAM are Now Part of AdvancedEnergy.com",
+   "url": "https://www.advancedenergy.com/en-us/artesyn-and-sl-power-joins-advanced-energy/",
+   "kind": "Company",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/artesyn-and-sl-power-joins-advanced-energy/",
+   "chunks": 5
+  },
+  {
+   "documentId": "82c510b162849a940e5941fdf7909152d90f88de1661fc464f8ab0aa8109aad0",
+   "title": "TEGAM Service Location Transfer Notice",
+   "url": "https://www.advancedenergy.com/en-us/tegam-service-location-transfer-notice/",
+   "kind": "Company",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/tegam-service-location-transfer-notice/",
+   "chunks": 2
+  },
+  {
+   "documentId": "5f4189d86fa0f2b472bedd7f9441d51115bbb76b8cda684559f642b379411293",
+   "title": "Optimizing Operations: AE's Strategic Transition for TEGAM® Technologies",
+   "url": "https://www.advancedenergy.com/en-us/optimizing-operations-aes-strategic-transition-for-tegam-technologies/",
+   "kind": "Company",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/optimizing-operations-aes-strategic-transition-for-tegam-technologies/",
+   "chunks": 2
+  },
+  {
+   "documentId": "469f87eaf99206159fa4d6cd60736069317297282b553b2dfd30d2a38d837645",
+   "title": "Trek and Monroe",
+   "url": "https://www.advancedenergy.com/en-us/trek-and-monroe/",
+   "kind": "Company",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/trek-and-monroe/",
+   "chunks": 1
+  },
+  {
+   "documentId": "edd7dc40f26cfa0b4d7b8cab3ab67eb346001779148556191801b5c014756b95",
+   "title": "U.S. Trademarks",
+   "url": "https://www.advancedenergy.com/en-us/u-s-trademarks/",
+   "kind": "Policy",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/u-s-trademarks/",
+   "chunks": 1
+  },
+  {
+   "documentId": "0d134754f48b80597f04e2ebc1cac2252fd3a8c6cdc5316021ca1db5e700be97",
+   "title": "Design Resources",
+   "url": "https://www.advancedenergy.com/en-us/design-resources/",
+   "kind": "Design resources",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/design-resources/",
+   "chunks": 4
+  },
+  {
+   "documentId": "e00016ecd9a246ff189178db1726caee3d30a79a903253082899f7cd255e7705",
+   "title": "Tools",
+   "url": "https://www.advancedenergy.com/en-us/design-resources/tools/",
+   "kind": "Design resources",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/design-resources/tools/",
+   "chunks": 3
+  },
+  {
+   "documentId": "f4fb9b37b066b3cf6ac6a54f9c5a5bfc7cd496275b9546eacdad359adf92c12d",
+   "title": "Pyrometer Manuals",
+   "url": "https://www.advancedenergy.com/en-us/pyrometer-manuals/",
+   "kind": "Design resources",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/pyrometer-manuals/",
+   "chunks": 1
+  },
+  {
+   "documentId": "df3101d90ea18f0f3931b5b1ef8100b4ff949293bfd9e64707ab10e8ced0e19a",
+   "title": "Infrawin Software",
+   "url": "https://www.advancedenergy.com/en-us/infrawin-software/",
+   "kind": "Design resources",
+   "pdf": false,
+   "sourcePage": "https://www.advancedenergy.com/en-us/infrawin-software/",
+   "chunks": 1
+  },
+  {
+   "documentId": "08489474be4bea00f843c22326736ec00ea3208293fc9822cc87bd92fe85b0e6",
+   "title": "Total Service Plan For Calibration Sources Flyer",
+   "url": "https://www.advancedenergy.com/getmedia/1b62d068-b3c6-4f49-a765-245c7651a5e4/Blackbody_Flyer_TSP_EN.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/",
+   "chunks": 1
+  },
+  {
+   "documentId": "3157d9b4f8004fc10c586995b2035d6edf12e770bcdb480f09aec4de93733d09",
+   "title": "Total Service Plan for Horticultural and Industrial Lighting Flyer",
+   "url": "https://www.advancedenergy.com/getmedia/23a4541d-8712-4837-84ff-aa399f653a47/Horticultural_Industrial-Lighting-Flyer_TSP_EN.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/",
+   "chunks": 1
+  },
+  {
+   "documentId": "f650a276c0a76e8fb38f3c02e57826b911eaf3e990a57caad4eba5ff0ebb4ed5",
+   "title": "Total Service Plan for Pyrometers Flyer",
+   "url": "https://www.advancedenergy.com/getmedia/01046c0f-872d-4bbe-bd2e-93aada162ea0/Pyrometry-TSP-Flyer_EN.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/",
+   "chunks": 1
+  },
+  {
+   "documentId": "66ba189a54f5331288ec7e409516f0df0f9ca20fb4d5820246e74f6701f0b37e",
+   "title": "Total Service Plan For Thermal Imagers Flyer",
+   "url": "https://www.advancedenergy.com/getmedia/d9a86ec9-84bc-4e0a-b612-ec0a96dc88ed/Thermal_Imagers_Flyer_TSP_EN.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/",
+   "chunks": 1
+  },
+  {
+   "documentId": "7310ad6d5a84584ae8b15464ca51af47c539bfd31d2dafdb4feb19261cd6be12",
+   "title": "Total Service Plan for Pyrometers Brochure",
+   "url": "https://www.advancedenergy.com/getmedia/c8317937-5ee6-4a7a-9bd1-00a54d02f1da/ENG-TSP-for-Pyrometers-255-02.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/",
+   "chunks": 10
+  },
+  {
+   "documentId": "a494f9d63940d6b722b97aeeab5db3f61cd009f02632706bd9972c6cbef2ac4d",
+   "title": "Total Service Plan for Thermal Imagers Brochure",
+   "url": "https://www.advancedenergy.com/getmedia/03f40e55-301b-45e5-906e-145194701993/ENG-TSP-for-Thermal-Imaging-255-01_Final.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/",
+   "chunks": 10
+  },
+  {
+   "documentId": "d1e5c305a31c88f9896ea5b4a47e3e45b242eb26f6060a25e946e2d13c7cbc96",
+   "title": "Advanced Energy Global Service Brochure",
+   "url": "https://www.advancedenergy.com/getmedia/53bc16d0-7007-4fd2-9735-3ca2f5192e46/eng-brochure-semicon-usergroup-08-26.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/",
+   "chunks": 18
+  },
+  {
+   "documentId": "9a7991545d8bca9aeafbb4cb8fd2b8bfd243cc4d041bbf11c6ac23c3ee4132ea",
+   "title": "Tenneco Pyrometer Field Service Case Study",
+   "url": "https://www.advancedenergy.com/getmedia/0186a844-5717-482e-b73b-db7fd682b18a/en-case-study-tenneco-pyrometer-field-service-2025.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/",
+   "chunks": 2
+  },
+  {
+   "documentId": "f862bd01c52edc79f30e4e53fec52ab8d56ddb295998644fd1718ee3448104de",
+   "title": "Decontamination form",
+   "url": "https://www.advancedenergy.com/getattachment/1d2028f3-8a84-49f2-8a42-e2fe2808e1c6/en-srv-decontamination-form.pdf?lang=en-US",
+   "kind": "Support",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/rma-request/",
+   "chunks": 3
+  },
+  {
+   "documentId": "ad484786f9fa98b3337c7b96e374de9391a178212ba4b0d2167a369258b89ce0",
+   "title": "Information on Calibration programs available for Pyrometers, Thermal Imagers, and Blackbodies",
+   "url": "https://www.advancedenergy.com/getmedia/4a8c56e0-f99f-4cd4-b6f9-0b4064f6f90b/en-srv-ae-global-services-pyrometer-calibration.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/calibration-alignment/",
+   "chunks": 2
+  },
+  {
+   "documentId": "e8f8bc2be0a4b2df01cbf4b757140640fa72d02a10e9ef0f72133ff95e84ab92",
+   "title": "AE global services RF calibration",
+   "url": "https://www.advancedenergy.com/getmedia/48280f39-39e8-4750-8b83-16d58fa41561/en-srv-ae-global-services-rf-calibration.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/calibration-alignment/",
+   "chunks": 3
+  },
+  {
+   "documentId": "a0e94d5ec27eb7ecfa248d4e426f4ee0c60644c0e73f59876f14d89eda2ead90",
+   "title": "On-site service offerings for Calibration, Alignment, and Preventative Maintenance of Blackbodies",
+   "url": "https://www.advancedenergy.com/getmedia/7f693df0-d0f2-425b-9902-ed85d334d544/en-srv-field-blackbody-brochure.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/premium-services/",
+   "chunks": 5
+  },
+  {
+   "documentId": "016a573ceb7eb9de233d4d496f6503c73e2ae70c5612b1bfe0e8f13f69c00fa2",
+   "title": "Blackbody Field Service Descriptions",
+   "url": "https://www.advancedenergy.com/getmedia/01a901a5-d13a-47fc-a990-040c12ffbc3a/Blackbody-Field-Service-Descriptions.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/premium-services/",
+   "chunks": 1
+  },
+  {
+   "documentId": "860b79a687eabd6c5dbcc830a439f61f7b40349fc026726746672e2d661f5b45",
+   "title": "E2T Field Service Descriptions",
+   "url": "https://www.advancedenergy.com/getmedia/ca54fc38-f595-4b86-98f7-c2d3088be908/E2T-Field-Service-Descriptions.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/premium-services/",
+   "chunks": 1
+  },
+  {
+   "documentId": "82d3fbba47f621fa7e66b1dc1dcedebbdf51edd14027f1f50df42d71b639a6d5",
+   "title": "Pyrometer Field Service Descriptions",
+   "url": "https://www.advancedenergy.com/getmedia/05a291a7-2117-4fb9-96bd-22be1be7114c/Pyrometer-Field-Service-Descriptions.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/premium-services/",
+   "chunks": 1
+  },
+  {
+   "documentId": "7d0e816663a568f254d2a15c724807bd19f1dc5bd76fdfada1e1e89273fcc590",
+   "title": "Thermal Imager Field Service Descriptions",
+   "url": "https://www.advancedenergy.com/getmedia/65474d96-bbfe-48be-81be-23523a807a01/Thermal-Imager-Field-Service-Descriptions.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/premium-services/",
+   "chunks": 1
+  },
+  {
+   "documentId": "29ca2394e17e50f343aad0d2d71f3e9ac664df455eaeb7572f38a9d86f227f4b",
+   "title": "1-Page Introduction to our Total Service Plan for Series 900 Thermometers and Calibrators",
+   "url": "https://www.advancedenergy.com/getmedia/d2878a07-0147-4969-a6ec-17a360de87be/Series-900_Flyer_TSP_EN.pdf",
+   "kind": "Services",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/services/premium-services/",
+   "chunks": 1
+  },
+  {
+   "documentId": "68ebf5e25cfdcb94f15be3f1282717c27d6fc94be917064f31acf9073ead9c22",
+   "title": "AE Terms & Conditions of Purchase",
+   "url": "https://www.advancedenergy.com/getattachment/eabe4710-8c99-42ce-be88-037534a9e43d/AEIS-Terms-and-Conditions-of-Purchase.pdf?lang=en-us",
+   "kind": "Policy",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/terms-and-conditions/",
+   "chunks": 9
+  },
+  {
+   "documentId": "b8a1ae814f276758821ad85b4846f3636ac36b3bdbece6c969d9354e71a66a07",
+   "title": "String Inverter Repair Services LLC Terms & Conditions of Purchase",
+   "url": "https://www.advancedenergy.com/getattachment/e47d4666-a21a-417a-ba4f-10faca76120d/en-legal-solar-terms_and_conditions_of_purchase.pdf?lang=en-US",
+   "kind": "Policy",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/terms-and-conditions/",
+   "chunks": 6
+  },
+  {
+   "documentId": "666c6f362ff2d731e6bfd34e8105f02c34ca839a4643189a2d24128ca03ca747",
+   "title": "AE Terms & Conditions of Sales and Services",
+   "url": "https://www.advancedenergy.com/getattachment/1cb3394e-e1f5-4730-b8ba-457b4384064e/AEIS-Terms-and-Conditions-of-Sales-and-Services.pdf?lang=en-us",
+   "kind": "Policy",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/terms-and-conditions/",
+   "chunks": 13
+  },
+  {
+   "documentId": "29c1df02645b4fdba7a0d893dde9bd75ee077d142472232d280b74ee6b5fcbd6",
+   "title": "String Inverter Repair Services LLC Terms & Conditions of Sales and Services",
+   "url": "https://www.advancedenergy.com/getattachment/8b5a6cc4-fe92-44c7-8792-047446f15580/en-legal-solar-terms-cond-of-sale_1.pdf?lang=en-US",
+   "kind": "Policy",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/terms-and-conditions/",
+   "chunks": 9
+  },
+  {
+   "documentId": "0bfbe90b114138da905fe1a6f634c5b765e5dfde54174e6ece7de05ebd0539f2",
+   "title": "Integrity At Our Core AE Code of Ethical Conduct",
+   "url": "https://www.advancedenergy.com/getattachment/6d8dd83a-914f-4359-aa01-7ca4800d47bf/ENGLISH-Integrity-At-Our-Core-AE-Code-of-Ethical-Conduct-External-2026.pdf?lang=en-US",
+   "kind": "Policy",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/code-of-conduct/",
+   "chunks": 24
+  },
+  {
+   "documentId": "21f1edb592ac157df62a7e3de47197421a4df9ebb5468503b97b1e22e7863821",
+   "title": "Quality Policy Poster 2026",
+   "url": "https://www.advancedenergy.com/getmedia/2338d014-2305-45da-9267-ca335a758251/Quality-Policy-Poster-2026.pdf",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/corporate-quality/",
+   "chunks": 1
+  },
+  {
+   "documentId": "2e45eaa12cbf739f2780babb70e459c41bd3117c61a3576b5380803e2d9c5e36",
+   "title": "Advanced Energy ISO 9001 certificate (Cavite, Philippines)",
+   "url": "https://www.advancedenergy.com/getattachment/a034fb69-6bf3-4307-9c5f-e65de4ab28f0/9001_Multi-site_certificate.pdf",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 2
+  },
+  {
+   "documentId": "f474a44dee83f6bcc34a56ae46010d44ffff0246a0b6dec7cb155c2e9b863b14",
+   "title": "Advanced Energy ISO 13485 certificate (Cavite, PhilippinesLaguna, Philippines)",
+   "url": "https://www.advancedenergy.com/getattachment/f8a2ddac-ef05-4161-852b-9753002a8669/ISO13485-2016-Certificate-2026-2029.pdf",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 2
+  },
+  {
+   "documentId": "2d9d9bb7f5f48725942410a810049704353ae851213ec3c72087eee787034184",
+   "title": "Advanced Energy ISO 14001 certificate (Cavite, Philippines Laguna, Philippines Penang, Malaysia Sin)",
+   "url": "https://www.advancedenergy.com/getattachment/cbb629be-4bdd-4648-b997-557879fb9336/ISO_14001_Multi-Site_Certificate.pdf",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 2
+  },
+  {
+   "documentId": "ea45f18369769692e484ae5262eec026aa8b0f03fa0ecd1e5c6769b959ba8a15",
+   "title": "Advanced Energy ISO 45001 certificate (Cavite, Philippines Laguna, Philippines Penang, Malaysia Sin)",
+   "url": "https://www.advancedenergy.com/getattachment/6aeeca3e-ac9e-46ad-bb59-13fc45c8bd3c/ISO_45001_Multi-Site_Certificate.pdf",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 2
+  },
+  {
+   "documentId": "a4b9369343a7eec5a792b4550807804dd59b32d6d30507386d337537de27fc1f",
+   "title": "Advanced Energy ISO 9001 certificate (Raunheim, Germany)",
+   "url": "https://www.advancedenergy.com/getattachment/30207359-df96-44f4-bdf8-bc15fd06aad4/ISO_9001_20290316_EN.PDF",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 1
+  },
+  {
+   "documentId": "f5d0c631e4a5ca87f069b5355ef67a6bbc109160583003982cdb7625718ad31b",
+   "title": "Advanced Energy ISO 9001 certificate (Eden Prairie, United States)",
+   "url": "https://www.advancedenergy.com/getattachment/27af9f4a-85ce-4d30-8f55-40d471724202/ISO-9001-2015_EDE.pdf",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 1
+  },
+  {
+   "documentId": "b80e544ab7905a1d0cfe3a9f1c12c3183eac8861e8e222a191ef37e489a36e97",
+   "title": "Advanced Energy ISO certificate (Fort Collins, United States)",
+   "url": "https://www.advancedenergy.com/getattachment/6e853ce1-b72e-4cd8-b5ca-b83857bb85fd/ADVANCED-ENERGY-INDUSTRIES-20016780-Final-Certificate.pdf",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 1
+  },
+  {
+   "documentId": "8b6366bdfce30299d1610693c24ef3e34826f1780ee352b7a85f4b0600096b51",
+   "title": "Advanced Energy ISO 9001 certificate (Mexicali, Mexico)",
+   "url": "https://www.advancedenergy.com/getattachment/2e7626b9-9423-443a-a742-e0309ad7169e/SL-Power-ISO-9001-186767-241127-Certificate.pdf",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 2
+  },
+  {
+   "documentId": "db4030f475474d950a3251189c410222b21533fa7323e812cac7460705dd6331",
+   "title": "Advanced Energy ISO 9001 certificate (Vancouver, United States)",
+   "url": "https://www.advancedenergy.com/getattachment/8c5ac41e-13c4-483b-b64e-ce7da68a886f/ISO-9001-2015-Vancouver.pdf",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 1
+  },
+  {
+   "documentId": "1873c3cbea5dfcf90302c3acb7c38449e78aa9b9c980eee6a39db24f326390d6",
+   "title": "Advanced Energy ISO 13485 certificate (Mexicali, Mexico)",
+   "url": "https://www.advancedenergy.com/getattachment/ed3ee1eb-eb3d-49a2-8a5c-9192123600de/SL-Power-ISO-13485-13171-241127-Certificate.pdf",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 2
+  },
+  {
+   "documentId": "4bd90b34178997b4e8d12e3c3dffe60ae6ecf91c530374beca999c4dd8c2f721",
+   "title": "Advanced Energy ISO 14001 certificate (Mexicali, Mexico)",
+   "url": "https://www.advancedenergy.com/getattachment/588dd3a7-fa61-4a26-b36e-ea3f28d5c85b/ISO_14001_Multi-Site_Certificate.pdf",
+   "kind": "Quality",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/ae-iso-accreditations-and-certificates/",
+   "chunks": 2
+  },
+  {
+   "documentId": "28cd3d9009a2abc09f9c1b478079c4089d3cc1044440eb91b4e6e23951d0f4d7",
+   "title": "AE 2026 Sustainability Report Final",
+   "url": "https://www.advancedenergy.com/getmedia/6b032f59-9966-47d9-b02d-93ab6b909d08/AE_2026_Sustainability_Report_Final.pdf",
+   "kind": "Sustainability",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/sustainability/",
+   "chunks": 65
+  },
+  {
+   "documentId": "64cb610feeb80ab1ee816bb20a613bb27fb2642d3e2f012a6b4d99b23b7bf086",
+   "title": "Slavery and Human Trafficking Statement",
+   "url": "https://www.advancedenergy.com/getattachment/4fd9de86-ecd7-4a7a-9485-b0e8bba7c99e/Slavery-and-Human-Trafficking-Statement-2026.pdf?lang=en-us",
+   "kind": "Sustainability",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/sustainability/",
+   "chunks": 7
+  },
+  {
+   "documentId": "39b0fa1be186eff64ddc96562db5db1b75481c5b126ebdbc113abcd5a6ab2796",
+   "title": "Responsible Minerals Sourcing Policy",
+   "url": "https://www.advancedenergy.com/getmedia/2f2c3278-9ae5-4e7e-8b2c-1b101f775036/Responsible-Minerals-Sourcing-Policy.pdf",
+   "kind": "Sustainability",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/sustainability/",
+   "chunks": 2
+  },
+  {
+   "documentId": "203db74b2472bf8fed6c22d1f9bb5669668d7757db5887368d197dab3a007149",
+   "title": "Environmental, Health & Safety (EHS) Policy",
+   "url": "https://www.advancedenergy.com/getmedia/9e0485e0-8e65-4466-9840-dadb10fe7b8e/Environmental-Health-Safety-Policy-v10-29-24.pdf",
+   "kind": "Sustainability",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/sustainability/",
+   "chunks": 2
+  },
+  {
+   "documentId": "00f8fe15c6a06721d3a5504ccdd0afa947af4bcb3280d35107589c2e7554117d",
+   "title": "Slavery and Human Trafficking Statement",
+   "url": "https://www.advancedenergy.com/getmedia/81ecbc4e-fbe8-43ee-8c08-57f8b2ee2d5d/Slavery-and-Human-Trafficking-Statement-2026.pdf",
+   "kind": "Sustainability",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/sustainability/",
+   "chunks": 7
+  },
+  {
+   "documentId": "be7c28d202fb11a1d958b3046e05302b6a5f551b9f31653da5e4c987b32bdd3f",
+   "title": "Conflict Minerals Disclosures on Form SD",
+   "url": "https://www.advancedenergy.com/getmedia/4516986a-b7e5-4041-9f7a-ad37a9b086ac/Conflict-Minerals-Disclosures.pdf",
+   "kind": "Sustainability",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/sustainability/",
+   "chunks": 7
+  },
+  {
+   "documentId": "67287741a6dc359c696e1c61b91dcbc9a13928e3f19c3cc876aefa39cc10a66f",
+   "title": "GeoSafe Geothermal Fluid",
+   "url": "https://www.advancedenergy.com/getmedia/e4e17ff9-ef14-45fc-ba59-e40b3e5076bf/geosafe-geothermal-fluid-sds.pdf",
+   "kind": "Sustainability",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/sustainability/",
+   "chunks": 23
+  },
+  {
+   "documentId": "d4f51d0af263081d58e15a3cbd1c2056cac7f4d2fab0fef0d3074f64c4fdc91e",
+   "title": "CX10 Conditions of Acceptability",
+   "url": "https://www.advancedenergy.com/getmedia/5a3b4554-354c-4889-8b18-1e32d0724877/en-lv-cx10-conditions-of-acceptability.pdf",
+   "kind": "Sustainability",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/sustainability/",
+   "chunks": 8
+  },
+  {
+   "documentId": "3251c417155366c0b5c5d78ca1fef8e53f6522fb5923ea5c4c18145c2edf4f07",
+   "title": "Product Quality Assurance Notification",
+   "url": "https://www.advancedenergy.com/getmedia/dc967c78-b80f-488e-879b-dba90784fb65/PQAN-2.pdf",
+   "kind": "Sustainability",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/about/sustainability/",
+   "chunks": 2
+  },
+  {
+   "documentId": "69e1d13a0b083f54ccfdb408be24dfce6b577ac5863bb941c93a3e1d2b373277",
+   "title": "2023 ESG Brochure",
+   "url": "https://www.advancedenergy.com/getmedia/a8281222-60c6-47d8-9a0e-66acdbaa7f48/2023-ESG-Brochure.pdf",
+   "kind": "Sustainability",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/sustainability-reports/",
+   "chunks": 23
+  },
+  {
+   "documentId": "a79f14a2fdf1fd0b7d16bd153b8817c60befc2bded44ca6a2e9300c2a383998e",
+   "title": "2024 ESG Brochure",
+   "url": "https://www.advancedenergy.com/getmedia/815d296c-dfd5-4d56-92ed-c03df442bdf2/ESG-Brochure-2024-vF-Latest-Version.pdf",
+   "kind": "Sustainability",
+   "pdf": true,
+   "sourcePage": "https://www.advancedenergy.com/en-us/sustainability-reports/",
+   "chunks": 27
+  }
+ ]
+}

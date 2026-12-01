@@ -4202,6 +4202,38 @@ main { overflow: visible; }
   color: #334155;
 }
 
+/* Wide tables (requirement-match tables with 3-4 product columns): the answer body's
+   overflow-wrap:anywhere let every cell shrink to one character, so columns turned
+   into vertical letter strips. Cells wrap only at word boundaries, keep a readable
+   minimum width, and the table scrolls sideways instead of squeezing. */
+.ae-turn-ai-body table,
+.ae-stream-md table {
+  display: block;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.ae-turn-ai-body .smd-table-wrapper,
+.ae-stream-md .smd-table-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.ae-turn-ai-body th,
+.ae-turn-ai-body td,
+.ae-stream-md th,
+.ae-stream-md td {
+  overflow-wrap: normal;
+  word-break: normal;
+  min-width: 110px;
+  max-width: 320px;
+  vertical-align: top;
+}
+.ae-turn-ai-body th:first-child,
+.ae-turn-ai-body td:first-child,
+.ae-stream-md th:first-child,
+.ae-stream-md td:first-child {
+  min-width: 150px;
+}
+
 .ae-turn-ai-body td:last-child,
 .ae-stream-md td:last-child {
   border-right: none;
@@ -7779,3 +7811,9 @@ main { overflow: visible; }
   letter-spacing: 0.04em;
   color: var(--ae-accent);
 }
+
+/* Market pricing widget: one row per supplier; suppliers without the part are muted. */
+.ae-market-widget .ae-market-breaks { white-space: normal; min-width: 220px; max-width: 360px; }
+.ae-market-widget tr.ae-market-row-na td { color: #94a3b8; }
+.ae-market-widget tr.ae-market-row-na td:first-child a { color: #c2410c; opacity: 0.8; }
+.ae-market-widget p.ae-market-note { margin: 6px 0 0; }

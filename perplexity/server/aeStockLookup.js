@@ -37,8 +37,14 @@ export function isStockOrPriceQuestion(text = "") {
 }
 
 const fmtInt = (n) => Number(n).toLocaleString("en-US");
-const fmtMoney = (p, currency = "USD") =>
-  `${currency === "USD" ? "$" : ""}${Number(p).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}${currency === "USD" ? "" : ` ${currency}`}`;
+// "USD 155.95", never "$155.95": the chat's markdown renderer reads "$…$" as inline math —
+// the dollar signs vanished and the In stock / On order columns collapsed. Two decimals
+// (DigiKey sends 160.442 / 150.6468); four only below 1 for cheap parts.
+const fmtMoney = (p, currency = "USD") => {
+  const n = Number(p);
+  const digits = Math.abs(n) < 1 ? 4 : 2;
+  return `${currency || "USD"} ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: digits })}`;
+};
 
 function fmtDate(iso = "") {
   const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
@@ -75,8 +81,8 @@ export function exactListings(result, partNumber, profile = currentRagProfile())
 
 function priceCell(l) {
   if (!l.priceBreaks?.length) return "—";
-  return l.priceBreaks
-    .slice(0, 4)
+  return [...l.priceBreaks]
+    .sort((a, b) => a.quantity - b.quantity)
     .map((t) => `${fmtInt(t.quantity)}+: ${fmtMoney(t.price, t.currency)}`)
     .join(" · ");
 }
@@ -106,6 +112,79 @@ export function variantListings(result, partNumber, profile = currentRagProfile(
       mpnKey(l.manufacturerPartNumber) !== key &&
       (l.inStock != null || l.priceBreaks?.length || l.onOrder?.length)
   );
+}
+
+/**
+ * Two tables instead of one cramped row per distributor (user, 2026-12-01):
+ *  1. Stock & availability — distributor, part number, in stock, on order, lead time,
+ *     lifecycle, MOQ (every listing, no cap);
+ *  2. Price breaks — one row per order quantity, one column per listing, the lowest
+ *     price of each row in bold. Many listings (variant searches) → long format instead.
+ */
+function listingLabel(l, rows) {
+  const sameDist = rows.filter((r) => r.distributor === l.distributor).length > 1;
+  return sameDist ? `${l.distributor} ${l.manufacturerPartNumber}` : l.distributor;
+}
+
+export function stockAndPriceTables(rows = [], { showPart = false } = {}) {
+  const out = [];
+  out.push("### Stock & availability", "");
+  out.push("| Distributor | Part number | In stock | On order | Lead time | Lifecycle | MOQ |");
+  out.push("|---|---|---|---|---|---|---|");
+  for (const l of rows) {
+    const dist = l.url ? `[${l.distributor}](${l.url})` : l.distributor;
+    const stock = l.inStock != null ? (l.inStock > 0 ? fmtInt(l.inStock) : "0 — not in stock") : l.availabilityText || "Not published";
+    const lead = /^0\s*(days?|weeks?)?$/i.test(String(l.leadTime || "").trim()) ? "" : l.leadTime;
+    out.push(
+      `| ${dist} | ${l.manufacturerPartNumber || "—"} | ${stock} | ${onOrderCell(l)} | ${lead || "Not published"} | ${l.lifecycle || "Not published"} | ${l.minimumOrder ? fmtInt(l.minimumOrder) : "Not published"} |`
+    );
+  }
+  const priced = rows.filter((l) => l.priceBreaks?.length);
+  out.push("", "### Price breaks (per unit)", "");
+  if (!priced.length) {
+    out.push("No distributor published a price for this part.");
+    return out;
+  }
+  const qtys = [...new Set(priced.flatMap((l) => l.priceBreaks.map((t) => Number(t.quantity))))].sort((a, b) => a - b);
+  if (priced.length <= 4) {
+    out.push(`| Order quantity | ${priced.map((l) => listingLabel(l, priced)).join(" | ")} |`);
+    out.push(`|---|${priced.map(() => "---").join("|")}|`);
+    for (const q of qtys) {
+      const cells = priced.map((l) => l.priceBreaks.find((t) => Number(t.quantity) === q) || null);
+      const prices = cells.filter(Boolean).map((t) => t.price);
+      const low = prices.length > 1 ? Math.min(...prices) : null;
+      out.push(
+        `| ${fmtInt(q)}+ | ${cells
+          .map((t) => (t ? (low != null && t.price === low ? `**${fmtMoney(t.price, t.currency)}**` : fmtMoney(t.price, t.currency)) : "—"))
+          .join(" | ")} |`
+      );
+    }
+    if (priced.length > 1) out.push("", "*Bold = lowest price at that quantity. \"—\" = that distributor has no price break at this quantity (its previous break applies).*");
+  } else {
+    // Many listings (variants): one row per listing, one column per order quantity.
+    // Up to 7 quantity columns (most common breaks); any other breaks in the last column.
+    const freq = new Map();
+    for (const l of priced) for (const t of l.priceBreaks) freq.set(Number(t.quantity), (freq.get(Number(t.quantity)) || 0) + 1);
+    const cols = qtys.length <= 7 ? qtys : [...freq.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 7).map(([q]) => q).sort((a, b) => a - b);
+    const other = qtys.length > cols.length;
+    const low = new Map(cols.map((q) => [q, Math.min(...priced.map((l) => l.priceBreaks.find((t) => Number(t.quantity) === q)?.price).filter((v) => Number.isFinite(v)))]));
+    out.push(`| Part number | Distributor | ${cols.map((q) => `${fmtInt(q)}+`).join(" | ")}${other ? " | Other breaks" : ""} |`);
+    out.push(`|---|---|${cols.map(() => "---").join("|")}${other ? "|---" : ""}|`);
+    for (const l of priced) {
+      const cells = cols.map((q) => {
+        const t = l.priceBreaks.find((x) => Number(x.quantity) === q);
+        if (!t) return "—";
+        const v = fmtMoney(t.price, t.currency);
+        return t.price === low.get(q) && priced.length > 1 ? `**${v}**` : v;
+      });
+      const rest = other
+        ? ` | ${l.priceBreaks.filter((t) => !cols.includes(Number(t.quantity))).sort((a, b) => a.quantity - b.quantity).map((t) => `${fmtInt(t.quantity)}+: ${fmtMoney(t.price, t.currency)}`).join(" · ") || "—"}`
+        : "";
+      out.push(`| ${l.manufacturerPartNumber} | ${l.distributor} | ${cells.join(" | ")}${rest} |`);
+    }
+    out.push("", "*Bold = lowest price in that quantity column. \"—\" = no price break at that quantity.*");
+  }
+  return out;
 }
 
 function stockTable(rows, { showPart = false } = {}) {
@@ -302,7 +381,7 @@ export function buildStockAnswer(partNumber, result, profile = currentRagProfile
     );
     out.push(...distributorFocusLines(question, variants));
     out.push(`## Live distributor stock`, `*Checked ${checked}*`, "");
-    out.push(...stockTable(variants, { showPart: true }));
+    out.push(...stockAndPriceTables(variants, { showPart: true }));
     out.push(
       "",
       `Distributor searches return a limited number of variants; ask for a full part number (e.g. **${variants[0].manufacturerPartNumber}**) for its exact stock, or see all variants on the [${profile.brand} ${productUrl ? "product page" : "website"}](${brandPage}).`
@@ -311,7 +390,7 @@ export function buildStockAnswer(partNumber, result, profile = currentRagProfile
     out.push(
       `I could not find **${partNumber}** at the connected distributors (${providers.join(", ") || "none configured"}) as of ${checked}.`
     );
-    const near = (result?.listings || []).filter((l) => brandMatches(l, profile)).slice(0, 3);
+    const near = (result?.listings || []).filter((l) => brandMatches(l, profile));
     if (near.length) {
       out.push("", "Closest listings returned:");
       for (const l of near) out.push(`- **${l.manufacturerPartNumber}** — ${l.distributor}: ${l.inStock != null ? `${fmtInt(l.inStock)} in stock` : "stock not published"}${l.url ? ` · [view](${l.url})` : ""}`);
@@ -323,14 +402,19 @@ export function buildStockAnswer(partNumber, result, profile = currentRagProfile
     const lead = exact.map((l) => l.leadTime).find(Boolean);
     const headline =
       total > 0
-        ? `**${partNumber}** is **in stock**: ${fmtInt(total)} unit${total === 1 ? "" : "s"} available at ${exact.filter((l) => l.inStock > 0).map((l) => l.distributor).join(", ")}.`
+        ? `**${partNumber}** is **in stock** — ${exact
+            .filter((l) => l.inStock > 0)
+            .map((l) => `${fmtInt(l.inStock)} at ${l.distributor}`)
+            .join(", ")}${exact.filter((l) => l.inStock > 0).length > 1 ? ` (${fmtInt(total)} in total)` : ""}.${
+            exact.some((l) => !(l.inStock > 0)) ? ` Not in stock at: ${exact.filter((l) => !(l.inStock > 0)).map((l) => l.distributor).join(", ")}.` : ""
+          }`
         : `**${partNumber}** is **not in stock** at the connected distributors right now${inbound ? ` — ${fmtInt(inbound)} unit${inbound === 1 ? "" : "s"} on order` : ""}${lead ? `; factory lead time ${lead}` : ""}.`;
     // "how much for 200?" → computed cost first; the headline / focus lines would repeat the last answer.
     const cost = quantityCostLines(question, exact, parseOrderQuantity(question, partNumber));
     if (cost.length) out.push(...cost);
     else out.push(headline, "", ...distributorFocusLines(question, exact));
     out.push(`## Live distributor stock`, `*Checked ${checked}*`, "");
-    out.push(...stockTable(exact));
+    out.push(...stockAndPriceTables(exact));
     out.push("");
     out.push(
       `Stock and prices change constantly; figures are exactly what the distributor APIs reported at check time. Other authorised ${profile.brand} distributors may hold stock — see the [${profile.brand} ${productUrl ? "product page" : "website"}](${brandPage}) (Buy / Check stock) or request a quote there.`

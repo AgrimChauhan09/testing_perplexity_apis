@@ -202,6 +202,17 @@ import { applyLittelfuseRequirementCheck, dropFailedSelectionRows, isSelfContain
 import { addLittelfusePartNumberLine, addLittelfusePartNumbers } from "./lfPartNumbers.js";
 import { liveLittelfuseUrl, rewriteLittelfuseLinks } from "./lfUrls.js";
 import { answerAeStockTurn, resolveStockPartNumber } from "./aeStockLookup.js";
+import { answerAeEolTurn } from "./aeEolLookup.js";
+import { isAePolicyQuestion } from "./aeMilvusRag.js";
+import { aeFinderEvidence, aeFinderWriterBlock, findAeProducts, isAeRecommendationTurn, renderAeFinderSummary } from "./aeProductFinder.js";
+import { AE_OFFICIAL_SOURCES_RULES, aeExactCrossReference, productPageRow, productPagesForTurn } from "./aeProductPages.js";
+
+const AE_POLICY_TURN_INSTRUCTIONS =
+  "POLICY / SUPPORT QUESTION: answer only from the Advanced Energy website pages and policy documents in the sources (terms and conditions, RMA / service pages, quality policy, ISO certificates, sustainability, code of conduct, EOL support). " +
+  "Quote periods, steps and conditions exactly as the document writes them, with the document name (and page for PDFs). When a document gives several cases (e.g. new / certified used or refurbished / exchange / repaired products), list every case with its own value — never report only one. " +
+  "AE Terms & Conditions of SALE (and Sales and Services) state what AE gives its customers (warranty, returns, remedies). AE Terms & Conditions of PURCHASE state what AE requires from its own SUPPLIERS — never present a purchase-terms clause as a customer entitlement. " +
+  "Documents of \"String Inverter Repair Services LLC\" apply only to that AE solar-inverter repair business: use them only when the question is about solar / string inverters, and name them as such. " +
+  "For how-to questions (RMA / repair, ordering, contacts, calibration) give the steps and point to the page. Do not add a \"What this means for your design\" section. If the sources do not state something, say it is not stated on the AE pages.";
 import { aeIntentClassifierEnabled, aeTurnStyleInstructions, classifyAeTurnWithLlm, LF_RESOURCE_QUESTION_RE } from "./aeIntentClassifier.js";
 import { buildCatalogFacts } from "./aeCatalogFacts.js";
 import { buildMillerCatalogBlock, millerPartsIn } from "./millerCatalog.js";
@@ -1394,6 +1405,10 @@ export async function streamProTierAnswer({
   let millerLead = ""; // Miller: catalogue short answer shown first (GaN / GaAs, max frequency)
   let lfNewTopicTurn = false; // Littelfuse: self-contained new question → writer sees no earlier turns
   let aeTurnInstructions = "";
+  let aePolicyTurn = false; // AE support / policy question (site pages + policy PDFs)
+  let aeFinderResult = null; // AE product recommendation (aeProductFinder.js)
+  let aeExactXref = null; // cross reference of a part that is itself a current AE product
+  let aeProductPageHits = []; // AE product pages of the named products (official evidence)
   let aeCatalogFactsBlock = ""; // aeCatalogFacts.js block (also grounding evidence)
   // AE_CONVERSATION_RULES=0 disables the zero-LLM greeting / goodbye / document rules.
   if (isDatasheetRagClient(clientConfig) && !/^(0|false|off|no)$/i.test(String(process.env.AE_CONVERSATION_RULES ?? "1").trim())) {
@@ -1430,6 +1445,22 @@ export async function streamProTierAnswer({
       isNarrowFollowUp = false;
       searchQuery = userQuery;
       console.info("[AE stock] " + JSON.stringify({ query: String(userQuery).slice(0, 120), part: stockTurn.partNumber }));
+    }
+  }
+  // Replacement / EOL / cross-reference turn naming a model of AE's End-of-Life
+  // Product Support database: answered from that table (aeEolLookup.js), no LLM —
+  // "Cross reference: F1109" said "replacement not named" although AE lists 2505A.
+  if (isDatasheetRagClient(clientConfig) && !rochesterConversationalAnswer) {
+    const eolTurn = answerAeEolTurn(userQuery, { toolMode: requestPayload?.tool_mode || "" });
+    if (eolTurn?.reply) {
+      aeDirect = true;
+      aeTurnKind = "eol_cross_reference";
+      rochesterConversationalAnswer = eolTurn.reply;
+      topicHint = "";
+      isFollowUp = false;
+      isNarrowFollowUp = false;
+      searchQuery = userQuery;
+      console.info("[AE EOL] " + JSON.stringify({ query: String(userQuery).slice(0, 120), models: eolTurn.records.map((r) => `${r.model}→${r.replacement || "none"}`), class: eolTurn.classification }));
     }
   }
   let pipelineCommerceQuery = "";
@@ -1574,6 +1605,60 @@ export async function streamProTierAnswer({
       }
     } catch (err) {
       console.warn("[AE catalog facts] skipped:", err?.message || err);
+    }
+  }
+  // AE product recommendation: requirements → catalogue candidates of the asked
+  // category → datasheet verification (aeProductFinder.js). The ranking is binding for
+  // the writer, the evidence is the candidates' own datasheets, and the server's
+  // verdict + requirement table is put above the answer.
+  if (
+    advancedEnergy &&
+    currentRagProfile().id === "ae" &&
+    !rochesterConversationalAnswer &&
+    !aeFinderResult &&
+    isAeRecommendationTurn(userQuery, aeIntent, requestPayload?.tool_mode || "")
+  ) {
+    try {
+      const finderQuery = aeIntent?.standaloneQuery && aeIntent.isFollowUp ? aeIntent.standaloneQuery : userQuery;
+      const found = await findAeProducts(finderQuery);
+      if (found?.ranked?.length) {
+        aeFinderResult = found;
+        aeTurnInstructions = `${aeTurnInstructions || ""}\n${aeFinderWriterBlock(found)}`.trim();
+        console.info(
+          "[AE finder] " +
+            JSON.stringify({
+              query: String(finderQuery).slice(0, 140),
+              category: found.req.category?.key || null,
+              best: found.best ? found.best.page.seriesTitle : null,
+              full: found.full.map((c) => c.page.seriesTitle),
+              ranked: found.ranked.map((c) => `${c.page.seriesTitle}:${c.met}/${c.checks.length}`),
+            })
+        );
+      }
+    } catch (err) {
+      console.warn("[AE finder] skipped:", err?.message || err);
+    }
+  }
+  // AE support / policy question (warranty, RMA, T&C, quality, ISO …): evidence is the
+  // crawled advancedenergy.com pages + policy PDFs, not datasheets — writer rules for them.
+  if (advancedEnergy && currentRagProfile().id === "ae" && !rochesterConversationalAnswer && isAePolicyQuestion(userQuery, aeIntent)) {
+    aeTurnInstructions = `${aeTurnInstructions || ""}\n${AE_POLICY_TURN_INSTRUCTIONS}`.trim();
+    aePolicyTurn = true;
+  }
+  // AE product pages are official sources too (aeProductPages.js): the named products'
+  // pages join the evidence, and a cross reference of a part that IS a current AE
+  // product gets a server header ("Drop-in / exact current AE product match").
+  if (advancedEnergy && currentRagProfile().id === "ae" && !rochesterConversationalAnswer && !aePolicyTurn) {
+    try {
+      aeExactXref = aeExactCrossReference(userQuery, { toolMode: requestPayload?.tool_mode || "", products: aeIntent?.products || [] });
+      aeProductPageHits = productPagesForTurn(searchQuery || userQuery, aeIntent?.products || []);
+      if (aeExactXref) aeTurnInstructions = `${aeTurnInstructions || ""}\n${aeExactXref.instructions}`.trim();
+      else if (aeProductPageHits.length) aeTurnInstructions = `${aeTurnInstructions || ""}\n${AE_OFFICIAL_SOURCES_RULES}`.trim();
+      if (aeProductPageHits.length || aeExactXref) {
+        console.info("[AE product pages] " + JSON.stringify({ query: String(userQuery).slice(0, 120), pages: aeProductPageHits.map((h) => `${h.page.name}:${h.page.status}`), exactCrossRef: aeExactXref?.label || null }));
+      }
+    } catch (err) {
+      console.warn("[AE product pages] skipped:", err?.message || err);
     }
   }
   // Miller MMIC: requirement matching against the millermmic.com catalogue, part identity
@@ -2225,7 +2310,10 @@ export async function streamProTierAnswer({
   let lfResourceRows = [];
   const aeMilvusLookup =
     aeRetrievalMode === "milvus_rag" && !rochesterConversationalAnswer
-      ? aeIntent?.intent === "comparison" && aeIntent.products.length >= 2
+      ? aeFinderResult
+        ? // recommendation turn: the verified candidates' own datasheets are the evidence
+          aeFinderEvidence(aeFinderResult, searchQuery || userQuery)
+        : aeIntent?.intent === "comparison" && aeIntent.products.length >= 2
         ? searchAeComparisonMilvus(aeIntent.products, searchQuery || userQuery)
         : millerCandidateParts.length && !(aeIntent?.products || []).length
           ? // Miller selection turn: the catalogue-matched parts' own datasheets are the evidence
@@ -2240,6 +2328,9 @@ export async function streamProTierAnswer({
               currentRagProfile().id === "littelfuse" && !(aeIntent?.products || []).length ? aeIntent?.searchFacets || [] : [],
             // Littelfuse resource questions: search the ingested application notes / white papers / guides first.
             resourceQuestion: currentRagProfile().id === "littelfuse" && LF_RESOURCE_QUESTION_RE.test(lfResourceQuery),
+            // AE support / policy / company questions: the crawled advancedenergy.com pages
+            // + policy PDFs (warranty, T&C, RMA, quality, ISO …) are searched first.
+            policyQuestion: currentRagProfile().id === "ae" && isAePolicyQuestion(userQuery, aeIntent),
           })
       : Promise.resolve(null);
   let aeMilvusOut = null;
@@ -3084,6 +3175,12 @@ export async function streamProTierAnswer({
     searchResults = [...catalogResults, ...searchResults];
     if (advancedEnergy) {
       aeMilvusOut = await aeMilvusLookup;
+      // Named products' AE product pages first (product-level claims: GaN, PD3.0, MOPP, Level VII, lifecycle).
+      if (aeProductPageHits.length && aeRetrievalMode === "milvus_rag") {
+        const pageRows = aeProductPageHits.map((h) => productPageRow(h.page));
+        const have = new Set(pageRows.map((r) => r.url));
+        aeMilvusOut = { ...(aeMilvusOut || {}), rows: [...pageRows, ...((aeMilvusOut?.rows || []).filter((r) => !have.has(r.url)))] };
+      }
       aeSpecOut = await aeSpecLookup;
       if (aeMilvusOut?.rows?.length) searchResults = [...aeMilvusOut.rows, ...(searchResults || [])];
       // Littelfuse resource question: littelfuse.com pages first, then the datasheets.
@@ -3094,7 +3191,17 @@ export async function streamProTierAnswer({
       }
       // Pro fallback: no datasheet evidence in Milvus (timeout / not indexed) →
       // official advancedenergy.com pages via the Perplexity search API.
+      // AE Pro is RAG-only: the search API is a fallback for cross-reference turns
+      // only (policy / support pages are in Milvus now). AE_WEB_FALLBACK=all restores
+      // the fallback for every AE Pro turn; other profiles keep it.
+      const aeWebFallbackScope = String(process.env.AE_WEB_FALLBACK ?? "cross_reference").trim().toLowerCase();
+      const aeCrossRefTurn =
+        requestPayload?.tool_mode === "cross_reference" || /\bcross[-\s]?ref\w*|\b(?:equivalent|alternative|replacement|substitute)\s+(?:for|to|of)\b/i.test(String(userQuery || ""));
+      const webFallbackAllowed =
+        currentRagProfile().id !== "ae" ||
+        (!/^(0|false|off|no)$/.test(aeWebFallbackScope) && (aeWebFallbackScope === "all" || aeCrossRefTurn));
       if (
+        webFallbackAllowed &&
         aeRetrievalMode === "milvus_rag" &&
         aeMilvusLookup &&
         !aeMilvusOut?.rows?.length &&
@@ -3609,7 +3716,8 @@ export async function streamProTierAnswer({
   // in the evidence are removed) — same hold + progressive replay as Rochester.
   // (Only on the OpenAI-compatible writer path: it ends with display_text.)
   const aeGroundingCheck = advancedEnergy && useGroqSynthesis && !aeDirect && aeGroundingEnabled() && Boolean(aeMilvusOut?.rows?.length);
-  const holdClientStreamUntilFinalize = isRochester || aeGroundingCheck;
+  // A recommendation turn gets the server verdict prepended after synthesis: hold it too.
+  const holdClientStreamUntilFinalize = isRochester || aeGroundingCheck || Boolean(aeFinderResult) || Boolean(aeExactXref);
 
   if (rochesterDeterministicAnswer) {
     stopHeartbeat();
@@ -4194,6 +4302,31 @@ ${accumulatedText}`;
         .replace(/\s*\(littelfuse\.com\)\]/g, "]");
     }
     aeSourceUrls = officialSourceUrls(aeBlock);
+    // Policy answers: the writer still added "## What this means for your design" (a
+    // datasheet-answer habit) — it has no place under a warranty / RMA / ISO answer.
+    if (aePolicyTurn) {
+      accumulatedText = String(accumulatedText).replace(/\n#{1,3}\s*What this means for[^\n]*\n[\s\S]*?(?=\n#{1,3}\s|\s*$)/i, "\n");
+    }
+    // Recommendation: the server's verdict + requirement table first (after grounding,
+    // so its "Not published" / "Not met" cells are never rewritten), the writer's explanation after.
+    const finderSummary = aeFinderResult ? renderAeFinderSummary(aeFinderResult) : "";
+    if (finderSummary) accumulatedText = `${finderSummary}\n\n${String(accumulatedText).trim()}`;
+    // Exact AE product cross reference: server classification header first.
+    if (aeExactXref?.header) accumulatedText = `${aeExactXref.header}\n\n${String(accumulatedText).trim()}`;
+    // An unmatched "[" (copied from PDF text, e.g. "®/[EC/UL/EN60601-1") opens a link in
+    // the UI's streaming markdown parser that never closes: every following line
+    // collapsed into one paragraph. Drop "[" that has no "]" after it on the same line.
+    accumulatedText = String(accumulatedText)
+      .split("\n")
+      .map((line) => {
+        let out = "";
+        for (let i = 0; i < line.length; i++) {
+          if (line[i] === "[" && line.indexOf("]", i + 1) < 0) continue;
+          out += line[i];
+        }
+        return out;
+      })
+      .join("\n");
     if (aeBlock) {
       accumulatedText = rewriteMarkdownDatasheetLinksForBrowser(
         replaceAeOfficialSources(accumulatedText, aeBlock),
