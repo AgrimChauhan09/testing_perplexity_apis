@@ -327,7 +327,7 @@ export function resolveAeSystemPrompt(version = process.env.AE_SYSTEM_PROMPT_VER
 export const AE_ENGINEERING_SPEC_ACCURACY_RULES =
   "\n\nENGINEERING SPEC ACCURACY (mandatory for specification questions):\n" +
   "- Use exact values from the numbered search snippets / datasheet text — never write \"Not specified in the snippets\".\n" +
-  "- If a value is missing from the provided search results, write: \"Not specified in available Advanced Energy documentation.\"\n" +
+  "- A value that is missing from the provided search results is LEFT OUT — no table row / cell for it, never \"—\", \"N/A\", \"Not verified\" or a guess. Only when the user explicitly asked for that value, write once: \"Not specified in available Advanced Energy documentation.\"\n" +
   "- Do NOT add output voltages, SKUs, or ratings from a different AE series (e.g. do not add 15 V to LPP300 unless an LPP300‑15 SKU appears in the snippets).\n" +
   "- \"Minimum output current\" on catalog pages often means the lowest **maximum** current across models — NOT minimum load. State **minimum load: none required** when the datasheet says so.\n" +
   "- Always separate **module/PSU dimensions** from **system/enclosure** sizes; never mix another product family's enclosure with the module under discussion.\n" +
@@ -636,11 +636,27 @@ export function buildOpenAiChatPayload(
   return payload;
 }
 
+/** A cross-reference / equivalent / replacement question (typed, without the tool). */
+export function isAeCrossReferenceText(text = "") {
+  return /\bcross[-\s]?ref\w*|\bcross\s+(?:for|to|of)\b|\b(?:equivalent|alternative|replacement|substitute|counterpart|drop[-\s]?in)\b|\breplace\b|\bfind\s+(?:a|an|the)\s+cross\b/i.test(String(text || ""));
+}
+
+/**
+ * Max tier cross reference: the user gives a part (usually another manufacturer's) and wants
+ * the Advanced Energy cross parts. The Agent API researches the rest itself — it only needs to
+ * know what the feature is (it used to refuse: "not an AE part / source facts not verified").
+ */
+export const AE_AGENT_CROSS_REFERENCE_RULES =
+  "\n\nCROSS REFERENCE FEATURE (this turn): the user gives a part number, usually from another manufacturer. " +
+  "A non-AE part is expected here — do not refuse it. Research that part on the web, then return the Advanced Energy cross parts (equivalents) for it, " +
+  "with how closely each one matches and its key differences.\n";
+
 /** Agent API payload for deep research — domain-scoped web search via tool filters. */
-export function buildAeAgentPayload(requestPayload = {}, env = process.env) {
+export function buildAeAgentPayload(requestPayload = {}, env = process.env, { crossReference = false } = {}) {
   const incoming = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   const nonSystem = incoming.filter((m) => m && m.role !== "system");
-  const withPrompt = [{ role: "system", content: resolveAeSystemPromptForAgent() }, ...nonSystem];
+  const systemPrompt = resolveAeSystemPromptForAgent() + (crossReference ? AE_AGENT_CROSS_REFERENCE_RULES : "");
+  const withPrompt = [{ role: "system", content: systemPrompt }, ...nonSystem];
   const presetRaw = String(
     requestPayload.agent_preset || env.AE_AGENT_PRESET || "high"
   )
@@ -657,13 +673,13 @@ export function buildAeAgentPayload(requestPayload = {}, env = process.env) {
   const payload = {
     preset,
     input: buildAgentInputFromMessages(withPrompt),
-    instructions: resolveAeSystemPromptForAgent(),
+    instructions: systemPrompt,
     tools: [
       {
         type: "web_search",
-        filters: {
-          search_domain_filter: [...AE_DOMAINS],
-        },
+        // Cross reference: the competitor's datasheet lives on its manufacturer's / distributors'
+        // sites, so the search is open; the rules still restrict CANDIDATES to AE parts.
+        ...(crossReference ? {} : { filters: { search_domain_filter: [...AE_DOMAINS] } }),
         search_context_size: "high",
       },
     ],

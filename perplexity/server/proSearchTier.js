@@ -196,16 +196,24 @@ import {
 import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
 import { aeRequestedSeries, resolveAeRetrievalMode, searchAeComparisonMilvus, searchAeDatasheetsMilvus } from "./aeMilvusRag.js";
 import { aeGroundingEnabled, aeSpecRowsMissing, formatAeSpecRowsBlock, loadAeSpecRows, verifyAeAnswerGrounding } from "./aeSpecGrounding.js";
-import { buildAeNoEvidenceReply, classifyAeUserTurn, routeAeIntent } from "./aeConversation.js";
+import { aeDocumentsForModel, buildAeNoEvidenceReply, classifyAeUserTurn, routeAeIntent } from "./aeConversation.js";
 import { answerLittelfuseDocumentTurn, answerLittelfuseUnknownSeries } from "./lfDocumentTurns.js";
 import { applyLittelfuseRequirementCheck, dropFailedSelectionRows, isSelfContainedLfQuestion, reviseLittelfuseSelection, verifyLittelfuseSelectionRows } from "./lfRequirementCheck.js";
 import { addLittelfusePartNumberLine, addLittelfusePartNumbers } from "./lfPartNumbers.js";
 import { liveLittelfuseUrl, rewriteLittelfuseLinks } from "./lfUrls.js";
 import { answerAeStockTurn, resolveStockPartNumber } from "./aeStockLookup.js";
 import { answerAeEolTurn } from "./aeEolLookup.js";
+import {
+  aeCompetitorShortlist,
+  competitorEvidenceText,
+  competitorSpecProducts,
+  competitorSpecQuery,
+  competitorWriterBlock,
+  shortlistAsFinderResult,
+} from "./aeCompetitorXref.js";
 import { isAePolicyQuestion } from "./aeMilvusRag.js";
 import { aeFinderEvidence, aeFinderWriterBlock, findAeProducts, isAeRecommendationTurn, renderAeFinderSummary } from "./aeProductFinder.js";
-import { AE_OFFICIAL_SOURCES_RULES, aeExactCrossReference, productPageRow, productPagesForTurn } from "./aeProductPages.js";
+import { AE_OFFICIAL_SOURCES_RULES, aeExactCrossReference, productPageFor, productPageRow, productPagesForTurn } from "./aeProductPages.js";
 
 const AE_POLICY_TURN_INSTRUCTIONS =
   "POLICY / SUPPORT QUESTION: answer only from the Advanced Energy website pages and policy documents in the sources (terms and conditions, RMA / service pages, quality policy, ISO certificates, sustainability, code of conduct, EOL support). " +
@@ -1324,7 +1332,9 @@ export { answerLines as splitAnswerLinesForStream };
 async function writeProgressiveDeltas(res, text = "") {
   const lines = answerLines(text);
   const visible = lines.filter((l) => l.trim()).length || 1;
-  const delayMs = Math.max(40, Math.min(120, Math.floor(6000 / visible)));
+  // The answer is already complete here: the typing effect only adds wait time (a long
+  // cross reference took ~7 s at 6 s total) — keep it short.
+  const delayMs = Math.max(10, Math.min(60, Math.floor(1500 / visible)));
   for (const line of lines) {
     if (res.writableEnded || res.destroyed) return;
     res.write(`data: ${JSON.stringify(toSonarDeltaFrame(line))}\n\n`);
@@ -1408,6 +1418,7 @@ export async function streamProTierAnswer({
   let aePolicyTurn = false; // AE support / policy question (site pages + policy PDFs)
   let aeFinderResult = null; // AE product recommendation (aeProductFinder.js)
   let aeExactXref = null; // cross reference of a part that is itself a current AE product
+  let aeCompetitorSl = null; // competitor cross reference shortlist (aeCompetitorXref.js, light path)
   let aeProductPageHits = []; // AE product pages of the named products (official evidence)
   let aeCatalogFactsBlock = ""; // aeCatalogFacts.js block (also grounding evidence)
   // AE_CONVERSATION_RULES=0 disables the zero-LLM greeting / goodbye / document rules.
@@ -1451,7 +1462,11 @@ export async function streamProTierAnswer({
   // Product Support database: answered from that table (aeEolLookup.js), no LLM —
   // "Cross reference: F1109" said "replacement not named" although AE lists 2505A.
   if (isDatasheetRagClient(clientConfig) && !rochesterConversationalAnswer) {
-    const eolTurn = answerAeEolTurn(userQuery, { toolMode: requestPayload?.tool_mode || "" });
+    // Competitor turn: userQuery is the server's rewritten request with the competitor's specs
+    // ("… power convection w: 120 …") — "120" matched an EOL model and replaced the cross
+    // reference (TDK-Lambda CUS150M-12). Look up only the part the user named.
+    const competitorPart = requestPayload?.ae_competitor?.part || "";
+    const eolTurn = answerAeEolTurn(competitorPart ? `Cross reference: ${competitorPart}` : userQuery, { toolMode: requestPayload?.tool_mode || "" });
     if (eolTurn?.reply) {
       aeDirect = true;
       aeTurnKind = "eol_cross_reference";
@@ -1461,6 +1476,32 @@ export async function streamProTierAnswer({
       isNarrowFollowUp = false;
       searchQuery = userQuery;
       console.info("[AE EOL] " + JSON.stringify({ query: String(userQuery).slice(0, 120), models: eolTurn.records.map((r) => `${r.model}→${r.replacement || "none"}`), class: eolTurn.classification }));
+    }
+  }
+  // Cross reference of a COMPETITOR part (aeCompetitorXref.js): the middleware already ran ONE
+  // Perplexity Search API call + ONE extraction call (requestPayload.ae_competitor). Here the AE
+  // catalogue is filtered in code (category → input → cooling → voltage → power, datasheet regex
+  // hints from Milvus) and the normal RAG writer answers from the shortlisted datasheets.
+  if (isDatasheetRagClient(clientConfig) && !rochesterConversationalAnswer && currentRagProfile().id === "ae" && searchMode === "pro" && requestPayload?.ae_competitor?.fields) {
+    try {
+      aeCompetitorSl = await aeCompetitorShortlist(requestPayload.ae_competitor);
+      if (aeCompetitorSl) {
+        aeTurnKind = "competitor_cross_reference";
+        console.info(
+          "[AE competitor xref] " +
+            JSON.stringify({
+              part: requestPayload.ae_competitor.part,
+              category: aeCompetitorSl.ctx.cat,
+              input: aeCompetitorSl.ctx.inType,
+              cooling: aeCompetitorSl.ctx.cooling,
+              watts: aeCompetitorSl.ctx.watts,
+              volts: aeCompetitorSl.comp.fields.output_v?.v ?? null,
+              shortlist: aeCompetitorSl.cands.map((c) => `${c.page.name}:${c.status}`),
+            })
+        );
+      }
+    } catch (err) {
+      console.warn("[AE competitor xref] shortlist failed:", err?.message || err);
     }
   }
   let pipelineCommerceQuery = "";
@@ -1493,7 +1534,9 @@ export async function streamProTierAnswer({
   const threadUserParts = rochesterCommerceFollowUp ? collectUserIntroducedParts(messages) : [];
   // AE stage 2: one LLM call resolves intent, products and the standalone
   // query (it replaces the follow-up contextualizer below for AE turns).
-  if (advancedEnergy && !rochesterConversationalAnswer && aeIntentClassifierEnabled()) {
+  // Competitor cross reference: the shortlist, the evidence and the writer structure are
+  // already fixed — the classifier's ~3 s call changed nothing in that answer.
+  if (advancedEnergy && !rochesterConversationalAnswer && !aeCompetitorSl && aeIntentClassifierEnabled()) {
     aeIntent = await classifyAeTurnWithLlm({
       userQuery,
       messages,
@@ -1607,6 +1650,11 @@ export async function streamProTierAnswer({
       console.warn("[AE catalog facts] skipped:", err?.message || err);
     }
   }
+  // Competitor cross reference: binding shortlist + rules for the writer (after the style
+  // instructions above, which replace aeTurnInstructions).
+  // The cross-reference structure replaces the classifier's style instructions (they asked
+  // for a spec-summary layout: "the datasheet gives the following Type …").
+  if (aeCompetitorSl) aeTurnInstructions = competitorWriterBlock(aeCompetitorSl);
   // AE product recommendation: requirements → catalogue candidates of the asked
   // category → datasheet verification (aeProductFinder.js). The ranking is binding for
   // the writer, the evidence is the candidates' own datasheets, and the server's
@@ -1616,6 +1664,10 @@ export async function streamProTierAnswer({
     currentRagProfile().id === "ae" &&
     !rochesterConversationalAnswer &&
     !aeFinderResult &&
+    !aeCompetitorSl &&
+    // a cross-reference turn whose competitor lookup failed is still a cross reference —
+    // the finder answered "Full match: CSU1300AP" for LDA150W-12-R
+    requestPayload?.tool_mode !== "cross_reference" &&
     isAeRecommendationTurn(userQuery, aeIntent, requestPayload?.tool_mode || "")
   ) {
     try {
@@ -2313,6 +2365,9 @@ export async function streamProTierAnswer({
       ? aeFinderResult
         ? // recommendation turn: the verified candidates' own datasheets are the evidence
           aeFinderEvidence(aeFinderResult, searchQuery || userQuery)
+        : shortlistAsFinderResult(aeCompetitorSl)
+        ? // competitor cross reference: the shortlisted AE series' own datasheets are the evidence
+          aeFinderEvidence(shortlistAsFinderResult(aeCompetitorSl), searchQuery || userQuery, { perProduct: 4, products: 4 })
         : aeIntent?.intent === "comparison" && aeIntent.products.length >= 2
         ? searchAeComparisonMilvus(aeIntent.products, searchQuery || userQuery)
         : millerCandidateParts.length && !(aeIntent?.products || []).length
@@ -2336,7 +2391,11 @@ export async function streamProTierAnswer({
   let aeMilvusOut = null;
   // Structured spec rows from each product's own datasheet / TRN (aeSpecGrounding.js),
   // in parallel with the semantic search. Products: classifier first, regex fallback.
-  const aeSpecProducts = advancedEnergy
+  // Competitor cross reference: the shortlisted AE series (their whole datasheets, not
+  // just the top chunks — temperature / dimensions / approvals rows were missing).
+  const aeSpecProducts = aeCompetitorSl
+    ? competitorSpecProducts(aeCompetitorSl)
+    : advancedEnergy
     ? (aeIntent?.products?.length ? aeIntent.products : [aeRequestedSeries(searchQuery || userQuery)]).filter(Boolean)
     : [];
   const aeSpecTurn =
@@ -2345,9 +2404,11 @@ export async function streamProTierAnswer({
     !rochesterConversationalAnswer &&
     aeGroundingEnabled() &&
     aeSpecProducts.length > 0 &&
-    !["pinout", "datasheet", "troubleshooting", "out_of_scope", "conversational", "clarification_needed"].includes(aeIntent?.intent);
+    (Boolean(aeCompetitorSl) || !["pinout", "datasheet", "troubleshooting", "out_of_scope", "conversational", "clarification_needed"].includes(aeIntent?.intent));
   const aeSpecLookup = aeSpecTurn
-    ? loadAeSpecRows(aeSpecProducts, searchQuery || userQuery, { comparison: aeIntent?.intent === "comparison" || aeSpecProducts.length > 1 }).catch(() => null)
+    ? loadAeSpecRows(aeSpecProducts, aeCompetitorSl ? competitorSpecQuery(aeCompetitorSl) : searchQuery || userQuery, {
+        comparison: aeIntent?.intent === "comparison" || aeSpecProducts.length > 1,
+      }).catch(() => null)
     : Promise.resolve(null);
   let aeSpecOut = null;
 
@@ -3717,7 +3778,7 @@ export async function streamProTierAnswer({
   // (Only on the OpenAI-compatible writer path: it ends with display_text.)
   const aeGroundingCheck = advancedEnergy && useGroqSynthesis && !aeDirect && aeGroundingEnabled() && Boolean(aeMilvusOut?.rows?.length);
   // A recommendation turn gets the server verdict prepended after synthesis: hold it too.
-  const holdClientStreamUntilFinalize = isRochester || aeGroundingCheck || Boolean(aeFinderResult) || Boolean(aeExactXref);
+  const holdClientStreamUntilFinalize = isRochester || aeGroundingCheck || Boolean(aeFinderResult) || Boolean(aeExactXref) || Boolean(aeCompetitorSl);
 
   if (rochesterDeterministicAnswer) {
     stopHeartbeat();
@@ -4194,11 +4255,12 @@ export async function streamProTierAnswer({
         : aeSpecProducts;
     const grounded = verifyAeAnswerGrounding(accumulatedText, {
       // Catalogue facts (contact details, series identity) are evidence too.
-      evidenceText: aeCatalogFactsBlock ? `${searchBlock}\n${aeCatalogFactsBlock}` : searchBlock,
+      evidenceText: [searchBlock, aeCatalogFactsBlock, competitorEvidenceText(aeCompetitorSl)].filter(Boolean).join("\n"),
+      trustedText: competitorEvidenceText(aeCompetitorSl),
       rows: aeMilvusOut?.rows || [],
       products: groundingProducts,
       specByProduct: aeSpecOut?.products || null,
-      question: userQuery,
+      question: aeCompetitorSl ? "" : userQuery, // competitor turns: the rewritten query lists the COMPETITOR specs, not asked conditions
       undocumentedFeature: aeSpecRowsMissing(aeSpecOut),
     });
     if (grounded.text !== accumulatedText) {
@@ -4253,11 +4315,12 @@ ${accumulatedText}`;
           accumulatedText = again.changed.length ? dropFailedSelectionRows(again.text, again.changed) : again.text;
           if (aeGroundingCheck) {
             const regrounded = verifyAeAnswerGrounding(accumulatedText, {
-              evidenceText: aeCatalogFactsBlock ? `${searchBlock}\n${aeCatalogFactsBlock}` : searchBlock,
+              evidenceText: [searchBlock, aeCatalogFactsBlock, competitorEvidenceText(aeCompetitorSl)].filter(Boolean).join("\n"),
+              trustedText: competitorEvidenceText(aeCompetitorSl),
               rows: aeMilvusOut?.rows || [],
               products: aeSpecProducts,
               specByProduct: aeSpecOut?.products || null,
-              question: userQuery,
+              question: aeCompetitorSl ? "" : userQuery,
               undocumentedFeature: aeSpecRowsMissing(aeSpecOut),
             });
             accumulatedText = regrounded.text;
@@ -4291,7 +4354,9 @@ ${accumulatedText}`;
     }
     // Littelfuse resource pages are listed outside the datasheet cap (they are the answer).
     for (const r of lfResourceRows.slice(0, 4)) websiteLinks.push({ label: r.title.replace(/\s*\(littelfuse\.com\)$/i, ""), url: r.url });
-    let aeBlock = buildAeOfficialSources(searchResults || [], { extraLinks: websiteLinks });
+    // Competitor cross reference with no AE candidate: the retrieved pages are unrelated
+    // products (CSU2000ADC, SIL60C2 … for a CompactPCI part) — no "Official sources" list.
+    let aeBlock = aeCompetitorSl && !aeCompetitorSl.cands.length ? "" : buildAeOfficialSources(searchResults || [], { extraLinks: websiteLinks });
     // Resource question: the littelfuse.com resources answer it — list them first.
     if (aeBlock && lfResourceRows.length) {
       const resourceUrls = new Set(lfResourceRows.map((r) => r.url));
@@ -4405,6 +4470,9 @@ ${accumulatedText}`;
       accumulatedText = polishRagAnswer(accumulatedText, {
         part: String((aeSpecProducts || [])[0] || aeIntent?.products?.[0] || topicHint || "").trim(),
         lead: !aeDirect, // direct replies (document lists, verdicts) have their own first line
+        // competitor turns: userQuery is the server's rewritten request listing every spec
+        // name — not a parameter the user asked for
+        question: aeCompetitorSl ? "" : userQuery,
       });
     } catch (err) {
       console.warn("[answer polish] skipped:", err?.message || err);

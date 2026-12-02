@@ -59,6 +59,8 @@ export function aeEolLookupEnabled(env = process.env) {
  * EOL records of the models a text names: single tokens ("F1109", "LPT42-M",
  * "73-536-002") and 2–3 word names ("NAVIO MATCH NETWORK"). Exact model keys only.
  */
+const UNIT_WORD = /^(?:k?w|watts?|m?a|amps?|v|vac|vdc|volts?|mv|hz|khz|mhz|mm|cm|in|inch(?:es)?|°?c|°?f|%|lfm|cfm|ms|g|kg|years?)$/i;
+
 export function findEolRecords(text = "") {
   const { byKey } = eolIndex();
   if (!byKey.size) return [];
@@ -78,6 +80,9 @@ export function findEolRecords(text = "") {
     for (let i = 0; i + n <= words.length; i++) {
       const slice = words.slice(i, i + n);
       const k = keyOf(slice.join(""));
+      // a bare number followed by a unit is a rating, not a model ("120 W", "24 V", "85 VAC")
+      // (also "power convection w: 120" — the unit right before the number)
+      if (n === 1 && /^\d+(?:\.\d+)?$/.test(slice[0]) && (UNIT_WORD.test(words[i + 1] || "") || UNIT_WORD.test(words[i - 1] || ""))) continue;
       // single tokens need a digit (no plain English word is a model); multi-word names are long
       if (n === 1 ? /\d/.test(k) && k.length >= 3 : k.length >= 10 && /[a-z]/.test(k)) add(k);
     }

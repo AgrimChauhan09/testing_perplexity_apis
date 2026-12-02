@@ -72,6 +72,11 @@ export function productPageFor(model = "") {
   return null;
 }
 
+/** Every crawled AE series page (competitor cross reference filters the whole catalogue). */
+export function allProductPages() {
+  return aeProductPagesEnabled() ? index().pages : [];
+}
+
 /** Product page as plain evidence text (the same layout as its Milvus chunk). */
 export function productPageText(p) {
   return [

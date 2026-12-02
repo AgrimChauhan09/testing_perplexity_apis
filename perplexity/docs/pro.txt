@@ -1,0 +1,618 @@
+Give a Cross for LDA150W-12-R
+The closest Advanced Energy cross for LDA150W-12-R is the CINT1200 series, specifically the 12 V output model within that series. This series matches the competitor's open frame form factor, AC input range (90 to 264 VAC), and convection cooling with a convection power rating of 180 W, which exceeds the competitor's 150 W convection rating. The operating temperature range (-10°C to +70°C) also covers the competitor's -10°C to 60°C.
+
+Other AE candidates include the LU225 series and CINT1275 series, which also offer open frame AC input power supplies with convection cooling and 12 V outputs but have lower convection power ratings (150 W for LU225 and 180 W for CINT1275) and slightly different input voltage ranges or cooling conditions.
+
+Cross comparison
+Model	Output Voltage	Power at Convection (W)	Input Range (VAC)	Form Factor	Match and Key Differences
+LDA150W-12-R	12 V	150 W	85–264	Open frame	Competitor dimensions 75x37x222 mm, safety UL60950-1, CSA C22.2 No.234, EN62368-1
+CINT1200A1275K01	12 V	180 W	90–264	Open frame (3”x5”x1.3”)	Higher convection power, different dimensions, connector pinout differs, safety approvals not explicitly UL60950-1
+LU225S12K	12 V	150 W	100–277	Open frame (2.2”x4.16”x1.5”)	Slightly higher input min voltage, lower convection current, different dimensions
+CINT1275A1214K01	12 V	180 W	90–264	Open frame (3”x5”x1.4”)	Higher convection power, includes fan output, different dimensions
+Key specifications: CINT1200A1275K01 (main pick)
+Specification	Detail
+Output Voltage	12 V
+Maximum Power (Convection)	180 W convection cooled
+Input Voltage Range	90 to 264 VAC, 47 to 63 Hz, 1Ø 127 to 370 VDC
+Efficiency	88% typical
+Operating Temperature	-10°C to +70°C, -40ºC startup, full load
+Temperature Derating	Derate output power to 50% at 70ºC
+Protections	Overvoltage (latch), short circuit (hiccup), thermal (latching)
+Isolation Voltage	Input/Ground: 1800 VAC, Input/Output: 4000 VAC, Output/Ground: 1500 VAC
+Connectors	AMP 640250-6 mating connector
+Differences to check before substitution
+Input Voltage Minimum: Competitor 85 VAC vs. CINT1200 90 VAC turn-on nominal; check low-line operation.
+Cooling: Both convection cooled, but CINT1200 rated for 180 W convection vs. 150 W competitor.
+Connector: Different output connector types and pin assignments; cable and mating connector changes required.
+Safety Approvals: Competitor UL60950-1, CSA C22.2 No.234, EN62368-1; CINT1200 approvals not explicitly UL listed in snippet—confirm with AE.
+Alternatives
+LU225S12K: Choose if a slightly smaller form factor and lower convection power (150 W) is acceptable, with a wider input voltage range (100–277 VAC).
+CINT1275A1214K01: Choose if higher convection power (180 W) and fan output are desired, but verify mechanical and connector compatibility.
+Bottom line: Request the CINT1200A1275K01 first as the closest functional equivalent. Confirm availability, exact mechanical dimensions, connector compatibility, and safety approvals with Advanced Energy before finalizing the substitution. Pricing requires a quote.
+Official sources
+CINT1200 datasheet (PDF) — Document, p. 2; Document, pp. 2-3; Ordering Information, pp. 3-4; Document, p. 3
+LU225 datasheet (PDF) — Document, p. 2; Document, p. 3; Ordering Information, pp. 4-7
+CINT1275 datasheet (PDF) — Document, p. 2; Ordering Information, pp. 3-4; Document, pp. 2-3; Document, p. 3
+CINT1200 series product page
+LU225 series product page
+CINT1275 series product page
+
+Sources
+6
+Pro
+59.43s
+
+
+
+
+
+
+Find an alternative for PRC300-300-S5N
+The closest Advanced Energy cross for PRC300-300-S5N is the AIF 600 W Series. This series matches well on key points such as the output voltage of 5 V, power rating of 300 W or more at conduction (baseplate) cooling, and DC input voltage range that covers the competitor’s 180–400 V input with a slightly higher minimum input of 250 V. The AIF series is a full brick form factor module, which differs mechanically from the half-brick competitor. The AIF 600 W Series also supports remote ON/OFF control and meets similar safety standards (UL/cUL 60950, EN 62368-1, CE, UKCA). However, due to the difference in form factor (full brick vs half brick) and input voltage range (250–420 V vs 180–400 V), this is a functional cross, not a drop-in replacement.
+
+Cross comparison
+Model	Output Voltage	Power at Conduction Cooling	Input Voltage Range (VDC)	Form Factor / Cooling	Match and Key Differences
+PRC300-300-S5N	5 V	300 W	180–400	Half brick, baseplate cooled	Competitor half brick, 300 W convection/baseplate, input 180–400 V, remote ON/OFF, CE, cURus, UKCA, 60950-1
+AIF 600 W Series	5 V	600 W	250–420	Full brick, baseplate cooled	Higher power (600 W), full brick form factor, input voltage starts at 250 V (higher than competitor), remote ON/OFF, UL/cUL 60950, EN 62368-1, CE, UKCA
+Key specifications: AIF 600 W Series (AIF12W300 model for 5 V output)
+Specification	Detail
+Output Voltage	5.0 V
+Output Power (baseplate)	600 W continuous at 100 °C baseplate
+Input Voltage Range	250 to 420 VDC
+Input Surge	450–500 VDC for 100 ms
+Efficiency	90% typical at 5 V output
+Operating Temperature	-20 °C to +100 °C (case temperature)
+Start-up Temperature	-40 °C to +100 °C (case temperature)
+Storage Temperature	-40 °C to +125 °C
+Overtemperature Protection	110 °C max
+Protections	OVP (115% nominal), OCP (hiccup mode), SCP (hiccup mode)
+Remote ON/OFF Control	TTL compatible, positive & negative enable options
+Isolation Voltage	3000 VAC input to output
+Safety Approvals	UL/cUL 60950, TUV EN 62368-1, CE, UKCA
+Dimensions (full brick)	Full brick size
+Differences to check before substitution
+Form Factor: PRC300-300-S5N is half brick (61 x 57.9 x 12.7 mm), AIF 600 W is full brick size; mechanical mounting and connectors will differ.
+Input Voltage Range: Competitor accepts 180–400 VDC; AIF requires 250–420 VDC minimum input voltage, so low-line input compatibility must be verified.
+Power Rating: AIF provides 600 W at baseplate cooling, double the competitor’s 300 W, which is beneficial but may require thermal management adjustment.
+Remote ON/OFF Logic: Both support remote ON/OFF with positive and negative logic options; verify control signal compatibility.
+Safety Approvals: Both have CE and UKCA marks; competitor has cURus 60950-1 and 62368-1, AIF has UL/cUL 60950 and TUV EN 62368-1, which are equivalent but check for specific certification needs.
+Alternatives
+No other Advanced Energy series in the provided sources matches the half brick form factor and 180–400 V input range with 300 W convection cooling as closely as the AIF 600 W Series.
+Bottom line: Request the AIF 600 W Series (model AIF80A300 for 5 V output) first as a functional equivalent. Confirm with Advanced Energy the exact mechanical dimensions, connector compatibility, and input voltage suitability for your application. Pricing and configured ordering codes require direct AE consultation.
+Official sources
+AIF 600 W datasheet (PDF) — Document, pp. 2-3; Document, pp. 1-2
+AIF 600 W datasheet (PDF) — VDC. They have a 600 watt continuous power rating at, p. 2; VDC. They have a 600 watt continuous power rating at, pp. 2-3
+AIF 600 W series product page
+
+Sources
+3
+Pro
+58.30s
+
+
+
+
+
+
+Give a cross for CPCI350D-1C
+No Advanced Energy product in the indexed catalogue is a verified cross for the Murata Manufacturing Co., Ltd. CPCI350D-1C. The deciding requirements are a CompactPCI form factor (6Ux8HP), DC input type (other range), 5 V output voltage with adjustable range 4.75–5.25 V, and a convection power rating of 175 W (350 W forced air). Advanced Energy’s indexed products do not list a CompactPCI form factor or a 5 V output DC-DC power supply with these exact mechanical and electrical characteristics.
+
+Competitor requirements
+Manufacturer: Murata Manufacturing Co., Ltd.
+Product: CPCI350D-1C
+Power rating: 350 W forced air, 175 W convection
+Output voltage: 5 V adjustable from 4.75 to 5.25 V
+Input type: DC (other range)
+Form factor: CompactPCI 6Ux8HP
+Operating temperature: 0 °C to 70 °C
+Remote ON/OFF: Yes
+Lifecycle: Active production (-1C suffix)
+Next step
+Contact Advanced Energy for legacy or custom-configured DC-DC power supplies that may meet CompactPCI form factor and 5 V output requirements.
+Alternatively, consider relaxing the form factor requirement or output voltage specification to explore other AE DC-DC or AC-DC power supplies that might provide functional equivalence but are not drop-in replacements.
+Confirm with Advanced Energy application engineers if any non-public or custom solutions exist for CompactPCI DC-DC power supplies at 5 V output.
+Bottom line: No direct Advanced Energy product matches the CPCI350D-1C specifications in the indexed catalogue. Engage Advanced Energy for custom or legacy options or consider adjusting key requirements.
+Official sources
+High Power C datasheet — Ordering Information, p. 2
+LCC1200 technical reference — Slide Number 18, p. 18 (PDF)
+[LCC600 technical reference — Pin Configuration, p. 36 (PDF)](http://localhost:3001/api/datasheet/view?url=https%3A%2F%2Fwww.advancedenergy.com%2Fgetmedia%2F1a80e829-1d84-4928-a0f4-903c045f0d0c%2FTRN-AC-DC-LCC600-Series-Released-3-9-(052026%25ef%25bc%2589.pdf&sig=1d27362cc122608b2894)
+
+Sources
+7
+Pro
+43.61s
+
+
+
+
+
+
+Give a cross for PEC550-12-074ND
+The closest Advanced Energy cross for the Bel Fuse PEC550-12-074ND is the CSU1300ADC series. This series matches the key criteria of being a front-end CRPS rack power supply with a -48 VDC input range (-40 to -72 VDC), a nominal 12.2 V output voltage, and forced-air cooling. The CSU1300ADC delivers up to 1300 W at forced air, exceeding the competitor’s 550 W rating, and uses a card-edge output connector compatible with a 2x25 pin FCI power card connector, similar to the PEC550-12-074ND. The safety approvals differ, with the competitor listing EN 61000-4-2 ESD immunity, while AE lists IEC/EN 62368-1 and UL certifications. Therefore, the CSU1300ADC is a functional cross, not a drop-in replacement, mainly due to differences in standby current, exact form factor thickness, and safety standards.
+
+The CSU2000ADC series is another candidate with similar input and output voltage ranges but higher power (2000 W) and the same card-edge connector. It is oversized compared to the PEC550-12-074ND and thus less ideal unless higher power is needed.
+
+Cross comparison
+Model	Output Voltage	Output Power (Forced Air)	Input Range (VDC)	Form Factor / Connector	Match and Key Differences
+PEC550-12-074ND	12 V	550 W	36–72 V	CRPS, card edge 2x25	Standby 12 VSB 2.1 A; Efficiency 92%; Dimensions 185x73.5x40 mm; EN 61000-4-2 ESD immunity
+CSU1300ADC-3-100	12.2 V	1300 W	-40 to -72 V	CRPS, card edge 2x25	Standby 12 V @ 3.5 A; Efficiency 94% peak; Dimensions 185x73.5x~unknown mm; IEC/EN 62368-1, UL certifications
+CSU2000ADC-3-100	12.2 V	2000 W	-40 to -72 V	CRPS, card edge 2x25	Standby 12 V @ 3.5 A; Efficiency 94% peak; Oversized power; IEC/EN 62368-1, UL certifications
+Key specifications: CSU1300ADC-3-100
+Specification	Detail
+Output Voltage	12.2 V nominal (±2 to 3% regulation)
+Output Power (forced air)	1300 W
+Input Voltage Range	-40 to -72 VDC
+Efficiency	Peak 94%
+Operating Temperature	0 to 55°C at full load; 65°C at 60% load
+Standby Output	12 V @ 3.5 A
+Protections	OCP, OVP (latch), overtemperature, fan fault
+Safety Approvals	IEC 62368-1, UL 62368-1, CB, EN 62368-1
+Dimensions	185 x 73.5 x ~unknown mm
+Output Connector	Card-edge, 2x25 pin FCI power card connector
+Cooling	Forced air, fan fault protection
+Differences to check before substitution
+Standby Current: PEC550-12-074ND provides 2.1 A standby; CSU1300ADC provides 3.5 A standby. Verify if the higher standby current is acceptable.
+Safety Approvals: PEC550 lists EN 61000-4-2 ESD immunity; CSU1300ADC lists IEC/EN 62368-1 and UL certifications. Confirm if these meet your regulatory requirements.
+Input Voltage Range: PEC550 minimum input voltage is 36 V; CSU1300ADC minimum is -40 V. Confirm compatibility with your DC input source.
+Connector: Both use card-edge 2x25 pin connectors compatible with FCI power card connectors, but verify pinout and mating connector compatibility.
+Alternatives
+CSU2000ADC-3-100: Choose if higher power (2000 W) is needed with the same input/output voltage and connector type.
+Bottom line: Request the CSU1300ADC-3-100 first as the best functional equivalent to the PEC550-12-074ND. Confirm mechanical dimensions, standby current requirements, and safety approvals with Advanced Energy before finalizing the substitution. Pricing and availability require direct quote.
+Official sources
+CSU1300ADC datasheet (PDF) — TIMING DIAGRAM, pp. 5-6; Document, p. 3; Document, p. 2; Document, pp. 3-4
+CSU2000ADC datasheet (PDF) — TIMING DIAGRAM, pp. 5-6; Document, p. 3; Document, p. 2; TIMING DIAGRAM, p. 4
+CSU1300ADC series product page
+CSU2000ADC series product page
+
+Sources
+4
+Pro
+57.85s
+
+
+
+
+
+
+Find a cross for ETSA160938U
+The closest Advanced Energy cross for the competitor part ETSA160938U is the LCM300N model from the LCM300 Series. This AE model matches well with the competitor’s key specifications: it is an enclosed chassis-mount AC-DC power supply with an input voltage range of 90 to 264 VAC, a nominal output voltage of 15 V (adjustable 14.25–19.5 V), and a convection-cooled power rating of 310 W, which exceeds the competitor’s 150 W convection rating. However, the competitor’s output voltage is 16 V nominal with adjustment from 15.2 to 16.8 V, while the LCM300N nominal is 15 V with a wider adjustment range. The connector type differs (competitor uses a 4-pin Power DIN, AE uses terminal block and signal pins), and the operating temperature range is broader on the AE unit (-40°C to +70°C vs. 0°C to 60°C). Therefore, the LCM300N is a functional cross, not a drop-in replacement mainly due to connector and output voltage setpoint differences.
+
+Other AE candidates include the LCM600N and LCM1000N models, which offer higher power ratings (600 W and 1000 W respectively) and similar voltage ranges but are oversized relative to the competitor’s 150 W rating.
+
+Cross comparison
+Model	Output Voltage (Nominal)	Output Power (Convection)	Input Voltage Range	Form / Connector	Match and Key Differences
+ETSA160938U	16 V (15.2–16.8 V adj.)	150 W	90–264 VAC	Enclosed, 4 Pin Power DIN	Competitor baseline
+LCM300N	15 V (14.25–19.5 V adj.)	310 W	90–264 VAC	Enclosed, terminal block + signals	Higher power, wider voltage adjustment, different connector, wider temp range (-40 to +70°C vs 0 to 60°C)
+LCM600N	15 V (12.0–19.5 V adj.)	600 W	85–264 VAC	Enclosed, IEC or terminal block	Oversized power, similar voltage range, different connector
+LCM1000N	15 V (13.5–16.5 V adj.)	1000 W	90–264 VAC	Enclosed, terminal block + signals	Much higher power, similar voltage range, different connector
+Key specifications: LCM300N
+Specification	Detail
+Output Voltage Nominal	15 V
+Output Voltage Adjustment	14.25 to 19.5 V
+Maximum Output Current	20.0 A
+Maximum Output Power	310 W (convection cooling)
+Input Voltage Range	90 to 264 VAC (operating)
+Input Frequency	47 to 63 Hz
+Efficiency	> 91% typical at full load / 230 VAC
+Operating Temperature	-40°C to +70°C, linear derating to 50% from 50°C to 70°C
+Protections	OVP, OCP, SCP, remote sense, overload protection
+Isolation	PRI-Chassis 2500 VDC Basic, PRI-SEC 4000 VAC Reinforced (2xMOPP), SEC-Chassis 500 VDC
+Dimensions	1.61" x 4.0" x 7.0"
+Connector	Terminal block for AC input; signal pins for control and monitoring
+Differences to check before substitution
+Output voltage setpoint: Competitor nominal 16 V (15.2–16.8 V adj.) vs AE 15 V nominal (14.25–19.5 V adj.). Confirm if 15 V nominal is acceptable or if adjustment can be tightly controlled.
+Connector type: Competitor uses 4 Pin Power DIN plug; LCM300N uses terminal block for AC input and separate signal pins for control. Requires wiring or adapter for mating.
+Power rating: AE LCM300N provides 310 W convection, which is double the competitor’s 150 W rating, so power capability is sufficient.
+Operating temperature range: AE unit supports -40°C to +70°C vs competitor 0°C to 60°C, which is broader and generally beneficial.
+Mechanical dimensions: AE LCM300N is 1.61" x 4.0" x 7.0".
+Alternatives
+LCM600N: Choose if higher power margin (600 W) or IEC connector is preferred; otherwise oversized for 150 W application.
+LCM1000N: Choose if very high power (1000 W) is needed; significantly oversized and larger dimensions.
+Bottom line: Request the LCM300N model first as a functional equivalent to ETSA160938U. Confirm with Advanced Energy the exact connector and output voltage adjustment requirements to ensure compatibility and availability.
+
+Official sources
+LCM300 datasheet (PDF) — Document, p. 3; Ordering Information, p. 4; Document, p. 2; Ordering Information, p. 5
+LCM600 datasheet (PDF) — Ordering Information, p. 5; Ordering Information, p. 4
+LCM1000 datasheet (PDF) — Document, p. 3; Document, p. 2; Ordering Information, p. 5; Document, p. 4
+LCM600 datasheet (PDF) — Document, p. 4; Document, p. 1
+LCM300 series product page
+LCM600 series product page
+
+Sources
+7
+Pro
+58.22s
+
+
+
+
+
+
+Give an alternative to DT150PW160D
+The closest Advanced Energy cross for the TDK-Lambda DT150PW160D is the GE150 Series. This AE series matches the competitor’s 150 W convection-cooled external desktop adapter form factor and universal AC input range (85 to 264 VAC). However, the GE150 series does not have a native 16 V output model; the closest voltages are 15 V or 18 V, so it requires voltage modification or acceptance of a slightly different output voltage. The GE150 also meets similar safety standards including IEC/EN/UL 60601-1 and 62368-1. The connector and mechanical dimensions differ, so it is a functional cross, not a drop-in replacement.
+
+Other AE candidates include the ME150 and TE150 series, which also provide 150 W convection-cooled desktop adapters with universal input and similar safety approvals, but likewise lack a 16 V output model and have different connectors and mechanical footprints. These are also functional crosses, not drop-in replacements.
+
+Cross comparison
+Model	Output Voltage	Power (Convection)	Input Range (VAC)	Form Factor	Connector / AC Plug
+DT150PW160D	16 V	150 W	90–264	External desktop AC adapter	Kycon KPPx-4P, IEC 320-C14
+GE150 Series	15 V or 18 V*	150 W	85–264	External desktop AC adapter	Molex Mini-fit or 6-pin cable, IEC60320 C8 or C14
+ME150 Series	15 V or 18 V*	150 W	85–264	External desktop AC adapter	6-pin Molex or receptacle, IEC60320 C14
+TE150 Series	15 V or 18 V*	150 W	90–264	External desktop AC adapter	2.5 x 5.5 mm barrel or 6-pin Molex, IEC60320 C8 or C14
+Closest available voltages to 16 V are 15 V and 18 V.
+
+Key specifications: GE150 Series (main pick)
+Specification	Detail
+Output Voltage	15.0 V or 18.0 V (no 16 V model)
+Output Power (Convection)	Up to 150 W
+Input Voltage Range	85 to 264 VAC, 47 to 63 Hz, single phase
+Efficiency	>88%
+Operating Temperature	-20°C to +50°C; derate above 40°C; startup at -40°C full load
+Protections	Overvoltage (130% to 150%, hiccup mode), overload, short circuit (hiccup mode)
+Safety Approvals	EN/IEC/UL 60601-1 (3rd edition), EN/IEC/UL 62368-1
+Dimensions (W x L x H)	72 mm x 165 mm x 37 mm (2.83" x 6.5" x 1.46")
+Connector	Molex Mini-fit 2 or 6-pin cable; IEC60320 C8 or C14 input
+Leakage Current	<500 μA @ 264 VAC, 60 Hz
+Transient Response	500 μs to within 0.5% for 50% load step
+Differences to check before substitution
+Output Voltage: Competitor 16 V vs AE 15 V or 18 V; confirm if 15 V or 18 V is acceptable or if custom voltage configuration is possible.
+Connector / DC Plug: Competitor uses Kycon KPPx-4P; AE uses Molex Mini-fit or 6-pin cable; mating connectors and cables will differ.
+Input Low-Line Limit: Competitor rated from 90 VAC; AE rated from 85 VAC universal input, compatible.
+Operating Temperature Range: Competitor -20°C to 60°C; AE GE150 rated -20°C to 50°C with derating above 40°C; confirm thermal requirements.
+Safety Approvals: Competitor IEC60950-1 and IEC62368-1; AE GE150 meets IEC/EN/UL 60601-1 (3rd ed.) and 62368-1, suitable for medical and industrial applications.
+Alternatives
+Bottom line: Request the GE150 Series first as the closest functional equivalent to the DT150PW160D. Confirm with Advanced Energy the availability of a 15 V or 18 V model suitable for your application, and verify connector compatibility and mechanical fit. AE pricing and configured ordering codes require a direct quote.
+Official sources
+GE150 datasheet (PDF) — Mechanical Dimensions, pp. 5-6; Applications, pp. 2-3; Mechanical Dimensions, p. 5; Applications, p. 2
+ME150 datasheet (PDF) — Document, p. 2; Mechanical Dimensions, p. 5; Document, pp. 2-3; CONNECTOR INFORMATION, p. 6
+TE150 datasheet (PDF) — Document, pp. 2-3; Document, p. 2; Mechanical Dimensions, p. 4
+GE150 series product page
+ME150 series product page
+TE150 series product page
+
+Sources
+6
+Pro
+68.56s
+
+
+
+
+
+
+Find a cross for VEL05US090-EU-JA
+The closest Advanced Energy cross for VEL05US090-EU-JA is the SLE06 Series, specifically the SLE06S0903B01 or SLE06S0903C01 models for the 9 V output. This AE series matches the competitor’s output voltage (9 V), power rating at convection cooling (5.4 W vs 5 W), and input voltage range (90 to 264 VAC). The SLE06 is an external adapter with a wall-plug form factor, similar to the XP Power part. The safety approvals differ somewhat, with the XP Power part certified to IEC 60950-1 and various EMC standards, while the SLE06 is certified to IEC/EN 62368-1 and CSA 60601-1, which may affect regulatory acceptance. Therefore, the SLE06 is a functional cross, not a drop-in replacement.
+
+Other AE candidates include the ME10 Series and MENB1010 Series, which offer higher power (10 to 12 W) and wider output voltage ranges but differ in form factor and connector details, making them less direct matches.
+
+Cross comparison
+Model	Output Voltage	Power (W, convection)	Input Voltage Range (VAC)	Form / Connector	Match and Key Differences
+VEL05US090-EU-JA	9 V	5 W	90–264	External wall adapter, EU plug, DC plug 5.5x2.1x12 mm	Reference competitor part; IEC 60950-1 safety; 75% efficiency; 0–60°C operating temp
+SLE06S0903B01/C01	9 V	5.4 W	90–264	External wall adapter	Similar power and input; connector size unknown; IEC/EN 62368-1 and CSA 60601-1 safety; 0–45°C operating temp
+ME10A0903B01/C01	9 V	12 W	100–240	Wall-plug, 2.5x5.5x9.5 mm barrel, center positive	Higher power; different connector size; input voltage narrower; IEC/EN/UL 60601-1 safety; wider temp range
+MENB1010A0903F01	9 V	10 W	100–240	Desktop or wall-plug	Higher power; input voltage narrower; connector unspecified; IEC/EN/UL 60601-1 safety; 0–40°C operating temp
+Key specifications: SLE06S0903B01 / SLE06S0903C01
+Specification	Detail
+Output Voltage	9.0 V
+Maximum Power (convection)	5.4 W
+Maximum Load Current	0.6 A
+Input Voltage Range	90 to 264 VAC
+Efficiency (Average)	73.77%
+Operating Temperature	0 to +45°C ambient
+Isolation Safety Rating	4000 VAC (2 x MOPP)
+Dielectric Withstand Voltage	5656 VDC
+Overvoltage Protection	120% to 150% rated output voltage, hiccup mode
+Overload Protection	120% to 150% rated output power, auto-recovery
+Short Circuit Protection	Trip and restart, hiccup mode
+Safety Approvals	IEC/EN 62368-1, UL 62368-1, CSA C22.2 No. 60601-1
+Dimensions (L x W x H)	73.5 x 42.5 x 30.7 mm
+Differences to check before substitution
+Operating temperature range: XP Power 0 to 60°C vs SLE06 0 to 45°C. Verify if the lower max temperature of SLE06 is acceptable for your application.
+Safety approvals: XP Power certified to IEC 60950-1 and multiple EMC standards; SLE06 certified to IEC/EN 62368-1 and CSA 60601-1. Confirm regulatory acceptance for your market.
+Power rating: SLE06 slightly higher power (5.4 W vs 5 W) at convection, which is acceptable.
+Form factor and mounting: Both are external wall adapters, but exact plug shape and size should be confirmed.
+Alternatives
+ME10 Series: Choose if higher power (10–12 W) is needed and if the 2.5 x 5.5 mm barrel connector and desktop or wall-plug form factor with fixed or interchangeable blades suits your application.
+MENB1010 Series: Choose if 10 W power with IEC/EN/UL 60601-1 medical safety and desktop or wall-plug form factor is acceptable; connector and exact output voltage should be confirmed.
+Bottom line: Request the SLE06S0903B01 or SLE06S0903C01 first as the closest functional equivalent to the VEL05US090-EU-JA. Confirm connector compatibility and operating temperature suitability with Advanced Energy before ordering. Pricing and availability require a quote from Advanced Energy.
+Official sources
+SLE06 datasheet (PDF) — Features, p. 3; Features, p. 2; Ordering Information, p. 3; Features, pp. 2-3
+ME10 datasheet (PDF) — Document, p. 5
+MENB1010 datasheet (PDF) — Applications, p. 2; Applications, pp. 2-4; Mechanical Dimensions, p. 4
+SLE06 series product page
+ME10 series product page
+MENB1010 series product page
+
+Sources
+6
+Pro
+109.49s
+
+
+
+
+
+
+Find a cross for PFE500SA-28
+The closest Advanced Energy cross for PFE500SA-28 is the AIF18RAC-01NT from the AIF-500 series. This model matches the competitor’s key parameters with a 28 V output, 504 W power rating at conduction cooling (baseplate), and AC input range of 100 to 240 VAC. The form factor is a full brick size, similar to the competitor’s full brick conduction-cooled module. However, the input voltage range is slightly narrower (100–240 VAC vs. 85–265 VAC), and the output voltage adjustment range differs somewhat. Therefore, this is a functional cross, not a drop-in replacement, mainly due to input voltage range and potential connector or mounting differences.
+
+Cross comparison
+Model	Output Voltage	Max Power (W) @ Conduction	Input Voltage Range (VAC)	Form Factor / Cooling	Match and Key Differences
+PFE500SA-28	28 V	504 W	85–265	Full brick / conduction	Input range wider (85–265 VAC), efficiency 89%, safety approvals CSA60950-1, EN60950-1, UL60950-1, etc.
+AIF18RAC-01NT	28 V	504 W	100–240	Full brick / conduction	Slightly narrower input range (100–240 VAC), efficiency up to 93%, safety approvals EN/UL 62368-1
+AIF13WAC-01NT	48 V	600 W	86–264	Full brick / conduction	Higher voltage and power, not direct voltage match; input range closer; requires voltage modification
+AIT02ZPFC-01NL	393 V	720 W	85–264	3/4 brick / conduction	Much higher voltage, different form factor, not voltage compatible without modification
+Key specifications: AIF18RAC-01NT (main pick)
+Specification	Detail
+Output Voltage	28 VDC nominal
+Output Voltage Adjust Range	-5% to +18% (26.6 to 33.04 V)
+Output Current	18 A
+Maximum Power (conduction)	504 W
+Input Voltage Range	100 to 240 VAC
+Efficiency	Up to 93%
+Operating Temperature	-40 to +85 °C ambient; 100 °C baseplate
+Isolation Voltage	4000 VDC input to output
+Safety Approvals	EN/IEC 62368-1, UL 62368-1, CB, CE
+Dimensions (LxWxH)	116.84 x 60.96 x 13.95 mm
+Cooling	Baseplate conduction
+Differences to check before substitution
+Input Voltage Range: PFE500SA-28 supports 85–265 VAC; AIF18RAC-01NT supports 100–240 VAC. Confirm if the narrower AE input range is acceptable for your application.
+Output Voltage Adjustment: PFE500SA-28 adjusts from 22.4 to 33.6 V; AE model adjusts 26.6 to 33.04 V. Check if the lower adjustment limit difference affects your system.
+Safety Approvals: PFE500SA-28 has CSA60950-1 and UL60950-1 plus 62368-1; AE model has EN/UL 62368-1 and CB certification. Confirm if CSA approvals are required.
+Mechanical and Connector Compatibility: Both are full brick size, but verify mounting hole patterns and connector pinouts for compatibility.
+Operating Temperature: Both support -40 °C minimum and 100 °C baseplate max, so thermal performance is comparable.
+Alternatives
+AIF13WAC-01NT: Choose if higher power (600 W) and 48 V output are acceptable; input range closer to competitor (86–264 VAC) but voltage differs.
+AIT02ZPFC-01NL: Choose if very high voltage (393 V) and higher power (720 W) are needed; not voltage compatible without modification; different form factor.
+Bottom line: Request the AIF18RAC-01NT first as the best functional equivalent for the PFE500SA-28. Confirm input voltage range suitability, connector and mounting compatibility, and safety approval requirements with Advanced Energy before finalizing the substitution. Pricing and availability require direct AE quotation.
+Official sources
+AIF-500 datasheet (PDF) — Ordering Information, pp. 3-4; Ordering Information, p. 3; Mechanical Dimensions, pp. 4-5; Applications, p. 2
+AIF13WAC datasheet (PDF) — Electrical Specifications, pp. 2-3; Electrical Specifications, p. 2; Mechanical Dimensions, pp. 3-4; Pin Configuration, pp. 4-5
+AIT02ZPFC datasheet (PDF) — Document, p. 2; Document, pp. 2-3; Document, pp. 1-2; Ordering Information, pp. 3-4
+AIF-500 series product page
+AIF13WAC series product page
+AIT02ZPFC series product page
+
+Sources
+6
+Pro
+63.66s
+
+
+
+
+
+
+Find a cross for MPM-30-12
+It matches well on output voltage (12 V), power rating at convection cooling (55 W vs. 30 W), input voltage range (100 to 240 VAC operational, 80 to 270 VAC extended), and form factor (open frame, chassis/PCB standoff mount). Thus, it is a functional cross, not a drop-in replacement mainly due to mechanical and connector differences.
+
+Other candidates include the GB30 and GB40 series, but their maximum convection-cooled power ratings are 30 W and 40 W respectively, with the GB30 matching the power rating exactly but having less detailed input voltage range and mechanical differences.
+
+Cross comparison
+Model	Output Voltage	Power (W, convection)	Input Voltage Range (VAC)	Form / Connector	Match and Key Differences
+MPM-30-12	12 V	30 W	80 to 264	Open frame, Medical Encapsulated	Reference competitor: 30 W convection, 90–264 VAC input, 69.5 x 24 x 24 mm dimensions, 90% efficiency
+GB60S12K	12 V	55 W	100 to 240 (80 to 270 op)	Open frame, chassis/PCB standoff	Higher power (55 W), wider input range, larger size (2" x 3" x 1.063"), different connectors, 88% efficiency
+GB30S12K01	12 V	30 W	90 to 264	Open frame, PCB mount pins	Matches power and input range, smaller power rating, no convection rating explicitly stated, different form
+GB40S12K01	12 V	40 W	90 to 264	Open frame, 5-pin AMP/Molex input	Higher power (40 W), similar input, different connector and form factor, no convection rating explicitly stated
+Key specifications: GB60S12K (main pick)
+Specification	Detail
+Output Voltage	12.0 V
+Output Power (convection)	55 W continuous (derated to 50% at 70°C)
+Output Current (convection)	4.58 A
+Input Voltage Range	100 to 240 VAC, 47 to 63 Hz; operational 80 to 270 VAC, 47 to 440 Hz
+Efficiency	83% typical at 12 V
+Operating Temperature	-10°C to +70°C, -40°C startup
+Isolation Voltage	Input to Ground: 1800 VAC; Input to Output: 4000 VAC; Output to Ground: 500 VAC
+Protections	Overvoltage (self-recovering), Overload (hiccup), Short circuit (hiccup)
+Cooling	Convection
+Connectors	Input: Tyco/AMP 640250-3; Output: AMP 640250-4
+Alternatives
+GB30S12K01: choose if exact 30 W power and 12 V output are critical and a smaller form factor is preferred.
+GB40S12K01: choose if higher power (40 W) is acceptable and a similar input voltage range is needed; different connectors and form factor apply.
+Pricing and configured ordering codes require direct quote from AE.
+
+Official sources
+GB60 datasheet (PDF) — Document, p. 2; Pin Configuration, pp. 4-5; Ordering Information, p. 4; Document, pp. 2-3
+GB30 datasheet (PDF) — Applications, p. 2; Ordering Information, p. 4; Applications, pp. 2-3; Applications, pp. 3-4
+GB40 datasheet (PDF) — Applications, p. 2; Ordering Information, p. 4; Applications, pp. 2-3
+GB60 series product page
+GB30 series product page
+GB40 series product page
+
+Sources
+6
+Pro
+58.67s
+
+
+
+
+
+
+Find a cross for CAR2548FP-Z01A
+The closest Advanced Energy cross for the GE CAR2548FP-Z01A front-end rectifier is the HPS3000 Series. It matches the key parameters of 48 V output, 1U industry-standard form factor, AC input range covering 90 to 264 VAC, forced air cooling, and power rating at or above 2500 W (3000 W max at 200 VAC). The HPS3000 also supports remote ON/OFF and has a standby 5 VSB output at 3 A, which is similar to the competitor’s 3.3 V or 5 V @ 1 A standby. The isolation voltage rating of 2500 VDC input to output exceeds the competitor’s 1500 VAC to frame. Therefore, the HPS3000 is a functional cross, not a drop-in replacement mainly due to connector and temperature range differences.
+
+Other Advanced Energy candidates include the DS3000TE Series and CSU3200AT-3-3M0 M-CRPS, but both output voltages (around 12 V) do not match the 48 V output of the CAR2548FP-Z01A, so they require voltage modification and are not direct equivalents.
+
+Cross comparison
+Model	Output Voltage	Max Power (Forced Air)	Input Voltage Range (VAC)	Form Factor	Connector / Notes
+CAR2548FP-Z01A (GE)	48 V	2500 W	90–264	1U industry	FCI Berg 51939-030LF or Molex 87663-9002
+HPS3000 Series	48 V	3000 W	90–264	1U x 3U	Card edge connector (different)
+DS3000TE Series	~12 V	3000 W	208–264	1U	Card edge connector
+CSU3200AT-3-3M0 M-CRPS	~12 V	3200 W	180–264	1U	IEC320-C20 AC, card edge DC
+Key specifications: HPS3000 Series (main pick)
+Specification	Detail
+Output Voltage	48 V nominal, programmable 96–117% via I2C
+Max Output Power (forced air)	3000 W @ 200 VAC input
+Input Voltage Range	90 to 140 VAC (low line), 180 to 264 VAC (high line)
+Efficiency	89% @ 200 VAC full load
+Operating Temperature Range	-10 °C to +40 °C
+Cooling	Forced air, internal fan
+Standby Output	5 VSB @ 3 A
+Remote ON/OFF	Supported
+Isolation Voltage	2500 VDC input to output
+Dimensions	1U x 3U form factor enclosure
+Safety Approvals	CSA 62368-1, UL/cUL 62368-1
+Connector	Card edge connector (different from GE FCI Berg/Molex)
+Differences to check before substitution
+Connector Type: GE uses FCI Berg 51939-030LF or Molex 87663-9002; HPS3000 uses a card edge connector. New cables or adapters will be needed.
+Standby Output Voltage: GE standby is 3.3 V or 5 V @ 1 A; HPS3000 standby is 5 VSB @ 3 A. Verify compatibility with system standby requirements.
+Isolation Voltage: HPS3000 offers higher isolation (2500 VDC) than GE (1500 VAC), which is beneficial.
+Form Factor Height: GE is 1U industry standard; HPS3000 is 1U x 3U height (rack depth may differ). Confirm mechanical fit.
+Alternatives
+DS3000TE Series: Choose if a 12 V output is acceptable and voltage modification is possible.
+CSU3200AT-3-3M0 M-CRPS: Choose if 12 V output and M-CRPS form factor are acceptable and voltage modification is possible.
+Bottom line: Request the HPS3000 Series first as the best functional equivalent for the CAR2548FP-Z01A. Confirm connector compatibility, operating temperature requirements, and mechanical fit with Advanced Energy before ordering. Pricing and configured ordering codes require a quote.
+Official sources
+HPS3000 datasheet (PDF) — Document, p. 3; Document, p. 2
+DS3000TE datasheet (PDF) — Ordering Information, p. 3; Ordering Information, p. 5; Ordering Information, pp. 4-5
+CSU3200AT-3-3M0 M-CRPS datasheet (PDF) — Document, pp. 2-4; Ordering Information, p. 4; Document, p. 2
+HPS3000 datasheet (PDF) — Document, pp. 10-12; Document, pp. 15-17
+HPS3000 series product page
+DS3000TE series product page
+
+Sources
+8
+Pro
+63.95s
+
+
+
+
+
+
+Find a cross for GST25A12-P1J
+The closest Advanced Energy cross for the MEAN WELL GST25A12-P1J is the TE30 series, specifically the TE30A1203C01 model. This AE model matches the competitor’s 12 V output, convection cooling power range (30 W vs. 25 W), and desktop external adapter form factor with IEC60320 C14 input receptacle. However, the TE30A1203C01 uses a 2.5 x 5.5 x 9.5 mm barrel connector rather than the competitor’s 2.1 x 5.5 x 11 mm plug, and its operating temperature range is -20 °C to +70 °C versus -30 °C minimum for the GST25A12-P1J. Therefore, it is a functional cross, not a drop-in replacement mainly due to connector size and slightly narrower temperature range.
+
+Other AE candidates include the SLE36 and TE40 series, which offer higher power ratings (36 W and 40.8 W respectively) and similar input voltage ranges but differ more in form factor, connector type, and operating temperature, making them less direct matches.
+
+Cross comparison
+Model	Output Voltage	Power (W, convection)	Input Voltage Range (VAC)	Form Factor / Connector	Match and Key Differences
+GST25A12-P1J	12 V	25 W	85–264	Desktop, IEC 320-C14, 2.1 x 5.5 x 11 mm barrel plug center positive	Reference competitor part
+TE30A1203C01	12 V	30 W	90–264	Desktop, IEC60320 C14, 2.5 x 5.5 x 9.5 mm barrel plug center positive	Similar power, input, form; connector size differs; temp min -20 °C vs. -30 °C
+SLE36N1203B01	12 V	36 W	80–264	Desktop, IEC60320 C14	Higher power; operating temp -10 to +45 °C; less suitable for cold environments
+TE40A1203F01	12 V	40.8 W	90–264	Desktop, IEC60320 C14, 9.5 mm barrel plug	Higher power; larger connector; operating temp -20 to +70 °C; different connector size
+Key specifications: TE30A1203C01 (main pick)
+Specification	Detail
+Output Voltage	12.0 V
+Output Current	2.5 A
+Output Power (convection)	30.0 W
+Input Voltage Range	90 to 264 VAC, 47 to 63 Hz, single phase
+Operating Temperature	-20 °C to +70 °C (start-up at -40 °C)
+Overvoltage Protection	120% to 150% trip range
+Output Connector	2.5 x 5.5 x 9.5 mm straight barrel, center positive
+Input Connector	IEC60320 C14 receptacle
+Safety Approvals	Class I Desktop
+Differences to check before substitution
+Connector size: GST25A12-P1J uses 2.1 x 5.5 x 11 mm barrel plug; TE30A1203C01 uses 2.5 x 5.5 x 9.5 mm barrel plug. Requires new mating cable or adapter.
+Operating temperature range: GST25A12-P1J supports -30 °C minimum; TE30A1203C01 supports -20 °C minimum. Confirm if -20 °C is acceptable.
+Input voltage low limit: GST25A12-P1J rated from 85 VAC; TE30A1203C01 from 90 VAC. Minor difference but verify application tolerance.
+Dimensions: verify mechanical fit if space critical.
+Alternatives
+SLE36N1203B01: Choose if higher power (36 W) and medical-grade isolation (2 x MOPP) are needed; check connector compatibility and narrower operating temperature (-10 to +45 °C).
+TE40A1203F01: Choose if higher power (40.8 W) is required and larger barrel connector (9.5 mm) is acceptable; also supports -20 to +70 °C operating temperature.
+Bottom line: Request the TE30A1203C01 first as the closest functional equivalent to the GST25A12-P1J. Confirm with Advanced Energy the exact connector compatibility, availability, and if the slightly narrower low temperature rating meets your application needs. AE pricing requires a quote.
+Official sources
+TE30 datasheet (PDF) — Document, p. 5
+SLE36 datasheet (PDF) — Document, p. 2; Ordering Information, p. 3
+TE40 datasheet (PDF) — Document, p. 5; Document, p. 2
+SLE36 datasheet (PDF) — Document, p. 2; Ordering Information, p. 3
+TE30 series product page
+SLE36 series product page
+
+Sources
+7
+Pro
+64.00s
+
+
+
+
+
+
+Find a cross for Mean Well RSP-500-24
+The closest Advanced Energy cross for the MEAN WELL RSP-500-24 is the LU500 series, specifically the LU500S24T model for 24 V output. This AE model matches the competitor’s output voltage (24 V), power rating (up to 500 W with forced air cooling), and input voltage range (100 to 277 VAC). The LU500 series is an open-frame chassis/PCB-mount power supply with fan cooling, similar in power and cooling method to the RSP-500-24. However, the LU500 is an open frame design rather than an enclosed 1U low-profile chassis, so it is a functional cross, not a drop-in replacement mainly due to form factor and enclosure differences.
+
+Other AE candidates include the LCM600 series and CNS650-MU series, which offer higher power ratings (600 W and 650 W respectively) and enclosed chassis options, but their form factors and some electrical or control features differ from the RSP-500-24, making them less direct matches.
+
+Cross comparison
+Model	Output Voltage	Power (Forced Air)	Input Voltage Range	Form Factor / Cooling
+RSP-500-24	24 V	504 W	85–264 VAC	Enclosed 1U low profile, built-in DC fan
+LU500S24T	24 V	500 W	100–277 VAC	Open frame chassis, fan cooled
+LCM600 series	24 V (LCMQ)	600 W	85–264 VAC	Enclosed chassis, fan cooled
+CNS655-MU	24 V	650 W	90–264 VAC	Open frame chassis, fan cooled
+Key specifications: LU500S24T (main pick)
+Specification	Detail
+Output Voltage	24 V nominal
+Output Current	20.8 A (with 200 LFM forced air)
+Output Power	500 W (forced air cooling)
+Output Voltage Adj.	±5%
+Input Voltage Range	100 to 277 VAC, ±10%, 47-63 Hz
+Efficiency	92% typical at 230 VAC, full load
+Cooling	Fan cooled (forced air)
+Dimensions	184.15 mm x 101.6 mm x 55.88 mm (4” x 7.25” x 2.2”)
+Safety Approvals	UL62368-1, CSA62368-1, IEC62368-1
+Differences to check before substitution
+Input voltage low limit: RSP-500-24 supports 85 VAC minimum; LU500S24T supports 100 VAC minimum for safety approval.
+Remote ON/OFF: RSP-500-24 has remote ON/OFF; LU500 datasheet does not state remote ON/OFF control.
+Safety certifications: RSP-500-24 includes CNS 15598-1 and GB 4943.1; LU500 has UL/CSA/IEC62368-1 but no CNS or GB certifications.
+Alternatives
+LCM600 series: Choose if an enclosed chassis with medical and industrial safety certifications and remote inhibit control is required; power rating up to 600 W with forced air; slightly larger form factor.
+CNS655-MU: Choose if higher power (650 W) and advanced digital control (PMBus, remote inhibit) are needed; open frame chassis; medical safety approvals.
+Bottom line: Request the LU500S24T first as the closest functional equivalent for 24 V, 500 W forced air power supply with similar input range and efficiency. Confirm with Advanced Energy the availability, exact ordering code, and mechanical compatibility for your application. If enclosure or remote ON/OFF is critical, consider LCM600 or CNS650-MU series options.
+Official sources
+LU500 datasheet (PDF) — Document, p. 2; Ordering Information, pp. 4-6; Document, pp. 3-4; Document, p. 3
+LCM600 datasheet (PDF) — Ordering Information, p. 5; Applications, p. 3
+CNS650-MU datasheet (PDF) — Document, p. 2; Ordering Information, p. 9; Ordering Information, p. 5; Document, p. 3
+LCM600 datasheet (PDF) — Document, p. 2; Document, p. 1
+LU500 series product page
+LCM600 series product page
+
+Sources
+7
+Pro
+69.98s
+
+
+
+
+
+
+Find a cross for TDK-Lambda CUS150M-12
+The closest Advanced Energy cross for CUS150M-12 is the NCF150S12K from the NCF150 series. This model matches the competitor’s 12 V output, convection cooling power rating of 120 W, and universal AC input range of 85 to 264 VAC. It also shares the open frame 2 x 4 inch form factor and meets medical safety standards including IEC 60601-1. However, the connector type differs, and the competitor’s efficiency is higher at 94% versus 90-91% typical for the NCF150. Therefore, this is a functional cross, not a drop-in replacement mainly due to connector and efficiency differences.
+
+Other candidates include the NGB150S12K and MINT1175A1206K01, which also provide 12 V output and similar power ratings with convection cooling, but with some differences in input voltage turn-on thresholds, efficiency, and mechanical details.
+
+Cross comparison
+Model	Output Voltage	Power (Convection)	Input Voltage Range	Match and Key Differences
+CUS150M-12	12 V	120 W	85–264 VAC	High efficiency 94%, IEC 60601-1, IEC 61010-1, IEC 62368-1; connector is JST B6P-VH; operating temp -20 to 85°C
+NCF150S12K	12 V	120 W	85–264 VAC	Efficiency 90% typical; IEC 60601-1; connector different; operating temp -20 to 70°C with derating; fan output available
+NGB150S12K	12 V	120 W	85–264 VAC	Efficiency 91% min; IEC 60601-1; operating temp -20 to 70°C with derating; includes 5 V standby and 12 V fan output
+MINT1175A1206K01	12 V	120 W	90–264 VAC	Efficiency 90% typical; IEC 60601-1; operating temp -10 to 70°C; output adjustment ±5%
+Key specifications: NCF150S12K
+Specification	Detail
+Output Voltage	12 V nominal, ±10% adjustment
+Output Power (Convection)	120 W
+Output Power (Forced Air)	150 W (200 LFM airflow)
+Input Voltage Range	85 to 264 VAC
+Efficiency	90% typical
+Operating Temperature	-20°C to +70°C (derate to 50% power at 70°C)
+Protections	Overload (120%-180% rated current, hiccup), Overvoltage (115%-155%, latching), Short circuit (hiccup), Overtemperature (auto-recovery)
+Safety Approvals	IEC 60601-1 (medical), CSA No. 60601
+Connectors	AC Input: TE/AMP 640445-3; DC Output: TE/AMP 640445-6; Fan output 12 V @ 0.4 A available
+Differences to check before substitution
+Connector: CUS150M-12 uses JST B6P-VH output connector; NCF150 uses TE/AMP connectors (640445 series). New cables or mating connectors will be required.
+Efficiency: CUS150M-12 is 94% efficient; NCF150S12K is about 90% typical, which may affect thermal and power consumption.
+Operating Temperature: CUS150M-12 rated up to 85°C; NCF150S12K derates output power above 70°C.
+Mechanical Dimensions: CUS150M-12 is 116 x 64 x 38.5 mm.
+Alternatives
+NGB150S12K: Choose if slightly higher efficiency (91%) and additional 5 V standby and 12 V fan outputs are desired; similar power and input range; same form factor.
+MINT1175A1206K01: Choose if a slightly higher power rating (175 W with airflow, 120 W convection) and wider input voltage range with turn-on at 82.7 VAC is needed; note output adjustment is ±5% only.
+Bottom line: Request the NCF150S12K first as the main functional equivalent to CUS150M-12. Confirm availability, exact mechanical dimensions, and connector compatibility with Advanced Energy before ordering. If efficiency or standby/fan outputs are critical, consider NGB150S12K or MINT1175A1206K01 as alternatives.
+Official sources
+NCF150 datasheet (PDF) — FEATURE, p. 2; FEATURE, pp. 2-3; Pin Configuration, p. 4
+NGB150 datasheet (PDF) — Document, pp. 1-2; Document, p. 2; Pin Configuration, pp. 4-5; Pin Configuration, p. 4
+MINT1175 datasheet (PDF) — Applications, p. 2; Ordering Information, p. 4; Applications, pp. 2-3; Mechanical Dimensions, p. 3
+NCF150 series product page
+NGB150 series product page
+MINT1175 series product page

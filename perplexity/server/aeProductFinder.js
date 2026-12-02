@@ -234,7 +234,7 @@ function lineAround(text, idx) {
   return s.slice(a, b < 0 ? undefined : b).replace(/\s+/g, " ").trim().slice(0, 160);
 }
 
-function docsForPage(page) {
+export function docsForPage(page) {
   const by = mappingByGuid();
   const guids = [...(page.datasheets || []).map((d) => d.guid), ...(page.documents || []).filter((d) => /datasheet|technicalreference/i.test(d.type || "")).map((d) => d.guid)];
   const out = [];
@@ -246,7 +246,7 @@ function docsForPage(page) {
 }
 
 const textCache = new Map(); // sha256 → { at, text, pages }
-async function datasheetText(docs) {
+export async function datasheetText(docs) {
   const now = Date.now();
   const need = docs.map((d) => d.sha256).filter((id) => !(textCache.get(id) && now - textCache.get(id).at < 600_000));
   if (need.length) {
