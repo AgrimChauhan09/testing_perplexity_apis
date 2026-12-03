@@ -480,6 +480,9 @@ export async function answerAeStockTurn(userQuery = "", messages = [], { env = p
     parseOrderQuantity(userQuery) != null && /Live distributor stock|## Cost for [\d,]+ units/.test(messageText(prevAssistant));
   if (!isStockOrPriceQuestion(userQuery) && !quantityFollowUp) return null;
   const partNumber = resolveStockPartNumber(userQuery, messages);
+  // "Can I buy AE products directly online?", "how do I get a quote / find a distributor?"
+  // are purchasing-policy questions (site pages), not a stock check missing its part number.
+  if (!partNumber && !quantityFollowUp && !/\b(?:stock|in[- ]?stock|inventory|lead[- ]?times?|prices?|pricing|costs?|availability|moq|on[- ]order|daam|kitna|kitne|mehng\w*|sast\w*)\b/i.test(userQuery)) return null;
   if (!partNumber) {
     return {
       partNumber: "",

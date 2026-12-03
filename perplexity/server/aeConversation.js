@@ -255,6 +255,33 @@ export function aeDocumentsForModel(model = "") {
       best = Math.max(best, score);
     }
   }
+  // No model-key match: names with spaces / slashes ("Impac IGA 140/23") or document
+  // titles ("TRN AC-DC ORV3 Power System", "AC/DC Modular Designer Manual") — match the
+  // series name or document title text; a title match brings the whole series' documents.
+  if (!scored.length && want.length >= 5) {
+    const strip = (s) => keyOf(String(s || "").replace(/\b(?:series|pyrometers?|products?|family|data\s*sheet|datasheet)\b/gi, ""));
+    const docs = aeDocumentIndex();
+    let top = 0;
+    const named = [];
+    for (const d of docs) {
+      const s = strip(d.seriesTitle || d.series);
+      const t = strip(d.documentTitle);
+      let sc = 0;
+      if (s === want || t === want) sc = 3;
+      else if (s.endsWith(want) || t.startsWith(want) || s.startsWith(want)) sc = 2;
+      else if (s.includes(want) || t.includes(want)) sc = 1;
+      if (sc) {
+        named.push({ d, sc });
+        top = Math.max(top, sc);
+      }
+    }
+    const best2 = named.filter((x) => x.sc === top).map((x) => x.d);
+    const seriesSet = new Set(best2.map((d) => d.series));
+    if (best2.length && seriesSet.size <= 3) {
+      for (const d of docs) if (seriesSet.has(d.series)) scored.push({ d, score: 4 });
+      best = 4;
+    }
+  }
   const hits = scored.filter((s) => s.score === best).map((s) => s.d);
   const seen = new Set();
   const unique = hits.filter((d) => (seen.has(d.datasheetUrl) ? false : (seen.add(d.datasheetUrl), true)));
@@ -270,10 +297,20 @@ const ASK_RE =
 const SPEC_RE =
   /\b(voltage|current|power|efficiency|ripple|noise|temperature|isolation|leakage|dimension|weight|pin(?:out)?s?|connector|mtbf|derating|protection|ovp|ocp|rating|gain|p1db|psat|oip3|ip3|nf|return\s+loss|vswr|insertion\s+loss|attenuation|phase|frequency|bandwidth|spec(?:ification)?s?\s+(?:of|for)|what\s+is|how\s+(?:much|many|does)|compare|difference)\b/i;
 
+// Questions ABOUT documents ("what documentation is available for X", "what does the X
+// datasheet cover", "what information is in the Y manual", "what does the app note say
+// about …") need the documents' content — RAG, not the bare link reply.
+const DOC_CONTENT_RE =
+  /\bwhat\s+(?:kind\s+of\s+|type\s+of\s+)?(?:documentation|documents?|information|info|manuals?|resources?|literature)\b|\bwhat\s+(?:does|do|did)\b[^?]{0,80}\b(?:cover|say|contain|include|describe|explain|state|tell)\b|\bwhat(?:'s|\s+is|\s+are)\s+in\b|\b(?:summari[sz]e|overview\s+of|contents?\s+of|table\s+of\s+contents)\b|\b(?:documentation|documents?|manuals?)\s+(?:is|are)?\s*(?:available|exist)|\bwhich\s+(?:documents?|sections?|manuals?)\b/i;
+export function isAeDocumentContentQuestion(text = "") {
+  return DOC_CONTENT_RE.test(String(text || ""));
+}
+
 export function isAeDocumentRequest(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 220) return false;
   if (!DOC_WORD_RE.test(q)) return false;
+  if (isAeDocumentContentQuestion(q)) return false;
   if (SPEC_RE.test(q)) return false;
   return ASK_RE.test(q) || q.split(/\s+/).length <= 6;
 }
@@ -472,6 +509,36 @@ function isLfResourceQuestion(q = "") {
   return currentRagProfile().id === "littelfuse" && RESOURCE_QUESTION_RE.test(String(q)) && !aeModelMentions(String(q)).length;
 }
 
+// Short confirmations ("yes", "ok", "haan", "both", "yes please") …
+const AFFIRMATION_RE =
+  /^(?:(?:yes|yeah|yea|yep|yup|ya|ok(?:ay)?|k|sure|haan?|ha|ji|han|correct|right|exactly|both|all|both of them|all of them|the first(?: one)?|first(?: one)?|please(?: do)?|go ahead|do it|tell me|yes please|sure thing|of course)\b[\s,.!]*){1,4}$/i;
+
+/**
+ * "yes" / "ok" right after the assistant asked a clarifying question is the answer to
+ * that question, not a thank-you: "What hours does support run (24x5)?" → "Are you
+ * asking about AE's hours or what 24x5 means?" → "yes" got "You're welcome!".
+ * Returns the question the user originally asked (to answer in full), else "".
+ */
+export function questionConfirmedByAffirmation(userQuery = "", messages = []) {
+  const q = String(userQuery || "").trim();
+  if (!q || q.length > 40 || !AFFIRMATION_RE.test(q)) return "";
+  const prior = Array.isArray(messages) ? messages.slice(0, -1) : [];
+  let i = prior.length - 1;
+  while (i >= 0 && prior[i]?.role !== "assistant") i--;
+  if (i < 0) return "";
+  const asked = messageText(prior[i]).trim();
+  // a clarifying question: short, ends with "?" (sources / related-question blocks excluded)
+  const body = asked.replace(/\n#{1,3}\s*(?:Official sources|Sources|Related questions)[\s\S]*$/i, "").trim();
+  if (!body || body.length > 600 || !/\?\s*$/.test(body)) return "";
+  for (let j = i - 1; j >= 0; j--) {
+    if (prior[j]?.role === "user") {
+      const prev = messageText(prior[j]).trim();
+      return prev && !AFFIRMATION_RE.test(prev) ? prev : "";
+    }
+  }
+  return "";
+}
+
 export function classifyAeUserTurn(userQuery = "", messages = []) {
   const q = String(userQuery || "").trim();
   if (isConversationalGreeting(q)) return { kind: "greeting", reply: greetingReply(), skipRetrieval: true };
@@ -514,6 +581,7 @@ export function routeAeIntent(intent, userQuery = "", messages = []) {
       // "which LNA covers 45–90 GHz" classified as datasheet goes to RAG instead.
       if (!DOC_WORD_RE.test(String(userQuery || ""))) return null;
       if (isLfResourceQuestion(userQuery)) return null;
+      if (isAeDocumentContentQuestion(userQuery)) return null;
       return { kind: "document_request", reply: buildAeDocumentAnswer(userQuery, messages, intent.products?.[0] || "") };
     default:
       return null;

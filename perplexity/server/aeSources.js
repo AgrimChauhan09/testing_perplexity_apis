@@ -28,6 +28,56 @@ export function officialSourceUrls(block = "") {
   return [...String(block).matchAll(/\]\((https?:\/\/[^)\s]+)\)/g)].map((m) => m[1]);
 }
 
+const normKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** True when the answer names this row's product (series / model / document name). */
+function answerNamesRow(r, answerKey, answerText) {
+  const names = [r.series, r.docName && String(r.docName).replace(/\s+(?:datasheet|data sheet|technical reference(?: note)?|manual|product page|application note|brochure|user guide|operating instructions)\b.*$/i, "")]
+    .map((x) => String(x || "").trim())
+    .filter(Boolean);
+  return names.some((n) => {
+    const k = normKey(n);
+    if (k.length < 3) return false;
+    // short / numeric names ("1750", "IGA 6") need a word-boundary match in the text
+    if (k.length <= 5 || /^\d+$/.test(k)) {
+      const esc = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*");
+      return new RegExp(`(?:^|[^A-Za-z0-9])${esc}(?![A-Za-z0-9])`, "i").test(answerText);
+    }
+    return answerKey.includes(k);
+  });
+}
+
+/**
+ * Evidence rows worth listing under "Official sources": website / policy pages on a
+ * site (policy, contact, overview) turn, and only the documents whose product the
+ * answer names (or the asked products). "How do I get a sample" listed the 1750
+ * manual, 5540A manual, ERM75 and ERM150 datasheets — retrieved, never used.
+ * Falls back to all rows when nothing would be left.
+ */
+export function relevantAeSourceRows(rows = [], answer = "", { siteTurn = false, products = [] } = {}) {
+  const list = (rows || []).filter(Boolean);
+  const text = String(answer || "").replace(/\n#{1,3}\s*Official sources[\s\S]*$/i, "");
+  if (!list.length || !text.trim()) return list;
+  const answerKey = normKey(text);
+  const asked = (products || []).map(normKey).filter((k) => k.length >= 3);
+  // site turn: the 3 best-ranked pages, plus any page the answer names by title
+  const topSite = new Set();
+  for (const r of list) {
+    if (r.aeMilvus && r.aeSitePage && topSite.size < 3) topSite.add(r.url);
+  }
+  const keep = list.filter((r) => {
+    if (!r.aeMilvus) return true; // web fallback rows are handled by the caller
+    if (r.aeSitePage) {
+      // site pages: on a site turn the best-ranked / named ones; on a product turn only the asked product's page
+      if (siteTurn) return topSite.has(r.url) || (normKey(r.docName).length >= 6 && answerKey.includes(normKey(r.docName)));
+      return asked.some((k) => normKey(r.docName).includes(k)) || answerNamesRow(r, answerKey, text);
+    }
+    if (asked.some((k) => normKey(r.series).includes(k) || k.includes(normKey(r.series)) && normKey(r.series).length >= 3)) return true;
+    return answerNamesRow(r, answerKey, text);
+  });
+  return keep.some((r) => r.aeMilvus) ? keep : list;
+}
+
 export function buildAeOfficialSources(rows = [], { max = 6, extraLinks = [] } = {}) {
   const docs = new Map();
   const web = [];
