@@ -1,3 +1,4 @@
+import { competitorProfile, competitorSummaryText } from "./aeCompetitorXref.js";
 import { TOOL_MODES, buildCompanyToolPerplexityPayload, companyToolQuery, companyToolRoute, crossReferenceRagQuery, sourcePartFacts, toolPartNumber } from "./companyTools.js";
 import { enterRagProfile, ragProfileForClient } from "./ragProfile.js";
 import fs from "fs";
@@ -6,6 +7,7 @@ import {
   buildAePerplexityPayload,
   buildAeAgentPayload,
   buildOpenAiChatPayload,
+  isAeCrossReferenceText,
   normalizeSearchMode,
 } from "./aeSearchConfig.js";
 import {
@@ -384,8 +386,10 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         }
         // Advanced Energy cross-reference tool: a model of AE's End-of-Life Product
         // Support database is answered from that table on Pro (aeEolLookup.js, any tier
-        // the user picked); a competitor part on Pro gets its specs from ONE Perplexity
-        // call (the search-API fallback) and is then matched against AE's own RAG.
+        // the user picked). A competitor part on Pro: ONE Perplexity Search API call + ONE
+        // extraction LLM call (aeCompetitorXref.competitorProfile) → proSearchTier filters the
+        // AE catalogue in code and the RAG writer answers from the shortlisted datasheets.
+        // Max keeps the Agent API (it researches the competitor itself — see buildAeAgentPayload).
         if (isAdvancedEnergy && requestPayload.tool_mode === "cross_reference" && Array.isArray(requestPayload.messages)) {
           const last = [...requestPayload.messages].reverse().find((m) => m?.role === "user");
           const text = String(last?.content || "");
@@ -397,10 +401,14 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             const part = toolPartNumber(text);
             // A part with an AE product page or AE documents is an AE product, not a competitor.
             if (part && !aeDocumentsForModel(part).docs.length && !productPageFor(part)) {
-              const facts = await sourcePartFacts(part, cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")));
-              last.content = crossReferenceRagQuery(part, facts, clientConfig);
+              const comp = await competitorProfile(part).catch((err) => {
+                console.warn(`[AE tool] competitor profile failed for ${part}:`, err?.message || err);
+                return null;
+              });
+              last.content = crossReferenceRagQuery(part, competitorSummaryText(comp), clientConfig);
               requestPayload.messages = [last];
-              console.info(`[AE tool] cross_reference → web specs (${facts.length} chars) → RAG for ${part}`);
+              if (comp) requestPayload.ae_competitor = comp;
+              console.info(`[AE tool] cross_reference → search API specs (${comp ? Object.keys(comp.fields).length : 0} fields) → filtered RAG for ${part}`);
             }
           }
         }
@@ -614,8 +622,20 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         let upstreamPayload;
         let routeApiKey = apiKey;
         let agentEvidence = [];
+        // Agent API cross reference: competitor datasheet / distributor links are sources too.
+        let aeXrefOpenCitations = false;
 
-        if (toolMode) {
+        const aeAgentCrossRef = isAdvancedEnergy && searchMode === "agent" && toolMode === "cross_reference";
+        if (aeAgentCrossRef) {
+          // Max + cross reference: the Agent API researches the competitor part itself (web,
+          // no domain filter) and then AE's catalogue (crossReference mode of buildAeAgentPayload).
+          // It used to fall into the sonar tool route below and refused third-party parts.
+          routeApiKey = cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
+          upstreamUrl = "https://api.perplexity.ai/v1/agent";
+          upstreamPayload = buildAeAgentPayload(requestPayload, process.env, { crossReference: true });
+          aeXrefOpenCitations = true;
+          console.info(`[AE agent] cross_reference → Agent API research: ${String(messages?.[messages.length - 1]?.content || "").slice(0, 120)}`);
+        } else if (toolMode) {
           // Market pricing intentionally uses only Advanced Energy's public
           // catalog and quote paths. Third-party distributor calls (Mouser,
           // DigiKey, Octopart/Nexar) are disabled for this release.
@@ -630,7 +650,12 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/v1/agent";
           if (isAdvancedEnergy) {
-            upstreamPayload = buildAeAgentPayload(requestPayload);
+            // A typed cross-reference question naming a non-AE part also needs web research.
+            const lastText = String([...(requestPayload.messages || [])].reverse().find((m) => m?.role === "user")?.content || "");
+            const xrefPart = isAeCrossReferenceText(lastText) ? toolPartNumber(lastText) : "";
+            const typedCrossRef = Boolean(xrefPart && !aeDocumentsForModel(xrefPart).docs.length && !productPageFor(xrefPart));
+            upstreamPayload = buildAeAgentPayload(requestPayload, process.env, { crossReference: typedCrossRef });
+            aeXrefOpenCitations = typedCrossRef;
           } else {
             upstreamPayload = withClientPrompt(
               buildAgentPayload(requestPayload, clientConfig),
@@ -995,7 +1020,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         let relatedQuestionsFromStream = [];
         let citationsFromStream = [];
         let sseLineBuffer = "";
-        const agentState = usePerplexityAgentStream ? createAgentStreamState(clientConfig) : null;
+        const agentState = usePerplexityAgentStream ? createAgentStreamState(clientConfig, { openCitations: aeXrefOpenCitations }) : null;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -1069,12 +1094,11 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             related = sanitizeRelatedQuestions(split.questions);
           }
         }
+        const streamCites = citationsFromStream.length
+          ? citationsFromStream
+          : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : []);
         const cites = agentCitations(
-          officialUrls(
-            citationsFromStream.length
-              ? citationsFromStream
-              : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : [])
-          ),
+          aeXrefOpenCitations ? [...new Set(streamCites.map((c) => (typeof c === "string" ? c : c?.url)).filter(Boolean))] : officialUrls(streamCites),
           { searchMode, isAdvancedEnergy, userQuery, evidence: agentEvidence }
         );
         metaPayload.related_questions = related;

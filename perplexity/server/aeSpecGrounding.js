@@ -744,7 +744,7 @@ export function temperatureValues(text = "") {
   return out;
 }
 
-export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows = [], products = [], specByProduct = null, question = "", undocumentedFeature = false } = {}) {
+export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows = [], products = [], specByProduct = null, question = "", undocumentedFeature = false, trustedText = "" } = {}) {
   let text = String(answer || "");
   if (!text.trim()) return { text, removed: [] };
   // No document row for the asked feature: absence is not a "does not support".
@@ -763,6 +763,9 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
     .replace(/\b[A-Za-z]{2,8}-?\d{2,6}[A-Za-z0-9]*(?:[-/.][A-Za-z0-9]{1,8})*\b/g, " ")
     .replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, " ");
   const askedNums = numbersIn(conditionText);
+  // Competitor cross reference: the competitor's own values (12 V, 150 W …) appear next to an
+  // AE product in every comparison sentence / row — they are not "another AE product's" numbers.
+  const trusted = numbersIn(trustedText);
   const allTemps = temperatureValues([evidenceText, question, ...(rows || []).map((r) => r.snippet || "")].join("\n"));
   const badTemps = (u) => [...temperatureValues(u)].filter((v) => !allTemps.has(v));
   // Numbers inside model names ("a 300 W class supply" for LCM300) pass the
@@ -812,7 +815,7 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
         // Product columns, or (transposed table) the product named in the row label.
         const owner = tableCols[i] || (i > 0 && !tableCols.some(Boolean) ? productsNamedIn(cells[0], products).at(0) || null : null);
         const ownSet = owner ? perProduct.get(owner) : null;
-        const bad = nums.filter((n) => (ownSet && ownSet.size ? !ownSet.has(n) : !all.has(n)));
+        const bad = nums.filter((n) => (ownSet && ownSet.size && !trusted.has(n) ? !ownSet.has(n) : !all.has(n)));
         bad.push(...badTemps(cell).map((v) => `${v} °C`));
         if (!bad.length) {
           if (owner && rowConds.length && i > 0 && !conditionSupported(perProductLines.get(owner), rowConds, nums)) {
@@ -858,7 +861,7 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
       const named = products.length >= 2 ? productsNamedIn(u, products) : [];
       if (named.length === 1) {
         const own = perProduct.get(named[0]);
-        const cross = own && own.size ? nums.filter((n) => !own.has(n) && [...perProduct.entries()].some(([p, s]) => p !== named[0] && s.has(n))) : [];
+        const cross = own && own.size ? nums.filter((n) => !own.has(n) && !trusted.has(n) && [...perProduct.entries()].some(([p, s]) => p !== named[0] && s.has(n))) : [];
         if (cross.length) {
           removed.push({ value: cross.join(", "), reason: `belongs to another product, not ${named[0]}`, where: u.trim().slice(0, 80) });
           return false;
@@ -1154,3 +1157,108 @@ export function compactRow(r, p) {
 }
 
 export const _test = { labelNamesForeignModel, checkedNumbers };
+
+// ── empty-cell pruning ─────────────────────────────────────────────────────
+// A table cell that only says the value is unknown ("—", "not stated" — also what the
+// grounding check above leaves behind, "Not verified", "Not specified …"). The Agent API
+// answer simply leaves such a value out; so do we: a spec-per-row table drops the row,
+// a model-per-row table drops the column. A row whose parameter the user asked about is
+// kept and says once that the datasheet does not list it.
+// "Not published" is NOT blank: the product finder's server table uses it on purpose.
+// "not stated" / "does not explicitly list" / "not explicitly specified in the datasheet"
+const UNKNOWN = String.raw`not\s+(?:explicitly\s+|clearly\s+)?(?:stated|verified|specified|listed|given|documented|found|provided|confirmed|shown|mentioned|available\s+in|(?<=explicitly\s+)(?:list|state|specify|mention)s?)`;
+const BLANK_CELL = new RegExp(String.raw`^(?:[-–—]+|n\/?a|tbd|\?|unknown|none listed|${UNKNOWN}\b.*)$`, "i");
+// ", connector not stated" / "(depth not explicitly stated)" inside an otherwise useful cell
+const UNKNOWN_FRAGMENT = new RegExp(String.raw`\s*(?:[,;]\s*|\()[^,;()|]*?\b${UNKNOWN}\b[^,;()|]*\)?`, "gi");
+const GUESS_FRAGMENT = /\s*(?:[,;]\s*|\()\s*(?:typical(?:ly)?|industry[- ]standard|approx\.?|approximately|~)[^,;()|]*\)?(?=\s*(?:[,;]|$))/gi;
+const SPEC_HEADER = /^(?:spec(?:ification)?s?|parameters?|features?|attributes?|items?|characteristics?|property|properties|rating|metric|criteri(?:on|a))$/i;
+
+export function isBlankCell(cell = "") {
+  const c = String(cell).replace(/[*_`]/g, "").trim();
+  return !c || BLANK_CELL.test(c);
+}
+
+function scrubCell(cell = "") {
+  const c = String(cell);
+  if (isBlankCell(c)) return c;
+  const out = c.replace(UNKNOWN_FRAGMENT, "").replace(GUESS_FRAGMENT, "").replace(/^\s*[,;]\s*/, "").trim();
+  // a value only half known ("185 x 73.5 x not explicitly stated") is not a value
+  return !out || new RegExp(UNKNOWN, "i").test(out) ? "—" : out;
+}
+
+export function pruneUnknownTableCells(text = "", question = "") {
+  const lines = String(text || "").split("\n");
+  const asked = new Set((String(question).toLowerCase().match(/[a-z]{4,}/g) || []).filter((w) => !["give", "find", "cross", "alternative", "equivalent", "replacement", "what", "which", "with", "from", "that", "this", "part"].includes(w)));
+  const askedRow = (label) => (String(label).toLowerCase().match(/[a-z]{4,}/g) || []).some((w) => asked.has(w));
+  const split = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  const join = (cells) => `| ${cells.join(" | ")} |`;
+  const out = [];
+  let removed = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const isRow = (l) => /^\s*\|.*\|\s*$/.test(l || "");
+    if (!(isRow(lines[i]) && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] || ""))) {
+      const prose = scrubProseLine(lines[i], askedRow);
+      if (prose === null) removed++;
+      else out.push(prose);
+      continue;
+    }
+    // table: header, separator, body
+    let j = i + 2;
+    while (j < lines.length && isRow(lines[j])) j++;
+    const header = split(lines[i]);
+    const sep = split(lines[i + 1]);
+    let body = lines.slice(i + 2, j).map(split).map((cells) => cells.map((c, k) => (k === 0 ? c : scrubCell(c))));
+    const specRows = SPEC_HEADER.test(header[0].replace(/[*_]/g, "")) || header.length === 2;
+    let cols = header.map((_, k) => k);
+    if (specRows) {
+      body = body.filter((cells) => {
+        const blank = cells.slice(1).some(isBlankCell);
+        if (!blank) return true;
+        if (askedRow(cells[0])) {
+          for (let k = 1; k < cells.length; k++) if (isBlankCell(cells[k])) cells[k] = "Not listed in the datasheet";
+          return true;
+        }
+        removed++;
+        return false;
+      });
+    } else {
+      // model-per-row: drop a value column that is blank in any row (never the first column)
+      cols = cols.filter((k) => k === 0 || !body.some((cells) => isBlankCell(cells[k])) || askedRow(header[k]));
+      removed += header.length - cols.length;
+      for (const cells of body) for (const k of cols) if (isBlankCell(cells[k])) cells[k] = "Not listed in the datasheet";
+    }
+    if (body.length && cols.length >= 2) {
+      out.push(join(cols.map((k) => header[k])), join(cols.map((k) => sep[k] || "---")), ...body.map((cells) => join(cols.map((k) => cells[k] ?? ""))));
+    }
+    i = j - 1;
+  }
+  // A heading whose content was all dropped ("## Alternatives" followed straight by the
+  // bottom line / next heading) goes too.
+  const kept = out.filter((line, k) => {
+    if (!/^\s*#{1,6}\s/.test(line)) return true;
+    let j = k + 1;
+    while (j < out.length && !out[j].trim()) j++;
+    return !(j >= out.length || /^\s*#{1,6}\s/.test(out[j]) || /^\s*\*\*bottom line/i.test(out[j]));
+  });
+  return { text: kept.join("\n").replace(/\n{3,}/g, "\n\n"), removed: removed + out.length - kept.length };
+}
+
+/**
+ * Prose / bullet line: drop the sentences (bullets: the "; " clauses) that only say a value
+ * is not stated ("connector details not stated", "efficiency is not explicitly stated in the
+ * datasheet") unless the user asked about that parameter. → null when nothing is left.
+ */
+function scrubProseLine(line = "", askedRow = () => false) {
+  const unknown = new RegExp(String.raw`\b${UNKNOWN}\b`, "i");
+  if (!unknown.test(line) || /^\s*#{1,6}\s/.test(line)) return line;
+  const bullet = line.match(/^(\s*(?:[-*•]|\d+[.)])\s+(?:\*\*[^*]+\*\*:?\s*)?)([\s\S]*)$/);
+  const head = bullet ? bullet[1] : "";
+  const body = bullet ? bullet[2] : line;
+  const parts = body.split(bullet ? /(?<=[.;!?])\s+/ : /(?<=[.!?])\s+(?=[A-Z*(])/);
+  // a sentence carrying the bold verdict ("**functional cross, not a drop-in**") stays
+  const kept = parts.filter((p) => !unknown.test(p) || askedRow(p) || (!bullet && p.includes("**")));
+  if (kept.length === parts.length) return line;
+  const rest = kept.join(" ").replace(/[;,]\s*$/, ".").trim();
+  if (!rest) return null;
+  return `${head}${rest}`;
+}

@@ -2,7 +2,7 @@ import { filterOfficialCitations } from "./aeSearchConfig.js";
 import { filterOfficialCitations as filterClientCitations } from "./clientConfig.js";
 
 /** Extract citation URLs from an Agent API response output array. */
-export function extractAgentCitationUrls(output = [], clientConfig = null) {
+export function extractAgentCitationUrls(output = [], clientConfig = null, { open = false } = {}) {
   const urls = [];
   const seen = new Set();
 
@@ -39,6 +39,8 @@ export function extractAgentCitationUrls(output = [], clientConfig = null) {
     }
   }
 
+  // AE cross reference: the competitor's own datasheet / distributor pages are sources too.
+  if (open) return urls;
   if (clientConfig && clientConfig.clientId !== "advanced-energy") {
     return filterClientCitations(urls, clientConfig).map((source) => source.url);
   }
@@ -78,7 +80,7 @@ export function parseAgentSseChunk(rawLine, state) {
     const output = payload.response?.output || payload.output;
     if (Array.isArray(output)) {
       state.completedOutput = output;
-      const cites = extractAgentCitationUrls(output, state.clientConfig);
+      const cites = extractAgentCitationUrls(output, state.clientConfig, { open: state.openCitations });
       if (cites.length) state.citations = cites;
     }
     if (payload.response?.output_text) {
@@ -89,7 +91,7 @@ export function parseAgentSseChunk(rawLine, state) {
 
   if (Array.isArray(payload.output)) {
     state.completedOutput = payload.output;
-    const cites = extractAgentCitationUrls(payload.output, state.clientConfig);
+    const cites = extractAgentCitationUrls(payload.output, state.clientConfig, { open: state.openCitations });
     if (cites.length) state.citations = cites;
     if (payload.output_text) state.accumulatedText = payload.output_text;
   }
@@ -106,8 +108,9 @@ export function parseAgentSseChunk(rawLine, state) {
   return state;
 }
 
-export function createAgentStreamState(clientConfig = null) {
+export function createAgentStreamState(clientConfig = null, { openCitations = false } = {}) {
   return {
+    openCitations,
     accumulatedText: "",
     citations: [],
     completedOutput: null,

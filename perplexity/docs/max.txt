@@ -1,0 +1,842 @@
+# Give a Cross for LDA150W-12-R
+200 165115 ms
+
+**Recommended Advanced Energy cross: NGB425S12K.** It provides a 12 V output, convection-cooled capacity above the 12.5 A rating of the Cosel LDA150W-12-R, and a remote inhibit input. It is a **functional replacement candidate, not a drop-in equivalent**: the mounting, connectors and remote-control interface differ.
+
+If your AC input never falls below 90 VAC, **CINT1275A1214K01** is another convection-cooled option. If matching the original 150 W rating is more important than fanless operation, consider **TLP150R-96S12FJ**, subject to confirming availability and its forced-air requirement.
+
+## Cross-reference comparison
+
+| Model | Input | 12 V output with convection | Remote control | Match and key difference |
+|---|---|---|---|---|
+| Cosel LDA150W-12-R | 85–132 / 170–264 VAC | 12.5 A, 150 W | Isolated remote on/off | Original reference |
+| AE NGB425S12K | 85–264 VAC | 19.5 A at nominal conditions | Output-referenced inhibit | Best candidate for fanless 150 W operation; higher-rated supply and different interface |
+| AE CINT1275A1214K01 | 90–264 VAC | 15 A, 180 W total | Output-referenced inhibit | Fanless capacity exceeds 150 W, but does not cover 85–89 VAC |
+| AE TLP150R-96S12FJ | 85–264 VAC | Approximately 8.4 A, 100 W | Output-referenced remote on/off | 12.5 A requires 200 LFM forced air; FJ option must be confirmed |
+
+The Cosel reference characteristics above are based on the original manufacturer’s specifications. The AE ratings and ordering details are from the [NGB425 datasheet](https://www.advancedenergy.com/getmedia/271aa545-abd5-4acf-96ff-d67f34f4c13b/ENG-NGB425-LFDS-02-09-26.pdf), [CINT1275 datasheet](https://www.advancedenergy.com/getmedia/0d6a614c-0856-496e-9e1e-7ff1a8f7f82f/ENG-CINT1275-03.04.23.pdf), and [TLP150 application note](https://www.advancedenergy.com/getmedia/ff3b7435-5972-42c1-a83a-9a1efe78f016/an_tlp150_1314935813_appnote.pdf).
+
+## Recommended cross: NGB425S12K
+
+| Specification | Detail |
+|---|---|
+| Main output | 12 V; 19.5 A convection-cooled at nominal conditions |
+| AC input | 85–264 VAC, 47–63 Hz |
+| Remote control | Inhibit: open or high enables; low or return disables |
+| Standby output | 5 V, up to 1 A |
+| Dimensions | 127 × 76.2 × 38.1 mm, length × width × height |
+| Temperature | −20°C to +80°C; output derates above 50°C |
+| Safety | Datasheet lists IEC/UL/EN 62368-1 and medical safety standards |
+
+The NGB425S12K has substantially more output capacity than the original. Its convection rating is specified under nominal conditions; the datasheet gives **235 W at 90 VAC and 203 W at 80 VAC** for the 12 V version, but does not tabulate a separate value at 85 VAC. Confirm the available power at your actual low-line voltage, ambient temperature and mounting conditions with AE before committing to the replacement.
+
+### Remote-control difference
+
+The **“-R”** on the Cosel identifies its isolated remote on/off option. The NGB425 inhibit signal is instead referenced to the DC output return:
+
+- **J400 pin 8:** inhibit.
+- **Open or high:** main output enabled.
+- **Low or connected to return:** main output disabled.
+
+Do **not** connect the existing Cosel control wiring directly without checking its voltage, isolation and logic. An interface circuit may be needed. The NGB425’s standby output remains available independently of the main-output inhibit.
+
+## Alternative selection notes
+
+- **CINT1275A1214K01:** Choose this if 90 VAC minimum input is acceptable. Its 15 A convection rating supplies the original 12.5 A load with headroom under rated conditions. Its inhibit is at **J201 pin 5**; connecting that pin to output common disables the DC output. Above 50°C, output power must be derated.
+- **TLP150R-96S12FJ:** Choose this only if forced airflow can be provided at full load. It supplies **12.5 A with 200 LFM**, but approximately **8.4 A by convection**. AE identifies the **FJ** option for remote on/off and standby; confirm the exact part and availability before ordering.
+
+## Before ordering
+
+- **Check mechanical fit:** The Cosel open-frame unit is approximately **222 × 75 × 37 mm**; the recommended NGB425 is shorter and has different mounting and connectors.
+- **Verify the control interface:** Confirm whether the existing equipment relies on the Cosel’s isolated remote input and its switching logic.
+- **Verify worst-case load and cooling:** Check continuous and peak load, minimum AC voltage, ambient temperature, enclosure ventilation and any cover-related derating.
+- **Confirm system protection and compliance:** Because the recommended supply can deliver more current than the original, review downstream wiring, fusing and fault protection. Revalidate the assembled equipment’s safety and EMC compliance.
+
+## Official sources
+
+- [NGB425 series datasheet](https://www.advancedenergy.com/getmedia/271aa545-abd5-4acf-96ff-d67f34f4c13b/ENG-NGB425-LFDS-02-09-26.pdf)
+- [CINT1275 series datasheet](https://www.advancedenergy.com/getmedia/0d6a614c-0856-496e-9e1e-7ff1a8f7f82f/ENG-CINT1275-03.04.23.pdf)
+- [TLP150 series application note](https://www.advancedenergy.com/getmedia/ff3b7435-5972-42c1-a83a-9a1efe78f016/an_tlp150_1314935813_appnote.pdf)
+- [NGB425 series product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/open-frame-low-power-psus/251-500-watt-range/ngb425-series/)
+
+## Related questions
+
+- Can NGB425S12K deliver 150 W at my enclosure temperature and minimum AC voltage?
+- How should I adapt the original remote-on/off signal to NGB425 inhibit?
+- What are the connector and mounting differences between NGB425S12K and CINT1275A1214K01?
+- Is TLP150R-96S12FJ available with remote on/off?
+- Does Advanced Energy offer a covered version suitable for this replacement?
+
+==========
+
+# Find an alternative for PRC300-300-S5N
+200 160926 ms
+
+The closest Advanced Energy candidate I found is **Artesyn AIF80A300N-L**: it provides a 5 V output at up to 80 A and has negative-logic enable. It is **not a drop-in replacement** for PRC300-300-S5N: its specified input range starts at 250 VDC rather than 180 VDC, and it uses a larger full-brick package.
+
+If the application needs the original’s full 180–400 VDC input range or a pin-compatible half-brick replacement, I could not verify an equivalent Advanced Energy part in the product documentation reviewed.
+
+## Comparison
+
+| Model | Input | Output at 5 V | Package | Match |
+|---|---|---|---|---|
+| PRC300-300-S5N | 180–400 VDC | 60 A, 300 W | Half brick | Original reference |
+| AIF80A300N-L | 250–420 VDC | 80 A, 400 W | Full brick | Best output-capacity match; input range and footprint differ |
+| AIH40A300-L | 250–420 VDC | 40 A, 200 W | Half brick | Lower-power option; positive-logic enable and different pinout |
+
+The AE ratings above come from the [AIF technical reference](https://www.advancedenergy.com/getmedia/d75f75a2-f4f1-4248-a495-3e4006305651/TRN-DC-DC-AIF-300-Vin-Release-1-1-(082824).pdf) and [AIH technical reference](https://www.advancedenergy.com/getmedia/3945efe4-e3fc-4efe-a4d7-b27732284096/trn_dc-dc_aih_300_vin_release_1528458638_techref.pdf). For the AIH, 200 W is the result of its 5 V nominal output and 40 A current limit; the series’ 250 W headline rating is not a 250 W rating at 5 V.
+
+## Recommended candidate: AIF80A300N-L
+
+| Specification | Detail |
+|---|---|
+| Input voltage | 250–420 VDC continuous; 300 VDC nominal |
+| Output | 5 VDC, up to 80 A; 400 W maximum |
+| Efficiency | 90% typical at nominal input and maximum output current |
+| Enable | Negative logic: low enables; high or open disables |
+| Input-to-output isolation test | 2,700 VDC |
+| Operating baseplate temperature | −20 to +100 °C; startup specified down to −40 °C |
+| Dimensions | 116.8 × 61.0 × 12.7 mm |
+| External input capacitor | At least 68 µF, rated at least 450 V |
+
+The AIF series has remote sense, current sharing, current and temperature monitoring, and overvoltage, overcurrent and overtemperature protection. The technical reference lists **EN 62368-1** among the series certifications; the completed equipment must still be assessed for its intended application.
+
+### Replacement issues to resolve
+
+- **Low input voltage:** The original is rated down to 180 VDC; the AIF is specified for continuous operation only from 250 VDC. Do not rely on the AIF to meet the original requirement between 180 and 250 VDC.
+- **Mechanical and PCB redesign:** The AIF full brick is approximately twice the length of the original half brick. Its power and control pin arrangement is also different.
+- **Enable wiring:** The AIF’s enable is referenced to its output-side **−SENSE** connection. Matching the words “negative logic” alone does not establish electrical compatibility; review the existing control circuit and isolation boundary.
+- **Cold operation:** The AIF can start at a −40 °C baseplate temperature, but its specified operating baseplate range begins at −20 °C. That distinction matters if the original operates continuously below −20 °C.
+- **Isolation and protection:** The original’s published input-to-output isolation test is 4,200 VDC; AE lists 2,700 VDC for the AIF. A withstand-test figure alone does not establish equivalent insulation or system safety compliance. Also review load protection: the AIF’s higher 80 A output rating is not the same as a 60 A load limit.
+- **Thermal design:** Provide a suitable heat path and verify that the AIF baseplate stays within its specified range. Its larger package and different losses require a fresh thermal assessment.
+
+## When the AIH40A300-L may fit
+
+The **AIH40A300-L** is worth considering only if the actual load is **40 A or less at 5 V** and the input remains within **250–420 VDC**. Its half-brick body is 58.4 × 61.0 × 12.7 mm, but its pin arrangement differs from the original, so the similar package size does not establish drop-in compatibility.
+
+The listed AIH40A300-L uses **positive-logic enable**. AE describes a negative-logic option for the series, but its technical reference does not explicitly list the combined 5 V negative-logic ordering number; confirm that configuration and availability with Advanced Energy before selecting it.
+
+**To narrow the choice:** What is the lowest input voltage in your system, the maximum 5 V load current, and is PCB-level drop-in compatibility required?
+
+## Official sources
+
+- [AIF 600 W series product page](https://www.advancedenergy.com/en-us/products/dc-dc-conversion-products/400vdc-in-bmp/aif-600w/)
+- [AIF 300 V input series technical reference](https://www.advancedenergy.com/getmedia/d75f75a2-f4f1-4248-a495-3e4006305651/TRN-DC-DC-AIF-300-Vin-Release-1-1-(082824).pdf)
+- [AIH 250 W series product page](https://www.advancedenergy.com/en-us/products/dc-dc-conversion-products/400vdc-in-bmp/aih-250w/)
+- [AIH 300 V input series technical reference](https://www.advancedenergy.com/getmedia/3945efe4-e3fc-4efe-a4d7-b27732284096/trn_dc-dc_aih_300_vin_release_1528458638_techref.pdf)
+
+## Related questions
+
+- How should AIF80A300N-L’s enable and remote-sense pins be connected?
+- What input capacitor and fuse should be used with the AIF series?
+- How does the AIH40A300-L pinout differ from the AIF80A300N-L?
+- What cooling is needed for an AIF80A300N-L at a 300 W load?
+
+==========
+
+# Give a cross for CPCI350D-1C
+200 148024 ms
+
+The closest Advanced Energy cross for **CPCI350D-1C** is **DPCI-354T-1203**. It matches the 36–72 VDC input range, 350 W rating, four output voltages, 6U × 8HP format, and 47-pin connector format.
+
+**Treat it as a candidate, not a confirmed drop-in replacement:** the minimum-load, temperature-derating, and current-sharing interfaces differ. Confirm availability and compatibility with Advanced Energy before ordering.
+
+## Cross comparison
+
+| Specification | CPCI350D-1C | AE DPCI-354T-1203 |
+|---|---|---|
+| Input | 36–72 VDC | 36–72 VDC |
+| Total output power | 350 W | 350 W |
+| +5 V output | 50 A maximum | 50 A maximum |
+| +3.3 V output | 40 A maximum | 40 A maximum |
+| +12 V output | 12 A maximum | 12 A maximum |
+| −12 V output | 2 A maximum | 4 A maximum |
+| Combined +5 V and +3.3 V current | 50 A maximum | 65 A maximum |
+| Form factor | 6U × 8HP, 160 mm depth | 6U × 8HP, 160 mm depth |
+| Connector | 47-pin CompactPCI | 47-pin modular CompactPCI |
+
+The individual maximum currents cannot all be drawn simultaneously: the **350 W total limit** and each supply’s combined-output limit also apply. The AE ratings and connector details are in the [DPCI/CPCI 350 W datasheet](https://www.advancedenergy.com/getmedia/d84ad57c-3b6d-44b0-90d0-cce87c19bed5/dpci-350_dd.pdf).
+
+## Differences to check
+
+- **Minimum load:** The AE datasheet specifies a **5 A load on the +5 V output** for full current capability on the other outputs. Check the system’s light-load and startup conditions.
+- **Temperature and airflow:** The AE unit requires **15 cfm, 400 lfm airflow** and is rated at full output from **0 to 40°C**, derating by **2.5% per °C from 40 to 70°C**. The original specifies 350 W through 50°C with 400 lfm, so a system operating above 40°C needs particular attention.
+- **Current sharing:** The AE unit uses slope-programmed current sharing and internal OR-ing diodes. Its 47-pin table marks pins **35, 41 and 44 as unused**; the original assigns those pins to current-share signals. Do not assume compatibility in a mixed-supply or redundant installation.
+- **Synchronous start:** The original uses pin **23** for synchronous start in certain redundant configurations; the AE table marks it unused. Validate redundancy and hot-swap behavior with the actual backplane.
+- **Compliance and availability:** The AE datasheet lists legacy safety approvals but does not establish current availability or RoHS status. Request current documentation from AE if either is required.
+
+## Other configurations
+
+**DPCI-354-1203** has the same 350 W electrical ratings but uses a **38-pin connector**, making it a substantially less direct mechanical cross.
+
+For a system redesign rather than a replacement, AE’s [DS450/550DC series](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/ac-dc-front-end-psus/ds-short-series/ds450-550dc/) offers DC-input front ends with a 12 V main output and 3.3 V standby. It does **not** provide the original four-output CompactPCI configuration and is not a drop-in cross.
+
+## Official sources
+
+- [DPCI/CPCI 350 W CompactPCI datasheet](https://www.advancedenergy.com/getmedia/d84ad57c-3b6d-44b0-90d0-cce87c19bed5/dpci-350_dd.pdf)
+- [DS450/550DC series product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/ac-dc-front-end-psus/ds-short-series/ds450-550dc/)
+
+## Related questions
+
+- Is DPCI-354T-1203 currently available?
+- Does the AE 47-pin assignment match my backplane?
+- Can DPCI-354T-1203 operate alongside CPCI350D-1C units?
+- What output power is available from DPCI-354T-1203 at 50°C?
+- Does AE have a current RoHS-compliant CompactPCI alternative?
+
+==========
+
+# Give a cross for PEC550-12-074ND
+200 197454 ms
+
+The closest **CRPS-form-factor candidate** for PEC550-12-074ND is the **Advanced Energy Artesyn CSU1300ADC-3-100**, with normal airflow. It has the same nominal enclosure dimensions and a 12 V standby output, but it is **not a drop-in replacement**: its input range starts at -40 VDC rather than -36 VDC, and its input connection and power rating differ.
+
+If operation across the full -36 to -72 VDC input range is essential, consider the **DS1100SDC-3** instead. It meets that range and exceeds 550 W, but requires a different enclosure and connector interface.
+
+## Cross-reference comparison
+
+| Model | Input | Main and standby outputs | Key difference from PEC550-12-074ND |
+|---|---|---|---|
+| PEC550-12-074ND | -36 to -72 VDC | 550 W; 12 V, 45 A main; 12 V, 2.1 A standby | Original; normal airflow; CRPS enclosure |
+| CSU1300ADC-3-100 | -40 to -72 VDC | 1300 W; 12.2 V, up to 106.5 A main; 12 V, 3.5 A standby | Same nominal CRPS dimensions; narrower low-input range and different input connection |
+| DS1100SDC-3 | -36 to -72 VDC | 1100 W; 12 V, up to 91.76 A main; 12 V, 3 A standby | Full input-range match, but larger enclosure and different connectors |
+| DS500SDC-3 | -36 to -72 VDC | 500 W; 12 V, up to 41.67 A main; 12 V, 3 A standby | Under-rated for a full 550 W replacement; larger enclosure |
+
+The output-current figures are individual ratings. Check each supply’s total power limit and actual loading on both rails before selection.
+
+## Recommended candidate: CSU1300ADC-3-100
+
+The [CSU1300ADC datasheet](https://www.advancedenergy.com/getmedia/5de61473-7b85-4c09-9cba-5d05f919fd56/eng-csu1300adc-235-01_10_12_211634088466.pdf) lists the **-3-100** as the normal-fan version and the **-3-101** as the reverse-fan version. For the original **ND** normal-airflow part, start with the **-3-100**.
+
+### Why it is a close mechanical candidate
+
+- **Form factor:** The CSU1300ADC uses a 1U enclosure nominally **185 × 73.5 × 40 mm**, matching the original’s stated CRPS dimensions.
+- **Output connector:** It uses a 2 × 25 card-edge interface of the same connector family described for the original. This is a useful starting point, **not confirmation that every signal or host function is interchangeable**.
+- **Standby and management:** It provides **12 V standby at up to 3.5 A**, PMBus monitoring and control, active current sharing, and hot-pluggable operation.
+- **Airflow:** The normal version moves air from the output-connector end toward the input end.
+
+### Differences that prevent a direct substitution
+
+- **Input voltage:** The CSU1300ADC is specified for **-40 to -72 VDC**. It is not a full-range substitute if the system must operate between **-36 and -40 VDC**.
+- **Input connection:** It uses **two-hole terminal lugs**, rather than the original’s pluggable input connector. Input wiring and service access therefore need review.
+- **Output setpoint:** Its nominal main output is **12.2 V**, versus 12 V for the original. Confirm that the downstream load accepts its specified output range.
+- **Power and protection:** The CSU is rated **1300 W**, considerably above the original’s 550 W. Review host wiring, backplane ratings, input protection, and fault thresholds; do not assume the larger supply limits faults like the original.
+- **Signals and redundant operation:** Compare the card-edge pinout, PMBus commands, status signals and sharing behavior before installation. Do not mix it with the original supply in a redundant system without compatibility validation.
+
+The [CSU1300ADC technical reference](https://www.advancedenergy.com/getmedia/d3fc1d34-9f07-444c-b2b6-8f83e0dd01e8/TRN-DC-DC-CSU1300ADC-3-Release-1-0-(2023-05-17).pdf) specifies full rated power for the normal-airflow model from **-5 to 55°C**, with derating above 55°C. It also lists IEC/EN/UL 62368-1 safety standards; verify the applicable certification and ratings for the final system.
+
+## Alternative when the full input range is required
+
+The **DS1100SDC-3** is the stronger electrical candidate when the bus can fall to **-36 VDC**. The [DS1100SDC datasheet](https://www.advancedenergy.com/getmedia/a0e58ae5-b23d-4d70-8475-74010c4d1043/ds1100sdc_ds_553578caf0.pdf) specifies a 12 V main output, 12 V/3 A standby, PMBus, and N+1 or N+N redundancy.
+
+- **Fit:** Its enclosure is approximately **196.5 × 86.3 × 40.2 mm**, so it will not fit the original 185 × 73.5 mm bay without mechanical changes.
+- **Connections:** Its input connector and output card-edge mating connector differ from the original’s; a backplane and wiring redesign is required.
+- **Airflow and temperature:** **DS1100SDC-3** is the forward-airflow model, rated at 1100 W from **0 to 50°C**. **DS1100SDC-3-001** is the reverse-airflow option, with full power specified from **0 to 40°C**.
+- **Capacity:** Its higher output capability is useful for margin, but system wiring and protection must be checked for the replacement.
+
+The **DS500SDC-3** matches the original input range and standby voltage, but its **500 W total rating and 41.67 A main-output limit** make it suitable only if the actual load is proven to remain within those limits. It is not a full-rating 550 W cross.
+
+## Official sources
+
+- [CSU1300ADC datasheet](https://www.advancedenergy.com/getmedia/5de61473-7b85-4c09-9cba-5d05f919fd56/eng-csu1300adc-235-01_10_12_211634088466.pdf)
+- [CSU1300ADC technical reference](https://www.advancedenergy.com/getmedia/d3fc1d34-9f07-444c-b2b6-8f83e0dd01e8/TRN-DC-DC-CSU1300ADC-3-Release-1-0-(2023-05-17).pdf)
+- [DS1100SDC datasheet](https://www.advancedenergy.com/getmedia/a0e58ae5-b23d-4d70-8475-74010c4d1043/ds1100sdc_ds_553578caf0.pdf)
+- [DS500SDC datasheet](https://www.advancedenergy.com/getmedia/b224bcc3-598d-415f-95fb-6e47667ae0ad/ds500sdc_ds_a5557beef6.pdf)
+
+## Related questions
+
+- What are the CSU1300ADC card-edge signal assignments?
+- What input wiring does the CSU1300ADC-3-100 require?
+- How does the DS1100SDC derate with reverse airflow?
+- What PMBus commands does the CSU1300ADC support?
+- Can the DS500SDC support my measured main and standby loads?
+
+==========
+
+# Find a cross for ETSA160938U
+200 108388 ms
+
+The best electrical candidate I found for **ETSA160938U** is the Advanced Energy **Artesyn LCM300N**, adjusted to **16 V**. It has ample current and power capacity, but it is an embedded power supply—not a plug-in desktop adapter—so it is **not a form-fit replacement**.
+
+The original CUI part is a 16 V, 9.38 A, approximately 150 W desktop supply. I did **not** find a documented, direct Advanced Energy desktop cross with that same nominal output; if the desktop form factor must be retained, ask Advanced Energy about a configured adapter rather than substituting a 15 V model without approval.
+
+## Cross-reference candidates
+
+| Model | Output and power | Match assessment |
+|---|---|---|
+| ETSA160938U | 16 V, 9.38 A; 150 W nominal | Reference: desktop adapter |
+| LCM300N | 15 V nominal, adjustable from 14.25 to 19.5 V; 20 A maximum; 310 W combined maximum | **Best electrical candidate.** Set to 16 V; requires installation and wiring changes. |
+| NGB150S15K | 15 V nominal, adjustable ±10%; 150 W with 200 LFM airflow | **Conditional embedded candidate.** Can be adjusted to 16 V, but has essentially no power margin and requires forced cooling. |
+| TE150A1551F01 | 15 V, 10 A; 150 W | **Closest desktop-format candidate listed here, but not a voltage match.** Use only if the equipment manufacturer confirms 15 V is acceptable. |
+
+The Advanced Energy ratings above come from the [LCM300 technical reference](https://www.advancedenergy.com/getmedia/ae554162-a283-418a-8074-71163a897299/TRN-AC-DC-LCM300-Series-Released-3-4-(2025-03-15).pdf), [NGB150 datasheet](https://www.advancedenergy.com/getmedia/428279c2-2d4c-4d1d-9fd3-fc94cfdbf0d9/ENG-NGB150-04-03-2025_1.pdf), and [TE150 datasheet](https://www.advancedenergy.com/getmedia/196b99dc-c88e-4ee6-8dae-d82530cc5c47/ENG-TE150-01-11-15-23.pdf).
+
+## Recommended electrical replacement: LCM300N
+
+The LCM300N’s adjustment range includes 16 V, and its 20 A current rating provides substantial headroom over the original’s 9.38 A. It accepts **90–264 VAC, 47–63 Hz** and includes an internal variable-speed cooling fan.
+
+Important differences:
+
+- **Installation:** The LCM300N uses screw-terminal mains and DC connections. Its technical reference says it is intended for incorporation into other equipment by professional installers and must not be operated as a stand-alone product.
+- **Size:** Its stated dimensions are **7.0 × 4.0 × 1.61 inches**; mechanical fit must be checked independently.
+- **Output setting:** It is factory set to **15 V**, so the installer must set and verify 16 V before connecting the load.
+- **Safety:** The technical reference lists UL, TUV and CSA 62368-1 safety coverage. The completed installation still needs to meet the end equipment’s applicable requirements.
+
+## Other options and limitations
+
+- **NGB150S15K:** Its ±10% adjustment range covers 16 V. However, the series is rated **120 W with convection cooling or 150 W with 200 LFM airflow**. At the original’s stated ratings, 16 V × 9.38 A = approximately **150 W**, leaving no practical power margin. Confirm the actual load and adjusted-output rating with Advanced Energy before selecting it.
+- **TE150A1551F01:** This is a Class I desktop adapter with an **IEC C14 inlet**, matching the original’s general inlet style. Its published output is **15 V**, not 16 V; the datasheet does not publish an adjustment range. Its DC connector must also be checked against the exact ETSA configuration.
+- **Custom desktop path:** Ask Advanced Energy whether it can supply a **16 V, at least 9.38 A** desktop configuration with the required DC plug and pinout. A custom configuration’s availability and ratings would need confirmation.
+
+## Information needed to finish the cross
+
+Please provide the **complete suffix from the ETSA label**, a photo of the DC plug and its pinout, and whether the equipment requires the full **9.38 A continuously**. Those details determine whether an adapter can be matched safely and whether an embedded redesign is practical.
+
+## Official sources
+
+- [LCM300 technical reference](https://www.advancedenergy.com/getmedia/ae554162-a283-418a-8074-71163a897299/TRN-AC-DC-LCM300-Series-Released-3-4-(2025-03-15).pdf)
+- [NGB150 series datasheet](https://www.advancedenergy.com/getmedia/428279c2-2d4c-4d1d-9fd3-fc94cfdbf0d9/ENG-NGB150-04-03-2025_1.pdf)
+- [TE150 series datasheet](https://www.advancedenergy.com/getmedia/196b99dc-c88e-4ee6-8dae-d82530cc5c47/ENG-TE150-01-11-15-23.pdf)
+
+## Related questions
+
+- How is the LCM300N output adjusted to 16 V?
+- What DC connector options are available for the TE150?
+- Can the NGB150S15K deliver my actual load at 16 V?
+- Does Advanced Energy offer a custom 16 V desktop adapter?
+
+==========
+
+# Give an alternative to DT150PW160D
+200 150913 ms
+
+The **Advanced Energy Artesyn LPS364-M** is an electrical alternative to the DT150PW160D if you can integrate an open-frame supply: its 15 V output can be adjusted to **16 V**, and its convection-cooled rating has sufficient capacity for the original’s approximately **150 W** load.
+
+It is **not a drop-in replacement**. The DT150PW160D is an external desktop adapter, while the LPS364-M requires an enclosure, appropriate wiring, and professional installation. I could not verify an Advanced Energy desktop adapter with the same standard 16 V output and connector.
+
+## Comparison
+
+| Model | Output and capacity | Match and key differences |
+|---|---|---|
+| DT150PW160D | Fixed 16 V, 9.38 A, 150 W | Original external adapter; 90–264 VAC input |
+| Artesyn LPS364-M | 15 V nominal, adjustable to 16 V; up to 200–240 W convection cooled | Best electrical match here; open-frame, requires voltage adjustment and integration |
+| Artesyn LPS204-M | 15 V nominal, adjustable to 16 V; 125 W convection or 250 W with specified forced air | Electrical alternative, but needs forced-air cooling for a 150 W load |
+| SL Power TE150A1551F01 | 15 V, 10 A, 150 W | Closest desktop form in this comparison; voltage and DC connector differ |
+
+## Recommended alternative: LPS364-M
+
+The [LPS360-M technical reference](https://www.advancedenergy.com/getmedia/75bf6dc4-53bb-4996-bca2-379443ab5223/trn_ac-dc_lps360-m_release_1_51490971155_techref.pdf) specifies the LPS364-M’s adjustment range as **−5% to +10%** of its nominal 15 V output. That includes 16 V; the output is set using potentiometer VR1.
+
+| Specification | LPS364-M |
+|---|---|
+| AC input | 90–264 VAC, 47–63 Hz |
+| Nominal main output | 15 V; adjustable to include 16 V |
+| Main-output current | 16 A convection-cooled; 24 A with 400 LFM forced air, at nominal rating |
+| Combined output power | 200–240 W convection-cooled, depending on conditions; 360 W with specified forced air |
+| Construction | Open-frame, embedded power supply |
+| Safety | Medical and ITE safety approvals listed for the series |
+
+At 16 V and 9.38 A, the original’s rated output is approximately 150 W. That is below the LPS364-M’s published convection-power range, but **confirm the applicable input-voltage, temperature, mounting and auxiliary-output conditions** before final selection. The convection rating covers the combined outputs; it is not additional to any fan or standby load.
+
+## Other choices
+
+- **LPS204-M — smaller forced-air alternative:** Its main output adjusts from **13.5 to 16.5 V**. The [LPS200-M technical reference](https://www.advancedenergy.com/getmedia/be3aac76-db47-4533-b579-97015be08d34/trn_ac-dc_lps200-m_series_rele1489590160_techref.pdf) rates it at **125 W convection-cooled** or **250 W with 30 CFM forced air**. It therefore needs the specified cooling to replace the original at its full 150 W rating.
+- **TE150A1551F01 — desktop alternative only if 15 V is acceptable:** This is a Class I, 150 W desktop adapter with a **C14 AC inlet**, but its output is **15 V**, not 16 V. The [TE150 datasheet](https://www.advancedenergy.com/getmedia/196b99dc-c88e-4ee6-8dae-d82530cc5c47/ENG-TE150-01-11-15-23.pdf) does not specify output adjustment to 16 V. Use it only if the equipment manufacturer confirms operation at 15 V.
+
+## Connector and installation checks
+
+- **Do not assume connector compatibility.** The original uses a four-pin output connector. The standard TE150A1551F01 uses a six-pin Molex-style connector.
+- **Check polarity even if selecting a similar connector.** The TE150 datasheet lists a four-pin Kycon-style connector option, but its published pin assignment differs from the original’s: TE150 option 49 uses pins **1 and 3 positive**, whereas the original uses pins **3 and 4 positive**. Availability and the complete ordering configuration should be confirmed with Advanced Energy.
+- **For an open-frame replacement, provide a compliant enclosure and cooling.** Neither LPS candidate is intended to be used as a standalone desktop adapter. Set and verify 16 V before connecting the load, and validate wiring, grounding and end-equipment safety.
+- **Confirm the operating range.** Convection ratings change with operating conditions, particularly temperature and airflow. Do not select solely on the headline wattage.
+
+**Bottom line:** Choose **LPS364-M** for a 16 V electrical replacement where redesign is acceptable. If a plug-in desktop replacement is essential, ask Advanced Energy about a **16 V custom external adapter with the original connector and pinout**; the standard TE150 15 V model is not a verified drop-in equivalent.
+
+## Official sources
+
+- [LPS360-M product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/open-frame-low-power-psus/251-500-watt-range/lps360-m/)
+- [LPS360-M technical reference](https://www.advancedenergy.com/getmedia/75bf6dc4-53bb-4996-bca2-379443ab5223/trn_ac-dc_lps360-m_release_1_51490971155_techref.pdf)
+- [LPS200-M technical reference](https://www.advancedenergy.com/getmedia/be3aac76-db47-4533-b579-97015be08d34/trn_ac-dc_lps200-m_series_rele1489590160_techref.pdf)
+- [TE150 series datasheet](https://www.advancedenergy.com/getmedia/196b99dc-c88e-4ee6-8dae-d82530cc5c47/ENG-TE150-01-11-15-23.pdf)
+
+## Related questions
+
+- Can Advanced Energy supply a custom 16 V TE150 desktop adapter?
+- How is the LPS364-M output adjusted and verified?
+- What enclosure and cooling does the LPS364-M require?
+- What are the TE150 connector options and pin assignments?
+- How does the LPS204-M derate with temperature and airflow?
+
+==========
+
+# Find a cross for VEL05US090-EU-JA
+200 102745 ms
+
+## Recommended cross
+
+The closest Advanced Energy candidate is **ME10A0902M01**, an ME10 configuration derived from the datasheet’s ordering codes: **9 VDC, 1.33 A**, with fixed European blades and a **2.1 mm ID × 5.5 mm OD, center-positive** barrel connector. Ask Advanced Energy to confirm that this configuration is orderable and available; it is **not a verified drop-in replacement** because its specified barrel length is shorter than the original.
+
+For a closer match to the original’s 5 W power rating, consider **SLE06S0903B01 plus the separately ordered KT1001EU blade**. Its standard DC plug, however, has a different inner diameter and will not be a direct connector match.
+
+## Cross comparison
+
+| Model | Output | AC input connection | DC connector | Match assessment |
+|---|---|---|---|---|
+| XP Power VEL05US090-EU-JA | 9 V, 0.55 A, approximately 5 W | Fixed EU plug | 2.1 × 5.5 × 12 mm, center positive | Original |
+| AE ME10A0902M01 | 9 V, 1.33 A, 12 W | Fixed EU blades | 2.1 × 5.5 × 9.5 mm, center positive | Closest connector and input configuration; confirm ordering and fit |
+| AE SLE06S0903B01 + KT1001EU | 9 V, 0.6 A, 5.4 W | Interchangeable EU blade, ordered separately | 2.5 × 5.5 × 9.5 mm, center positive | Closest power rating; DC connector differs |
+
+The original’s current and connector details should also be checked against the installed unit before ordering. The AE ratings and ordering codes are from the [ME10 datasheet](https://www.advancedenergy.com/getmedia/ebd7468e-88ea-4201-b508-8d3de365a725/ENG-ME10-01-08-01-24.pdf) and [SLE06 datasheet](https://www.advancedenergy.com/getmedia/952ce714-f042-4d98-8fcb-2c3089aab5f7/ENG-SLE06-235-01%2012.08.22.pdf).
+
+## Ordering and connector details
+
+- **ME10 candidate:** The datasheet lists **ME10A0903C01** as the 9 V fixed-North-American-blade model. It instructs replacing **03** with **02** for the 2.1 mm center-positive connector and replacing **C** with **M** for fixed EU blades. Applying both instructions produces **ME10A0902M01**. The combined part number is derived from those instructions, rather than separately listed in the model table; confirm it with AE.
+- **ME10 barrel length:** Its option-02 plug is **9.5 mm** long versus the original’s **12 mm**. The diameter and polarity match, but the shorter plug must be checked for seating and contact in the equipment socket.
+- **SLE06 candidate:** Order **SLE06S0903B01** and **KT1001EU** separately. The [SLE06 product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/external-adapters/sle/sle06/) identifies KT1001EU as its European plug accessory.
+- **SLE06 connector mismatch:** Its standard **2.5 mm ID** barrel is not the same as the original’s **2.1 mm ID** barrel. AE says other SLE06 output connector options are available on request; ask for a **2.1 × 5.5 × 12 mm, center-positive** option and a confirmed part number rather than assuming one exists.
+- **Current capacity:** Both AE candidates can supply at least the original’s 0.55 A rating. Their higher current ratings do not mean the load is forced to draw that current.
+
+## Other qualification points
+
+- **Input:** Both AE series accept **90–264 VAC**, suitable for the specified European mains application.
+- **Temperature:** The SLE06 datasheet specifies **0 to +45°C ambient**. The ME10 specifies **−20 to +70°C**, subject to its derating chart. Check the actual installation temperature and required load.
+- **Size:** The SLE06 body is **73.5 × 42.5 × 30.7 mm**, so it is physically larger than the original adapter body. Check wall-outlet clearance for either candidate.
+- **Safety:** SLE06 carries both medical and ITE safety approvals; ME10 is described as medically approved. Verify the applicable certification requirements for the end product rather than assuming that a medical approval alone satisfies its ITE requirements.
+
+**Bottom line:** Request **ME10A0902M01** first if connector fit is the priority, and qualify the shorter barrel. Choose **SLE06S0903B01 + KT1001EU** if near-original power capacity is more important and AE can provide a compatible output connector.
+
+## Official sources
+
+- [ME10 series datasheet](https://www.advancedenergy.com/getmedia/ebd7468e-88ea-4201-b508-8d3de365a725/ENG-ME10-01-08-01-24.pdf)
+- [ME10 series product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/external-adapters/me/me10-series/)
+- [SLE06 series datasheet](https://www.advancedenergy.com/getmedia/952ce714-f042-4d98-8fcb-2c3089aab5f7/ENG-SLE06-235-01%2012.08.22.pdf)
+- [SLE06 series product page and blade accessories](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/external-adapters/sle/sle06/)
+
+## Related questions
+
+- Does AE offer the SLE06 with a 2.1 × 5.5 × 12 mm DC plug?
+- Is ME10A0902M01 available with fixed EU blades?
+- What are the ME10 derating limits at my operating temperature?
+- Which AE blade kit fits the interchangeable-blade ME10?
+- How do the ME10 and SLE06 safety approvals differ?
+
+==========
+
+# Find a cross for PFE500SA-28
+200 107448 ms
+
+The closest Advanced Energy cross for **PFE500SA-28** is **AIF18RAC-01NT**. It matches the original’s **28 VDC, 18 A, 504 W** nominal output and uses a baseplate-cooled full-brick package.
+
+It is a **functional cross, not a confirmed drop-in replacement**. The input range, output adjustment range, height, output-to-baseplate isolation test rating, and pin/interface arrangements require review before substitution.
+
+## Key specifications
+
+| Specification | PFE500SA-28 | AE AIF18RAC-01NT |
+|---|---:|---:|
+| Nominal output | 28 VDC, 18 A | 28 VDC, 18 A |
+| Maximum output power | 504 W | 504 W |
+| AC input range | 85–265 VAC | 90–264 VAC |
+| Output adjustment | 22.4–33.6 VDC | 26.6–33.04 VDC |
+| Package | Baseplate-cooled full brick | Baseplate-cooled full brick |
+| Dimensions, L × W × H | 116.8 × 61 × 12.7 mm | 116.84 × 60.96 × 13.95 mm |
+| Output-to-baseplate withstand | 1,500 VDC | 100 VDC |
+
+The AE ratings above are from the [AIF500 series datasheet](https://www.advancedenergy.com/getmedia/90605d48-8ee6-4219-94ef-ef9f4b958ab0/ENG-AIF500-235-01-11-14-26-without-R.pdf). The AIF product page describes the 90–264 VAC range, although a separate specification field on that page lists 86 VAC as the minimum; use the datasheet’s **90 VAC minimum** for initial qualification and ask AE about operation below it.
+
+## Differences to qualify
+
+- **Isolation is a major difference:** The AIF’s published output-to-baseplate withstand is **100 VDC**, versus **1,500 VDC** for the PFE. Do not substitute it if the existing design depends on the higher withstand without an insulation and system-safety review. These are withstand-test values, not automatically permissible working voltages.
+- **Input limits are narrower:** The AIF datasheet does not specify the PFE’s full **85–265 VAC** range. Check low-line operation, high-line tolerance and required load conditions with AE.
+- **Trim range is narrower:** The AIF cannot cover the PFE’s full **22.4–33.6 VDC** adjustment range. Also observe the AIF’s **504 W maximum** when setting its output above 28 V; do not assume 18 A is available at every adjusted voltage.
+- **Mechanical fit needs review:** The footprint dimensions are close, but the AIF is approximately **1.25 mm taller** by the published dimensions. Compare the mounting drawing, inserts, pins and available clearance before laying out an adapter or replacement board.
+- **Connections are not established as interchangeable:** The AIF has AC input, output and high-voltage DC connections, plus sense, enable, adjustment, status, current-share and PMBus-related signals. Compare pin positions, enable behavior and external circuitry with the existing design; do not assume pin compatibility.
+- **Cooling must be requalified:** The AIF is baseplate cooled and specifies a maximum **100°C baseplate temperature**. Verify the actual baseplate temperature with the intended heatsink, load, input voltage and ambient conditions.
+
+## Ordering and integration
+
+The [AIF500 datasheet](https://www.advancedenergy.com/getmedia/90605d48-8ee6-4219-94ef-ef9f4b958ab0/ENG-AIF500-235-01-11-14-26-without-R.pdf) lists **AIF18RAC-01NT** as the 28 V, 18 A ordering model. Its suffix key identifies **N** as negative-enable logic and **T** as non-threaded mounting inserts. AE also documents **AIF18RAC-01N**; confirm the desired insert and enable configuration, as well as availability, with AE before ordering.
+
+The AIF provides a **TTL-compatible enable**, PSU-good signal, remote sense, active current sharing and PMBus control. Its datasheet identifies a **375 VDC high-voltage output** for the 28 V model; review the model-specific technical reference and required external circuitry before connecting or reusing the existing bulk-capacitor circuit.
+
+For industrial safety evaluation, AE’s [CB certificate for the AIF18RAC family](https://www.advancedenergy.com/getmedia/7db2f170-f2cd-4de3-8870-a86d6cd401ca/AIF11WAC,-AIF18RAC,-AIF21HAC_TUV-CB_240730.pdf) identifies testing to **IEC 62368-1:2018**. Final equipment compliance still depends on the complete installation.
+
+**Recommendation:** Start with **AIF18RAC-01NT** if the system can accommodate a board/interface redesign and its isolation rating is acceptable. If the original is used at 85 VAC, trimmed below 26.6 V, or relies on high output-to-baseplate withstand, resolve those requirements with AE before selecting the cross.
+
+## Official sources
+
+- [AIF-500 product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/encapsulated-pcb-mount/acdc-bmp/aif-500/)
+- [AIF500 series datasheet](https://www.advancedenergy.com/getmedia/90605d48-8ee6-4219-94ef-ef9f4b958ab0/ENG-AIF500-235-01-11-14-26-without-R.pdf)
+- [AIF18RAC family CB certificate](https://www.advancedenergy.com/getmedia/7db2f170-f2cd-4de3-8870-a86d6cd401ca/AIF11WAC,-AIF18RAC,-AIF21HAC_TUV-CB_240730.pdf)
+- [AIF18RAC-01N RoHS declaration](https://www.advancedenergy.com/getmedia/e7b1657b-373f-4ed2-848e-725e8e910d30/RoHS3-CoC_AIF18RAC-01N.pdf)
+
+## Related questions
+
+- What external components does the AIF18RAC require?
+- How is the AIF18RAC enable pin connected?
+- What heatsink is suitable for the AIF18RAC at 504 W?
+- Can the AIF18RAC operate at 85 VAC input?
+- Are threaded-insert AIF18RAC variants available?
+
+==========
+
+# Find a cross for MPM-30-12
+200 143611 ms
+
+The best Advanced Energy cross for **MEAN WELL MPM-30-12** is **SL Power GB30S12V01**. It matches the 12 V, 2.5 A, 30 W output and offers Class II input, PCB-mount pins, and 2 × MOPP input-to-output isolation.
+
+**It is not a drop-in replacement:** the GB30 is open-frame rather than encapsulated, is larger, and has a different PCB connection arrangement. Its specified minimum AC input is also higher. The recommendation is an engineering cross, not a published form-fit-function equivalence.
+
+## Key specifications
+
+| Specification | MPM-30-12 reference | AE GB30S12V01 |
+|---|---|---|
+| Output | 12 V DC, 2.5 A, 30 W | 12 V DC, 2.5 A, 30 W |
+| AC input | 80–264 VAC | 90–264 VAC |
+| Construction | Encapsulated PCB-mount module | Open-frame, PCB-mount pins |
+| Input class | Class II | Class II |
+| Input-to-output isolation | 4,000 VAC, 2 × MOPP | 4,000 VAC, 2 × MOPP |
+| Dimensions | 69.5 × 39 × 24 mm | 48 × 92 × 21.6 mm |
+| Operating temperature | −40 to +85°C, with derating | −25 to +70°C, with derating |
+
+The GB30 ratings and ordering configuration come from the [GB30 series datasheet](https://www.advancedenergy.com/getmedia/caba0818-cda5-438e-a5d3-a47175d9de20/ENG-GB30-08-02-24.pdf). The MPM figures above describe the part being crossed; they do not establish an AE-approved replacement.
+
+## AE ordering options
+
+| Model | Output | Input and connections | Match |
+|---|---|---|---|
+| GB30S12V01 | 12 V, 2.5 A, 30 W | Class II; PCB-mount pins | **Best electrical and mounting-style match**, but requires PCB and enclosure changes |
+| GB30S12P01 | 12 V, 2.5 A, 30 W | Class I; PCB-mount pins | Alternative where a grounded Class I design is acceptable |
+| GB30S12C01 | 12 V, 2.5 A, 30 W | Class II; connector termination | Alternative if the equipment can use a wired open-frame supply |
+| ME30A1203N01 | 12 V, 2.5 A, 30 W | Class II external desktop adapter; IEC C8 inlet | Electrical alternative only; requires an external-adapter design |
+
+The GB30 part numbers with **V**, **P**, and **C** are derived from the ordering substitutions in AE’s datasheet. The [ME30 datasheet](https://www.advancedenergy.com/getmedia/f0f33f58-f0cf-4fcc-b16d-c7088030fd61/me30-01%2010.26.23.pdf) lists the external adapter directly.
+
+## Important replacement differences
+
+- **PCB layout and enclosure:** GB30S12V01 has PCB-mount pins but is not the same size or pin arrangement as the encapsulated MPM. Allow for a board redesign and protect users and nearby components from the open-frame supply’s hazardous-voltage areas.
+- **Low-line operation:** The GB30 is specified from **90 VAC**, versus **80 VAC** for the MPM. It is not a direct electrical substitute if operation below 90 VAC is required.
+- **Peak load:** The MPM is specified for **2.9 A peak for 10 seconds** under its datasheet conditions. AE specifies the GB30 12 V model for **2.5 A maximum load**; do not assume the same peak capability without confirmation from AE.
+- **Temperature:** The GB30’s specified operating range starts at **−25°C**, so it does not match an application requiring MPM operation at −40°C. AE’s datasheet calls for derating above 40°C, while its application note describes convection-cooled operation up to 50°C. Confirm the applicable derating curve and component temperatures for the intended installation.
+- **Medical system approval:** The GB30 datasheet specifies **4,000 VAC and 2 × MOPP** input-to-output and lists IEC/EN/UL/CSA 60601-1 medical safety approvals. The finished equipment must still be evaluated with the replacement installed, including leakage, insulation, EMC, and thermal performance.
+
+AE’s GB30 product page lists a 4-inch length, whereas the datasheet drawing gives **92 mm** and the application note describes approximately **91.9 mm**. Use the current mechanical drawing and confirm dimensions with AE before committing to a PCB layout.
+
+## Official sources
+
+- [GB30 series product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/open-frame-low-power-psus/0-50-watt-range/gb30/)
+- [GB30 series datasheet](https://www.advancedenergy.com/getmedia/caba0818-cda5-438e-a5d3-a47175d9de20/ENG-GB30-08-02-24.pdf)
+- [GB30 application note](https://www.advancedenergy.com/getmedia/1d974836-8bf2-4db2-a112-83eae7cbc7e4/ENG-GB30-AN-08-02-24.pdf)
+- [ME30 series datasheet](https://www.advancedenergy.com/getmedia/f0f33f58-f0cf-4fcc-b16d-c7088030fd61/me30-01%2010.26.23.pdf)
+
+## Related questions
+
+- What is the PCB pinout of GB30S12V01?
+- How does GB30 derate at elevated ambient temperatures?
+- Can GB30S12V01 support a 2.9 A transient load?
+- Which AE medical supply supports operation below 90 VAC?
+- What enclosure clearances does the GB30 require?
+
+==========
+
+# Find a cross for CAR2548FP-Z01A
+200 124403 ms
+
+The best Advanced Energy **functional cross** for CAR2548FP-Z01A is **Artesyn HPS3000-9**: a hot-swappable, 48 V AC-DC front-end supply rated up to 3,000 W. It is **not a verified drop-in replacement**: its standby output is 5 V rather than 3.3 V, and its dimensions and connection interface differ.
+
+For an embedded redesign where hot-swap rack mounting is not required, **LCM3000W-T** is another 48 V, 3,000 W candidate. Neither candidate should be installed in the existing shelf without an engineering review.
+
+## Cross comparison
+
+| Model | Main output and input | Standby output | Match assessment |
+|---|---|---|---|
+| CAR2548FP-Z01A | 48 V, 2,500 W; 90–264 VAC | 3.3 V, 1 A | Reference part |
+| HPS3000-9 | 48 V, up to 3,000 W; 90–264 VAC | 5 V, 3 A | Closest functional match: rack-mount, hot-swappable front end; standby and mechanical changes required |
+| HPS3000-9-001 | Same electrical ratings as HPS3000-9 | 5 V, 3 A | Same functional match, with fans intended for higher-airflow applications |
+| LCM3000W-T | 48 V, up to 3,000 W; 90–264 VAC | 5 V, 2 A | Electrical alternative for an embedded redesign; terminal connections and a different enclosure |
+
+The CAR ratings above are used to establish the cross target; **I did not find an Advanced Energy document that establishes CAR2548FP-Z01A as an approved cross**. The AE ratings are from the [HPS3000 datasheet](https://www.advancedenergy.com/getmedia/3e33a1f8-64f3-4c2c-ba65-b0e2aea5d5cd/hps3000_ds_80f8bc0ee4.pdf) and [LCM3000 datasheet](https://www.advancedenergy.com/getmedia/d6561577-705c-4cd8-9354-0b142b7e8aaf/ENG-datasheet-LCM3000-235-02-10-13-26-logo-without-R.pdf).
+
+## Recommended candidate: HPS3000-9
+
+| Specification | HPS3000-9 detail |
+|---|---|
+| Main output | 48 VDC; datasheet specifies 62.0 A at 180–264 VAC |
+| Low-line output | 48 V at 29.4 A, plus 5 V standby at 3 A, at 90–140 VAC |
+| Maximum rated load | 3,000 W at 200 VAC input; 1,500 W at 110 VAC input |
+| Standby | 5 VDC at 3 A |
+| Dimensions | 12.9 × 4.2 × 1.57 in |
+| Operating temperature | −10°C to +40°C |
+| Integration | Hot-swap, internal OR-ing, active current sharing, I²C/PMBus |
+| Parallel operation | Up to four units |
+
+The HPS3000 ordering table lists **62.5 A** maximum main current, while its electrical rating table specifies **62.0 A** at high line. Use the more conservative electrical-table rating for initial selection and confirm the applicable limits with AE. The [technical reference](https://www.advancedenergy.com/getmedia/27b37e2a-60b9-44db-825a-26fdd8805fd4/trn_ac-dc_hps3000_release_1_5_1398071897_techref.pdf) also gives a different low-line current figure, so confirm the intended input-voltage and load conditions before finalizing the design.
+
+### Key integration differences
+
+- **Standby voltage:** The CAR reference uses 3.3 V standby; HPS3000 provides **5 V standby**. Do not connect it directly to a 3.3 V standby rail. A suitably rated 5 V-to-3.3 V regulator or another standby-supply arrangement would be needed if the system requires that rail.
+- **Shelf and connector:** HPS3000 uses a card-edge connection for AC input, DC output, and signals. Its dimensions differ from the CAR module; shelf and backplane compatibility is **not established**.
+- **Enable control:** HPS3000’s **PSON#** is active low. Leaving it open disables the 48 V main output while standby remains on. Check the existing control logic and pinout rather than assuming signal compatibility.
+- **Communications:** HPS3000 supports I²C/PMBus monitoring and control, but that alone does not establish command, address, or host-software compatibility with the existing system.
+- **Thermal range:** HPS3000 is specified for **−10°C to +40°C** operation. Check the actual inlet temperature and airflow before selecting it for an existing installation.
+- **Parallel systems:** Do not assume HPS3000 can share a bus or communicate correctly alongside existing CAR modules. Validate the complete redundancy and control architecture with AE.
+
+For higher airflow, the **HPS3000-9-001** has the same listed output ratings and uses a different fan arrangement. The [HPS3000 product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/ac-dc-front-end-psus/hfe-series-psu/hps3000/) identifies the series as active; availability of either exact part should be confirmed with AE.
+
+## Embedded alternative: LCM3000W-T
+
+The LCM3000W-T supplies **48 V at up to 62.5 A**, with a **5 V, 2 A** housekeeping output. Its rating is reduced to **1,500 W below 180 VAC**, and its output is derated linearly to 50% from **50°C to 70°C**.
+
+It uses a terminal-block input and has a substantially different enclosure, approximately **10.9 × 7.0 × 2.5 in**. Choose it only if the equipment can accommodate a mechanical and wiring redesign; it is not a rack-shelf substitute for the CAR module.
+
+## What to confirm before ordering
+
+1. **Replacement scope:** Is this a repair in the existing CAR shelf, or can the shelf and wiring be redesigned?
+2. **Standby requirements:** Is the existing 3.3 V rail used, and what are its startup and load requirements?
+3. **Input and load:** What are the minimum AC voltage and required 48 V load under that condition?
+4. **Environment and control:** What are the inlet temperature, airflow, enable logic, monitoring, and redundancy requirements?
+
+For an existing shelf repair, ask AE to review the shelf connector and system requirements before treating either HPS model as a replacement.
+
+## Official sources
+
+- [HPS3000 product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/ac-dc-front-end-psus/hfe-series-psu/hps3000/)
+- [HPS3000 series datasheet](https://www.advancedenergy.com/getmedia/3e33a1f8-64f3-4c2c-ba65-b0e2aea5d5cd/hps3000_ds_80f8bc0ee4.pdf)
+- [HPS3000 technical reference](https://www.advancedenergy.com/getmedia/27b37e2a-60b9-44db-825a-26fdd8805fd4/trn_ac-dc_hps3000_release_1_5_1398071897_techref.pdf)
+- [LCM3000 series datasheet](https://www.advancedenergy.com/getmedia/d6561577-705c-4cd8-9354-0b142b7e8aaf/ENG-datasheet-LCM3000-235-02-10-13-26-logo-without-R.pdf)
+
+## Related questions
+
+- What connector and pinout does the HPS3000-9 require?
+- How does HPS3000-9-001 differ from HPS3000-9?
+- What is the HPS3000 output capacity at my minimum AC input?
+- How is current sharing configured between HPS3000 modules?
+- What mounting and wiring changes would an LCM3000W-T require?
+
+==========
+
+# Find a cross for GST25A12-P1J
+200 96532 ms
+
+The closest Advanced Energy cross is **SL Power TE30A1242F01**, a proposed TE30 configuration with a 12 V, 2.5 A output, Class I desktop input, and a 2.1 × 5.5 × 11 mm center-positive plug. Its connector code is derived from the [TE30 datasheet](https://www.advancedenergy.com/getmedia/51202f7f-9efd-4adf-a0cd-173f0059b718/TE30-01%2011.9.22.pdf); **confirm the configured part number and availability with Advanced Energy before ordering**.
+
+It is a close match, but not a fully verified drop-in replacement: the TE30’s minimum specified input is **90 VAC**, versus **85 VAC** for the GST25A12-P1J, and its plug is described as high-retention.
+
+## Cross-reference comparison
+
+| Model | Output and input | DC connector | Match assessment |
+|---|---|---|---|
+| GST25A12-P1J | 12 V, 2.08 A, 25 W; 85–264 VAC; Class I, C14 | 2.1 × 5.5 × 11 mm, straight, center positive | Reference part |
+| TE30A1242F01 | 12 V, 2.5 A, 30 W; 90–264 VAC; Class I, C14 | 2.1 × 5.5 × 11 mm, straight, center positive, high-retention | **Closest proposed cross**; confirm configuration and fit |
+| TE30A1202F01 | 12 V, 2.5 A, 30 W; 90–264 VAC; Class I, C14 | 2.1 × 5.5 × 9.5 mm, straight, center positive | Alternative proposed configuration; plug is shorter |
+| TE30A1203F01 | 12 V, 2.5 A, 30 W; 90–264 VAC; Class I, C14 | 2.5 × 5.5 × 9.5 mm, straight, center positive | Listed standard model; DC plug does not match |
+
+The **42** and **02** versions above are constructed using AE’s published connector-substitution instructions; they are not separately listed in the datasheet’s standard model table. The standard **TE30A1203F01** should not be assumed to fit the original 2.1 mm equipment jack.
+
+## What to check before substitution
+
+- **Low-line operation:** The TE30 is specified from **90 VAC**. If the equipment must operate down to the original supply’s **85 VAC** minimum, this cross does not cover the full stated input range.
+- **Plug engagement:** Code **42** matches the original plug’s nominal diameter, length, orientation and polarity, but AE calls it **high-retention**. Verify insertion, contact and removal force with the equipment jack.
+- **Temperature:** TE30 operating temperature is specified as **−20°C to +70°C**, with derating; the original is specified down to **−30°C**. Check the TE30 derating curve against the required load and ambient temperature.
+- **Output capacity:** The TE30’s **2.5 A** rating exceeds the original’s **2.08 A** rating. Confirm the application’s actual steady-state and peak current, especially at elevated temperature.
+- **Mechanical fit:** Both use a Class I desktop arrangement with a **C14 inlet**, but the enclosures are not identical. Check the available space and DC-cord reach.
+
+## TE30 electrical and compliance details
+
+The [TE30 datasheet](https://www.advancedenergy.com/getmedia/51202f7f-9efd-4adf-a0cd-173f0059b718/TE30-01%2011.9.22.pdf) specifies **120 mV peak-to-peak ripple and noise** for the 12 V model, under its stated measurement conditions. It also lists overload, short-circuit, overvoltage and overtemperature protection.
+
+For compliance review, AE lists **EN/CSA/IEC/UL 62368-1** safety approval and US DoE **Level VI** average-efficiency compliance. The listed isolation test values are **4,000 VAC input-to-output** and **1,500 VAC input-to-ground**. Verify that the exact configured unit has the approvals required for the destination market.
+
+## Official sources
+
+- [TE30 series product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/external-adapters/te/te30-series/)
+- [TE30 series datasheet](https://www.advancedenergy.com/getmedia/51202f7f-9efd-4adf-a0cd-173f0059b718/TE30-01%2011.9.22.pdf)
+- [SL Power connector options](https://www.advancedenergy.com/getmedia/66dc5635-6449-4144-aa21-1a733ab74424/connector_selector_2.pdf)
+
+## Related questions
+
+- Does Advanced Energy offer a 12 V desktop adapter rated down to 85 VAC?
+- What is the TE30 output derating at my maximum ambient temperature?
+- Can AE supply TE30A1242F01 with the high-retention plug?
+- What are the TE30A1203F01 enclosure and cable dimensions?
+
+==========
+
+# Find a cross for Mean Well RSP-500-24
+200 190477 ms
+
+The best Advanced Energy cross for the **Mean Well RSP-500-24** is the **LCM600Q-T**: it provides a nominal 24 V output, 600 W maximum continuous power, an enclosed chassis and terminal-block AC input. It has enough nominal capacity for the RSP’s 24 V, 21 A load, but it is **not a drop-in replacement**: its height, mounting, wiring and control connections differ.
+
+If matching the original’s **504 W output rating exactly** matters more than retaining an enclosed chassis, consider the **XS500-24**. For a fanless enclosed design, the **LCC600-28U-9P24** is another candidate, provided the system can remove heat through its baseplate.
+
+## Cross-reference comparison
+
+The RSP-500-24 reference ratings are **24 V, 21 A, 504 W**, with an 85–264 VAC input and a 230 × 127 × 40.5 mm fan-cooled enclosure.
+
+| Model | Output and input | Match | Key difference |
+|---|---|---|---|
+| LCM600Q-T | 24 V nominal; 600 W maximum; 85–264 VAC per datasheet | Best enclosed, fan-cooled electrical candidate | Taller 2.4-inch chassis; different mounting and signal connections |
+| XS500-24 | 24 V, 21 A, 504 W; 85–264 VAC | Exact nominal output rating | Open-frame U-channel, convection cooled; no output-power headroom at 504 W |
+| XS1000-24N-000 | 24 V, 42 A, 1008 W; 85–264 VAC | Enclosed, fan-cooled alternative with substantial headroom | Approximately twice the rated output power; different chassis and connections |
+| LCC600-28U-9P24 | Factory-set 24 V, 25 A, 600 W; 90–264 VAC | Enclosed, fanless alternative | Conduction cooled; needs a suitable thermal mounting surface; narrower low-line input range |
+
+These are **engineering cross candidates**, not verified form-fit-function substitutes. In particular, check input and output connections, control logic, mounting and operating conditions before release.
+
+## Recommended candidate: LCM600Q-T
+
+The [LCM600 datasheet](https://www.advancedenergy.com/getmedia/523c3a48-079d-400a-8a66-c51cc14c314b/ENG-LCM600-08-22-26-without-logo-R.pdf) identifies **Q** as the 24 V model and **-T** as the terminal-block input option. The standard input is an IEC connector, so specify the terminal-block option if hard-wired input is required.
+
+| Specification | LCM600Q detail |
+|---|---|
+| Nominal output | 24 VDC |
+| Output adjustment | 19.2–28.8 V |
+| Continuous output power | 600 W maximum, subject to derating |
+| Output current | 27 A maximum listed, subject to the 600 W power limit |
+| AC input | 85–264 VAC operating range in the datasheet |
+| Typical efficiency | 89% at full load |
+| Output ripple | 240 mV peak-to-peak maximum, 0–50°C |
+| Cooling | Variable-speed internal fans |
+| Size | 7.5 × 4.5 × 2.4 in, approximately 190.5 × 114.3 × 61 mm |
+| Remote sense | Up to 500 mV compensation |
+| Rated operating temperature | −40°C to +70°C, with derating |
+
+**Power-limit interpretation:** Although the model table lists 27 A maximum, 27 A at 24 V would exceed 600 W. At nominal 24 V, the 600 W limit corresponds to **25 A**, leaving approximately **4 A or 96 W** above the RSP’s nominal 21 A load before applicable derating.
+
+For a 504 W load, the datasheet’s linear temperature derating from 600 W at 50°C to 300 W at 70°C reaches 504 W at approximately **56.4°C ambient**. Treat this as a datasheet-based calculation, not a substitute for checking airflow and temperature inside the installed equipment.
+
+There is an input-range discrepancy to resolve if operation near 85 VAC is important: the [LCM600 product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/enclosed-psus/lcm/lcm600/) describes an 85–264 VAC range, while its specification table lists 90 V as the minimum. Confirm the required low-line operation with Advanced Energy.
+
+### Integration differences
+
+- **Mechanical fit:** The LCM600 is shorter and narrower than the RSP enclosure but approximately **20.5 mm taller**. Check clearance, mounting-hole positions and fan airflow; it is not a 1U-height replacement.
+- **Input wiring:** The **-T** option provides terminal-block input. Verify the output termination and required hardware against the mechanical drawing for the ordered configuration.
+- **Remote control:** The LCM600 exposes inhibit, sense and status signals on a 20-way signal connector. Its inhibit signal turns the output off with a 0–0.5 V contact closure. Do not assume the RSP’s remote-control wiring can be transferred unchanged.
+- **Ripple:** The LCM600Q specifies up to **240 mV peak-to-peak** under its stated measurement conditions. Check the load’s ripple tolerance and measurement conditions; the RSP-500-24 reference limit is 150 mV peak-to-peak.
+- **Options:** The LCM600 offers a low-noise **-N** option and a **-4** option for 5 V standby. Confirm the complete suffix and availability before ordering.
+
+## Alternative candidates
+
+### XS500-24: exact output rating, different enclosure
+
+The [Xsolo datasheet](https://www.advancedenergy.com/getmedia/31d1832a-5bba-451b-a45d-416972f4b907/en-lv-xsolo-data-sheet.pdf) rates the **XS500-24 at 24 V, 21 A and 504 W**, matching the RSP’s nominal output. It is a **convection-cooled, open-frame U-channel** supply rather than a fan-cooled enclosed unit.
+
+- **Output adjustment:** 19–28 V by set-point adjustment.
+- **Input:** 85–264 VAC; the datasheet also lists 120–380 VDC, but says DC input operation is **not UL/EN certified**.
+- **Connections:** Remote on/off, remote sense and power-good signals are provided. The datasheet limits each output screw terminal to **20 A**, so a 21 A installation must use the output terminals and wiring appropriately.
+- **Qualification:** At 504 W, there is no nominal output-power margin. Check the datasheet’s line- and temperature-derating curves for the actual installation. Confirm the complete ordering configuration and availability with AE.
+
+### XS1000-24N-000: enclosed with more headroom
+
+The **XS1000-24N-000** is the datasheet’s example ordering number for a 24 V Xsolo 1000 W unit without options. It is enclosed and fan cooled, with a **24 V, 42 A, 1008 W** nominal rating. Its published chassis size is **9.3 × 5 × 1.575 in**, approximately **236 × 127 × 40 mm**, but similar overall dimensions do not establish mounting or connector compatibility.
+
+This is a useful candidate if extra capacity is desirable. Review output protection and branch wiring: a higher-rated supply is not automatically equivalent to the original under a downstream fault.
+
+### LCC600-28U-9P24: fanless enclosed option
+
+The [LCC600 datasheet](https://www.advancedenergy.com/getmedia/68ce0197-499a-4410-b254-d221f8d113c7/ENG-datasheet-LCC600-09-26Logo-without-R.pdf) lists **LCC600-28U-9P24** as factory set to **24 V**, with a **25 A, 600 W** maximum output and **90–264 VAC** operating input.
+
+- **Cooling:** It is conduction cooled; the equipment must provide a suitable heat path from its baseplate. The 600 W rating is specified up to an **85°C baseplate temperature**, not an 85°C ambient temperature.
+- **Low line:** The [LCC600 technical reference](https://www.advancedenergy.com/getmedia/1a80e829-1d84-4928-a0f4-903c045f0d0c/ENG-TRN-LCC600-11-26.pdf) shows 550 W over the 90–105 VAC low-line region. That is above the 504 W reference load, subject to the other operating limits.
+- **Input limitation:** It does not cover the RSP’s full 85–90 VAC operating range. Its listed DC input range is 127–374 VDC, and DC input is not part of the product’s safety approval.
+- **Controls:** Remote sense and inhibit are available, but require rewiring. The technical reference warns against applying an external pull-up or driver voltage to the inhibit input.
+- **Enclosure:** The **-9P** model should not be assumed IP65; IP65 is associated with the **-4P** fly-lead enclosure option.
+
+## Selection recommendation
+
+1. **Start with LCM600Q-T** if the installation can accommodate the taller chassis and revised wiring.
+2. **Choose XS500-24** if the exact 24 V/21 A rating is the priority and an open-frame supply is acceptable.
+3. **Choose XS1000-24N-000** if an enclosed, fan-cooled supply with greater headroom is useful and the higher output rating is acceptable.
+4. **Choose LCC600-28U-9P24** if fanless operation is important and the system has a suitable baseplate heat path and at least 90 VAC input.
+
+Before ordering, confirm the required **minimum input voltage, 24 V load current, enclosure height, mounting pattern, remote-control behavior and output ripple limit** with AE. No drop-in equivalence has been established from the published documentation.
+
+## Official sources
+
+- [LCM600 series datasheet](https://www.advancedenergy.com/getmedia/523c3a48-079d-400a-8a66-c51cc14c314b/ENG-LCM600-08-22-26-without-logo-R.pdf)
+- [Xsolo series datasheet](https://www.advancedenergy.com/getmedia/31d1832a-5bba-451b-a45d-416972f4b907/en-lv-xsolo-data-sheet.pdf)
+- [LCC600 series datasheet](https://www.advancedenergy.com/getmedia/68ce0197-499a-4410-b254-d221f8d113c7/ENG-datasheet-LCC600-09-26Logo-without-R.pdf)
+- [LCC600 technical reference](https://www.advancedenergy.com/getmedia/1a80e829-1d84-4928-a0f4-903c045f0d0c/ENG-TRN-LCC600-11-26.pdf)
+
+## Related questions
+
+- What are the mounting-hole positions for the LCM600Q-T?
+- How should the LCM600Q remote-sense and inhibit signals be wired?
+- What output power can the XS500-24 deliver at my input voltage and ambient temperature?
+- What heatsink is needed for an LCC600-28U-9P24 at 504 W?
+- Which LCM600Q options provide 5 V standby and low-noise cooling?
+
+==========
+
+# Find a cross for TDK-Lambda CUS150M-12
+200 125016 ms
+
+The closest Advanced Energy cross for **TDK-Lambda CUS150M-12** is **SL Power NGB150S12K** for a Class I design, or **NGB150S12C** for a Class II design. Both match the nominal 12 V output, 120 W convection / 150 W forced-air ratings, and 2 × 4-inch footprint.
+
+These are **functional replacement candidates, not verified drop-in replacements**. In particular, check the wiring harness, fan supply, mounting clearances, and operating temperature before substitution.
+
+## Cross comparison
+
+| Model | Output and cooling | Size, L × W × H | Match and differences |
+|---|---|---|---|
+| CUS150M-12 | 12 V; 10 A convection; 12.5 A forced air | 4 × 2 × 1.24 in | Original open-frame supply |
+| NGB150S12K | 12 V; 10 A convection; 12.5 A at 200 LFM | 4 × 2 × 1.26 in | Closest Class I candidate |
+| NGB150S12C | 12 V; 10 A convection; 12.5 A at 200 LFM | 4 × 2 × 1.26 in | Closest Class II candidate |
+| NCF150S12K | 12 V; 10 A convection; 12.5 A at 200 LFM | 4 × 2 × 1.26 in | Alternative with lower specified output-to-input leakage for CF applications |
+
+The CUS150M-12 figures above apply to the **unsuffixed open-frame model**. Its 150 W rating requires forced air; its convection rating is 120 W. The AE ratings and ordering distinctions are from the [NGB150 datasheet](https://www.advancedenergy.com/getmedia/428279c2-2d4c-4d1d-9fd3-fc94cfdbf0d9/ENG-NGB150-04-03-2025_1.pdf) and [NCF150 datasheet](https://www.advancedenergy.com/getmedia/9a379220-3174-4c26-9db0-23e01dc6a5a9/ENG-NCF150-235-01-02-02-26.pdf).
+
+## Key specifications: NGB150 12 V models
+
+| Specification | Detail |
+|---|---|
+| AC input | 85–264 VAC operating; derating below 90 VAC |
+| Input frequency | 47–63 Hz |
+| Main output | 12 V nominal; ±10% adjustment |
+| Convection output | 10 A, 120 W |
+| Forced-air output | 12.5 A, 150 W with 200 LFM airflow |
+| Minimum load | None |
+| Main-output regulation | ±2% load; ±0.5% line |
+| Ripple and noise | 120 mV peak-to-peak for the 12 V models |
+| Hold-up time | 16 ms minimum, at the datasheet’s stated full-load and 115 VAC conditions |
+| Operating temperature | −20°C to +70°C; output derated to 50% load at 70°C |
+| Size | 4.0 × 2.0 × 1.26 in |
+
+The NGB150 datasheet headline lists a lower minimum temperature than its environmental specification. For selection, the **−20°C operating minimum in the detailed environmental table** is the conservative published value to use pending confirmation from AE.
+
+## Ordering and auxiliary outputs
+
+- **NGB150S12K:** Class I 12 V base model, with the standby and fan-output configuration.
+- **NGB150S12C:** Class II 12 V base model, with the standby and fan-output configuration.
+- **Without auxiliary outputs:** The [NGB150 datasheet](https://www.advancedenergy.com/getmedia/428279c2-2d4c-4d1d-9fd3-fc94cfdbf0d9/ENG-NGB150-04-03-2025_1.pdf) says to replace the `S` with `A` when the 5 V standby and fan outputs are not needed; it gives **NGB150A12K** as an example.
+- **Auxiliary ratings:** The NGB150 standby output is 5 V at 0.5 A, and the fan output is 12 V at 0.4 A. The original CUS150M-12 has a nominal 11.6 V, 0.5 A fan supply, so a fan load above **0.4 A** is not a direct rating match.
+
+## Safety and the NCF alternative
+
+The NGB150 datasheet lists **IEC 60601-1 and IEC 62368-1** safety documentation. Its insulation ratings are **4,000 VAC input-to-output, 2 MOPP**, and **1,500 VAC, 1 MOPP** for both input-to-ground and output-to-ground. It also specifies Class B conducted and radiated emissions under its stated test conditions.
+
+Consider **NCF150S12K** if the equipment needs lower leakage for a cardiac-floating design. Its datasheet specifies output-to-input leakage below **10 µA in normal conditions** and below **50 µA in a single-fault condition**, at 264 VAC and 60 Hz. AE notes that the supply is a component, not an applied part: it cannot itself be declared CF-rated, although it has been evaluated for requirements related to use in CF applications.
+
+## Integration checks before ordering
+
+- **Harness and pinout:** The standard CUS150M-12 uses JST input and main-output connectors. NGB150 specifies TE/AMP connectors and a separate standby/fan connector. Plan on verifying or adapting the harness; do not assume plug compatibility.
+- **Mounting and height:** The NGB150 shares the 2 × 4-inch footprint but is specified approximately **0.02 in taller**. Verify hole locations, connector positions, component clearances, and insulation distances against the mechanical drawings.
+- **Airflow:** For 12.5 A continuous output, validate **200 LFM at the AE supply** and check the system’s actual airflow path. A common 150 W headline rating does not establish equivalent cooling in the enclosure.
+- **High-temperature operation:** The NGB150 detailed rating ends at **70°C with derating**. If the existing design relies on operation above 70°C, it is not an equivalent thermal replacement without further redesign or AE confirmation.
+- **Medical system approval:** Recheck leakage, protective-earth or Class II construction, EMC, and applicable end-equipment requirements after the substitution. Supply approvals alone do not establish compliance of the finished device.
+
+## Official sources
+
+- [NGB150 product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/open-frame-low-power-psus/101-150-watt-range/ngb150-series/)
+- [NGB150 datasheet](https://www.advancedenergy.com/getmedia/428279c2-2d4c-4d1d-9fd3-fc94cfdbf0d9/ENG-NGB150-04-03-2025_1.pdf)
+- [NCF150 product page](https://www.advancedenergy.com/en-us/products/ac-dc-power-supply-units/open-frame-low-power-psus/cf-rated-products/ncf150/)
+- [NCF150 datasheet](https://www.advancedenergy.com/getmedia/9a379220-3174-4c26-9db0-23e01dc6a5a9/ENG-NCF150-235-01-02-02-26.pdf)
+
+## Related questions
+
+- What are the NGB150S12K input and output connector pin assignments?
+- How do NGB150S12K and NGB150S12C differ?
+- Can the NGB150 provide 150 W at my enclosure temperature and airflow?
+- What leakage-current limits does the NCF150S12K specify?
+- Is an NGB150 model available without standby and fan outputs?
+
+==========
+

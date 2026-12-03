@@ -1,3 +1,4 @@
+import { pruneUnknownTableCells } from "./aeSpecGrounding.js";
 /**
  * Presentation polish for datasheet-RAG answers (Miller, SEI, Littelfuse, AE).
  * The writer sometimes returns "• P1dB:\n  - Minimum 16 dBm …" (renders as loose
@@ -93,13 +94,15 @@ function ensureLead(t, part = "") {
   return `${who} datasheet gives the following ${what} values:\n\n${t}`;
 }
 
-export function polishRagAnswer(text = "", { part = "", lead = true } = {}) {
+export function polishRagAnswer(text = "", { part = "", lead = true, question = "" } = {}) {
   let t = String(text || "");
   if (!t.trim()) return t;
   let lines = t.replace(/\r\n/g, "\n").split("\n");
   lines = flattenLists(lines);
   lines = tidyTables(lines);
-  t = lines.join("\n");
+  // No "—" / "not stated" cells left: a spec row without a value is dropped, a model-table
+  // column with a gap is dropped (the Agent API answer simply leaves unknown values out).
+  t = pruneUnknownTableCells(lines.join("\n"), question).text;
   // "Test condition: not stated" fragments inside bullets / prose
   t = t.replace(/\s*[(,;]\s*(?:test\s+condition|condition)s?\s*:?\s*not\s+stated\s*\)?/gi, "");
   // blank lines between consecutive bullets make every bullet its own paragraph
