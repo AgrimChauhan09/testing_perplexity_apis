@@ -259,6 +259,34 @@ async function main() {
   const pages = JSON.parse(await fs.readFile(path.join(AE_DIR, "site", "pages.json"), "utf8"));
   const siteDocs = [];
   let siteChunks = 0;
+  // Boilerplate blocks printed on many pages ("Get Expert Advice From Our Engineers",
+  // newsletter / contact teasers on every product-category page) won the retrieval
+  // for support questions and listed AXA / ASA / TF pages as sources. A section text
+  // seen on more than 2 pages is kept only on its first page.
+  const sectionKey = (s) => sha(String(s.heading || "") + "|" + tidyPageText(s.text).replace(/\s+/g, " ").toLowerCase());
+  const sectionPages = new Map();
+  for (const d of pages) {
+    if (d.pdf) continue;
+    for (const k of new Set((d.sections || []).map(sectionKey))) sectionPages.set(k, (sectionPages.get(k) || 0) + 1);
+  }
+  const boilerSeen = new Set();
+  let boilerDropped = 0;
+  for (const d of pages) {
+    if (!d.pdf) {
+      d.sections = (d.sections || []).filter((s) => {
+        const k = sectionKey(s);
+        if ((sectionPages.get(k) || 0) <= 2) return true;
+        // on product-category / application pages a repeated block is never the page's own content
+        if (/^(?:Product category|Application)$/.test(d.kind || "") || boilerSeen.has(k)) {
+          boilerDropped += 1;
+          return false;
+        }
+        boilerSeen.add(k);
+        return true;
+      });
+    }
+  }
+  console.log(`[ae-site] boilerplate sections dropped: ${boilerDropped}`);
   for (const d of pages) {
     // The EOL page's HTML holds only page 1 of the client-paginated table — the CSV above is the full table.
     const sections = (d.sections || [])

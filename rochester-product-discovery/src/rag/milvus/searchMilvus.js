@@ -245,7 +245,9 @@ async function rerankPool(query, rows = [], topK = 8) {
 function buildFilter({ mpnKey, manufacturerKey, includeNonEvidence }) {
   const parts = [];
   if (!includeNonEvidence) parts.push(`content_type not in [${NON_EVIDENCE_CONTENT_TYPES.map(exprString).join(", ")}]`);
-  if (manufacturerKey) parts.push(`manufacturer_key == ${exprString(manufacturerKey)}`);
+  // one key, or a list (AE site pages + product pages in one search)
+  if (Array.isArray(manufacturerKey) && manufacturerKey.length) parts.push(`manufacturer_key in [${manufacturerKey.map(exprString).join(", ")}]`);
+  else if (manufacturerKey && !Array.isArray(manufacturerKey)) parts.push(`manufacturer_key == ${exprString(manufacturerKey)}`);
   if (mpnKey) parts.push(`array_contains(mpns, ${exprString(mpnKey)})`);
   return parts.join(" and ");
 }

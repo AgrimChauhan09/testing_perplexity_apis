@@ -82,6 +82,8 @@ PAGES = [
 ]
 
 KIND_RULES = [
+    (r"/applications/", "Application"),
+    (r"/products/", "Product category"),
     (r"end-of-life", "EOL policy"),
     (r"terms|privacy|trademark|code-of-conduct|decision-rules", "Policy"),
     (r"quality|iso-", "Quality"),
@@ -98,6 +100,44 @@ PDF_KEEP = re.compile(
     r"rma|return|repair|service|tolerance|declaration|ethic|supplier",
     re.I,
 )
+# --sitemap pages (applications / product categories): their brochures, portfolios and
+# white papers answer "what does AE offer for X" questions (datasheets are skipped by GUID).
+PDF_KEEP_SITEMAP = re.compile(r"brochure|portfolio|white|paper|e-?book|guide|solution|overview|capabilit|catalog|selector|line\s*card|application", re.I)
+
+# Sitemap mode: every English non-product, non-news page plus the product CATEGORY
+# pages (series pages are crawled by crawl_ae_product_pages.py). Theory questions
+# ("what types of power supplies", "how does AE support medical design", "24/5 chat")
+# are answered only by these pages.
+SITEMAP_URL = BASE + "/sitemap-en-us.xml"
+SITEMAP_SKIP = re.compile(
+    r"/about/news/|/search/|survey|eeo-1|bedienungsanleitungen|/(?:ocp-2023|mdm_2024|apec_2024|indooragcon_2024)/|/global-service-form/",
+    re.I,
+)
+
+
+def sitemap_paths(out: Path, refresh=False):
+    raw = fetch(SITEMAP_URL, out / "html" / "_sitemap-en-us.xml", refresh).decode("utf-8", "replace")
+    urls = [html.unescape(u).strip() for u in re.findall(r"<loc>([^<]+)</loc>", raw)]
+    pp_file = out.parent / "product_pages" / "product_pages.json"
+    series_urls, series_slugs = set(), set()
+    try:
+        for pg in json.loads(pp_file.read_text("utf-8")).get("pages", []):
+            u = str(pg.get("url") or "").rstrip("/") + "/"
+            series_urls.add(u)
+            series_slugs.add(u.rstrip("/").rsplit("/", 1)[-1].lower())
+    except Exception:
+        pass
+    keep = []
+    for u in urls:
+        if not u.startswith(BASE + "/en-us/") or SITEMAP_SKIP.search(u):
+            continue
+        u = u.rstrip("/") + "/"
+        if "/products/" in u:
+            # series page (or the same series listed under another category) → product-page crawler
+            if u in series_urls or u.rstrip("/").rsplit("/", 1)[-1].lower() in series_slugs:
+                continue
+        keep.append(u[len(BASE):])
+    return keep
 NON_ENGLISH = re.compile(r"(?:^|[-_/(])(?:de|zh|cn|ja|jp|ko|kr|fr|it|es)(?:[-_.)]|$)|lang=(?!en)|deutsch|german|chinese|japanese|korean", re.I)
 
 SKIP_TAGS = {"script", "style", "noscript", "svg", "header", "footer", "nav", "form", "button", "iframe", "template"}
@@ -254,6 +294,8 @@ def main():
     ap.add_argument("--out", default=str(here.parents[3] / "perplexity" / "datasheets_AE" / "site"))
     ap.add_argument("--mapping", default=str(here.parents[3] / "perplexity" / "datasheets_AE" / "ae_datasheet_mapping.json"))
     ap.add_argument("--refresh", action="store_true")
+    ap.add_argument("--cached-pdfs-only", action="store_true", help="linked PDFs only from the local cache (no download); pages are still fetched / cached")
+    ap.add_argument("--sitemap", action="store_true", help="also crawl every English applications / services / support / product-category page of the sitemap")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -266,7 +308,12 @@ def main():
         known = set()
 
     docs, pdf_links, failed = [], {}, []
-    for path in PAGES:
+    paths = list(PAGES)
+    if args.sitemap:
+        extra = [p for p in sitemap_paths(out, args.refresh) if p not in paths]
+        print(f"sitemap: +{len(extra)} pages")
+        paths += extra
+    for path in paths:
         url = BASE + path
         if not rp.can_fetch(UA, url):
             print("robots.txt disallows", url)
@@ -296,7 +343,8 @@ def main():
             if not re.search(r"\.pdf(?:$|\?)", full, re.I) or "advancedenergy.com" not in full:
                 continue
             name = urllib.parse.unquote(full.split("?")[0].rsplit("/", 1)[-1])
-            if not PDF_KEEP.search(name + " " + text) or NON_ENGLISH.search(name):
+            keep_rx = PDF_KEEP_SITEMAP if path not in PAGES else None
+            if not (PDF_KEEP.search(name + " " + text) or (keep_rx and keep_rx.search(name + " " + text))) or NON_ENGLISH.search(name):
                 continue
             pdf_links.setdefault(full.split("?")[0], {"url": full, "text": text or name, "sourcePage": url, "kind": kind_for(url)})
 
@@ -311,6 +359,8 @@ def main():
         dest = out / "pdfs" / (hashlib.sha1(key.encode()).hexdigest()[:10] + "_" + re.sub(r"[^A-Za-z0-9._-]+", "_", name)[-80:])
         try:
             if not rp.can_fetch(UA, link["url"]):
+                continue
+            if args.cached_pdfs_only and not (dest.exists() and dest.stat().st_size > 0):
                 continue
             data = fetch(link["url"], dest, args.refresh, binary=True)
             if not data.startswith(b"%PDF"):
