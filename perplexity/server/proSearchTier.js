@@ -18,7 +18,7 @@ import {
 } from "./rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "./datasheetDiscovery.js";
 import { mapCitationUrlsForBrowser, rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
-import { buildAeOfficialSources, officialSourceUrls, partPageLinks, replaceAeOfficialSources } from "./aeSources.js";
+import { buildAeOfficialSources, officialSourceUrls, partPageLinks, relevantAeSourceRows, replaceAeOfficialSources } from "./aeSources.js";
 import {
   fetchRochesterCatalogEvidence,
   fetchRochesterCommerceSearchResults,
@@ -196,7 +196,7 @@ import {
 import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
 import { aeRequestedSeries, resolveAeRetrievalMode, searchAeComparisonMilvus, searchAeDatasheetsMilvus } from "./aeMilvusRag.js";
 import { aeGroundingEnabled, aeSpecRowsMissing, formatAeSpecRowsBlock, loadAeSpecRows, verifyAeAnswerGrounding } from "./aeSpecGrounding.js";
-import { aeDocumentsForModel, buildAeNoEvidenceReply, classifyAeUserTurn, routeAeIntent } from "./aeConversation.js";
+import { aeDocumentsForModel, buildAeNoEvidenceReply, classifyAeUserTurn, isAeDocumentContentQuestion, questionConfirmedByAffirmation, routeAeIntent } from "./aeConversation.js";
 import { answerLittelfuseDocumentTurn, answerLittelfuseUnknownSeries } from "./lfDocumentTurns.js";
 import { applyLittelfuseRequirementCheck, dropFailedSelectionRows, isSelfContainedLfQuestion, reviseLittelfuseSelection, verifyLittelfuseSelectionRows } from "./lfRequirementCheck.js";
 import { addLittelfusePartNumberLine, addLittelfusePartNumbers } from "./lfPartNumbers.js";
@@ -211,10 +211,21 @@ import {
   competitorWriterBlock,
   shortlistAsFinderResult,
 } from "./aeCompetitorXref.js";
-import { isAePolicyQuestion } from "./aeMilvusRag.js";
+import { aeSiteQuestionKind } from "./aeMilvusRag.js";
 import { aeFinderEvidence, aeFinderWriterBlock, findAeProducts, isAeRecommendationTurn, renderAeFinderSummary } from "./aeProductFinder.js";
 import { AE_OFFICIAL_SOURCES_RULES, aeExactCrossReference, productPageFor, productPageRow, productPagesForTurn } from "./aeProductPages.js";
 
+const AE_OVERVIEW_TURN_INSTRUCTIONS =
+  "OVERVIEW QUESTION (no single product named): answer from the Advanced Energy website pages in the sources first (product-category pages, application / industry pages, series product pages, support pages). " +
+  "Name the product categories, families and example series exactly as those pages name them, with the power / voltage ranges and applications the pages state, and cite the page. " +
+  "Use a datasheet chunk only for a specific number it states; never describe a product that is not in the sources, and never pad the answer with unrelated datasheets. " +
+  "Be comprehensive like a research report: cover EVERY category, family, application or process step the sources give that fits the question (not just the first two), each with its example series / model names, stated power or voltage ranges, and the purpose the page states. When the question names several items (industries, product types, series), give each its own section or table row. " +
+  "If the pages do not state something that was asked, say that the AE pages do not state it. Do not add a \"What this means for your design\" section unless the question is about a design choice.";
+const AE_SITE_PRESENTATION =
+  "PRESENTATION (chat widget): start with 1-3 full sentences that answer the question directly (yes / no first when it is a yes-no question). " +
+  "Then organise the rest by what was asked — one ## heading per asked category / industry / service / step, with short bullets naming the families or series and their stated ranges or purpose (bold labels), or ONE table when comparing several items. " +
+  "Cover EVERY part of the question (e.g. both the hours and the meaning of \"24x5\"; every product type or industry named). Expand abbreviations the user asks about (24/5 = 24 hours a day, 5 days a week). " +
+  "Every fact must come from the sources; give links or contact details exactly as the pages print them. No horizontal rules, no nested bullets, no 'not stated' table columns.";
 const AE_POLICY_TURN_INSTRUCTIONS =
   "POLICY / SUPPORT QUESTION: answer only from the Advanced Energy website pages and policy documents in the sources (terms and conditions, RMA / service pages, quality policy, ISO certificates, sustainability, code of conduct, EOL support). " +
   "Quote periods, steps and conditions exactly as the document writes them, with the document name (and page for PDFs). When a document gives several cases (e.g. new / certified used or refurbished / exchange / repaired products), list every case with its own value — never report only one. " +
@@ -1416,6 +1427,7 @@ export async function streamProTierAnswer({
   let lfNewTopicTurn = false; // Littelfuse: self-contained new question → writer sees no earlier turns
   let aeTurnInstructions = "";
   let aePolicyTurn = false; // AE support / policy question (site pages + policy PDFs)
+  let aeSiteKind = ""; // aeSiteQuestionKind: "policy" | "overview" | ""
   let aeFinderResult = null; // AE product recommendation (aeProductFinder.js)
   let aeExactXref = null; // cross reference of a part that is itself a current AE product
   let aeCompetitorSl = null; // competitor cross reference shortlist (aeCompetitorXref.js, light path)
@@ -1423,6 +1435,15 @@ export async function streamProTierAnswer({
   let aeCatalogFactsBlock = ""; // aeCatalogFacts.js block (also grounding evidence)
   // AE_CONVERSATION_RULES=0 disables the zero-LLM greeting / goodbye / document rules.
   if (isDatasheetRagClient(clientConfig) && !/^(0|false|off|no)$/i.test(String(process.env.AE_CONVERSATION_RULES ?? "1").trim())) {
+    // "yes" / "ok" answering the assistant's clarifying question → answer the user's
+    // original question in full (it was answered with "You're welcome!").
+    const confirmedQuestion = questionConfirmedByAffirmation(userQuery, messages);
+    if (confirmedQuestion) {
+      console.info("[AE turn] affirmation after clarification → " + JSON.stringify(confirmedQuestion.slice(0, 160)));
+      userQuery = `${confirmedQuestion} (answer every part of this question)`;
+      searchQuery = confirmedQuestion;
+      isNarrowFollowUp = false;
+    }
     // Greetings / thanks / document-link requests: answered without retrieval
     // or synthesis (no 25 s RAG round trip, no unrelated "Official sources").
     let aeTurn = classifyAeUserTurn(userQuery, messages);
@@ -1603,6 +1624,11 @@ export async function streamProTierAnswer({
         });
       }
     }
+    // Support / policy / overview questions are answered, never bounced back with a
+    // clarifying question ("What hours does support run (24x5)?" → "Are you asking …?").
+    if (aeIntent?.intent === "clarification_needed" && currentRagProfile().id === "ae" && aeSiteQuestionKind(userQuery, { ...aeIntent, intent: "other" })) {
+      aeIntent = { ...aeIntent, intent: "other", clarificationQuestion: "" };
+    }
     const routed = lfDocTurn || routeAeIntent(aeIntent, userQuery, messages);
     if (routed?.reply) {
       aeDirect = true;
@@ -1693,9 +1719,20 @@ export async function streamProTierAnswer({
   }
   // AE support / policy question (warranty, RMA, T&C, quality, ISO …): evidence is the
   // crawled advancedenergy.com pages + policy PDFs, not datasheets — writer rules for them.
-  if (advancedEnergy && currentRagProfile().id === "ae" && !rochesterConversationalAnswer && isAePolicyQuestion(userQuery, aeIntent)) {
-    aeTurnInstructions = `${aeTurnInstructions || ""}\n${AE_POLICY_TURN_INSTRUCTIONS}`.trim();
+  // Overview / theory question with no model ("what types of power supplies", "how does
+  // AE support medical design"): category / application / series pages first.
+  if (advancedEnergy && currentRagProfile().id === "ae" && !rochesterConversationalAnswer && !aeFinderResult && !aeCompetitorSl) {
+    const kindQuery = aeIntent?.isFollowUp && aeIntent?.standaloneQuery ? aeIntent.standaloneQuery : userQuery;
+    aeSiteKind = aeSiteQuestionKind(kindQuery, aeIntent);
+  }
+  // The classifier's style block is a SPECIFICATION layout ("exact value … ## Key details
+  // … What this means for your design") — wrong for a site turn: replaced, catalogue
+  // facts (contact details …) kept.
+  if (aeSiteKind === "policy") {
+    aeTurnInstructions = `${aeCatalogFactsBlock || ""}\n${AE_POLICY_TURN_INSTRUCTIONS}\n${AE_SITE_PRESENTATION}`.trim();
     aePolicyTurn = true;
+  } else if (aeSiteKind === "overview") {
+    aeTurnInstructions = `${aeCatalogFactsBlock || ""}\n${AE_OVERVIEW_TURN_INSTRUCTIONS}\n${AE_SITE_PRESENTATION}`.trim();
   }
   // AE product pages are official sources too (aeProductPages.js): the named products'
   // pages join the evidence, and a cross reference of a part that IS a current AE
@@ -1711,6 +1748,32 @@ export async function streamProTierAnswer({
       }
     } catch (err) {
       console.warn("[AE product pages] skipped:", err?.message || err);
+    }
+  }
+  // AE questions ABOUT documents ("what documentation is available for X", "what does the
+  // X datasheet cover"): the product's official document library from the crawler mapping
+  // (title, type, date, size, link) — the answer was a bare "not found" link reply.
+  if (advancedEnergy && currentRagProfile().id === "ae" && !rochesterConversationalAnswer && isAeDocumentContentQuestion(userQuery)) {
+    try {
+      const names = [...new Set([...(aeIntent?.products || []), aeRequestedSeries(userQuery)].filter(Boolean))].slice(0, 3);
+      const lines = [];
+      for (const name of names) {
+        const seen = new Set();
+        const docs = aeDocumentsForModel(name).docs.filter((d) => d.datasheetUrl && !/[㐀-鿿]/.test(d.documentTitle || "") && (seen.has(d.datasheetUrl) ? false : seen.add(d.datasheetUrl)));
+        if (!docs.length) continue;
+        lines.push(`${name}:`);
+        for (const d of docs.slice(0, 12)) {
+          lines.push(`- ${d.documentTitle || d.series} — ${d.documentType || d.typeKey}${d.documentDate ? ` — ${d.documentDate}` : ""}${d.documentSize ? ` — ${d.documentSize}` : ""} — ${d.datasheetUrl}`);
+        }
+        const page = docs.find((d) => d.productUrl)?.productUrl;
+        if (page) lines.push(`- Product page: ${page}`);
+      }
+      if (lines.length) {
+        aeTurnInstructions = `${aeTurnInstructions || ""}\nOFFICIAL DOCUMENT LIBRARY (advancedenergy.com, English documents of the asked products):\n${lines.join("\n")}\nDOCUMENT QUESTION: list every document above by title, type, date and size with its link, and say what each one covers using the numbered sources (sections / pages they show). For "what does X cover / what is in X", summarise that document's sections from the sources, grouped (electrical, mechanical, ordering, communication …). Manuals or documents not in this list may be gated on the product page — say so rather than inventing them.`.trim();
+        console.info("[AE documents] " + JSON.stringify({ query: String(userQuery).slice(0, 120), products: names, lines: lines.length }));
+      }
+    } catch (err) {
+      console.warn("[AE documents] skipped:", err?.message || err);
     }
   }
   // Miller MMIC: requirement matching against the millermmic.com catalogue, part identity
@@ -2377,7 +2440,7 @@ export async function streamProTierAnswer({
             series: aeIntent?.products?.[0] || "",
             // Littelfuse selection turns: also search the classifier's datasheet-worded query.
             altQuery:
-              currentRagProfile().id === "littelfuse" && !(aeIntent?.products || []).length ? aeIntent?.retrievalQuery || "" : "",
+              (currentRagProfile().id === "littelfuse" || aeSiteKind === "overview") && !(aeIntent?.products || []).length ? aeIntent?.retrievalQuery || "" : "",
             // Littelfuse category / application questions: one search per product category.
             facetQueries:
               currentRagProfile().id === "littelfuse" && !(aeIntent?.products || []).length ? aeIntent?.searchFacets || [] : [],
@@ -2385,7 +2448,9 @@ export async function streamProTierAnswer({
             resourceQuestion: currentRagProfile().id === "littelfuse" && LF_RESOURCE_QUESTION_RE.test(lfResourceQuery),
             // AE support / policy / company questions: the crawled advancedenergy.com pages
             // + policy PDFs (warranty, T&C, RMA, quality, ISO …) are searched first.
-            policyQuestion: currentRagProfile().id === "ae" && isAePolicyQuestion(userQuery, aeIntent),
+            policyQuestion: currentRagProfile().id === "ae" && aeSiteKind === "policy",
+            // AE overview / theory questions: category, application and series pages first.
+            overviewQuestion: currentRagProfile().id === "ae" && aeSiteKind === "overview",
           })
       : Promise.resolve(null);
   let aeMilvusOut = null;
@@ -4356,7 +4421,12 @@ ${accumulatedText}`;
     for (const r of lfResourceRows.slice(0, 4)) websiteLinks.push({ label: r.title.replace(/\s*\(littelfuse\.com\)$/i, ""), url: r.url });
     // Competitor cross reference with no AE candidate: the retrieved pages are unrelated
     // products (CSU2000ADC, SIL60C2 … for a CompactPCI part) — no "Official sources" list.
-    let aeBlock = aeCompetitorSl && !aeCompetitorSl.cands.length ? "" : buildAeOfficialSources(searchResults || [], { extraLinks: websiteLinks });
+    // Only documents the answer actually uses (named product / site pages on a site turn).
+    const sourceRows =
+      currentRagProfile().id === "ae" && !aeFinderResult && !aeCompetitorSl
+        ? relevantAeSourceRows(searchResults || [], accumulatedText, { siteTurn: Boolean(aeSiteKind), products: aeIntent?.products || [] })
+        : searchResults || [];
+    let aeBlock = aeCompetitorSl && !aeCompetitorSl.cands.length ? "" : buildAeOfficialSources(sourceRows, { extraLinks: websiteLinks });
     // Resource question: the littelfuse.com resources answer it — list them first.
     if (aeBlock && lfResourceRows.length) {
       const resourceUrls = new Set(lfResourceRows.map((r) => r.url));

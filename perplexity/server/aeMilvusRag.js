@@ -210,6 +210,54 @@ const AE_SITE_KEYS = new Set([AE_SITE_KEY, AE_EOL_KEY, "advanced_energy_product_
 export const AE_POLICY_QUESTION_RE =
   /\b(?:warrant\w*|guarantee\w*|terms?\s+(?:and|&)\s+conditions|t\s*&\s*c|terms\s+of\s+(?:sale|purchase|use|service)|conditions\s+of\s+(?:sale|purchase|supply)|returns?\s+(?:policy|process|material)|return\s+(?:a|my|the)\s+\w+|rma|repairs?|repair\s+services?|refurbish\w*|calibration\s+(?:service|program|plan)s?|service\s+(?:plans?|cent(?:er|re)s?|contracts?|requests?|locations?|offerings?)|field\s+service|total\s+service\s+plan|trade[-\s]?in|used\s+equipment|retrofit\w*|upgrades?\s+(?:service|program)|shipping|payment\s+terms|invoic\w*|order(?:ing)?\s+(?:support|process|status|online)|online\s+order\w*|how\s+(?:to|do\s+i|can\s+i)\s+(?:buy|order|purchase)|buy\s+online|online\s+store|authori[sz]ed\s+distributors?|sales\s+(?:office|contact|representative|rep)s?|technical\s+support|tech\s+support|customer\s+(?:support|service|experience)|contact\s+(?:ae|advanced\s+energy|support|sales)|privacy|personal\s+data|gdpr|cookies?\s+policy|code\s+of\s+(?:conduct|ethics|ethical\s+conduct)|ethic(?:s|al)\b|supplier\s+code|slavery|human\s+trafficking|conflict\s+minerals?|responsible\s+minerals?|ehs\b|environmental,?\s+health|sustainab\w*|esg\b|carbon\s+(?:neutral|footprint|emissions?)|quality\s+(?:policy|management|system|assurance|manual)|corporate\s+quality|iso\s*-?\s*(?:9001|13485|14001|45001|17025)|iso\s+(?:certif\w*|accredit\w*)|decontaminat\w*|tolerance\s+conformity|decision\s+rules?|eol\s+(?:policy|process|program|notice|notification)s?|end[-\s]of[-\s]life\s+(?:policy|process|program|support|notice|notification)s?|last[-\s]time[-\s]buy\s+(?:policy|process|program)|acquisitions?|acquired\s+(?:companies|brands|technolog\w*)|headquarter\w*|leadership\s+team|\bceo\b|careers?|job\s+openings?|trademarks?|company\s+(?:history|overview|profile|information)|about\s+(?:ae|advanced\s+energy)|who\s+is\s+advanced\s+energy|when\s+was\s+advanced\s+energy)\b/i;
 
+// Contact / sales / samples / support hours / where to buy — only the support pages
+// answer these ("24/5 live chat", "Find a Partner", "Online Order Support"); the
+// datasheet footers gave an e-mail and the writer listed five unrelated PDFs.
+export const AE_CONTACT_QUESTION_RE =
+  /\b(?:samples?|talk\s+(?:to|with)\s+(?:sales|someone|somebody|a\s+(?:person|human)|an?\s+(?:expert|engineer|representative|agent))|speak\s+(?:to|with)\s+(?:sales|someone|somebody|an?\s+\w+)|contact\w*|get\s+in\s+touch|reach\s+(?:ae|advanced\s+energy|sales|support|someone|you)|phone\s+(?:number|support)|e-?mail\s+(?:address|support)|live\s+chat|chat\s+support|support\s+(?:hours|available|availability)|(?:what|which)\s+hours|business\s+hours|opening\s+hours|24\s*[x×/*]\s*[57]|(?:request|get|need)\s+(?:a\s+)?quot(?:e|ation)|rfq|where\s+(?:can\s+i|to|do\s+i|should\s+i)\s+(?:buy|purchase|order)|distributors?|partners?\s+(?:and|&)\s+distributors|buy\s+(?:directly|direct|online|from\s+(?:ae|advanced\s+energy))|purchase\s+(?:directly|online))\b|\b(?:buy|purchase|order)\b[^?]{0,50}\b(?:online|directly|direct\s+from)\b|\bonline\s+store\b/i;
+
+// Overview / theory questions with no model number: what AE offers, product types and
+// families, applications and industries, standard vs custom, OCP / M-CRPS concepts …
+// The product-category, application and support pages (crawl_ae_site.py --sitemap)
+// answer them; the datasheet search alone returned unrelated sheets.
+const AE_OVERVIEW_RE =
+  /\b(?:what|which)\b[^?]{0,60}\b(?:types?|kinds?|categor(?:y|ies)|products?|solutions?|services?|families|portfolio|technolog(?:y|ies)|offer\w*|provide\w*|supports?|makes?|manufactur\w*|sells?)\b|\bhow\s+(?:does|is|can|do)\s+(?:ae|advanced\s+energy)\b|\b(?:ae|advanced\s+energy)(?:['’]s)?\s+(?:offer\w*|solutions?|products?|portfolio|support\w*|involvement|capabilit\w*)\b|\bapplications?\b|\bindustr(?:y|ies)\b|\bmanufacturing\b|\bmarkets?\b|\bdifference\s+between\b[^?]{0,60}\b(?:standard|custom|configurable|modular|rack)\b|\bwhat\s+(?:is|are)\s+(?:an?\s+|the\s+)?(?:m-?crps|crps|ocp|orv3|open\s+rack|configurable|modular|custom|modified)\b|\bdocumentation\b|\bdocuments?\s+(?:are\s+)?(?:available|exist)\b|\bsupport\s+services\b|\bpower\s+range\b/i;
+
+/**
+ * "policy" (support / terms / contact), "overview" (what AE offers, applications,
+ * product types — no model named), or "" (product / technical question).
+ */
+export function aeSiteQuestionKind(query = "", intent = null) {
+  const q = String(query || "");
+  if (isAePolicyQuestion(q, intent) || (AE_CONTACT_QUESTION_RE.test(q) && !["pinout", "comparison", "troubleshooting"].includes(intent?.intent))) return "policy";
+  const named = (intent?.products || []).filter(Boolean).length || aeRequestedSeries(q);
+  // "How should a customer handle an end-of-life AE product?" (no model) — EOL support page;
+  // a named model goes to the EOL table lookup (aeEolLookup.js) before this.
+  if (!named && /\bend[-\s]of[-\s]life\b|\beol\b|\bdiscontinued\b|\bobsolete\b|\blast[-\s]time[-\s]buy\b|\bltb\b/i.test(q)) return "policy";
+  if (!named && AE_OVERVIEW_RE.test(q) && !["pinout", "comparison", "troubleshooting", "recommendation"].includes(intent?.intent)) return "overview";
+  return "";
+}
+
+// manufacturer_key of the category / application / support pages and the series pages
+export const AE_PAGE_KEYS = [AE_SITE_KEY, "advanced_energy_product_page"];
+
+/** Query wording the pages use: "24x5" → "24/5 live chat", "sample" → sales support. */
+export function expandAeSiteQuery(q = "") {
+  let s = String(q || "");
+  if (/\b24\s*[x×*]\s*([57])\b/i.test(s)) s += " 24/5 live chat support hours technical support team";
+  if (/\bsamples?\b|\btalk\s+to\s+sales|\bsales\b/i.test(s)) s += " sales technical support contact find a partner distributors";
+  if (/\b(?:hours|chat|phone|call)\b/i.test(s)) s += " live chat support";
+  if (/\b(?:buy|purchase|order)\b[^?]{0,30}\b(?:online|directly|direct)\b|\bonline\s+store\b/i.test(s)) s += " online store how to buy online order support";
+  return s;
+}
+
+// Per-product UL / CSA / TUV / CB certificates, REACH / RoHS declarations and CoCs
+// (crawled from category pages) — evidence only when compliance is asked.
+export const AE_CERT_ASKED_RE = /\b(?:certificat\w*|certif(?:ied|ication)|declarations?|compliance|compliant\s+with|rohs|reach|ul|csa|tuv|t[üu]v|cb\s+scheme|iec\s*\d+|en\s*\d+|conformity|coc)\b/i;
+export function isCertificateDoc(r) {
+  return /\b(?:certificate|declaration|coc|conformity|ul\/csa|tuv|t[üu]v|rohs|reach)\b/i.test(String(r?.docName || ""));
+}
+
 export function isAePolicyQuestion(query = "", intent = null) {
   const q = String(query || "").replace(/\breturn\s+loss\b/gi, "");
   if (!AE_POLICY_QUESTION_RE.test(q)) return false;
@@ -721,7 +769,7 @@ export function lfProductTypeDocs(query = "") {
  * Top datasheet chunks for an AE question. Never throws — a Milvus outage
  * falls back to the web-search evidence path.
  */
-export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv("MILVUS_TOP_K", 6)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)), series: seriesHint = "", altQuery = "", facetQueries = [], resourceQuestion = false, policyQuestion = false } = {}) {
+export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv("MILVUS_TOP_K", 6)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)), series: seriesHint = "", altQuery = "", facetQueries = [], resourceQuestion = false, policyQuestion = false, overviewQuestion = false } = {}) {
   const profile = currentRagProfile();
   const q = normalizeAeQuery(query);
   if (!q) return { rows: [], ms: 0, error: null };
@@ -739,7 +787,7 @@ export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv
           // "How do I return a product for repair?" does not say "RMA" — the RMA Request
           // page (4 steps) lost to T&C chunks; name the process in the query.
           searchDatasheetChunks({
-            query: /\b(?:return\w*|send\s+back|repair\w*|defective|faulty|broken)\b/i.test(q) && !/\brma\b/i.test(q) ? `${q} RMA request return material authorization` : q,
+            query: expandAeSiteQuery(/\b(?:return\w*|send\s+back|repair\w*|defective|faulty|broken)\b/i.test(q) && !/\brma\b/i.test(q) ? `${q} RMA request return material authorization` : q),
             mpn: null,
             manufacturerKey: AE_SITE_KEY,
             topK: 10,
@@ -765,7 +813,7 @@ export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv
       // rights ("AE bears all expenses for returned products"). Only for supplier questions.
       const supplierAsked = /\b(?:suppliers?|vendors?|purchase\s+orders?|sell(?:ing)?\s+to\s+(?:ae|advanced\s+energy)|terms\s+(?:and|&)\s+conditions\s+of\s+purchase|terms\s+of\s+purchase)\b/i.test(q);
       const purchaseTerms = (r) => /conditions\s+of\s+purchase/i.test(r.docName || "");
-      const kept = supplierAsked ? all : all.filter((r) => !purchaseTerms(r));
+      const kept = (supplierAsked ? all : all.filter((r) => !purchaseTerms(r))).filter((r) => !isCertificateDoc(r) || AE_CERT_ASKED_RE.test(q));
       const ordered = solarAsked ? kept : [...kept.filter((r) => !solar(r)), ...kept.filter(solar)];
       // ≤ 3 chunks per document, so the RMA page is not pushed out by four T&C chunks
       const rows = ordered.filter((r) => {
@@ -775,6 +823,65 @@ export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv
       }).slice(0, 8);
       console.info(`[${profile.logTag} RAG] policy search`, JSON.stringify({ query: q.slice(0, 160), hits: rows.length, docs: [...new Set(rows.map((r) => r.docName))].slice(0, 6), ms: Date.now() - t0 }));
       if (rows.length) return { rows, ms: Date.now() - t0, series: null, mpnFiltered: false, error: null, policy: true };
+    }
+    // AE overview / theory question (no model): the product-category, application and
+    // series pages answer it; datasheet chunks only as supporting detail (≤ 3, after).
+    if (profile.id === "ae" && overviewQuestion && !policyQuestion) {
+      const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`${profile.logTag} Milvus timeout after ${timeoutMs} ms`)), timeoutMs));
+      // second page search with the classifier's category-worded query ("Advanced Energy
+      // power supplies types AC-DC DC-DC high-voltage RF plasma") — one query alone found
+      // only the medical pages for "what types of power supplies".
+      const alt = normalizeAeQuery(altQuery);
+      const [pages, altPages, sheets] = await Promise.race([
+        Promise.all([
+          searchDatasheetChunks({ query: expandAeSiteQuery(q), mpn: null, manufacturerKey: AE_PAGE_KEYS, topK: 14, target: profile.milvusTarget }),
+          alt && alt.toLowerCase() !== q.toLowerCase()
+            ? searchDatasheetChunks({ query: alt, mpn: null, manufacturerKey: AE_PAGE_KEYS, topK: 10, target: profile.milvusTarget }).catch(() => null)
+            : Promise.resolve(null),
+          searchDatasheetChunks({ query: q, mpn: null, topK: 6, target: profile.milvusTarget }).catch(() => null),
+        ]),
+        timeout,
+      ]);
+      const seen = new Set();
+      const perDoc = new Map();
+      const cap = (n) => (r) => {
+        const k = perDoc.get(r.documentId) || 0;
+        perDoc.set(r.documentId, k + 1);
+        return k < n;
+      };
+      const offTopic = (r) => /conditions\s+of\s+purchase|string\s+inverter/i.test(r.docName || "") || (isCertificateDoc(r) && !AE_CERT_ASKED_RE.test(q));
+      const toRows = (out) => (out?.results || []).map(aeMilvusRowToSearchResult).filter((r) => r.snippet && !offTopic(r));
+      const a = toRows(pages);
+      const b = toRows(altPages);
+      const merged = [];
+      for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        if (a[i]) merged.push(a[i]);
+        if (b[i]) merged.push(b[i]);
+      }
+      const pageRows = merged
+        .filter((r) => (seen.has(r.chunkId) ? false : seen.add(r.chunkId)))
+        .filter(cap(2))
+        .slice(0, 12);
+      // Spec-worded overview ("specifications of AE's 1200 W conduction-cooled PSUs"): the
+      // best-ranked series pages' own datasheets too, not only their product pages.
+      let seriesRows = [];
+      if (/\bspec\w*|\bratings?\b|\befficien|\bdimensions?\b|\binput\b|\boutput\b|\bmechanical\b|\belectrical\b/i.test(q)) {
+        const named = [...new Set(pageRows.filter((r) => /product page$/i.test(r.docName || "")).map((r) => String(r.docName).replace(/\s+(?:Series\s+)?product page$/i, "")))].slice(0, 2);
+        const outs = await Promise.all(
+          named.map((n) => {
+            const ids = aeDocumentsForModel(n).docs.map((d) => d.sha256).filter(Boolean);
+            return ids.length ? searchDatasheetChunks({ query: q, documentIds: ids, topK: 4, target: profile.milvusTarget }).catch(() => null) : Promise.resolve(null);
+          })
+        );
+        seriesRows = outs.flatMap((o) => toRows(o)).filter((r) => (seen.has(r.chunkId) ? false : seen.add(r.chunkId))).slice(0, 6);
+      }
+      const sheetRows = toRows(sheets)
+        .filter((r) => !r.aeSitePage && (seen.has(r.chunkId) ? false : seen.add(r.chunkId)))
+        .filter(cap(1))
+        .slice(0, seriesRows.length ? 1 : 3);
+      const rows = [...pageRows, ...seriesRows, ...sheetRows];
+      console.info(`[${profile.logTag} RAG] overview search`, JSON.stringify({ query: q.slice(0, 160), alt: alt.slice(0, 120), pages: pageRows.length, series: seriesRows.length, sheets: sheetRows.length, docs: [...new Set(rows.map((r) => r.docName))].slice(0, 12), ms: Date.now() - t0 }));
+      if (pageRows.length) return { rows, ms: Date.now() - t0, series: null, mpnFiltered: false, error: null, overview: true };
     }
     // Product from the turn classifier ("it" → CSV2000BP-3) wins over regex guessing.
     const series = (seriesHint && aeRequestedSeries(seriesHint)) || aeRequestedSeries(q);
