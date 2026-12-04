@@ -1,18 +1,13 @@
 # Rochester Electronics
 
 Everything that is specific to the Rochester Electronics assistant (rocelec.com) lives in
-this folder. A change here affects Rochester only: the other clients (Advanced Energy,
-Miller MMIC, SEI, Littelfuse) run on `perplexity/server/` and import nothing from
+this folder. A change here affects Rochester only: no other company imports anything from
 `rochester/server/`.
 
-The app is still deployed as one service (`node server/index.js`). The platform plugs
-Rochester in at three points only:
-
-| Platform file | What it does with Rochester |
-| --- | --- |
-| `server/directlineMiddleware.js` | `POST /api/perplexity/chat` with `client_id=rochester-electronics` goes to `server/chat/rochesterChatHandler.js` |
-| `server/index.js` | registers `server/routes/rochesterRoutes.js` and uses `server/routes/rochesterMarket.js` for the market-pricing widget |
-| `server/clientConfig.js` | client registry entry comes from `server/config/rochesterClientConfig.js` |
+The app is deployed as one service (`node server/index.js`). The platform reaches Rochester only
+through `server/index.js` (registered in `perplexity/server/companies.js`: `handleChat`,
+`registerRoutes`, `prepareMarketRows`) and the client registry entry in `server/config/rochesterClientConfig.js`.
+The other companies (`advanced-energy/`, `miller/`, `sei/`, `littelfuse/`) are laid out the same way.
 
 Shared platform infrastructure (users, sessions, plans, usage / cost tracking, Chroma
 connection, the `/api/datasheet/view` PDF route) stays in `perplexity/server/`.
@@ -22,7 +17,8 @@ connection, the `/api/datasheet/view` PDF route) stays in `perplexity/server/`.
 ```
 rochester/
 ├── server/                 Rochester chat backend
-│   ├── chat/               entry point: tiers, tool modes, Pro answer pipeline
+│   ├── index.js            company entry used by the platform (server/companies.js)
+│   ├── chat/               tiers, tool modes, Pro answer pipeline
 │   │   ├── rochesterChatHandler.js   Standard / Pro / Max (Agent API) / tool modes
 │   │   ├── rochesterProTier.js       retrieval → evidence → LLM synthesis → validation
 │   │   └── rochesterTools.js         product recommendation / cross reference / market pricing rephrasing
@@ -71,7 +67,8 @@ Tracked (needed at runtime): `data/rochester_part_meta.json.gz`, `data/rochester
 
 ## Note on `pipeline/`
 
-`pipeline/` is the former `rochester-product-discovery` project. It still holds the ingest
-code of the other clients too (`src/advancedEnergy`, `src/miller`, `src/sei`) and the shared
-Milvus / embedding library that `server/aeMilvusRag.js` imports. Those move out when the
-other clients get their own folders.
+`pipeline/` is the former `rochester-product-discovery` project. Besides Rochester's own ingest it is
+the shared **offline** ingest toolkit (Docling, v2 prepare / audit, Milvus ingest) used by the
+`ae:*`, `miller:*`, `sei:*` and `littelfuse:*` npm scripts; their crawlers live in each company's
+`pipeline/` folder and their PDFs in each company's `datasheets/`. No company's live chat imports it:
+each has its own copy of the Milvus search code (`<company>/server/milvus-lib`).

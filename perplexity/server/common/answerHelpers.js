@@ -4109,7 +4109,7 @@ var NOT_VERIFIED_IN_SOURCES = "not verified in retrieved sources";
 init_rochesterDatasheetUrl();
 
 // rochester/server/rag/rochesterRagSynthesis.js
-import { formatNumericClockHint } from "../../rochester/pipeline/src/rag/numericClockAnswer.js";
+import { formatNumericClockHint } from "./rag/numericClockAnswer.js";
 function appendRagNumericHint(searchBlock, numericClock) {
   const hint = formatNumericClockHint(numericClock);
   if (!hint) return searchBlock;
