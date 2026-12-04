@@ -53,7 +53,7 @@ const PREFIXED_CATALOG_PART =
 const UNICODE_DASH_RE = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g;
 
 /** JEDEC / catalogue package codes (PQFP132, TQFP64) — not orderable MPNs. */
-export function isJedecPackageToken(token = "") {
+function isJedecPackageToken(token = "") {
   const raw = String(token || "").trim();
   if (!raw || raw.length < 4 || raw.length > 18) return false;
   return /^(?:[A-Z]{0,3})?(?:PQFP|TQFP|LQFP|VQFP|MQFP|HQFP|QFP|QFN|VQFN|WQFN|DFN|WSON|SOIC|TSSOP|SSOP|MSOP|QSOP|SOP|BGA|FBGA|PBGA|LFBGA|TFBGA|UBGA|DIP|PDIP|CDIP|PLCC|CLCC)[-_]?\d{1,4}(?:[-/][A-Z0-9]{1,6})?$/i.test(
@@ -63,11 +63,11 @@ export function isJedecPackageToken(token = "") {
 
 /** Normalize typography so catalogue tokens match (3B47‑B‑11 → 3B47-B-11). */
 
-export function sanitizePartTypography(text = "") {
+function sanitizePartTypography(text = "") {
   return String(text || "").replace(UNICODE_DASH_RE, "-").replace(/\s+/g, " ").trim();
 }
 
-export function isPartLikeToken(token = "") {
+function isPartLikeToken(token = "") {
   const raw = String(token);
   const maxLen = /^ROCHESTER-TEST-/i.test(raw) ? 48 : 28;
   if (raw.length < 4 || raw.length > maxLen) return false;
@@ -128,22 +128,6 @@ export function preferPartCandidate(candidates = [], preferParts = []) {
   return ranked[0] || "";
 }
 
-/** Strip catalogue URL path junk so UI shows TPS77533PWP, not com/part/TPS77533PWP. */
-export function sanitizeDisplayMpn(token = "") {
-  let raw = String(token || "").trim();
-  if (!raw) return "";
-  raw = raw.replace(/^https?:\/\/[^/]+\//i, "").replace(/^www\./i, "");
-  const pathTail = /(?:^|\/)part\/([^/?#\s]+)$/i.exec(raw);
-  if (pathTail?.[1]) raw = pathTail[1];
-  raw = raw.replace(/^(?:com\/)?part\//i, "");
-  const salesforceSlug = /^01t[\w]+-(.+)$/i.exec(raw);
-  if (salesforceSlug?.[1] && isPartLikeToken(salesforceSlug[1])) return salesforceSlug[1];
-  if (isPartLikeToken(raw)) return raw;
-  const [candidate] = extractPartCandidates(raw, { max: 1 });
-  if (candidate) return candidate;
-  return raw.replace(/^(?:com\/)?part\//i, "").trim();
-}
-
 /** Part numbers, series, and program codes named in free text, newest first. */
 function pushPartToken(found, seen, token, max) {
   if (!isPartLikeToken(token)) return;
@@ -180,7 +164,7 @@ export function extractPartCandidates(text = "", { max = 6 } = {}) {
 }
 
 /** Drop digit-led suffix tokens (e.g. 120DM/B inside AM27C010-120DM/B). */
-export function dropPartCandidatesContainedInLongerMpns(candidates = []) {
+function dropPartCandidatesContainedInLongerMpns(candidates = []) {
   const list = Array.isArray(candidates) ? candidates : [];
   const keyed = list.map((part) => ({ part, key: normalizePartKey(part) }));
   return keyed
@@ -284,10 +268,3 @@ export function partPrefixKey(token = "") {
   return key.slice(0, Math.max(6, key.length - 4));
 }
 
-export function textMentionsPart(text = "", token = "") {
-  const blob = normalizePartKey(text);
-  if (!blob) return false;
-  const key = normalizePartKey(token);
-  if (!key) return false;
-  return blob.includes(key) || blob.includes(partPrefixKey(key));
-}

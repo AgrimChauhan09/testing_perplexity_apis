@@ -2,7 +2,7 @@
  * Post-process model output so answers read like a direct assistant, not a search summary.
  */
 import { cleanThirdPartyPhrasing } from "./clientConfig.js";
-import { NOT_VERIFIED_IN_SOURCES } from "./rochesterEvidenceValidation.js";
+import { NOT_VERIFIED_IN_SOURCES } from "./common/answerHelpers.js";
 
 const REPLACEMENTS = [
   [

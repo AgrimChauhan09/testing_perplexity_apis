@@ -143,35 +143,6 @@ app.use(express.static(distPath));
 // Short cache: page clicks must not burn the DigiKey daily API quota.
 const MARKET_CACHE_MS = Number(process.env.MARKET_PRICING_CACHE_MS || 5 * 60_000);
 const marketCache = new Map();
-/**
- * Rochester's own live catalogue line for a part (price + stock), shown next to the
- * distributor listings in the company-site market-pricing widget.
- */
-async function rochesterOwnListing(partNumber) {
-  const [{ fetchRochesterCatalogProducts, fetchRochesterCatalogRowsByIds }, { partKey, profileFromCatalogProduct }] = await Promise.all([
-    import("./rochesterCatalog.js"),
-    import("./rochesterPartIndex.js"),
-  ]);
-  const clientConfig = getClientConfig("rochester-electronics");
-  const products = await fetchRochesterCatalogProducts({ query: partNumber, clientConfig }).catch(() => []);
-  const want = partKey(partNumber);
-  const exact = products.map(profileFromCatalogProduct).filter((p) => partKey(p.mpn) === want || partKey(p.mpn).startsWith(want)).slice(0, 3);
-  if (!exact.length) return [];
-  const { rows } = await fetchRochesterCatalogRowsByIds({ productIds: exact.map((p) => p.productId), clientConfig });
-  const pick = (s, label) => (String(s || "").match(new RegExp(`^${label}:\\s*(.+)$`, "mi")) || [])[1]?.trim() || "";
-  return rows
-    .filter((r) => r.sourceType === "catalog")
-    .map((r) => ({
-      distributor: "Rochester Electronics",
-      manufacturerPartNumber: pick(r.snippet, "Manufacturer OPN") || partNumber,
-      availability: `${pick(r.snippet, "Total inventory on hand") || "0"} in stock`,
-      unitPrice: pick(r.snippet, "Unit price"),
-      priceTiers: pick(r.snippet, "Price tiers"),
-      url: r.url,
-      source: "rochester_catalog",
-    }));
-}
-
 app.get("/api/market-pricing/lookup", async (req, res) => {
   // Company widgets send the whole question ("Find an equivalent for LM358DR"): use its part number.
   const { toolPartNumber } = await import("./companyTools.js");
@@ -191,67 +162,18 @@ app.get("/api/market-pricing/lookup", async (req, res) => {
     const key = `${marketClientId}|${partNumber.toUpperCase().replace(/\s+/g, "")}`;
     const hit = marketCache.get(key);
     if (hit && Date.now() - hit.at < MARKET_CACHE_MS) return res.json({ ...hit.result, cached: true });
-    const [result, own] = await Promise.all([
+    // Company rows (Rochester's live catalogue, AE direct) come from the company module.
+    const company = companyModuleFor(marketClientId);
+    const [result, addOwnRows] = await Promise.all([
       getMarketAvailability(partNumber, process.env),
-      marketClientId === "rochester-electronics"
-        ? rochesterOwnListing(partNumber).catch((err) => {
-            console.warn("[Market pricing] Rochester catalogue lookup failed:", err?.message || err);
-            return [];
+      company?.prepareMarketRows
+        ? company.prepareMarketRows(partNumber).catch((err) => {
+            console.warn("[Market pricing] company rows skipped:", err?.message || err);
+            return null;
           })
-        : [],
+        : null,
     ]);
-    if (marketClientId === "rochester-electronics") {
-      // One Rochester row in the fixed supplier schema: the exact MPN first; a suffix variant
-      // (MAX708SEUA+ next to MAX708SEUA) is labelled, never mixed in as a second unlabeled row.
-      const { mpnMatch } = await import("./marketPricingProviders.js");
-      const matched = own
-        .map((r) => ({ ...r, matchStatus: mpnMatch(r.manufacturerPartNumber, partNumber) }))
-        .filter((r) => r.matchStatus)
-        .sort((a, b) => (a.matchStatus === "exact" ? 0 : 1) - (b.matchStatus === "exact" ? 0 : 1) || parseInt(b.availability) - parseInt(a.availability));
-      // Main row: the EXACT requested MPN only; suffix variants (MAX708SEUA+, -G, V2.1) are
-      // listed separately as "Variant — not exact requested MPN".
-      const { suffixDifference } = await import("./marketPricingProviders.js");
-      const toRow = (r) => ({
-        supplier: "Rochester Electronics",
-        mpn: r.manufacturerPartNumber,
-        stock: parseInt(r.availability) || 0,
-        stockText: r.availability || "Not available",
-        unitPrice: r.unitPrice && !/not\s*shown/i.test(r.unitPrice) ? r.unitPrice : "Not available",
-        priceBreaks: r.priceTiers || "Not available",
-        leadTime: (parseInt(r.availability) || 0) > 0 ? "In stock" : "Not available",
-        url: r.url,
-      });
-      const exactRow = matched.find((r) => r.matchStatus === "exact");
-      const variantRows = matched
-        .filter((r) => r.matchStatus !== "exact")
-        .map((r) => ({ ...toRow(r), matchStatus: "Variant — not exact requested MPN", difference: suffixDifference(partNumber, r.manufacturerPartNumber).text }));
-      const roch = exactRow
-        ? { ...toRow(exactRow), matchStatus: "Exact", variants: variantRows }
-        : { supplier: "Rochester Electronics", matchStatus: "No exact MPN match", variants: variantRows };
-      result.suppliers = [roch, ...(result.suppliers || [])];
-      result.stock = [...own, ...(result.stock || [])];
-      result.enabledProviders = ["Rochester Electronics", ...(result.enabledProviders || [])];
-    }
-    if (marketClientId === "advanced-energy") {
-      // AE's own stock (advancedenergy.com "Stock Check") is a robots.txt-disallowed
-      // dynamic table — it is never scraped. Shown as its own row, "Not published" unless an
-      // approved AE stock endpoint (AE_STOCK_ENDPOINT_TEMPLATE) returned a row.
-      const { productPageFor } = await import("./aeProductPages.js");
-      const page = productPageFor(partNumber)?.page;
-      const aeRow = (result.stock || []).find((s) => /advanced energy/i.test(s.distributor || ""));
-      result.suppliers = [
-        ...(result.suppliers || []),
-        aeRow
-          ? { supplier: "Advanced Energy (direct)", matchStatus: "Exact", mpn: aeRow.manufacturerPartNumber, stockText: aeRow.availability, unitPrice: "Not published", priceBreaks: "Not published", leadTime: "Not published", url: aeRow.url || page?.url || "" }
-          : {
-              supplier: "Advanced Energy (direct)",
-              matchStatus: "Not published",
-              note: "AE's own stock check on advancedenergy.com is not available to automated lookups — check it on the product page",
-              url: page?.url || "https://www.advancedenergy.com/en-us/products/",
-              variants: [],
-            },
-      ];
-    }
+    if (addOwnRows) addOwnRows(result);
     if (!result.providerErrors?.length) {
       marketCache.set(key, { at: Date.now(), result });
       if (marketCache.size > 500) marketCache.delete(marketCache.keys().next().value);
@@ -293,7 +215,7 @@ async function getEmbeddingPipeline() {
     console.log(`[Embedding] Initializing Transformers.js feature-extraction (${model})…`);
     logProcessMemory("before MiniLM load", { model });
     const { getTransformersPipeline } = await import(
-      "../../rochester-product-discovery/src/rag/transformersShared.js"
+      "./common/transformersShared.js"
     );
     extractorPipeline = await getTransformersPipeline("feature-extraction", model, {}, process.env);
     logProcessMemory("after MiniLM load", { model });
@@ -1185,27 +1107,12 @@ app.get("/api/company/sessions", authMiddleware, async (req, res) => {
         for (const s of older) if (s?.id && !have.has(s.id)) sessions.push(s);
         sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       }
-      // Littelfuse threads saved earlier still hold web.archive.org / dead littelfuse.com
-      // /media links: show them with live littelfuse.com links only (as new answers are).
+      // Company fix-ups of stored threads (e.g. Littelfuse rewrites dead links to live ones).
       try {
-        const { ragProfileForClient } = await import("./ragProfile.js");
-        if (ragProfileForClient(clientId)?.id === "littelfuse") {
-          const { rewriteLittelfuseLinks, liveLittelfuseUrl } = await import("./lfUrls.js");
-          for (const s of sessions) {
-            if (!Array.isArray(s?.messages)) continue;
-            s.messages = s.messages.map((m) => {
-              if (!m || typeof m !== "object") return m;
-              const sources = Array.isArray(m.sources)
-                ? m.sources
-                    .map((src) => (typeof src === "string" ? liveLittelfuseUrl(src) : src && src.url ? { ...src, url: liveLittelfuseUrl(src.url) } : src))
-                    .filter((src) => (typeof src === "string" ? src : src?.url))
-                : m.sources;
-              return { ...m, ...(typeof m.answer === "string" ? { answer: rewriteLittelfuseLinks(m.answer) } : {}), ...(sources ? { sources } : {}) };
-            });
-          }
-        }
+        const company = companyModuleFor(clientId);
+        if (company?.rewriteSessionMessages) await company.rewriteSessionMessages(sessions);
       } catch (err) {
-        console.warn("[company sessions] Littelfuse link cleanup skipped:", err?.message || err);
+        console.warn("[company sessions] thread clean-up skipped:", err?.message || err);
       }
       return res.json({ sessions });
     }
@@ -1561,10 +1468,7 @@ registerUsageRoutes(app, { adminAuthMiddleware });
 registerSuperAdminRoutes(app, { jwtSecret: JWT_SECRET });
 
 import { getCrawlerStatus, runCrawlerCycle, startPeriodicCrawler } from "./crawler.js";
-import {
-  getRochesterIndexStats,
-  runRochesterIndexMaintenance,
-} from "./rochesterIndexMaintenance.js";
+import { companyModuleFor, registerCompanyRoutes, warmUpCompanies } from "./companies.js";
 
 app.get("/api/admin/stats", adminAuthMiddleware, async (req, res) => {
   try {
@@ -1630,81 +1534,8 @@ app.post("/api/admin/crawler/run", adminAuthMiddleware, aeAdminOnly, async (req,
   }
 });
 
-/** Rochester smart index: sitemap discovery (incremental) + optional LWR refresh batch. */
-app.get("/api/admin/rochester/index/stats", adminAuthMiddleware, async (req, res) => {
-  try {
-    return res.json(await getRochesterIndexStats());
-  } catch (err) {
-    console.error("Rochester index stats error:", err);
-    return res.status(500).json({ error: "Failed to read Rochester index stats" });
-  }
-});
-
-app.post("/api/admin/rochester/index/sync", adminAuthMiddleware, async (req, res) => {
-  try {
-    const body = req.body && typeof req.body === "object" ? req.body : {};
-    const result = await runRochesterIndexMaintenance({
-      maxSitemapUrls: Number(body.maxSitemapUrls) || 2500,
-      refreshVolatilePages: Boolean(body.refreshVolatilePages),
-      sampleProductIds: Array.isArray(body.sampleProductIds) ? body.sampleProductIds : [],
-    });
-    return res.json({ message: "Rochester index sync completed", result });
-  } catch (err) {
-    console.error("Rochester index sync error:", err);
-    return res.status(500).json({ error: "Failed to sync Rochester index" });
-  }
-});
-
-/** Rochester datasheet RAG — Postman / API testing (same Chroma DB + Xenova embeddings as ingest). */
-function rochesterClientSecretMiddleware(req, res, next) {
-  try {
-    const cfg = getClientConfig("rochester-electronics");
-    const secret =
-      req.headers["x-client-secret"] ||
-      req.headers["x-rochester-client-secret"] ||
-      req.body?.client_secret;
-    assertClientSecret(cfg, secret);
-    return next();
-  } catch {
-    return res.status(401).json({
-      error: "Invalid client secret. Send header x-client-secret (ROCHESTER_CLIENT_SECRET from .env).",
-    });
-  }
-}
-
-app.post("/api/rochester/datasheet-rag/search", rochesterClientSecretMiddleware, async (req, res) => {
-  try {
-    const query = String(req.body?.query || "").trim();
-    const topK = Number(req.body?.topK || req.body?.top_k || process.env.RAG_TOP_K || 8);
-    if (!query) return res.status(400).json({ error: "query is required" });
-    const { searchDatasheetRag } = await import("./rochesterDatasheetRag.js");
-    return res.json(await searchDatasheetRag(query, topK));
-  } catch (err) {
-    console.error("[rochester/datasheet-rag/search]", err);
-    return res.status(500).json({ error: err.message || "Search failed" });
-  }
-});
-
-app.post("/api/rochester/datasheet-rag/ask", rochesterClientSecretMiddleware, usageTurnMiddleware({ clientId: "rochester-electronics", app: "rochester" }), async (req, res) => {
-  try {
-    const query = String(req.body?.query || "").trim();
-    const topK = Number(req.body?.topK || req.body?.top_k || process.env.RAG_TOP_K || 8);
-    if (!query) return res.status(400).json({ error: "query is required" });
-    const { answerDatasheetRagWithGroq } = await import("./rochesterDatasheetRag.js");
-    const messages = Array.isArray(req.body?.messages) ? req.body.messages : [];
-    return res.json(
-      await answerDatasheetRagWithGroq(query, topK, {
-        messages,
-        isFollowUp: Boolean(req.body?.isFollowUp),
-        isNarrowFollowUp: Boolean(req.body?.isNarrowFollowUp),
-        topicHint: req.body?.topicHint,
-      })
-    );
-  } catch (err) {
-    console.error("[rochester/datasheet-rag/ask]", err);
-    return res.status(500).json({ error: err.message || "Ask failed" });
-  }
-});
+// Company routes (e.g. Rochester admin index + datasheet-RAG API), from each company module.
+registerCompanyRoutes(app, { adminAuthMiddleware, usageTurnMiddleware });
 
 app.post("/api/admin/clean-duplicates", adminAuthMiddleware, aeAdminOnly, async (req, res) => {
   try {
@@ -1825,7 +1656,7 @@ export async function searchSemanticContext(queryText, userId = "guest", context
   const queryIntent = detectQueryIntent(rawQuery);
   const maxDistance = parseFloat(process.env.SEMANTIC_MAX_DISTANCE || "0.35");
 
-  // 1. Vector store search (Chroma today → OpenSearch on AWS)
+  // 1. Vector store search (Chroma)
   if (vectorStore.isReady) {
     const queryEmbedding = await getEmbedding(expandedQuery);
     if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== 384) {
@@ -2016,7 +1847,7 @@ export async function indexTurnInChroma(sessionId, userId, queryText, answerText
     if (inMemoryQATurns.length > 100) inMemoryQATurns.pop();
   }
 
-  // Persist to vector store (Chroma today → OpenSearch on AWS)
+  // Persist to vector store (Chroma)
   if (vectorStore.isReady) {
     const turnEmbedding = await getEmbedding(queryText);
     if (!Array.isArray(turnEmbedding) || turnEmbedding.length !== 384) {
@@ -2112,7 +1943,7 @@ app.listen(PORT, "0.0.0.0", () => {
           return;
         }
         const { getTransformersPipeline } = await import(
-          "../../rochester-product-discovery/src/rag/transformersShared.js"
+          "./common/transformersShared.js"
         );
         const rerankModel = process.env.RAG_RERANKER_MODEL || "Xenova/bge-reranker-base";
         console.log(`[rag:reranker] pre-warming BGE (${rerankModel})…`);
@@ -2127,76 +1958,10 @@ app.listen(PORT, "0.0.0.0", () => {
       });
   }
 
-  // Document index per datasheet-RAG profile: built from Milvus when the crawler
-  // mapping file is not deployed (or AE_DOC_INDEX=milvus), so product-type scoping,
-  // series detection and datasheet links work the same as locally.
-  setTimeout(async () => {
-    try {
-      const fsMod = await import("node:fs");
-      const { RAG_PROFILES } = await import("./ragProfile.js");
-      const { warmAeDocumentIndex } = await import("./aeConversation.js");
-      const force = /^milvus$/i.test(String(process.env.AE_DOC_INDEX || "").trim());
-      for (const profile of Object.values(RAG_PROFILES)) {
-        if (!profile?.milvusTarget) continue;
-        const hasMapping = (() => {
-          try {
-            return fsMod.statSync(profile.mappingPath).isFile();
-          } catch {
-            return false;
-          }
-        })();
-        if (force || !hasMapping) await warmAeDocumentIndex(profile);
-      }
-    } catch (err) {
-      console.warn("[doc index] warm-up failed:", err?.message || err);
-    }
+  // Company warm-ups (document index, first Milvus search): each company module's warmUp().
+  setTimeout(() => {
+    warmUpCompanies().catch((err) => console.warn("[companies] warm-up failed:", err?.message || err));
   }, 1_000);
-
-  // AE Pro warm-up: one real Milvus RAG search loads the exact models the first
-  // user query needs (bge-small query embedder, fp32 BGE reranker, Zilliz
-  // client). Without it the first AE question paid ~10 s of model loading on
-  // top of retrieval. AE_MILVUS_WARMUP=0 disables.
-  if (!/^(0|false|off|no)$/i.test(String(process.env.AE_MILVUS_WARMUP ?? "1").trim())) {
-    setTimeout(async () => {
-      const t0 = Date.now();
-      try {
-        const { searchAeDatasheetsMilvus } = await import("./aeMilvusRag.js");
-        const out = await searchAeDatasheetsMilvus("LCM300 output voltage", { topK: 2, timeoutMs: 120_000 });
-        console.log(`[AE RAG] warm-up done in ${Date.now() - t0} ms (${out?.rows?.length || 0} rows${out?.error ? `, ${out.error}` : ""})`);
-      } catch (err) {
-        console.warn("[AE RAG] warm-up failed:", err?.message || err);
-      }
-      // Miller MMIC collection lives on the same (AE) cluster; warm its client too.
-      // MILLER_MILVUS_WARMUP=0 disables.
-      if (!/^(0|false|off|no)$/i.test(String(process.env.MILLER_MILVUS_WARMUP ?? "1").trim())) {
-        const t1 = Date.now();
-        try {
-          const { searchAeDatasheetsMilvus } = await import("./aeMilvusRag.js");
-          const { runWithRagProfile, RAG_PROFILES } = await import("./ragProfile.js");
-          const out = await runWithRagProfile(RAG_PROFILES.miller, () =>
-            searchAeDatasheetsMilvus("MML011 noise figure", { topK: 2, timeoutMs: 120_000 })
-          );
-          console.log(`[Miller RAG] warm-up done in ${Date.now() - t1} ms (${out?.rows?.length || 0} rows${out?.error ? `, ${out.error}` : ""})`);
-        } catch (err) {
-          console.warn("[Miller RAG] warm-up failed:", err?.message || err);
-        }
-      }
-      // SEI / Stackpole collection (same AE cluster). SEI_MILVUS_WARMUP=0 disables.
-      if (!/^(0|false|off|no)$/i.test(String(process.env.SEI_MILVUS_WARMUP ?? "1").trim())) {
-        const t2 = Date.now();
-        try {
-          const { searchAeDatasheetsMilvus } = await import("./aeMilvusRag.js");
-          const { runWithRagProfile, RAG_PROFILES } = await import("./ragProfile.js");
-          const out = await runWithRagProfile(RAG_PROFILES.sei, () =>
-            searchAeDatasheetsMilvus("RMCF0603 power rating", { topK: 2, timeoutMs: 120_000 })
-          );
-          console.log(`[SEI RAG] warm-up done in ${Date.now() - t2} ms (${out?.rows?.length || 0} rows${out?.error ? `, ${out.error}` : ""})`);
-        } catch (err) {
-          console.warn("[SEI RAG] warm-up failed:", err?.message || err);
-        }
-      }
-    }, 2_000);
-  }
 
   initChroma()
     .then(() => hydrateFromChroma())

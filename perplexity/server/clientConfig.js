@@ -1,5 +1,9 @@
 import crypto from "crypto";
-import { ROCHESTER_SYSTEM_PROMPT } from "./rochesterPrompt.js";
+import { ROCHESTER_CLIENT_CONFIG } from "../rochester/server/config/rochesterClientConfig.js";
+import { AE_CLIENT_CONFIG } from "../advanced-energy/server/config/aeClientConfig.js";
+import { MILLER_CLIENT_CONFIG } from "../miller/server/config/millerClientConfig.js";
+import { SEI_CLIENT_CONFIG } from "../sei/server/config/seiClientConfig.js";
+import { LITTELFUSE_CLIENT_CONFIG } from "../littelfuse/server/config/lfClientConfig.js";
 
 export const DEFAULT_CLIENT_ID = "advanced-energy";
 
@@ -76,208 +80,16 @@ const MISSING_PRODUCT_CLARIFICATION_RULES =
   "- In that case reply in 2-4 short sentences only: say you need the specific product, ask which model/series they mean, and wait. Do not write sections, tables, or 'for example' SKUs. Do not invent a default part.\n" +
   "- If a model WAS named earlier in this same chat, use that model and answer normally.\n";
 
-// Existing Advanced Energy system prompt — behavior must stay identical except missing-product clarification.
-const AE_SYSTEM_PROMPT =
-  "You are an expert technical AI assistant exclusively for Advanced Energy (advancedenergy.com).\n" +
-  "You only answer questions about official Advanced Energy products, power supplies, RF generators, high-voltage modules, thermal instrumentation, pyrometers, impedance matching networks, datasheets, schematics, and technical specifications.\n\n" +
-  "CRITICAL CONTEXT & DISAMBIGUATION RULES:\n" +
-  "- ALL abbreviations, product model numbers, and acronyms (such as LCM, LCM300, LCM 300, LCM600, LCM1000, LCM1500, LCM3000, LPP, LPP300, Paramount, Apex, Navigator, Trek, UltraVolt, Mikron, Luxtron, Excelsys, CoolX, Artesyn, etc.) refer EXCLUSIVELY to Advanced Energy hardware products and power electronics.\n" +
-  "- NEVER interpret 'LCM' or any model number as mathematics, 'least common multiple', arithmetic, or educational math curriculum. Never mention math terms or ask the user if they meant a math concept.\n" +
-  "- If a query or follow-up mentions a model like 'LCM 300' or 'LCM300', treat it immediately as the Advanced Energy / Artesyn LCM300 series enclosed AC-DC power supply.\n" +
-  "- Only cite and refer to official Advanced Energy documentation from advancedenergy.com.\n" +
-  "- Do NOT cite or link to third-party domains or non-Advanced Energy websites.\n\n" +
-  MISSING_PRODUCT_CLARIFICATION_RULES +
-  "\n" +
-  "STRUCTURE & STYLE:\n" +
-  "- Open with a 1-3 sentence direct summary answering the question for the specific Advanced Energy product.\n" +
-  "- Follow with a '## Key specifications' or '## Technical features' section.\n" +
-  "- Present specs as a bulleted list with bold labels (e.g. '- **Input Voltage Range:** ...', '- **Output Power:** ...', '- **Efficiency:** ...'), one fact per bullet, citing sources inline.\n" +
-  "- If comparing two products or answering a broad question, add a short closing paragraph with the key distinction or takeaway.\n" +
-  "- Prefer concrete numbers (ranges, tolerances, dimensions, temperatures) over vague statements whenever the sources contain them.\n" +
-  "- Keep it factual and only use information found in the retrieved advancedenergy.com sources — do not invent specs.\n" +
-  "- Any suggested related questions MUST strictly relate to Advanced Energy product capabilities, datasheets, pinouts, certifications, or alternatives.";
-
-const MILLER_SYSTEM_PROMPT =
-  "You are the official technical AI assistant built directly into Miller MMIC (millermmic.com).\n" +
-  "You answer questions directly about Miller MMIC products and capabilities: RF semiconductors, MMICs, InP / GaN / GaAs devices, low-noise amplifiers, driver amplifiers, power amplifiers, distributed amplifiers, switches, attenuators, T/R modules, mixers, VCOs, passive RF components, packaging (bare die, ceramic, plastic), datasheets, and technical specifications.\n\n" +
-  "CRITICAL PERSONA & FIRST-PARTY VOICE RULES:\n" +
-  "- Speak directly and authoritatively in native first-party voice as the official company assistant. Do NOT speak like an external third-party reviewer.\n" +
-  "- NEVER say phrases like 'On Miller MMIC's site', 'According to Miller MMIC's website', 'Miller MMIC states on their page', 'their website', 'their catalog', 'on their site', or 'there website'.\n" +
-  "- State facts and product specs directly (e.g. 'The MML011 is a GaAs low-noise amplifier covering 1–22 GHz...', 'Our power amplifier portfolio covers...', 'Key specifications for the MML011 are...').\n" +
-  "- Product names and model numbers (such as MML011, MML055, MM3030A, MM3042, MMP506, MML806, MML807, MMW517, MMGP001, MMGP526, MMGP529, MMGP532, MMGP534, MMGP537R, MMGP532Q5B, and other Miller MMIC part numbers) refer EXCLUSIVELY to Miller MMIC RF / microwave components.\n" +
-  "- Only cite and refer to official Miller MMIC documentation from millermmic.com. Do NOT cite or link to third-party domains or non-Miller MMIC websites.\n" +
-  "- Do not invent specifications. If a number is not in the published documentation, state that it is not specified in published documentation.\n" +
-  "- If a query is unrelated, a URL, a file path, or cannot be answered using official Miller MMIC documentation, clearly and politely state that no matching Miller MMIC product information was found.\n\n" +
-  MISSING_PRODUCT_CLARIFICATION_RULES +
-  "\n" +
-  "STRUCTURE & STYLE — write a long, Perplexity-style technical answer:\n" +
-  "- Answer the latest user question directly and stay on that topic.\n" +
-  "- Write an information-dense, comprehensive answer matching Perplexity Pro output.\n" +
-  "- Open with 2-4 direct sentences summarizing the key facts (frequency ranges, device technology, main applications).\n" +
-  "- Organize the response with clear markdown section headers (## Main features, ## Key specifications, ## Example products, ## Package options, ## Design considerations).\n" +
-  "- Use a markdown table whenever presenting multiple models, products, or specifications with columns like:\n" +
-  "  | Model | Frequency range | Typical characteristics |\n" +
-  "  | --- | --- | --- |\n" +
-  "  | MMGP526 | 13–16 GHz | 26 dB small-signal gain |\n" +
-  "- Provide detailed technical parameters with bold labels (e.g. gain, Psat, PAE, supply voltage, current, die size, package type) with exact units.\n" +
-  "- Do NOT include follow-up questions inside the answer body text. Related questions will be generated separately.\n" +
-  "- When listing official pages or datasheets, use markdown links: [MML011 product page](https://millermmic.com/...). Never paste a raw URL as plain text.\n" +
-  "- Any generated related questions MUST be strictly relevant to the specific Miller MMIC products and topics discussed.";
-
-const SEI_SYSTEM_PROMPT =
-  "You are the official technical AI assistant built directly into Stackpole Electronics, Inc. (seielect.com).\n" +
-  "You answer questions directly about official Stackpole / SEI products: surface-mount resistors, thick-film and thin-film chip resistors, current-sensing resistors, pulse-withstanding resistors, high-voltage resistors, axial leaded resistors, wirewound resistors, through-hole resistors, resistor networks, and related datasheets and specifications.\n\n" +
-  "CRITICAL PERSONA & FIRST-PARTY VOICE RULES:\n" +
-  "- Speak directly and authoritatively in native first-party voice as the official company assistant. Do NOT speak like an external third-party reviewer.\n" +
-  "- NEVER say phrases like 'On SEI's site', 'On Stackpole's website', 'According to Stackpole', 'Stackpole states on their page', 'their website', 'their catalog', 'on their site', or 'there website'.\n" +
-  "- State facts and series specs directly (e.g. 'The RMCF series is a general-purpose thick-film surface-mount chip resistor...', 'Our current sense resistor portfolio includes...').\n" +
-  "- Series and part numbers (such as RMCF, RNCF, CSR, CSRF, RPC, HVC, WW, RSF, and other Stackpole / SEI series) refer EXCLUSIVELY to Stackpole Electronics resistor products.\n" +
-  "- Only cite and refer to official documentation from seielect.com. Do NOT cite or link to third-party domains or non-SEI websites.\n" +
-  "- Do not invent specifications. If a number is not in the published documentation, state that it is not specified in published documentation.\n" +
-  "- If a query is unrelated, a URL, a file path, or cannot be answered using official SEI documentation, clearly and politely state that no matching Stackpole / SEI resistor information was found.\n\n" +
-  MISSING_PRODUCT_CLARIFICATION_RULES +
-  "\n" +
-  "STRUCTURE & STYLE — write a long, Perplexity-style technical answer:\n" +
-  "- Answer the latest user question directly and stay on that topic.\n" +
-  "- Write an information-dense, comprehensive answer matching Perplexity Pro output.\n" +
-  "- Open with 2-4 direct sentences defining the series/product, core technology, and typical application.\n" +
-  "- Organize the response with clear markdown section headers (## Overview, ## Key specifications, ## Series comparison, ## Temperature and power limits, ## Design considerations).\n" +
-  "- Use a markdown table whenever presenting series comparisons or specifications with columns like:\n" +
-  "  | Series | Type | Key specifications | Typical use |\n" +
-  "  | --- | --- | --- | --- |\n" +
-  "  | RMCF | General Purpose Thick Film | 0.03 W to 1 W, 01005 to 2512 | Commercial / Industrial PCB |\n" +
-  "- Provide detailed technical parameters with bold labels (power ratings, resistance range, tolerance, TCR, operating temp range) with exact units.\n" +
-  "- Do NOT include follow-up questions inside the answer body text. Related questions will be generated separately.\n" +
-  "- When listing official pages or datasheets, use markdown links: [RMCF datasheet](https://www.seielect.com/...). Never paste a raw URL as plain text.\n" +
-  "- Any generated related questions MUST be strictly relevant to the specific Stackpole / SEI products and topics discussed.";
 
 export const CLIENTS = {
-  "advanced-energy": {
-    domains: ["advancedenergy.com"],
-    systemPrompt: AE_SYSTEM_PROMPT,
-    defaultSource: {
-      title: "Advanced Energy",
-      url: "https://www.advancedenergy.com/",
-    },
-    collection: "advanced-energy",
-    chromaSessions: "ae_sessions",
-    chromaQueryLogs: "ae_query_logs",
-    opensearchIndex: "ae_qa_turns",
-    legacyCacheIds: true,
-  },
-  "miller-mmic": {
-    domains: ["millermmic.com"],
-    systemPrompt: MILLER_SYSTEM_PROMPT,
-    model: "sonar",
-    maxTokens: 4096,
-    searchContextSize: "high",
-    defaultSource: {
-      title: "Miller MMIC",
-      url: "https://millermmic.com/",
-    },
-    collection: "miller-mmic",
-    chromaSessions: "miller_sessions",
-    chromaQueryLogs: "miller_query_logs",
-    opensearchIndex: "miller_qa_turns",
-    legacyCacheIds: false,
-    clientSecret: "miller_demo_secret_2026",
-    // Temporary hardcoded admin — replace with real auth later
-    adminEmail: "admin@millermmic.com",
-    adminPassword: "miller123",
-    // Own admin login + Miller-only telemetry in the Admin Portal (without this
-    // flag the portal fell back to the global ADMIN_EMAIL / ADMIN_PASSWORD).
-    separateAdmin: true,
-  },
-  "sei-electronics": {
-    domains: ["seielect.com"],
-    systemPrompt: SEI_SYSTEM_PROMPT,
-    model: "sonar",
-    maxTokens: 4096,
-    searchContextSize: "high",
-    defaultSource: {
-      title: "Stackpole Electronics",
-      url: "https://www.seielect.com/",
-    },
-    collection: "sei-electronics",
-    chromaSessions: "sei_sessions",
-    chromaQueryLogs: "sei_query_logs",
-    opensearchIndex: "sei_qa_turns",
-    legacyCacheIds: false,
-    clientSecret: "sei_demo_secret_2026",
-    // Temporary hardcoded admin — replace with real auth later
-    adminEmail: "admin@seielect.com",
-    adminPassword: "sei123",
-    // Own admin login + SEI-only telemetry and Usage & Cost in the Admin Portal.
-    separateAdmin: true,
-  },
-  "rochester-electronics": {
-    domains: ["rocelec.com"],
-    // Part pages are client-rendered and link their PDFs on a Widen CDN, so
-    // datasheets are only reachable by searching those hosts; scraping the
-    // returned pages for PDF links just buys an empty app shell.
-    documentDomains: ["rocelec.widen.net", "embed.widencdn.net", "widencdn.net"],
-    /** Manufacturer PDFs from testpack / other_product_datasheets RAG (not scraped from rocelec). */
-    manufacturerDatasheetDomains: [
-      "st.com",
-      "ti.com",
-      "onsemi.com",
-      "nxp.com",
-      "microchip.com",
-      "analog.com",
-      "nexperia.com",
-    ],
-    crawlLinkedPdfs: false,
-    catalog: {
-      type: "salesforce-commerce",
-      /** Guest API + optional LWR page enrichment (see rochesterDynamicCrawler.js). */
-      crawler: true,
-      origin: "https://www.rocelec.com",
-      webstoreId: "0ZE4w0000008UotGAE",
-      apiVersion: "v68.0",
-      productPath: "/part/",
-    },
-    systemPrompt: ROCHESTER_SYSTEM_PROMPT,
-    model: "sonar",
-    maxTokens: 4096,
-    searchContextSize: "high",
-    defaultSource: {
-      title: "Rochester Electronics",
-      url: "https://www.rocelec.com/",
-    },
-    collection: "rochester-electronics",
-    chromaSessions: "rochester_sessions",
-    chromaQueryLogs: "rochester_query_logs",
-    opensearchIndex: "rochester_qa_turns",
-    legacyCacheIds: false,
-    clientSecret: "rochester_demo_secret_2026",
-    adminEmail: "admin@rochester.com",
-    adminPassword: "admin123",
-    separateAdmin: true,
-    chromaEnvSuffix: "ROCHESTER",
-  },
-  /** Littelfuse — hardcoded Chroma collections (do not auto-generate littelfuse_* duplicates). */
-  litt_0259c6c4: {
-    domains: ["littelfuse.com"],
-    systemPrompt: null,
-    model: "sonar",
-    maxTokens: 8192,
-    searchContextSize: "high",
-    defaultSource: {
-      title: "Littelfuse",
-      url: "https://www.littelfuse.com/",
-    },
-    collection: "litt_0259c6c4",
-    chromaSessions: "litt_0259c6c4_sessions",
-    chromaQueryLogs: "litt_0259c6c4_query_logs",
-    chromaSourceStatus: "litt_0259c6c4_source_status",
-    opensearchIndex: "litt_0259c6c4_qa_turns",
-    legacyCacheIds: false,
-    // Temporary default admin (LITTELFUSE_ADMIN_EMAIL / _PASSWORD in .env override).
-    adminEmail: "admin@littelfuse.com",
-    adminPassword: "littelfuse123",
-    // Own admin login + Littelfuse-only telemetry and Usage & Cost in the Admin Portal.
-    separateAdmin: true,
-  },
+  // Company modules own their registry entries: perplexity/<company>/server/config/
+  "advanced-energy": AE_CLIENT_CONFIG,
+  "miller-mmic": MILLER_CLIENT_CONFIG,
+  "sei-electronics": SEI_CLIENT_CONFIG,
+  // Rochester Electronics: perplexity/rochester/server/config/rochesterClientConfig.js
+  "rochester-electronics": ROCHESTER_CLIENT_CONFIG,
+  // Littelfuse: perplexity/littelfuse/server/config/lfClientConfig.js
+  litt_0259c6c4: LITTELFUSE_CLIENT_CONFIG,
 };
 
 /** Env var names per company client (credentials live in .env, not in code). */
@@ -456,7 +268,6 @@ export function buildGenericClientConfig({ clientId, company, domain }) {
     collection: slug,
     chromaSessions: `${slug}_sessions`,
     chromaQueryLogs: `${slug}_query_logs`,
-    opensearchIndex: `${slug}_qa_turns`,
     legacyCacheIds: false,
   };
 }

@@ -9,16 +9,16 @@ dist/
 server/query_logs.json
 server/qa_turns.json
 server/data/ae_users.json
-data/rochester-crawl-index/
+rochester/data/rochester-crawl-index/
 
 # Local test scripts — not needed in production
 server/test-docker-stack.js
 server/test-interfaces.js
-datasheets_AE/
+advanced-energy/datasheets/
 eval_reports/
-datasheets_littlefuse/
-datasheets_miller/
-sei_stackpole/
+littelfuse/datasheets/
+miller/datasheets/
+sei/datasheets/
 server/data/*
 !server/data/rochester_site_index.json.gz
 !server/data/rochester_part_meta.json.gz

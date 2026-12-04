@@ -1,0 +1,282 @@
+import path from "node:path";
+
+import { RAG_ROOT } from "./config.js";
+import { EXCLUDED_DOCUMENT_IDS } from "./ocrSidecars.js";
+
+/**
+ * PDF → extract → (OCR if scanned) → chunk → embed → Chroma → retrieve → Groq
+ * One profile per on-disk datasheet folder + commerce mapping JSON.
+ */
+export const MANUFACTURER_PROFILES = {
+  rei: {
+    id: "rei",
+    label: "Rochester Electronics (REI)",
+    pdfDir: path.join(RAG_ROOT, "rochester_datasheets"),
+    outputDir: path.join(RAG_ROOT, "output", "rag"),
+    mappingPath: path.join(
+      RAG_ROOT,
+      "output",
+      "rochester-manufacturer",
+      "rochester_manufacturer_datasheet_mapping.json"
+    ),
+    defaultManufacturer: "REI",
+    chromaCollection: "rochester_datasheets_poc",
+    materializeLegacyOcrSources: true,
+    excludedDocumentIds: EXCLUDED_DOCUMENT_IDS,
+  },
+  ti: {
+    id: "ti",
+    label: "Texas Instruments (TIS)",
+    pdfDir: path.join(RAG_ROOT, "Texus_datasheets"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "ti"),
+    mappingPath: path.join(
+      RAG_ROOT,
+      "output",
+      "ti-manufacturer",
+      "ti_manufacturer_datasheet_mapping.json"
+    ),
+    defaultManufacturer: "TIS",
+    chromaCollection: "ti_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+  nsc: {
+    id: "nsc",
+    label: "National Semiconductor",
+    pdfDir: path.join(RAG_ROOT, "National_Semiconductor"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "nsc"),
+    mappingPath: path.join(
+      RAG_ROOT,
+      "output",
+      "nsc-manufacturer",
+      "nsc_manufacturer_datasheet_mapping.json"
+    ),
+    defaultManufacturer: "NSC",
+    chromaCollection: "nsc_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+  testpack: {
+    id: "testpack",
+    label: "25-test mixed manufacturer pack",
+    pdfDir: path.join(RAG_ROOT, "other_product_datasheets"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "testpack"),
+    mappingPath: path.join(
+      RAG_ROOT,
+      "output",
+      "testpack-manufacturer",
+      "testpack_datasheet_mapping.json"
+    ),
+    defaultManufacturer: "MIXED",
+    chromaCollection: "testpack_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    // en.DM00284211.pdf is a byte-identical duplicate of the STM32L496xx datasheet
+    // (DS11585, indexed as a80f94b9…). It was wrongly mapped to STM32L151VCT6TR,
+    // whose real datasheet (DocID022799, stm32l151vc.pdf) is 20a905d0….
+    excludedDocumentIds: new Set(["en.DM00284211"]),
+  },
+  // Full Rochester catalogue download (~17.4k unique PDFs, 115 manufacturers):
+  // files are named sha256(datasheetUrl), mapped back to every catalogue
+  // product via the full-catalog product → datasheet URL mapping.
+  all: {
+    id: "all",
+    label: "All manufacturers (full catalogue datasheets)",
+    pdfDir: path.join(RAG_ROOT, "datasheets"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "all"),
+    mappingPath: path.join(RAG_ROOT, "output", "full-catalog", "product_datasheet_mapping.json"),
+    defaultManufacturer: "MIXED",
+    chromaCollection: "all_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+  // Rochester datasheets added one at a time (not in the lost datasheets/ batch folder):
+  // datasheets_extra/<sha256(datasheetUrl)>.pdf + datasheets_extra/datasheet_mapping.json
+  // (one row per catalogue product). Ingest into datasheet_chunks_all_v2 (target rochester):
+  //   node src/rag/v2/runPipelineV2.js --profiles extra --out output/rag_v2_extra
+  //   node src/rag/v2/auditV2.js --out output/rag_v2_extra --golden src/rag/v2/goldenChecks_none.json
+  //   node src/rag/milvus/ingestMilvus.js --out output/rag_v2_extra --collection datasheet_chunks_all_v2
+  extra: {
+    id: "extra",
+    label: "Rochester datasheets added individually",
+    pdfDir: path.join(RAG_ROOT, "datasheets_extra"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "extra"),
+    mappingPath: path.join(RAG_ROOT, "datasheets_extra", "datasheet_mapping.json"),
+    defaultManufacturer: "MIXED",
+    chromaCollection: "all_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+  // Rochester datasheets of docs/datasheet_urls_az.json that were NOT in Milvus (2026-11-25):
+  // tools/downloadMissingDatasheets.mjs → datasheets_rest/, tools/buildRestMapping.mjs → mapping.
+  // Indexed on the AE cluster (Rochester cluster is ~4.4/5 GB): collection
+  // rochester_datasheet_chunks_extra_v2 (target rochester_extra). npm run rest:*
+  rest: {
+    id: "rest",
+    label: "Rochester datasheets not in the Rochester cluster (AE cluster collection)",
+    pdfDir: path.join(RAG_ROOT, "datasheets_rest"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "rest"),
+    mappingPath: path.join(RAG_ROOT, "datasheets_rest", "datasheet_mapping.json"),
+    defaultManufacturer: "MIXED",
+    chromaCollection: "all_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+  // Advanced Energy (advancedenergy.com) — crawled by
+  // perplexity/advanced-energy/pipeline/crawlAeDatasheets.js into perplexity/advanced-energy/datasheets
+  // (pdfs/<category>/AE_<SERIES>_datasheet_<guid8>.pdf). Kept apart from every
+  // Rochester folder / collection: v2 output output/rag_v2_ae, Milvus target "ae".
+  ae: {
+    id: "ae",
+    label: "Advanced Energy (advancedenergy.com)",
+    // AE_PDF_DIR: process only a delta folder (new PDFs of a re-crawl) — same profile,
+    // same mapping, so document ids / chunk shape match the main corpus.
+    pdfDir: process.env.AE_PDF_DIR ? path.resolve(process.env.AE_PDF_DIR) : path.join(RAG_ROOT, "..", "..", "advanced-energy", "datasheets", "pdfs"),
+    pdfDirRecursive: true,
+    outputDir: path.join(RAG_ROOT, "output", "rag", "ae"),
+    mappingPath: path.join(RAG_ROOT, "..", "..", "advanced-energy", "datasheets", "ae_datasheet_mapping.json"),
+    defaultManufacturer: "Advanced Energy",
+    chromaCollection: "ae_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+  // Miller MMIC (millermmic.com) — crawled by src/miller/crawlMillerDatasheets.js
+  // into perplexity/miller/datasheets (pdfs/<Group>/<Category>/MILLER_<PN>_datasheet.pdf).
+  // v2 output output/rag_v2_miller, Milvus target "miller" (RE cluster creds).
+  miller: {
+    id: "miller",
+    label: "Miller MMIC (millermmic.com)",
+    pdfDir: path.join(RAG_ROOT, "..", "..", "miller", "datasheets", "pdfs"),
+    pdfDirRecursive: true,
+    outputDir: path.join(RAG_ROOT, "output", "rag", "miller"),
+    mappingPath: path.join(RAG_ROOT, "..", "..", "miller", "datasheets", "miller_datasheet_mapping.json"),
+    defaultManufacturer: "Miller MMIC",
+    chromaCollection: "miller_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+  // SEI / Stackpole Electronics (seielect.com) — crawled by src/sei/crawlSeiDatasheets.js
+  // into perplexity/sei/datasheets (pdfs/<Family>/<Technology>/<file>.pdf).
+  // v2 output output/rag_v2_sei, Milvus target "sei" (Advanced Energy cluster).
+  sei: {
+    id: "sei",
+    label: "Stackpole Electronics (seielect.com)",
+    pdfDir: path.join(RAG_ROOT, "..", "..", "sei", "datasheets", "pdfs"),
+    pdfDirRecursive: true,
+    outputDir: path.join(RAG_ROOT, "output", "rag", "sei"),
+    mappingPath: path.join(RAG_ROOT, "..", "..", "sei", "datasheets", "sei_datasheet_mapping.json"),
+    defaultManufacturer: "Stackpole Electronics",
+    chromaCollection: "sei_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+  // Littelfuse (littelfuse.com) — 7,380 datasheets downloaded by
+  // perplexity/littelfuse/datasheets/tools/pdf_link_downloader.py into
+  // perplexity/littelfuse/datasheets/pdfs_all (flat). v2 output
+  // output/rag_v2_littelfuse, Milvus target "littelfuse" (Advanced Energy cluster).
+  littelfuse: {
+    id: "littelfuse",
+    label: "Littelfuse (littelfuse.com)",
+    pdfDir: path.join(RAG_ROOT, "..", "..", "littelfuse", "datasheets", "pdfs_all"),
+    pdfDirRecursive: false,
+    outputDir: path.join(RAG_ROOT, "output", "rag", "littelfuse"),
+    mappingPath: path.join(RAG_ROOT, "..", "..", "littelfuse", "datasheets", "littelfuse_datasheet_mapping.json"),
+    defaultManufacturer: "Littelfuse",
+    chromaCollection: "littelfuse_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+  onsemi: {
+    id: "onsemi",
+    label: "onsemi",
+    pdfDir: path.join(RAG_ROOT, "onsemi_datasheets"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "onsemi"),
+    mappingPath: path.join(
+      RAG_ROOT,
+      "output",
+      "onsemi-manufacturer",
+      "onsemi_manufacturer_datasheet_mapping.json"
+    ),
+    defaultManufacturer: "ONSEMI",
+    chromaCollection: "onsemi_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: new Set(),
+  },
+};
+
+export function resolveManufacturerProfile(profileId = "rei") {
+  const key = String(profileId || "rei").trim().toLowerCase();
+  const profile = MANUFACTURER_PROFILES[key];
+  if (!profile) {
+    throw new Error(
+      `Unknown RAG profile "${profileId}". Use: ${Object.keys(MANUFACTURER_PROFILES).join(", ")}`
+    );
+  }
+  return profile;
+}
+
+export function applyProfileEnv(profile, env = process.env) {
+  env.RAG_CHROMA_COLLECTION = profile.chromaCollection;
+}
+
+export function profileChunksPath(profile) {
+  return path.join(profile.outputDir, "chunks.jsonl");
+}
+
+/** Active profiles for chat retrieval (default: Rochester REI + TI). */
+export function listDatasheetRagProfiles(env = process.env) {
+  const raw =
+    env.RAG_DATASHEET_MANUFACTURERS ||
+    env.RAG_MANUFACTURERS ||
+    "rei,ti,testpack";
+  const ids = String(raw)
+    .split(/[,;\s]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const unique = [...new Set(ids)];
+  return unique.map((id) => resolveManufacturerProfile(id));
+}
+
+/** Narrower corpora for parametric discovery (skip full REI unless hinted). */
+export function listParametricDiscoveryProfiles(env = process.env) {
+  const raw =
+    env.RAG_PARAMETRIC_PROFILES ||
+    env.RAG_PARAMETRIC_MANUFACTURERS ||
+    "testpack,ti";
+  const ids = String(raw)
+    .split(/[,;\s]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const unique = [...new Set(ids)];
+  return unique.map((id) => resolveManufacturerProfile(id));
+}
+
+/** Narrow profiles when the user names a manufacturer (optional). */
+export function filterProfilesByManufacturerHint(profiles, hint) {
+  if (!hint?.key) return profiles;
+  const key = String(hint.key).toLowerCase();
+  const map = {
+    ti: ["ti"],
+    tis: ["ti"],
+    rei: ["rei"],
+    rochester: ["rei"],
+    nsc: ["nsc"],
+    "national semiconductor": ["nsc"],
+    onsemi: ["onsemi", "testpack"],
+    st: ["testpack"],
+    stm: ["testpack"],
+    stmicro: ["testpack"],
+    "stmicroelectronics": ["testpack"],
+    nxp: ["testpack"],
+    freescale: ["testpack"],
+    microchip: ["testpack"],
+    zarlink: ["testpack"],
+    nexperia: ["testpack"],
+    analog: ["testpack"],
+    adi: ["testpack"],
+    "analog devices": ["testpack"],
+  };
+  const allow = map[key];
+  if (!allow) return profiles;
+  const filtered = profiles.filter((p) => allow.includes(p.id));
+  return filtered.length ? filtered : profiles;
+}

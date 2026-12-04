@@ -6,18 +6,6 @@ function stripRelatedQuestionsSection(content = "") {
   return String(content).replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();
 }
 
-/** Short deterministic compare prompts that still need live search + Groq. */
-export function isMemoryClarifyOnlyAnswer(text = "") {
-  const t = String(text || "").trim();
-  if (!t || t.length > 320) return false;
-  return (
-    /Ask which two parts or records to compare/i.test(t) ||
-    /Ask which two orderable part numbers to compare/i.test(t) ||
-    /Ask which second orderable MPN to compare/i.test(t) ||
-    /Ask one short clarification: which two parts to compare/i.test(t)
-  );
-}
-
 /** "mV/1000", "100-QFP", "3.3V", "25A" — values / packages, not orderable MPNs. */
 function looksLikeMeasurement(token = "") {
   const t = String(token || "").trim();
@@ -158,31 +146,6 @@ export function parseOrderedProductsFromAssistantBody(text = "") {
   return ordered;
 }
 
-/** Column indices for Rochester-style product listing tables (| # | Part Number | …). */
-export function parseProductListingTableHeader(cells = []) {
-  const idx = {
-    part: -1,
-    manufacturer: -1,
-    package: -1,
-    category: -1,
-    description: -1,
-    stock: -1,
-    price: -1,
-  };
-  cells.forEach((cell, i) => {
-    const c = cell.replace(/\*+/g, "").trim().toLowerCase();
-    if (/part\s*number|^opn$|^mpn$/.test(c)) idx.part = i;
-    else if (/^manufacturer$/.test(c)) idx.manufacturer = i;
-    else if (/^package$/.test(c)) idx.package = i;
-    else if (/^category$|^technology/.test(c)) idx.category = i;
-    else if (/^description$/.test(c)) idx.description = i;
-    else if (/^stock$|availability/.test(c)) idx.stock = i;
-    else if (/^price$|pricing/.test(c)) idx.price = i;
-  });
-  if (idx.part < 0 && cells.length >= 2) idx.part = 1;
-  return idx;
-}
-
 /** Most recent assistant message that listed multiple products in order. */
 export function collectRecentAssistantProductOrder(messages = [], max = 8) {
   const list = Array.isArray(messages) ? messages : [];
@@ -228,25 +191,6 @@ export function isOrdinalProductReferenceQuery(userQuery = "") {
   return resolveOrdinalProductIndex(userQuery) >= 0;
 }
 
-/** Parts the assistant clearly discussed (for "both" when user only named one). */
-export function collectAssistantNamedParts(messages = [], max = 8) {
-  const list = Array.isArray(messages) ? messages : [];
-  const seen = new Set();
-  const ordered = [];
-  for (const msg of list) {
-    if (msg?.role !== "assistant") continue;
-    const body = stripRelatedQuestionsSection(String(msg.content || "")).slice(0, 2_000);
-    for (const part of extractPartCandidates(body, { max: 4 })) {
-      const key = normalizePartKey(part);
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      ordered.push(part);
-      if (ordered.length >= max) return ordered;
-    }
-  }
-  return ordered;
-}
-
 export function isComparisonOrPluralReferenceQuery(text = "") {
   const q = String(text || "").trim();
   if (!q) return false;
@@ -257,7 +201,7 @@ export function isComparisonOrPluralReferenceQuery(text = "") {
   );
 }
 
-export function isComparisonSummaryRequest(text = "") {
+function isComparisonSummaryRequest(text = "") {
   const q = String(text || "").trim();
   if (!q) return false;
   if (
@@ -291,7 +235,7 @@ export function extractLastComparisonSummary(messages = []) {
   return "";
 }
 
-export function parseLastComparisonPairFromThread(messages = []) {
+function parseLastComparisonPairFromThread(messages = []) {
   const list = Array.isArray(messages) ? messages : [];
   for (let i = list.length - 1; i >= 0; i--) {
     if (list[i]?.role !== "assistant") continue;
@@ -316,7 +260,7 @@ export function parseLastComparisonPairFromThread(messages = []) {
   return [];
 }
 
-export function parseRequestedUnitCount(text = "") {
+function parseRequestedUnitCount(text = "") {
   const raw = String(text || "");
   if (
     /[°º]|celsius|fahrenheit|\b(?:mhz|khz|ghz|mv|mA|uA|µa)\b/i.test(raw) &&
@@ -369,12 +313,6 @@ export function pendingCommerceQuantityAwaitingMpn(messages = [], userQuery = ""
     return null;
   }
   return parseRequestedUnitCount(priorUser);
-}
-
-export function isSamePartEquivalenceQuestion(text = "") {
-  return /\b(same part|same sku|same as|equivalent|alternate sku|rosfgd|duplicate)\b/i.test(
-    String(text || "")
-  );
 }
 
 /**
@@ -495,10 +433,3 @@ export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
   return { pair: [], needsClarification: false, clarifyPrompt: "" };
 }
 
-export function buildUnderspecifiedComparisonReply(knownPart = "") {
-  const known = String(knownPart || "").trim();
-  if (known) {
-    return `I can run a comparison, but I need two orderable part numbers. You were looking at **${known}**. What is the second MPN you want to compare it with?`;
-  }
-  return "I can compare two Rochester parts side by side — which two orderable MPNs should I use?";
-}

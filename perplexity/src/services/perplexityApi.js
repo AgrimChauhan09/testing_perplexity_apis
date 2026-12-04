@@ -311,6 +311,8 @@ export async function askPerplexityApi(
     ...(options.sessionId ? { session_id: String(options.sessionId) } : {}),
     // Composer "RAG" picker: milvus_rag (AE datasheets in Milvus) or web.
     ae_retrieval_mode: options.aeRetrievalMode || readAeRagMode(),
+    // Same value under a company-neutral name (company folders read this one).
+    retrieval_mode: options.aeRetrievalMode || readAeRagMode(),
     tool_mode: ["cross_reference", "product_recommendation", "market_pricing"].includes(options.toolMode)
       ? options.toolMode
       : null,

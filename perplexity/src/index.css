@@ -2698,7 +2698,7 @@ main { overflow: visible; }
   max-width: 1440px;
   width: 100%;
   margin: 0 auto;
-  padding: 150px 24px 48px;
+  padding: calc(var(--ae-header-h, 133px) + 16px) 24px 48px;
   box-sizing: border-box;
   min-height: 0;
 }
@@ -7817,3 +7817,43 @@ main { overflow: visible; }
 .ae-market-widget tr.ae-market-row-na td { color: #94a3b8; }
 .ae-market-widget tr.ae-market-row-na td:first-child a { color: #c2410c; opacity: 0.8; }
 .ae-market-widget p.ae-market-note { margin: 6px 0 0; }
+
+/* ══════════════════════════════════════════════════════════════════
+   COMPACT LAPTOP VIEWPORTS
+   A 1280×670 window (100% zoom on a 2x-scaled laptop screen) used to get a
+   133px header, a horizontal scrollbar from the nav and a ~470px chat area.
+   ══════════════════════════════════════════════════════════════════ */
+.ae-search-active .ae-perplexity-container { padding-bottom: 20px; }
+
+@media (max-width: 1440px) {
+  .ae-logo { margin-left: 0; }
+  .ae-main-nav-inner { gap: 1.75rem; }
+  .ae-nav-links { margin-right: 0; }
+  .ae-nav-link { padding: 8px 9px; }
+}
+
+@media (min-width: 1101px) and (max-width: 1300px) {
+  .ae-main-nav-inner { gap: 1.25rem; }
+  .ae-logo-img { height: 40px; }
+  .ae-nav-link { padding: 8px 6px; font-size: 13px; }
+  .ae-search-bar { width: 11.5rem; min-width: 11.5rem; }
+  .ae-perplexity-container { padding-left: 16px; padding-right: 16px; }
+  .ae-perplexity-grid { grid-template-columns: 236px minmax(0, 1fr) 252px; gap: 12px; }
+  .ae-perplexity-grid.ae-left-collapsed { grid-template-columns: 56px minmax(0, 1fr) 252px; }
+  .ae-perplexity-grid.ae-right-collapsed { grid-template-columns: 236px minmax(0, 1fr) 56px; }
+  .ae-perplexity-grid.ae-left-collapsed.ae-right-collapsed { grid-template-columns: 56px minmax(0, 1fr) 56px; }
+}
+
+@media (max-height: 820px) {
+  .ae-utility-bar,
+  .ae-utility-links a,
+  .ae-util-link { font-size: 13px; }
+  .ae-utility-inner { min-height: 34px; }
+  .ae-main-nav-inner { min-height: 64px; }
+  .ae-logo-img { height: 40px; }
+  .ae-search-bar { height: 38px; }
+  .ae-search-active .ae-perplexity-container {
+    padding-top: calc(var(--ae-header-h, 98px) + 12px);
+    padding-bottom: 12px;
+  }
+}
