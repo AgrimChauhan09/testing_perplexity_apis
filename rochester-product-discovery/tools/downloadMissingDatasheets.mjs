@@ -14,17 +14,19 @@ import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const OUT = path.join(ROOT, "datasheets_rest");
-const REPORT = path.join(OUT, "download_report.json");
 const arg = (n, d) => {
   const i = process.argv.indexOf(n);
   return i >= 0 ? process.argv[i + 1] : d;
 };
+// --out <dir> (default datasheets_rest), --urls <json: string[] | {url}[] | {urls:[]}> (default docs/datasheet_urls_not_in_milvus.json)
+const OUT = path.resolve(arg("--out", path.join(ROOT, "datasheets_rest")));
+const REPORT = path.join(OUT, "download_report.json");
 const LIMIT = Number(arg("--limit", 0)) || Infinity;
 const CONC = Number(arg("--concurrency", 4));
 fs.mkdirSync(OUT, { recursive: true });
 
-const urls = JSON.parse(fs.readFileSync(path.join(ROOT, "docs", "datasheet_urls_not_in_milvus.json"), "utf8")).urls.slice(0, LIMIT);
+const urlsJson = JSON.parse(fs.readFileSync(path.resolve(arg("--urls", path.join(ROOT, "docs", "datasheet_urls_not_in_milvus.json"))), "utf8"));
+const urls = (Array.isArray(urlsJson) ? urlsJson : urlsJson.urls).map((x) => (typeof x === "string" ? x : x.url)).filter(Boolean).slice(0, LIMIT);
 const sha = (u) => crypto.createHash("sha256").update(String(u).trim()).digest("hex");
 
 function candidates(u) {
@@ -121,12 +123,13 @@ let fail = 0;
 let skipped = 0;
 async function one(u) {
   const file = path.join(OUT, `${sha(u)}.pdf`);
-  if (fs.existsSync(file)) {
+  if (fs.existsSync(file) || report[u]?.html) {
     skipped++;
     report[u] = report[u] || { ok: true, file: path.basename(file) };
     return;
   }
   let last = "";
+  let htmlPage = null; // first real HTML page of the list URL itself (no PDF behind it → kept as HTML datasheet)
   const queue = candidates(u);
   const tried = new Set();
   // HTML pages (Widen share / viewer pages, vendor landing pages) are followed one level:
@@ -149,10 +152,20 @@ async function one(u) {
         return;
       }
       last = `HTTP ${res.status} ${res.headers.get("content-type") || ""} ${buf.subarray(0, 15).toString().replace(/\s+/g, " ")}`;
+      const ct = res.headers.get("content-type") || "";
+      if (res.status === 200 && /html/i.test(ct) && !htmlPage && buf.length > 2000) htmlPage = { buf, via: res.url || c };
       if (res.status === 200 && q < 3) for (const link of pdfLinksInHtml(buf.toString("utf8"), res.url || c)) queue.push(link);
     } catch (err) {
       last = String(err?.message || err).slice(0, 120);
     }
+  }
+  if (htmlPage && !/widen/i.test(htmlPage.via)) {
+    // No PDF anywhere: keep the page (vendor product / datasheet page) for HTML ingestion.
+    const hf = path.join(OUT, `${sha(u)}.html`);
+    fs.writeFileSync(hf, htmlPage.buf);
+    report[u] = { ok: false, html: true, file: path.basename(hf), via: htmlPage.via, bytes: htmlPage.buf.length, error: last };
+    fail++;
+    return;
   }
   report[u] = { ok: false, error: last };
   fail++;
