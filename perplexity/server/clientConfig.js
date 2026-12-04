@@ -162,7 +162,6 @@ export const CLIENTS = {
     collection: "advanced-energy",
     chromaSessions: "ae_sessions",
     chromaQueryLogs: "ae_query_logs",
-    opensearchIndex: "ae_qa_turns",
     legacyCacheIds: true,
   },
   "miller-mmic": {
@@ -178,7 +177,6 @@ export const CLIENTS = {
     collection: "miller-mmic",
     chromaSessions: "miller_sessions",
     chromaQueryLogs: "miller_query_logs",
-    opensearchIndex: "miller_qa_turns",
     legacyCacheIds: false,
     clientSecret: "miller_demo_secret_2026",
     // Temporary hardcoded admin — replace with real auth later
@@ -201,7 +199,6 @@ export const CLIENTS = {
     collection: "sei-electronics",
     chromaSessions: "sei_sessions",
     chromaQueryLogs: "sei_query_logs",
-    opensearchIndex: "sei_qa_turns",
     legacyCacheIds: false,
     clientSecret: "sei_demo_secret_2026",
     // Temporary hardcoded admin — replace with real auth later
@@ -247,7 +244,6 @@ export const CLIENTS = {
     collection: "rochester-electronics",
     chromaSessions: "rochester_sessions",
     chromaQueryLogs: "rochester_query_logs",
-    opensearchIndex: "rochester_qa_turns",
     legacyCacheIds: false,
     clientSecret: "rochester_demo_secret_2026",
     adminEmail: "admin@rochester.com",
@@ -270,7 +266,6 @@ export const CLIENTS = {
     chromaSessions: "litt_0259c6c4_sessions",
     chromaQueryLogs: "litt_0259c6c4_query_logs",
     chromaSourceStatus: "litt_0259c6c4_source_status",
-    opensearchIndex: "litt_0259c6c4_qa_turns",
     legacyCacheIds: false,
     // Temporary default admin (LITTELFUSE_ADMIN_EMAIL / _PASSWORD in .env override).
     adminEmail: "admin@littelfuse.com",
@@ -456,7 +451,6 @@ export function buildGenericClientConfig({ clientId, company, domain }) {
     collection: slug,
     chromaSessions: `${slug}_sessions`,
     chromaQueryLogs: `${slug}_query_logs`,
-    opensearchIndex: `${slug}_qa_turns`,
     legacyCacheIds: false,
   };
 }

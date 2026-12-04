@@ -1825,7 +1825,7 @@ export async function searchSemanticContext(queryText, userId = "guest", context
   const queryIntent = detectQueryIntent(rawQuery);
   const maxDistance = parseFloat(process.env.SEMANTIC_MAX_DISTANCE || "0.35");
 
-  // 1. Vector store search (Chroma today → OpenSearch on AWS)
+  // 1. Vector store search (Chroma)
   if (vectorStore.isReady) {
     const queryEmbedding = await getEmbedding(expandedQuery);
     if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== 384) {
@@ -2016,7 +2016,7 @@ export async function indexTurnInChroma(sessionId, userId, queryText, answerText
     if (inMemoryQATurns.length > 100) inMemoryQATurns.pop();
   }
 
-  // Persist to vector store (Chroma today → OpenSearch on AWS)
+  // Persist to vector store (Chroma)
   if (vectorStore.isReady) {
     const turnEmbedding = await getEmbedding(queryText);
     if (!Array.isArray(turnEmbedding) || turnEmbedding.length !== 384) {

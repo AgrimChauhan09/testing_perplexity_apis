@@ -2,7 +2,7 @@
  * Rochester datasheet retrieval from the Milvus / Zilliz v2 collection
  * (ROCHESTER_RETRIEVAL_MODE=milvus_rag, or the widget's "RAG Milvus" picker).
  *
- * Returns the SAME pack shape as the Chroma / OpenSearch paths
+ * Returns the SAME pack shape as the Chroma path
  * ({ query, requestedPart, results: hits[] }) so everything downstream —
  * ragHitsToSearchResults, the validator, MPN relationship / PIN LOOKUP notes,
  * datasheet links — works unchanged.
@@ -17,7 +17,7 @@ function milvusModule() {
   return modPromise;
 }
 
-/** Milvus row → hit object (same fields the vector / vectorless paths produce). */
+/** Milvus row → hit object (same fields the Chroma vector path produces). */
 export function milvusRowToHit(r) {
   const leafSection = String(r.section || r.section_path || "").trim();
   return {
@@ -102,7 +102,7 @@ export async function milvusRetrieveFormatted(query, options = {}) {
   return { query, results: results.map(milvusRowToHit), route: "milvus_rag" };
 }
 
-/** Whole-datasheet pass hooks backed by Milvus (instead of Chroma / OpenSearch). */
+/** Whole-datasheet pass hooks backed by Milvus (instead of Chroma). */
 export async function milvusDocumentStoreHooks() {
   const { loadDocumentRowsMilvus, findDocumentIdsByMpnMilvus } = await milvusModule();
   return {

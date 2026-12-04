@@ -63,7 +63,7 @@ function retrievalMode(requestOverride = "") {
 /** POC: evidence from ingested REI datasheet RAG only (Groq prompt unchanged). */
 export function isRochesterDatasheetRagMode(requestOverride = "") {
   const mode = retrievalMode(requestOverride);
-  return mode === "datasheet_rag" || mode === "vectorless_rag" || mode === "milvus_rag";
+  return mode === "datasheet_rag" || mode === "milvus_rag";
 }
 
 function tavilyOnlyMode() {

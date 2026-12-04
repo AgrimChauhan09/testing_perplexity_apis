@@ -1,5 +1,5 @@
 # AE Search — Local development stack
-# Mirrors the AWS services we will use (ElastiCache → Redis, RDS → Postgres, OpenSearch)
+# Mirrors the AWS services we will use (ElastiCache → Redis, RDS → Postgres)
 # so the interface swap from Chroma/in-memory can be tested before touching AWS.
 #
 # Usage:
@@ -50,29 +50,7 @@ services:
       timeout: 5s
       retries: 5
 
-  # -----------------------------------------------------------
-  # Vector store — will replace Chroma / server/vectorStore.js
-  # AWS equivalent: Amazon OpenSearch Service (c5.large.search)
-  # Single-node, security disabled for local dev only.
-  # -----------------------------------------------------------
-  opensearch:
-    image: opensearchproject/opensearch:2.13.0
-    container_name: ae_opensearch
-    environment:
-      - discovery.type=single-node
-      - DISABLE_SECURITY_PLUGIN=true
-      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
-    ports:
-      - "9200:9200"
-    volumes:
-      - opensearch_data:/usr/share/opensearch/data
-    healthcheck:
-      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
-      interval: 15s
-      timeout: 10s
-      retries: 8
 
 volumes:
   redis_data:
   postgres_data:
-  opensearch_data:

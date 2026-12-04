@@ -415,7 +415,7 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
   }
   // milvus_rag mode: discovery AND per-part evidence come from the Milvus v2
   // collection (seconds) instead of the v1 Chroma/BM25 corpora (minutes).
-  const { effectiveRochesterRetrievalMode } = await import("./rochesterVectorlessRag.js");
+  const { effectiveRochesterRetrievalMode } = await import("./rochesterRetrievalModeContext.js");
   const milvusMode = effectiveRochesterRetrievalMode(options) === "milvus_rag";
   const retrieve = milvusMode ? (await import("./rochesterMilvusRag.js")).milvusRetrieveFormatted : null;
   const embedder = milvusMode ? null : await createPerplexityRagEmbedder();

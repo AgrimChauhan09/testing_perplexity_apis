@@ -101,7 +101,7 @@ async function withPartDocumentEvidence(out, query, topK, options = {}) {
       requestedPart,
       chunksPaths,
       docTopK: Math.min(4, Math.max(2, Math.ceil(topK / 2))),
-      // No chunks.jsonl on the deployed server → read the document from Chroma/OpenSearch.
+      // No chunks.jsonl on the deployed server → read the document from Chroma.
       loadRows: milvusHooks ? milvusHooks.loadRows : (ids) => loadDocumentRowsFromStores(ids, profiles),
       findDocumentsMentioning: milvusHooks
         ? milvusHooks.findDocumentsMentioning
@@ -335,28 +335,19 @@ function verifiedDatasheetForPart(part, { catalogUrl = "", ragHits = [], extraUr
   return pickVerifiedDatasheetUrl([catalogUrl, ...fromHits, ...extraUrls], part);
 }
 
-async function vectorlessSpecHitsForPart(part, specQ, topK = 8) {
-  const rag = await searchDatasheetRag(specQ, topK, { requestedPart: part, forceRag: true });
-  const hits = rag.results || [];
-  const scoped = filterResultsForProductScope(hits, part);
-  return { hits: scoped.length ? scoped : hits, retrievalBackend: rag.retrievalBackend || "vectorless_opensearch" };
-}
-
-async function enrichCatalogEntryForProductList(entry, { vectorlessList, maxSnip, logRetrieval = false }) {
+async function enrichCatalogEntryForProductList(entry, { maxSnip, logRetrieval = false }) {
   const { part, row, catalogSnippet, pageUrl, datasheetUrl: dsFromCatalog } = entry;
   const specQ = `${part} supply voltage V recommended operating conditions absolute maximum ratings temperature package access time MHz ns`;
-  const pack = vectorlessList
-    ? await vectorlessSpecHitsForPart(part, specQ, 8)
-    : await (async () => {
-        const embedder = await createPerplexityRagEmbedder();
-        const { hybridRetrieveFormatted } = await import(RAG_HYBRID_URL);
-        const hybrid = await hybridRetrieveFormatted(specQ, {
-          topK: 8,
-          embedder,
-          requestedPart: part,
-        });
-        return { hits: hybrid.results, retrievalBackend: "hybrid_chroma_bge" };
-      })();
+  const pack = await (async () => {
+    const embedder = await createPerplexityRagEmbedder();
+    const { hybridRetrieveFormatted } = await import(RAG_HYBRID_URL);
+    const hybrid = await hybridRetrieveFormatted(specQ, {
+      topK: 8,
+      embedder,
+      requestedPart: part,
+    });
+    return { hits: hybrid.results, retrievalBackend: "hybrid_chroma_bge" };
+  })();
   if (logRetrieval) {
     console.info(
       "[Rochester retrieval] " +
@@ -364,7 +355,6 @@ async function enrichCatalogEntryForProductList(entry, { vectorlessList, maxSnip
           strategy: "datasheet_rag",
           mode: "product_list_plus_specs",
           retrievalBackend: pack.retrievalBackend,
-          vectorless: Boolean(vectorlessList),
         })
     );
   }
@@ -414,9 +404,6 @@ export async function searchDatasheetRagForProductList(
   clientConfig,
   options = {}
 ) {
-  const { isRochesterVectorlessRagMode } = await import("./rochesterVectorlessRag.js");
-  const vectorlessList = isRochesterVectorlessRagMode(options);
-
   const { fetchRochesterCommerceSearchResults } = await import("./rochesterCatalog.js");
   const need = Math.min(Math.max(1, Number(count) || 5), 20);
   const catalog = await fetchRochesterCommerceSearchResults({
@@ -442,11 +429,7 @@ export async function searchDatasheetRagForProductList(
       if (!key || seen.has(key)) continue;
       seen.add(key);
       out.push(
-        await enrichCatalogEntryForProductList(entry, {
-          vectorlessList,
-          maxSnip,
-          logRetrieval: vectorlessList && out.length === 0,
-        })
+        await enrichCatalogEntryForProductList(entry, { maxSnip })
       );
     }
   }
@@ -465,7 +448,6 @@ export async function searchDatasheetRagForProductList(
         mode: "product_list_plus_specs",
         count: need,
         catalogueRows: out.length,
-        vectorless: Boolean(vectorlessList),
       })
   );
 
@@ -494,14 +476,10 @@ async function searchDatasheetRagCore(query, topK = 5, options = {}) {
   const q = String(query || "").trim();
   if (!q) throw new Error("query is required");
 
-  const { isRochesterVectorlessRagMode, searchDatasheetRag: vectorlessSearch, effectiveRochesterRetrievalMode } =
-    await import("./rochesterVectorlessRag.js");
+  const { effectiveRochesterRetrievalMode } = await import("./rochesterRetrievalModeContext.js");
   if (effectiveRochesterRetrievalMode(options) === "milvus_rag") {
     const { searchDatasheetRagMilvus } = await import("./rochesterMilvusRag.js");
     return searchDatasheetRagMilvus(query, topK, options);
-  }
-  if (isRochesterVectorlessRagMode(options)) {
-    return vectorlessSearch(query, topK, options);
   }
 
   console.info(

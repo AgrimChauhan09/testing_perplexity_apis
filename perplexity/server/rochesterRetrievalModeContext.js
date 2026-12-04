@@ -1,5 +1,6 @@
 /**
- * Per-request Rochester retrieval mode (vector Chroma vs vectorless OpenSearch).
+ * Per-request Rochester retrieval mode: milvus_rag (production, Zilliz v2) or
+ * datasheet_rag (legacy Chroma).
  * Request body wins over ROCHESTER_RETRIEVAL_MODE env when set from the UI.
  */
 
@@ -21,7 +22,6 @@ export function enterRochesterWebOnlyTier() {
 export function isRochesterWebOnlyTier() {
   return Boolean(tierStore.getStore()?.webOnly);
 }
-export const ROCHESTER_RETRIEVAL_VECTORLESS = "vectorless_rag";
 /** Milvus / Zilliz v2 collection: dense (bge) + BM25 hybrid, typed MPN filters. */
 export const ROCHESTER_RETRIEVAL_MILVUS = "milvus_rag";
 
@@ -30,9 +30,6 @@ export function normalizeRochesterRetrievalMode(mode) {
   const m = String(mode ?? "").trim().toLowerCase();
   if (!m) return "";
   if (m === "milvus" || m === "milvus_rag" || m === "zilliz") return ROCHESTER_RETRIEVAL_MILVUS;
-  if (m === "vectorless" || m === "vectorless_rag" || m === "bm25" || m === "opensearch") {
-    return ROCHESTER_RETRIEVAL_VECTORLESS;
-  }
   if (
     m === "vector" ||
     m === "vectordb" ||
@@ -49,12 +46,9 @@ export function normalizeRochesterRetrievalMode(mode) {
 function envRochesterRetrievalMode() {
   const mode = String(process.env.ROCHESTER_RETRIEVAL_MODE || "").trim().toLowerCase();
   if (mode === "milvus_rag" || mode === "milvus" || mode === "zilliz") return ROCHESTER_RETRIEVAL_MILVUS;
-  if (mode === "vectorless_rag" || mode === "vectorless") return ROCHESTER_RETRIEVAL_VECTORLESS;
-  if (mode === "datasheet_rag") return ROCHESTER_RETRIEVAL_VECTOR;
-  if (String(process.env.ROCHESTER_VECTORLESS_RAG || "").trim() === "1") {
-    return ROCHESTER_RETRIEVAL_VECTORLESS;
-  }
-  return ROCHESTER_RETRIEVAL_VECTOR;
+  if (mode === "datasheet_rag" || mode === "chroma") return ROCHESTER_RETRIEVAL_VECTOR;
+  // Production default: Milvus / Zilliz v2.
+  return ROCHESTER_RETRIEVAL_MILVUS;
 }
 
 /**
@@ -82,8 +76,13 @@ export function resolveRochesterRetrievalModeFromRequest(requestPayload = {}) {
   return resolveRochesterRetrievalMode(rochesterRetrievalModeFromRequest(requestPayload));
 }
 
-export function isVectorlessRochesterRetrievalMode(mode) {
-  return resolveRochesterRetrievalMode(mode) === ROCHESTER_RETRIEVAL_VECTORLESS;
+/** Mode for one retrieval call: per-call override (options) → request → env. */
+export function effectiveRochesterRetrievalMode(options = {}) {
+  const override =
+    options.retrievalModeOverride ??
+    options.rochesterRetrievalMode ??
+    options.retrieval_mode;
+  return resolveRochesterRetrievalMode(override);
 }
 
 export function isMilvusRochesterRetrievalMode(mode) {
