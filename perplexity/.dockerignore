@@ -10,3 +10,15 @@ server/test-interfaces.js
 server/query_logs.json
 server/qa_turns.json
 docs
+**/node_modules
+**/.venv
+**/__pycache__
+datasheets_*
+rochester/pipeline/datasheets_*
+rochester/pipeline/output
+rochester/pipeline/data
+rochester/data/rochester_part_ids*.json
+rochester/data/rochester_part_profiles*
+rochester/data/rochester_site
+rochester/data/rochester-crawl-index
+rochester/tests

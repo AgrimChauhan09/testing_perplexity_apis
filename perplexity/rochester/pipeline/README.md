@@ -1,26 +1,26 @@
 # Rochester Product Discovery POC
 
-Standalone pipeline (does not modify `perplexity/` chatbot code):
+Datasheet discovery + ingest pipeline (formerly `rochester-product-discovery`):
 
 1. Guest commerce **search/products** listing (paginated) → Salesforce Commerce **product IDs**
 2. **products?ids=** bulk API → `DataSheetURL__c` and metadata
 3. JSON artifacts under `output/`
 
-Reuses `perplexity/server/rochesterDynamicCrawler.js`, `rochesterCatalogExtract.js`, and `rochesterDatasheetUrl.js`.
+Reuses `perplexity/rochester/server/catalog/rochesterDynamicCrawler.js`, `catalog/rochesterCatalogExtract.js`, and `answer/rochesterDatasheetUrl.js`.
 
 ## Run locally
 
 From the repo root:
 
 ```bash
-cd rochester-product-discovery
+cd perplexity/rochester/pipeline
 node src/run.js --search-term LDO --limit 40
 ```
 
 Or use npm scripts:
 
 ```bash
-cd rochester-product-discovery
+cd perplexity/rochester/pipeline
 npm run discover:ldo
 npm run discover:amplifiers
 ```
@@ -45,7 +45,7 @@ npm run discover:amplifiers
 Input: `output/full-catalog/datasheet_urls_az.json` (unique URLs).
 
 ```bash
-cd rochester-product-discovery
+cd perplexity/rochester/pipeline
 npm run download:datasheets          # all URLs, resume-safe
 npm run download:datasheets:smoke    # first 20 URLs
 ```
