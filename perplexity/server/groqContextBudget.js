@@ -54,7 +54,7 @@ export function trimHistoryForGroq(history = [], budget = {}) {
   });
 }
 
-export function estimatePayloadChars(payload = {}) {
+function estimatePayloadChars(payload = {}) {
   const messages = Array.isArray(payload.messages) ? payload.messages : [];
   return messages.reduce((sum, m) => sum + String(m?.content || "").length, 0);
 }

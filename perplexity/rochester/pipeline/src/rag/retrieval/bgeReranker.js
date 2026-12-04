@@ -8,15 +8,16 @@ let loggedLightweightHint = false;
 /** @internal test hook */
 let rerankerPipelineOverride = null;
 /** Serialize native ORT forwards so parallel manufacturer/discovery retrieves cannot overlap on CPU. */
-let bgeInferenceLock = Promise.resolve();
+// One BGE inference at a time per process (shared by every copy of this module).
+const BGE_LOCK = (globalThis[Symbol.for("perplexity.bgeInferenceLock")] ??= { p: Promise.resolve() });
 let bgeInFlight = 0;
 let bgePeakInFlight = 0;
 let bgeInferenceRuns = 0;
 
 async function withBgeInferenceLock(fn) {
-  const previous = bgeInferenceLock;
+  const previous = BGE_LOCK.p;
   let release = () => {};
-  bgeInferenceLock = new Promise((resolve) => {
+  BGE_LOCK.p = new Promise((resolve) => {
     release = resolve;
   });
   await previous.catch(() => {});

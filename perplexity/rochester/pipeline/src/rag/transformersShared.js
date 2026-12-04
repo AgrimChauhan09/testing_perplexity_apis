@@ -8,9 +8,11 @@ import { RAG_ROOT } from "./config.js";
  * Models: Hugging Face IDs under the `Xenova/*` ONNX ports (e.g. all-MiniLM-L6-v2, bge-reranker-base).
  * Runtime: one native `onnxruntime-node` per process (keep versions aligned via package overrides).
  */
-let transformersModulePromise = null;
+// Process-wide: every copy of this module (Rochester, each company folder) shares one
+// Transformers.js module and one loaded model per (task, model), so models load once.
+const SHARED = (globalThis[Symbol.for("perplexity.transformersShared")] ??= { modulePromise: null, pipelines: new Map() });
 /** @type {Map<string, Promise<unknown>>} */
-const pipelinePromises = new Map();
+const pipelinePromises = SHARED.pipelines;
 
 export function resolveTransformersCacheDir(env = process.env) {
   if (env.RAG_HF_CACHE_DIR) {
@@ -24,14 +26,14 @@ export function resolveTransformersCacheDir(env = process.env) {
 }
 
 export async function loadTransformersJs(env = process.env) {
-  if (!transformersModulePromise) {
-    transformersModulePromise = (async () => {
+  if (!SHARED.modulePromise) {
+    SHARED.modulePromise = (async () => {
       const mod = await import("@huggingface/transformers");
       mod.env.cacheDir = resolveTransformersCacheDir(env);
       return mod;
     })();
   }
-  return transformersModulePromise;
+  return SHARED.modulePromise;
 }
 
 function pipelineCacheKey(task, modelId, options = {}) {
@@ -75,6 +77,6 @@ export async function warmTransformersPipelines(env = process.env) {
 }
 
 export function resetTransformersSharedCache() {
-  transformersModulePromise = null;
+  SHARED.modulePromise = null;
   pipelinePromises.clear();
 }

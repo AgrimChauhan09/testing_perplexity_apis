@@ -9,15 +9,6 @@ const OPENAI_KEY_ENV_KEYS = [
   "VITE_LLM_API_KEY",
 ];
 
-/** Rochester widget + datasheet RAG — OpenAI (default gpt-4.1-mini; override via LLM_STANDARD_MODEL). */
-const ROCHESTER_SYNTHESIS_KEY_ENV_KEYS = [
-  "OPENAI_API_KEY",
-  "LLM_API_KEY",
-  "SUPERDEV_API_KEY",
-  "OPENROUTER_API_KEY",
-  "VITE_LLM_API_KEY",
-];
-
 const ROCHESTER_SYNTHESIS_MODEL = "gpt-4.1-mini";
 const ROCHESTER_SYNTHESIS_CHAT_URL = "https://api.openai.com/v1";
 
@@ -59,19 +50,6 @@ export function resolveStandardModel(readEnvVar, initialEnv = {}, { clientId = "
   if (fromEnv) return fromEnv;
   // GPT-4.1 mini everywhere (Groq / gpt-oss models are no longer used).
   return ROCHESTER_SYNTHESIS_MODEL;
-}
-
-/** Chat URL + API key + model for Rochester Electronics (Standard / Pro / datasheet RAG). */
-export function resolveRochesterSynthesisConfig(readEnvVar, initialEnv = {}) {
-  const url =
-    resolveStandardChatUrl(readEnvVar, initialEnv) ||
-    normalizeOpenAiChatCompletionsUrl(ROCHESTER_SYNTHESIS_CHAT_URL);
-  const apiKey = firstEnv(readEnvVar, ROCHESTER_SYNTHESIS_KEY_ENV_KEYS, initialEnv);
-  const model =
-    readEnvVar("LLM_STANDARD_MODEL") ||
-    initialEnv.LLM_STANDARD_MODEL ||
-    ROCHESTER_SYNTHESIS_MODEL;
-  return { url, apiKey, model };
 }
 
 /**
@@ -268,14 +246,14 @@ export function buildSynthesisRequestHeaders(apiKey, chatUrl = "", extra = {}) {
 }
 
 /** GPT-5+ on api.openai.com reject `max_tokens` (use `max_completion_tokens`). */
-export function openAiChatUsesMaxCompletionTokens({ chatUrl = "", model = "" } = {}) {
+function openAiChatUsesMaxCompletionTokens({ chatUrl = "", model = "" } = {}) {
   if (!/api\.openai\.com/i.test(String(chatUrl || ""))) return false;
   const m = String(model || "").toLowerCase();
   return /^gpt-5/.test(m) || /^o\d/.test(m);
 }
 
 /** gpt-5-nano and similar only accept default temperature (omit param — do not send 0.2). */
-export function openAiModelOmitsTemperature({ chatUrl = "", model = "" } = {}) {
+function openAiModelOmitsTemperature({ chatUrl = "", model = "" } = {}) {
   if (!/api\.openai\.com/i.test(String(chatUrl || ""))) return false;
   const m = String(model || "").toLowerCase();
   return /^gpt-5/.test(m) || /^o\d/.test(m);
@@ -334,7 +312,7 @@ export function validateChatCompletionsUrl(url) {
   return "";
 }
 
-export function resolveSearchIncludeDomains(readEnvVar, initialEnv = {}) {
+function resolveSearchIncludeDomains(readEnvVar, initialEnv = {}) {
   const raw =
     readEnvVar("LLM_SEARCH_INCLUDE_DOMAINS") ||
     initialEnv.LLM_SEARCH_INCLUDE_DOMAINS ||
@@ -346,7 +324,7 @@ export function resolveSearchIncludeDomains(readEnvVar, initialEnv = {}) {
 }
 
 /** auto | openrouter | off */
-export function resolveWebSearchMode(readEnvVar, initialEnv = {}, { model = "", chatUrl = "" } = {}) {
+function resolveWebSearchMode(readEnvVar, initialEnv = {}, { model = "", chatUrl = "" } = {}) {
   const raw = String(
     readEnvVar("LLM_WEB_SEARCH") || initialEnv.LLM_WEB_SEARCH || "auto"
   )

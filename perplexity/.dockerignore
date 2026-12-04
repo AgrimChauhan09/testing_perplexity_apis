@@ -22,3 +22,7 @@ rochester/data/rochester_part_profiles*
 rochester/data/rochester_site
 rochester/data/rochester-crawl-index
 rochester/tests
+*/datasheets
+*/tests
+*/scripts
+*/pipeline/__pycache__

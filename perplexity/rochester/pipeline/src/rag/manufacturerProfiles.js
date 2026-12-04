@@ -122,7 +122,7 @@ export const MANUFACTURER_PROFILES = {
     excludedDocumentIds: new Set(),
   },
   // Advanced Energy (advancedenergy.com) — crawled by
-  // src/advancedEnergy/crawlAeDatasheets.js into perplexity/datasheets_AE
+  // perplexity/advanced-energy/pipeline/crawlAeDatasheets.js into perplexity/advanced-energy/datasheets
   // (pdfs/<category>/AE_<SERIES>_datasheet_<guid8>.pdf). Kept apart from every
   // Rochester folder / collection: v2 output output/rag_v2_ae, Milvus target "ae".
   ae: {
@@ -130,56 +130,56 @@ export const MANUFACTURER_PROFILES = {
     label: "Advanced Energy (advancedenergy.com)",
     // AE_PDF_DIR: process only a delta folder (new PDFs of a re-crawl) — same profile,
     // same mapping, so document ids / chunk shape match the main corpus.
-    pdfDir: process.env.AE_PDF_DIR ? path.resolve(process.env.AE_PDF_DIR) : path.join(RAG_ROOT, "..", "..", "datasheets_AE", "pdfs"),
+    pdfDir: process.env.AE_PDF_DIR ? path.resolve(process.env.AE_PDF_DIR) : path.join(RAG_ROOT, "..", "..", "advanced-energy", "datasheets", "pdfs"),
     pdfDirRecursive: true,
     outputDir: path.join(RAG_ROOT, "output", "rag", "ae"),
-    mappingPath: path.join(RAG_ROOT, "..", "..", "datasheets_AE", "ae_datasheet_mapping.json"),
+    mappingPath: path.join(RAG_ROOT, "..", "..", "advanced-energy", "datasheets", "ae_datasheet_mapping.json"),
     defaultManufacturer: "Advanced Energy",
     chromaCollection: "ae_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
   // Miller MMIC (millermmic.com) — crawled by src/miller/crawlMillerDatasheets.js
-  // into perplexity/datasheets_miller (pdfs/<Group>/<Category>/MILLER_<PN>_datasheet.pdf).
+  // into perplexity/miller/datasheets (pdfs/<Group>/<Category>/MILLER_<PN>_datasheet.pdf).
   // v2 output output/rag_v2_miller, Milvus target "miller" (RE cluster creds).
   miller: {
     id: "miller",
     label: "Miller MMIC (millermmic.com)",
-    pdfDir: path.join(RAG_ROOT, "..", "..", "datasheets_miller", "pdfs"),
+    pdfDir: path.join(RAG_ROOT, "..", "..", "miller", "datasheets", "pdfs"),
     pdfDirRecursive: true,
     outputDir: path.join(RAG_ROOT, "output", "rag", "miller"),
-    mappingPath: path.join(RAG_ROOT, "..", "..", "datasheets_miller", "miller_datasheet_mapping.json"),
+    mappingPath: path.join(RAG_ROOT, "..", "..", "miller", "datasheets", "miller_datasheet_mapping.json"),
     defaultManufacturer: "Miller MMIC",
     chromaCollection: "miller_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
   // SEI / Stackpole Electronics (seielect.com) — crawled by src/sei/crawlSeiDatasheets.js
-  // into perplexity/sei_stackpole (pdfs/<Family>/<Technology>/<file>.pdf).
+  // into perplexity/sei/datasheets (pdfs/<Family>/<Technology>/<file>.pdf).
   // v2 output output/rag_v2_sei, Milvus target "sei" (Advanced Energy cluster).
   sei: {
     id: "sei",
     label: "Stackpole Electronics (seielect.com)",
-    pdfDir: path.join(RAG_ROOT, "..", "..", "sei_stackpole", "pdfs"),
+    pdfDir: path.join(RAG_ROOT, "..", "..", "sei", "datasheets", "pdfs"),
     pdfDirRecursive: true,
     outputDir: path.join(RAG_ROOT, "output", "rag", "sei"),
-    mappingPath: path.join(RAG_ROOT, "..", "..", "sei_stackpole", "sei_datasheet_mapping.json"),
+    mappingPath: path.join(RAG_ROOT, "..", "..", "sei", "datasheets", "sei_datasheet_mapping.json"),
     defaultManufacturer: "Stackpole Electronics",
     chromaCollection: "sei_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
   // Littelfuse (littelfuse.com) — 7,380 datasheets downloaded by
-  // perplexity/datasheets_littlefuse/tools/pdf_link_downloader.py into
-  // perplexity/datasheets_littlefuse/pdfs_all (flat). v2 output
+  // perplexity/littelfuse/datasheets/tools/pdf_link_downloader.py into
+  // perplexity/littelfuse/datasheets/pdfs_all (flat). v2 output
   // output/rag_v2_littelfuse, Milvus target "littelfuse" (Advanced Energy cluster).
   littelfuse: {
     id: "littelfuse",
     label: "Littelfuse (littelfuse.com)",
-    pdfDir: path.join(RAG_ROOT, "..", "..", "datasheets_littlefuse", "pdfs_all"),
+    pdfDir: path.join(RAG_ROOT, "..", "..", "littelfuse", "datasheets", "pdfs_all"),
     pdfDirRecursive: false,
     outputDir: path.join(RAG_ROOT, "output", "rag", "littelfuse"),
-    mappingPath: path.join(RAG_ROOT, "..", "..", "datasheets_littlefuse", "littelfuse_datasheet_mapping.json"),
+    mappingPath: path.join(RAG_ROOT, "..", "..", "littelfuse", "datasheets", "littelfuse_datasheet_mapping.json"),
     defaultManufacturer: "Littelfuse",
     chromaCollection: "littelfuse_datasheets_poc",
     materializeLegacyOcrSources: false,

@@ -1,4 +1,3 @@
-import { currentRagProfile } from "./ragProfile.js";
 import {
   collectRecentAssistantProductOrder,
   collectRecommendedMpnsFromThread,
@@ -26,7 +25,7 @@ function recentPartFromThread(messages = []) {
   return "";
 }
 
-export function isManufacturerBrandConfirmFollowUp(text = "") {
+function isManufacturerBrandConfirmFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 160) return false;
   return (
@@ -39,7 +38,7 @@ export function isManufacturerBrandConfirmFollowUp(text = "") {
 const FACET_ATTRIBUTE_RE =
   /\b(lead[- ]?free|pb[- ]?free|rohs|reach|halogen[- ]?free|msl|moisture(?:\s+sensitivity)?|eccn|hts|aec[- ]?q|automotive|package|manufacturer|category|pinout|pin count|clock|frequency|voltage|temperature|compliant|compliance|lifecycle|obsolete|eol|description)\b/i;
 
-export function isAttributeFacetQuestion(text = "") {
+function isAttributeFacetQuestion(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 240) return false;
   if (
@@ -86,7 +85,6 @@ function isFacetAttributeFollowUp(text = "") {
 import { extractProductHintsFromQuery } from "./groundedAnswerFinalize.js";
 import {
   extractPartCandidates,
-  extractRequestedCatalogPart,
   normalizePartKey,
   partPrefixKey,
   preferPartCandidate,
@@ -99,7 +97,7 @@ export function stripRelatedQuestionsSection(content = "") {
 }
 
 /** Fresh product / discovery question — not a pronoun-led facet of the prior turn. */
-export function isNewTopicUserQuery(text = "") {
+function isNewTopicUserQuery(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length < 12) return false;
   if (extractPartCandidates(q, { max: 1 }).length) return false;
@@ -146,7 +144,7 @@ function isCatalogListPaginationRequest(text = "") {
 }
 
 /** Same catalogue thread — do not reset topic anchors on refinement / filter follow-ups. */
-export function isRefiningPriorProductSearch(text = "") {
+function isRefiningPriorProductSearch(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 220) return false;
   if (isCatalogListPaginationRequest(q)) return true;
@@ -174,7 +172,7 @@ export function isRefiningPriorProductSearch(text = "") {
 }
 
 /** Same MPN already named earlier in the thread (not a new subject). */
-export function partDiscussedEarlierInThread(messages = [], part = "") {
+function partDiscussedEarlierInThread(messages = [], part = "") {
   const key = normalizePartKey(part);
   if (!key) return false;
   const list = Array.isArray(messages) ? messages : [];
@@ -188,7 +186,7 @@ export function partDiscussedEarlierInThread(messages = [], part = "") {
 }
 
 /** Polite re-lookup of a catalogue MPN already discussed in this thread. */
-export function isRepeatCatalogPartLookup(text = "", messages = []) {
+function isRepeatCatalogPartLookup(text = "", messages = []) {
   const q = String(text || "").trim();
   const [part] = extractPartCandidates(q, { max: 1 });
   if (!part) return false;
@@ -200,7 +198,7 @@ export function isRepeatCatalogPartLookup(text = "", messages = []) {
   return partDiscussedEarlierInThread(messages, part);
 }
 
-export function isStandaloneTopicAnchor(text = "", messages = []) {
+function isStandaloneTopicAnchor(text = "", messages = []) {
   const q = String(text || "").trim();
   if (!q) return false;
   const list = Array.isArray(messages) ? messages : [];
@@ -272,7 +270,7 @@ export function isStandaloneTopicAnchor(text = "", messages = []) {
 }
 
 /** Messages belonging to the current standalone question (excludes earlier Q1 + its a/b/c/d follow-ups). */
-export function sliceMessagesForActiveTopic(messages = []) {
+function sliceMessagesForActiveTopic(messages = []) {
   const list = Array.isArray(messages) ? messages : [];
   let start = 0;
   for (let i = 0; i < list.length; i++) {
@@ -286,34 +284,8 @@ export function sliceMessagesForActiveTopic(messages = []) {
   return list.slice(start);
 }
 
-/** Max user turns kept inside one topic for Groq + product memory (ChatGPT-style window). */
-export const TOPIC_USER_TURN_WINDOW = 10;
-
-/**
- * Active topic only, then the last N user questions (+ their assistant replies).
- * New standalone question resets the topic via {@link sliceMessagesForActiveTopic}.
- */
-export function sliceMessagesForActiveTopicWindow(messages = [], maxUserTurns = TOPIC_USER_TURN_WINDOW) {
-  const topic = sliceMessagesForActiveTopic(messages);
-  const list = Array.isArray(topic) ? topic : [];
-  const cap = Math.max(1, Number(maxUserTurns) || TOPIC_USER_TURN_WINDOW);
-  if (!list.length) return list;
-
-  let userCount = 0;
-  let start = 0;
-  for (let i = list.length - 1; i >= 0; i--) {
-    if (list[i]?.role !== "user") continue;
-    userCount += 1;
-    if (userCount > cap) {
-      start = i + 1;
-      break;
-    }
-  }
-  return list.slice(start);
-}
-
 /** Longest product table in the active topic (stable across later short assistant turns). */
-export function collectCanonicalAssistantProductOrder(messages = [], max = 12) {
+function collectCanonicalAssistantProductOrder(messages = [], max = 12) {
   const scope = sliceMessagesForActiveTopic(messages);
   let best = [];
   for (const msg of scope) {
@@ -334,7 +306,7 @@ export function productOrderForFollowUp(messages = []) {
 }
 
 /** User-message indices that opened a distinct topic (Q1, Q2, …). */
-export function listTopicAnchorIndices(messages = []) {
+function listTopicAnchorIndices(messages = []) {
   const list = Array.isArray(messages) ? messages : [];
   const indices = [];
   for (let i = 0; i < list.length; i++) {
@@ -352,7 +324,7 @@ export function listTopicAnchorIndices(messages = []) {
 }
 
 /** One topic segment: from anchor user turn until the next anchor (or end). */
-export function sliceMessagesForTopicAt(messages = [], anchorIndex = 0) {
+function sliceMessagesForTopicAt(messages = [], anchorIndex = 0) {
   const list = Array.isArray(messages) ? messages : [];
   const anchors = listTopicAnchorIndices(list);
   const pos = anchors.indexOf(anchorIndex);
@@ -425,7 +397,7 @@ function scoreTopicAnchorForFollowUp(messages = [], anchorIndex = 0, userQuery =
 }
 
 /** Which earlier Q1/Q2 block this follow-up most likely refers to. */
-export function pickTopicAnchorIndexForFollowUp(messages = [], userQuery = "") {
+function pickTopicAnchorIndexForFollowUp(messages = [], userQuery = "") {
   const list = Array.isArray(messages) ? messages : [];
   const anchors = listTopicAnchorIndices(list);
   if (!anchors.length) return 0;
@@ -530,7 +502,7 @@ export function extractLastUserQuery(messages = []) {
 }
 
 /** Follow-up without repeating the series/model name (e.g. "output power?"). */
-export function isLikelyProductFollowUp(text = "") {
+function isLikelyProductFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 160) return false;
   if (extractProductHintsFromQuery(q).length) return false;
@@ -545,7 +517,7 @@ export function isLikelyProductFollowUp(text = "") {
 }
 
 /** Single-facet question — answer briefly (not a full datasheet rewrite). */
-export function isNarrowSpecFollowUp(text = "") {
+function isNarrowSpecFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 140) return false;
   if (
@@ -564,7 +536,7 @@ export function isNarrowSpecFollowUp(text = "") {
   );
 }
 
-export function shouldUseNarrowAnswerMode(messages = [], userQuery = "") {
+function shouldUseNarrowAnswerMode(messages = [], userQuery = "") {
   if (!isNarrowSpecFollowUp(userQuery)) return false;
   const list = Array.isArray(messages) ? messages : [];
   return list.some(
@@ -597,7 +569,7 @@ function hintsFromMessageContent(content = "") {
 }
 
 /** Walk recent chat to find the active Advanced Energy product/series. */
-export function resolveTopicHintFromMessages(messages = []) {
+function resolveTopicHintFromMessages(messages = []) {
   const list = sliceMessagesForActiveTopic(messages).filter(
     (m) => m && (m.role === "user" || m.role === "assistant")
   );
@@ -637,7 +609,7 @@ const COMPANY_DENIAL_REASSURANCE_FOLLOW_UP =
   /\b(are you sure|you sure|really don'?t|still don'?t|don'?t you have|do you actually have|sure you don'?t)\b/i;
 
 /** User doubts a prior "not found" answer — confirm absence in natural language. */
-export function isDenialReassuranceFollowUp(text = "") {
+function isDenialReassuranceFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 120) return false;
   if (isPartIdentityConfirmationFollowUp(q)) return false;
@@ -667,7 +639,7 @@ export function isPartIdentityConfirmationFollowUp(text = "", messages = []) {
   return /\b(are you sure|you sure)\b/i.test(q) && /\bit\s+is\b/i.test(q);
 }
 
-export function isPriorAnswerRecallFollowUp(text = "") {
+function isPriorAnswerRecallFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 200) return false;
   return (
@@ -680,7 +652,7 @@ export function isPriorAnswerRecallFollowUp(text = "") {
 }
 
 /** Last catalogue MPN the assistant named in this thread. */
-export function resolvePartFromLastAssistant(messages = [], userQuery = "") {
+function resolvePartFromLastAssistant(messages = [], userQuery = "") {
   const scoped = pickMessageScopeForSearch(
     messages,
     userQuery || extractLastUserQuery(messages)
@@ -784,7 +756,7 @@ export function resolveAuthoritativeListedMpnFromThread(messages = [], userQuery
  * When the assistant already suggested a suffix variant (e.g. …MMNTXG for …MMNTX),
  * use that catalogue MPN on the typo follow-up instead of re-searching the wrong OPN.
  */
-export function resolveLikelyCorrectedPartFromThread(messages = [], userQuery = "") {
+function resolveLikelyCorrectedPartFromThread(messages = [], userQuery = "") {
   const scoped = pickMessageScopeForSearch(
     messages,
     userQuery || extractLastUserQuery(messages)
@@ -864,7 +836,7 @@ export function isCompanyFollowUp(text = "") {
 }
 
 /** Single-facet company follow-up — answer the new question, do not rewrite the datasheet. */
-export function isNarrowCompanyFollowUp(text = "") {
+function isNarrowCompanyFollowUp(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 140) return false;
   if (
@@ -968,22 +940,9 @@ export function buildPartSearchQuery(userQuery = "", part = "") {
   return [partToken, ...intents].join(" ").trim();
 }
 
-/** Active-topic MPN for commerce follow-ups (respects topic-switch boundaries). */
-export function resolveActiveTopicPart(messages = [], userQuery = "") {
-  const named = extractRequestedCatalogPart(userQuery);
-  if (named) return named;
-  const scoped = sliceMessagesForActiveTopic(messages);
-  const topicPart = resolveCompanyTopicFromMessages([
-    ...scoped,
-    { role: "user", content: userQuery },
-  ]);
-  if (topicPart) return topicPart;
-  return resolveActivePartForFollowUp(messages, userQuery) || "";
-}
-
 /** Most recent part / program named in the scoped conversation before this turn. */
 /** Family designation with x/X placeholders (8XC196KB, STM32L152xC, 74HCxx). */
-export function isFamilyDesignationToken(token = "") {
+function isFamilyDesignationToken(token = "") {
   const t = String(token || "").trim();
   if (/^\d{1,2}X[A-Z]{1,2}\d{2,}[A-Z0-9]*$/.test(t)) return true;
   return t.length >= 5 && /[A-Z]/.test(t) && /\d/.test(t) && /x/.test(t) && /^[A-Za-z0-9-]+$/.test(t);
@@ -1188,7 +1147,7 @@ export function resolveGroundedSearchQuery(messages = [], options = {}) {
   if (topicHint && !hintsInQuestion.includes(topicHint)) {
     const label = formatTopicLabel(topicHint);
     searchQuery =
-      `${label} ${userQuery} ${currentRagProfile().brand} official datasheet specifications`.trim();
+      `${label} ${userQuery} Advanced Energy official datasheet specifications`.trim();
   } else if (followUp && topicHint) {
     searchQuery = `${formatTopicLabel(topicHint)} ${userQuery}`.replace(/\s+/g, " ").trim();
   }

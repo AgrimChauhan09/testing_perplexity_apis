@@ -19,7 +19,7 @@ import { extractPartCandidates } from "./partNumbers.js";
 
 export const TOOL_MODES = ["product_recommendation", "cross_reference", "market_pricing"];
 
-export const brandOf = (clientConfig = {}) => String(clientConfig.defaultSource?.title || clientConfig.clientId || "the company").trim();
+const brandOf = (clientConfig = {}) => String(clientConfig.defaultSource?.title || clientConfig.clientId || "the company").trim();
 
 /**
  * Manufacturers whose catalogue the web search does not find (Miller MMIC: "no official
@@ -111,7 +111,7 @@ const VALIDATION = (brand) =>
   ].join("\n");
 
 /** System prompt for the Perplexity tool route (manufacturer clients). */
-export function companyToolSystemPrompt(toolMode, clientConfig = {}) {
+function companyToolSystemPrompt(toolMode, clientConfig = {}) {
   const brand = brandOf(clientConfig);
   if (toolMode === "market_pricing") {
     return `You are a ${brand} component cross-reference expert. The user gives a part number. Verify the source part and list only ${brand} cross references, grounded in official ${brand} product pages and datasheets.\n${VALIDATION(brand)}\nDo not state distributor prices or stock figures: they are displayed separately in a live supplier widget and change constantly. If ${brand} publishes no price, write "Quote required from ${brand}". End with a short note that electrical, mechanical, pinout, thermal and compliance fit must be validated before ordering.`;

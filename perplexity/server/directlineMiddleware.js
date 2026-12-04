@@ -1,15 +1,10 @@
-import { competitorProfile, competitorSummaryText } from "./aeCompetitorXref.js";
 import { TOOL_MODES, buildCompanyToolPerplexityPayload, companyToolQuery, companyToolRoute, crossReferenceRagQuery, sourcePartFacts, toolPartNumber } from "./companyTools.js";
-import { enterRagProfile, ragProfileForClient } from "./ragProfile.js";
 import fs from "fs";
 import path from "path";
 import {
-  buildAePerplexityPayload,
-  buildAeAgentPayload,
   buildOpenAiChatPayload,
-  isAeCrossReferenceText,
   normalizeSearchMode,
-} from "./aeSearchConfig.js";
+} from "./searchConfig.js";
 import {
   missingLlmKeyMessage,
   resolveChatCompletionsUrl,
@@ -30,7 +25,6 @@ import {
   validateOpenRouterWebSetup,
   } from "./llmProviderConfig.js";
 import { getUserById } from "./userStore.js";
-import { resolveAeRetrievalMode } from "./aeMilvusRag.js";
 import {
   agentAccessError,
   proAccessError,
@@ -55,7 +49,7 @@ import {
   createAgentStreamState,
   parseAgentSseChunk,
   toSonarDeltaFrame,
-} from "./aeAgentStream.js";
+} from "./agentStream.js";
 import {
   buildAgentPayload,
   buildPerplexityPayload,
@@ -63,8 +57,9 @@ import {
   getClientConfig,
   sourceSnippet,
 } from "./clientConfig.js";
-import { handleRochesterChat, isRochesterClient } from "../rochester/server/chat/rochesterChatHandler.js";
+import { companyModuleFor } from "./companies.js";
 export const CACHE_ENABLED = false;
+false
 false
 
 function withClientPrompt(payload, clientConfig, options = {}) {
@@ -167,9 +162,6 @@ export { sanitizeRelatedQuestions } from "./answerRelatedQuestions.js";
 import { installLlmUsageTracker } from "./usage/llmUsageTracker.js";
 import { appForClient, getUsageContext } from "./usage/usageContext.js";
 import { runUsageTurn } from "./usage/usageTurn.js";
-import { mentionsEolModel } from "./aeEolLookup.js";
-import { productPageFor } from "./aeProductPages.js";
-import { aeDocumentsForModel } from "./aeConversation.js";
 
 // Also installed here so the Vite dev middleware process records usage too.
 installLlmUsageTracker();
@@ -326,8 +318,10 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           requestPayload = JSON.parse(bodyBuffer.toString("utf-8"));
         } catch (e) { }
         const clientConfig = getClientConfig(requestPayload.client_id || requestPayload.clientId);
-        // Rochester Electronics has its own chat pipeline (perplexity/rochester/server).
-        if (isRochesterClient(clientConfig)) {
+        // Company assistants (Rochester, Advanced Energy, Miller, SEI, Littelfuse) run their own
+        // chat pipeline from their own folder (server/companies.js).
+        const company = companyModuleFor(clientConfig);
+        if (company) {
           const usageCtx = getUsageContext();
           if (usageCtx) {
             usageCtx.clientId = clientConfig.clientId;
@@ -339,19 +333,14 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               if (uid.includes("@")) usageCtx.userEmail = uid.toLowerCase();
             }
           }
-          await handleRochesterChat({ req, res, requestPayload, clientConfig, initialEnv, apiKey, usageCtx });
+          await company.handleChat({ req, res, requestPayload, clientConfig, initialEnv, apiKey, usageCtx });
           return;
         }
-        const isAdvancedEnergy = clientConfig.clientId === "advanced-energy";
-        // Datasheet-RAG clients (Advanced Energy, Miller MMIC …): brand, Milvus
-        // target and crawler mapping for the rest of this request (ragProfile.js).
-        const ragProfile = ragProfileForClient(clientConfig);
-        const datasheetRag = Boolean(ragProfile);
         // Company sites (Rochester / Miller / SEI / Littelfuse) get AE's three tool modes.
         // "rag" route: the client's Pro pipeline with the request rephrased for the tool;
         // "perplexity" route: brand-only cross-reference prompt (see companyTools.js).
         const companyToolRouteName =
-          !isAdvancedEnergy && TOOL_MODES.includes(requestPayload.tool_mode)
+          (TOOL_MODES.includes(requestPayload.tool_mode))
             ? companyToolRoute(requestPayload.tool_mode, clientConfig)
             : null;
         if (companyToolRouteName === "rag" && Array.isArray(requestPayload.messages)) {
@@ -377,45 +366,6 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           requestPayload.search_mode = "standard";
           console.info(`[Company tool] ${clientConfig.clientId} ${requestPayload.tool_mode} → Perplexity tool prompt`);
         }
-        // Advanced Energy cross-reference tool: a model of AE's End-of-Life Product
-        // Support database is answered from that table on Pro (aeEolLookup.js, any tier
-        // the user picked). A competitor part on Pro: ONE Perplexity Search API call + ONE
-        // extraction LLM call (aeCompetitorXref.competitorProfile) → proSearchTier filters the
-        // AE catalogue in code and the RAG writer answers from the shortlisted datasheets.
-        // Max keeps the Agent API (it researches the competitor itself — see buildAeAgentPayload).
-        if (isAdvancedEnergy && requestPayload.tool_mode === "cross_reference" && Array.isArray(requestPayload.messages)) {
-          const last = [...requestPayload.messages].reverse().find((m) => m?.role === "user");
-          const text = String(last?.content || "");
-          if (last && mentionsEolModel(text)) {
-            requestPayload.search_mode = "pro";
-            requestPayload.messages = [last];
-            console.info(`[AE tool] cross_reference → EOL database: ${text.slice(0, 120)}`);
-          } else if (last && normalizeSearchMode(requestPayload.search_mode || requestPayload.searchMode) === "pro") {
-            const part = toolPartNumber(text);
-            // A part with an AE product page or AE documents is an AE product, not a competitor.
-            if (part && !aeDocumentsForModel(part).docs.length && !productPageFor(part)) {
-              const comp = await competitorProfile(part).catch((err) => {
-                console.warn(`[AE tool] competitor profile failed for ${part}:`, err?.message || err);
-                return null;
-              });
-              last.content = crossReferenceRagQuery(part, competitorSummaryText(comp), clientConfig);
-              requestPayload.messages = [last];
-              if (comp) requestPayload.ae_competitor = comp;
-              console.info(`[AE tool] cross_reference → search API specs (${comp ? Object.keys(comp.fields).length : 0} fields) → filtered RAG for ${part}`);
-            }
-          }
-        }
-        if (datasheetRag) {
-          enterRagProfile(ragProfile);
-          // Tiers: Standard = web search API (Serper) + LLM; Pro = Milvus datasheet
-          // RAG + LLM (web search only as a fallback); Max = Perplexity Agent API.
-          // Milvus runs ONLY on Pro.
-          const ragTier = normalizeSearchMode(requestPayload.search_mode || requestPayload.searchMode);
-          requestPayload.ae_retrieval_mode = ragTier === "pro" ? "milvus_rag" : "web";
-        }
-        // "RAG Milvus" mode works like Rochester: evidence comes only from our
-        // own datasheet RAG, so no Serper / Perplexity search key is required.
-        const aeRagOnly = datasheetRag && resolveAeRetrievalMode(requestPayload) === "milvus_rag";
         const officialUrls = (citations) =>
           filterOfficialCitations(citations, clientConfig).map((source) => source.url);
         const telemetryIdentity = {
@@ -460,7 +410,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           requestPayload.search_mode || requestPayload.searchMode
         );
         const toolMode =
-          TOOL_MODES.includes(requestPayload.tool_mode) && (isAdvancedEnergy || companyToolRouteName === "perplexity")
+          TOOL_MODES.includes(requestPayload.tool_mode) && ((companyToolRouteName === "perplexity"))
             ? requestPayload.tool_mode
             : null;
         const jwtSecret =
@@ -478,7 +428,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
-        const planGated = !datasheetRag && !openPlanClients.includes(clientConfig.clientId);
+        const planGated = (!openPlanClients.includes(clientConfig.clientId));
 
         if (planGated && !toolMode && searchMode === "pro") {
           const accessError = proAccessError(userPlan);
@@ -529,7 +479,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             "10";
           const maxSearchResults = Math.min(20, Math.max(1, parseInt(maxSearchRaw, 10) || 10));
 
-          if ((!perplexityApiKey) && !aeRagOnly) {
+          if ((!perplexityApiKey)) {
             stopHeartbeat();
             res.write(
               `data: ${JSON.stringify({
@@ -570,7 +520,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             searchMode: "pro",
             synthesisKind: "groq",
             clientConfig,
-            keywordSearch: aeRagOnly ? null : resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
+            keywordSearch: (resolveKeywordSearch(readEnvVar, initialEnv, clientConfig)),
           });
 
           if (proResult?.userQuery && proResult.accumulatedText?.trim().length > 10) {
@@ -601,41 +551,20 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         let upstreamPayload;
         let routeApiKey = apiKey;
         let agentEvidence = [];
-        // Agent API cross reference: competitor datasheet / distributor links are sources too.
-        let aeXrefOpenCitations = false;
 
-        const aeAgentCrossRef = isAdvancedEnergy && searchMode === "agent" && toolMode === "cross_reference";
-        if (aeAgentCrossRef) {
-          // Max + cross reference: the Agent API researches the competitor part itself (web,
-          // no domain filter) and then AE's catalogue (crossReference mode of buildAeAgentPayload).
-          // It used to fall into the sonar tool route below and refused third-party parts.
-          routeApiKey = cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
-          upstreamUrl = "https://api.perplexity.ai/v1/agent";
-          upstreamPayload = buildAeAgentPayload(requestPayload, process.env, { crossReference: true });
-          aeXrefOpenCitations = true;
-          console.info(`[AE agent] cross_reference → Agent API research: ${String(messages?.[messages.length - 1]?.content || "").slice(0, 120)}`);
-        } else if (toolMode) {
+        if (toolMode) {
           // Market pricing intentionally uses only Advanced Energy's public
           // catalog and quote paths. Third-party distributor calls (Mouser,
           // DigiKey, Octopart/Nexar) are disabled for this release.
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/chat/completions";
-          upstreamPayload = isAdvancedEnergy
-            ? buildAePerplexityPayload(requestPayload)
-            : buildCompanyToolPerplexityPayload(requestPayload, clientConfig);
+          upstreamPayload = (buildCompanyToolPerplexityPayload(requestPayload, clientConfig));
         } else if (searchMode === "agent") {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/v1/agent";
-          if (isAdvancedEnergy) {
-            // A typed cross-reference question naming a non-AE part also needs web research.
-            const lastText = String([...(requestPayload.messages || [])].reverse().find((m) => m?.role === "user")?.content || "");
-            const xrefPart = isAeCrossReferenceText(lastText) ? toolPartNumber(lastText) : "";
-            const typedCrossRef = Boolean(xrefPart && !aeDocumentsForModel(xrefPart).docs.length && !productPageFor(xrefPart));
-            upstreamPayload = buildAeAgentPayload(requestPayload, process.env, { crossReference: typedCrossRef });
-            aeXrefOpenCitations = typedCrossRef;
-          } else {
+          {
             upstreamPayload = withClientPrompt(
               buildAgentPayload(requestPayload, clientConfig),
               clientConfig,
@@ -703,7 +632,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   ? resolveTavilyApiKey(readEnvVar, initialEnv)
                   : resolveSerperApiKey(readEnvVar, initialEnv)
             );
-            if ((!searchApiKey) && !aeRagOnly) {
+            if ((!searchApiKey)) {
               stopHeartbeat();
               res.write(
                 `data: ${JSON.stringify({
@@ -762,10 +691,10 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   ? fetchTavilySearchResults
                   : fetchSerperSearchResults,
               clientConfig,
-              keywordSearch: aeRagOnly ? null : resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
+              keywordSearch: (resolveKeywordSearch(readEnvVar, initialEnv, clientConfig)),
             });
 
-            if (standardResult?.userQuery && !isAdvancedEnergy) {
+            if ((standardResult?.userQuery)) {
               const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
               fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
                 method: "POST",
@@ -811,17 +740,15 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             res.end();
             return;
           }
-          upstreamPayload = buildOpenAiChatPayload(requestPayload, synthesisModel, {
-            mode: "off",
-            promptProfile: "groq",
-          });
+          upstreamPayload = withClientPrompt(
+            buildOpenAiChatPayload(requestPayload, synthesisModel, { mode: "off", promptProfile: "groq" }),
+            clientConfig
+          );
         } else if (llmProvider === "perplexity") {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/chat/completions";
-          upstreamPayload = isAdvancedEnergy
-            ? buildAePerplexityPayload(requestPayload)
-            : withClientPrompt(buildPerplexityPayload(requestPayload, clientConfig), clientConfig);
+          upstreamPayload = (withClientPrompt(buildPerplexityPayload(requestPayload, clientConfig), clientConfig));
         } else {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "openai")) || apiKey;
@@ -856,7 +783,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             res.end();
             return;
           }
-          upstreamPayload = buildOpenAiChatPayload(requestPayload, model, webOptions);
+          upstreamPayload = withClientPrompt(buildOpenAiChatPayload(requestPayload, model, webOptions), clientConfig);
         }
 
         if (!routeApiKey) {
@@ -985,7 +912,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         let relatedQuestionsFromStream = [];
         let citationsFromStream = [];
         let sseLineBuffer = "";
-        const agentState = usePerplexityAgentStream ? createAgentStreamState(clientConfig, { openCitations: aeXrefOpenCitations }) : null;
+        const agentState = usePerplexityAgentStream ? createAgentStreamState(clientConfig, { openCitations: false }) : null;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -1063,8 +990,8 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           ? citationsFromStream
           : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : []);
         const cites = agentCitations(
-          aeXrefOpenCitations ? [...new Set(streamCites.map((c) => (typeof c === "string" ? c : c?.url)).filter(Boolean))] : officialUrls(streamCites),
-          { searchMode, isAdvancedEnergy, userQuery, evidence: agentEvidence }
+          (officialUrls(streamCites)),
+          { searchMode, isAdvancedEnergy: false, userQuery, evidence: agentEvidence }
         );
         metaPayload.related_questions = related;
         if (cites.length) metaPayload.citations = cites;

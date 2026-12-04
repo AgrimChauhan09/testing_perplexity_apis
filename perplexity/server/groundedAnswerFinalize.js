@@ -1,4 +1,4 @@
-import { isWeakAeUrl } from "./aeSearchConfig.js";
+import { isWeakRootUrl } from "./searchConfig.js";
 import { splitEmbeddedRelatedQuestions } from "./answerRelatedQuestions.js";
 import { extractPartCandidates, normalizePartKey, partPrefixKey } from "./partNumbers.js";
 import { naturalizeAssistantVoice } from "./assistantVoice.js";
@@ -37,7 +37,7 @@ import {
 } from "./common/answerHelpers.js";
 
 /** Remove model-written Official sources (often broken after client URL stripping). */
-export function stripOfficialSourcesSection(text = "") {
+function stripOfficialSourcesSection(text = "") {
   let out = String(text);
   const tail = /(?=\n#{0,3}\s*Related questions\b|\s*$)/i;
   out = out.replace(new RegExp(`\\n#{1,3}\\s*Official sources[\\s\\S]*?${tail.source}`, "i"), "");
@@ -70,7 +70,7 @@ export function extractProductHintsFromQuery(query = "") {
  * AE series shapes plus generic catalogue part numbers, so distributor queries
  * such as "NB6L295MMNTXG package" rank their own documents first.
  */
-export function extractSearchHints(query = "") {
+function extractSearchHints(query = "") {
   const hints = new Set(extractProductHintsFromQuery(query));
   for (const part of extractPartCandidates(query, { max: 4 })) {
     hints.add(normalizePartKey(part));
@@ -141,7 +141,7 @@ function scoreSearchResult(item = {}, hints = []) {
   if (isDatasheetResult(item)) score += 10;
   if (/\.pdf(\?|$)/i.test(url)) score += 4;
   if (/\/products?\//i.test(url)) score += 3;
-  if (isWeakAeUrl(url)) score -= 20;
+  if (isWeakRootUrl(url)) score -= 20;
 
   if (hints.some((h) => /lcm300/.test(h))) {
     if (/lcm600|lcm1000|lcm1500|lcm3000/.test(blob) && !/lcm300/.test(blob)) score -= 15;
@@ -202,7 +202,7 @@ export function isUnusableSourceUrl(url = "") {
   return false;
 }
 
-export function isGenericRochesterSourceUrl(url = "", title = "") {
+function isGenericRochesterSourceUrl(url = "", title = "") {
   const path = String(url).toLowerCase();
   const t = String(title).toLowerCase();
   if (/^https?:\/\/(?:www\.)?rocelec\.com\/?$/i.test(String(url).trim())) return true;
@@ -237,7 +237,7 @@ const CATALOG_SNIPPET_FIELDS = [
 ];
 
 /** Turn catalogue one-liners into a readable table (and drop broken datasheet URLs). */
-export function formatCatalogKvSnippet(snippet = "") {
+function formatCatalogKvSnippet(snippet = "") {
   const text = String(snippet).replace(/\s+/g, " ").trim();
   if (!/Manufacturer OPN:/i.test(text) && !/Rochester SKU:/i.test(text)) return text;
 
@@ -287,7 +287,7 @@ export function formatCatalogKvSnippet(snippet = "") {
 }
 
 /** ## Datasheet block only when a verified PDF URL exists — never an empty or apology section. */
-export function formatDatasheetMarkdownSection(partLabel = "", pdfUrl = "") {
+function formatDatasheetMarkdownSection(partLabel = "", pdfUrl = "") {
   const part = String(partLabel || "this part").trim();
   const url = sanitizeCitationUrl(String(pdfUrl || "").trim());
   if (!url || !/^https?:\/\//i.test(url) || isUnusableSourceUrl(url)) return "";
@@ -323,7 +323,7 @@ export function selectResultsForOfficialSources(results = [], options = {}) {
   return rankSearchResultsForQuery(pool, rankQuery);
 }
 
-export function isLowValueSourceUrl(url = "", title = "") {
+function isLowValueSourceUrl(url = "", title = "") {
   const path = String(url).toLowerCase();
   const t = String(title).toLowerCase();
   if (/\/videos?\/?$/i.test(path) || t === "videos" || t === "video") return true;
@@ -393,7 +393,7 @@ function humanizeSourceTitle(item = {}, url = "", companyName = "Advanced Energy
 }
 
 /** Markdown ## Official sources from ranked search JSON (exact URLs). */
-export function buildOfficialSourcesMarkdown(results = [], options = {}) {
+function buildOfficialSourcesMarkdown(results = [], options = {}) {
   if (options.omitOfficialSources) return "";
   const maxItems = options.maxItems ?? 5;
   const query = options.query ?? "";
@@ -425,7 +425,7 @@ export function buildOfficialSourcesMarkdown(results = [], options = {}) {
 
   const usable = (item) => {
     let url = sanitizeCitationUrl(String(item.url || item.link || "").trim());
-    if (!url || isWeakAeUrl(url) || isGenericApplicationUrl(url) || isUnusableSourceUrl(url)) {
+    if (!url || isWeakRootUrl(url) || isGenericApplicationUrl(url) || isUnusableSourceUrl(url)) {
       return null;
     }
     if (isRochesterProductPageUrl(url)) return null;
@@ -522,7 +522,7 @@ function stripUnusableBareUrls(text = "") {
 }
 
 /** Tighten Groq markdown before appending server-built sources. */
-export function polishGroundedAnswerBody(text = "", options = {}) {
+function polishGroundedAnswerBody(text = "", options = {}) {
   let out = String(text);
   out = out.replace(/\r\n/g, "\n");
   out = out.replace(/^\s*---\s*$/gm, "");
@@ -550,7 +550,7 @@ export function polishGroundedAnswerBody(text = "", options = {}) {
 }
 
 /** Follow-up facet answers: prose only — strip template sections Groq adds anyway. */
-export function condenseNarrowFollowUpAnswer(text = "") {
+function condenseNarrowFollowUpAnswer(text = "") {
   let body = stripOfficialSourcesSection(String(text));
   body = splitEmbeddedRelatedQuestions(body).answerText;
   body = polishGroundedAnswerBody(body);
@@ -587,7 +587,7 @@ function pdfUrlForPart(searchResults = [], part = "") {
 }
 
 /** Short reply whose purpose is to ask the user which part number they mean. */
-export function isPartClarificationReply(text = "") {
+function isPartClarificationReply(text = "") {
   const t = String(text || "").replace(/\n#{1,3}\s*Datasheet\b[\s\S]*$/i, "").trim();
   if (!t || t.length > 600) return false;
   return /\b(please\s+(?:provide|share|specify|confirm|tell me)|could you (?:provide|share|specify|confirm)|which (?:exact )?(?:part|mpn|device|model))\b[^.?\n]*\b(part(?:\s+number)?|mpn|opn|model|device)\b/i.test(

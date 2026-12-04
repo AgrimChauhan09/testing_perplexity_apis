@@ -1491,8 +1491,6 @@ init_partNumbers();
 // rochester/server/shared/groundedAnswerFinalize.js
 init_partNumbers();
 
-// rochester/server/shared/assistantVoice.js
-import { cleanThirdPartyPhrasing } from "../clientConfig.js";
 var REPLACEMENTS = [
   [
     /^\*\*Verdict:\*\*\s*/gim,
@@ -2731,7 +2729,6 @@ function pruneHollowDatasheetSections(text = "") {
 // rochester/server/shared/groundedAnswerFinalize.js
 init_rochesterDatasheetUrl();
 init_testpackDatasheetRegistry();
-import { rewriteMarkdownDatasheetLinksForBrowser } from "../datasheetViewRoute.js";
 
 // rochester/server/answer/rochesterDatasheetLinks.js
 init_rochesterDatasheetUrl();
@@ -4113,9 +4110,6 @@ init_rochesterDatasheetUrl();
 
 // rochester/server/rag/rochesterRagSynthesis.js
 import { formatNumericClockHint } from "../../rochester/pipeline/src/rag/numericClockAnswer.js";
-function ragSnippetChars() {
-  return Number(process.env.RAG_SNIPPET_CHARS || 2800);
-}
 function appendRagNumericHint(searchBlock, numericClock) {
   const hint = formatNumericClockHint(numericClock);
   if (!hint) return searchBlock;
@@ -4123,49 +4117,4 @@ function appendRagNumericHint(searchBlock, numericClock) {
 
 ${hint}`;
 }
-export {
-  NOT_VERIFIED_IN_SOURCES,
-  appendDatasheetSectionLinks,
-  appendRagNumericHint,
-  applyVerifiedDatasheetsMarkdown,
-  buildDatasheetSectionLinks,
-  buildMergedParametricUserQuery,
-  catalogDatasheetUrlFromSnippet,
-  collectVerifiedDatasheetUrls,
-  consolidateDatasheetMarkdown,
-  datasheetPartsForTurn,
-  datasheetUrlMatchesPart,
-  enforceVerifiedDatasheetLinks,
-  formatCommerceNumberRuns,
-  formatPriceTiersMarkdownTable,
-  isBarePartNumberTurn,
-  isCommercePricingTableFollowUp,
-  isConversationalGreeting,
-  isConversationalSmallTalk,
-  isDirectDatasheetPdfUrl,
-  isExplicitTopicSwitchRequest,
-  isNearMissPartEvidenceTurn,
-  isPartIdentificationQuery,
-  isPriorProductListFollowUp,
-  isProcurementQuantityFollowUp,
-  isPureConversationalAcknowledgement,
-  isRochesterCatalogDiscoveryTurn,
-  isRochesterCompliancePolicyQuery,
-  isRochesterParametricEngineeringQuery,
-  isRochesterPriorAnswerRecallTurn,
-  isRochesterProductPageUrl,
-  isStockOrPriceFollowUp,
-  parsePublishedPriceTiers,
-  pickBestDatasheetUrl,
-  pruneHollowDatasheetSections,
-  ragSnippetChars,
-  refineDatasheetUrlForPart,
-  resolveStComDirectPdfUrl,
-  rochesterQueryRequestsCommerce,
-  rochesterUserRequestedOfficialSources,
-  sanitizeCitationUrl,
-  shouldAttachRochesterDatasheet,
-  stripDatasheetSections,
-  transformInlinePriceTierContent,
-  widenDatasheetFetchCandidates
-};
+export { NOT_VERIFIED_IN_SOURCES, appendDatasheetSectionLinks, appendRagNumericHint, applyVerifiedDatasheetsMarkdown, buildDatasheetSectionLinks, buildMergedParametricUserQuery, catalogDatasheetUrlFromSnippet, collectVerifiedDatasheetUrls, consolidateDatasheetMarkdown, datasheetPartsForTurn, datasheetUrlMatchesPart, enforceVerifiedDatasheetLinks, formatCommerceNumberRuns, formatPriceTiersMarkdownTable, isBarePartNumberTurn, isCommercePricingTableFollowUp, isDirectDatasheetPdfUrl, isExplicitTopicSwitchRequest, isNearMissPartEvidenceTurn, isPartIdentificationQuery, isPriorProductListFollowUp, isProcurementQuantityFollowUp, isRochesterCatalogDiscoveryTurn, isRochesterCompliancePolicyQuery, isRochesterParametricEngineeringQuery, isRochesterPriorAnswerRecallTurn, isRochesterProductPageUrl, isStockOrPriceFollowUp, parsePublishedPriceTiers, pickBestDatasheetUrl, pruneHollowDatasheetSections, refineDatasheetUrlForPart, resolveStComDirectPdfUrl, rochesterQueryRequestsCommerce, rochesterUserRequestedOfficialSources, sanitizeCitationUrl, shouldAttachRochesterDatasheet, stripDatasheetSections, transformInlinePriceTierContent, widenDatasheetFetchCandidates };

@@ -3,7 +3,7 @@ import { naturalizeAssistantVoice } from "./assistantVoice.js";
 import { extractLastComparisonSummary } from "./conversationEntities.js";
 
 /** Groq OSS models sometimes emit planning text before the user-facing answer. */
-export function stripModelReasoningLeak(text = "") {
+function stripModelReasoningLeak(text = "") {
   let out = String(text || "").trim();
   if (!out) return out;
 
@@ -72,7 +72,7 @@ export function sanitizeGroundedAnswerText(text = "", options = {}) {
 }
 
 /** Remove UI artifacts like ,,,,, and ........ without breaking 3.3 V or -40°C. */
-export function cleanFormattingArtifacts(text = "") {
+function cleanFormattingArtifacts(text = "") {
   let out = String(text || "");
   out = out.replace(/^[\s,.]{4,}$/gm, "");
   out = out.replace(/(?<![0-9]),{3,}(?![0-9])/g, ",");
@@ -98,7 +98,7 @@ export function flattenRochesterResearchHeadings(text = "") {
 const SUBSCRIPT_DIGITS = "₀₁₂₃₄₅₆₇₈₉";
 
 /** Convert model HTML sub/sup and stray tags to plain technical notation. */
-export function normalizeAssistantHtml(text = "") {
+function normalizeAssistantHtml(text = "") {
   let out = String(text || "");
   out = out.replace(/t\s*<sub>([^<]+)<\/sub>/gi, (_, s) => `t_${String(s).trim()}`);
   out = out.replace(/<sub>([^<]+)<\/sub>/gi, (_, s) => {
@@ -131,7 +131,7 @@ function isTableLine(line = "") {
 }
 
 /** Drop placeholder spec-table rows and empty Key specifications tables. */
-export function pruneHollowSpecTableRows(text = "") {
+function pruneHollowSpecTableRows(text = "") {
   const lines = String(text || "").split("\n");
   const out = [];
   let inKeySpecs = false;
@@ -268,7 +268,7 @@ function rewriteTableDropHollowColumns(block = []) {
 }
 
 /** Remove markdown tables (used for comparison-summary turns). */
-export function stripMarkdownTables(text = "") {
+function stripMarkdownTables(text = "") {
   const lines = String(text || "").split("\n");
   const out = [];
   let i = 0;
@@ -312,7 +312,7 @@ function comparisonSummaryCoreProse(text = "") {
     .trim();
 }
 
-export function finalizeComparisonSummaryText(text = "", messages = []) {
+function finalizeComparisonSummaryText(text = "", messages = []) {
   let out = stripMarkdownTables(text);
   out = out.replace(/^#{1,3}\s*Comparison\s*$/gim, "").replace(/\n{3,}/g, "\n\n").trim();
   if (comparisonSummaryCoreProse(out).length >= 80) return out;

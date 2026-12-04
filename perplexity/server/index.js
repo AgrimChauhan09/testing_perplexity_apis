@@ -162,34 +162,18 @@ app.get("/api/market-pricing/lookup", async (req, res) => {
     const key = `${marketClientId}|${partNumber.toUpperCase().replace(/\s+/g, "")}`;
     const hit = marketCache.get(key);
     if (hit && Date.now() - hit.at < MARKET_CACHE_MS) return res.json({ ...hit.result, cached: true });
-    // Rochester adds its own live catalogue row (perplexity/rochester/server/routes/rochesterMarket.js).
-    const rochesterMarket =
-      marketClientId === "rochester-electronics" ? await import("../rochester/server/routes/rochesterMarket.js") : null;
-    const [result, own] = await Promise.all([
+    // Company rows (Rochester's live catalogue, AE direct) come from the company module.
+    const company = companyModuleFor(marketClientId);
+    const [result, addOwnRows] = await Promise.all([
       getMarketAvailability(partNumber, process.env),
-      rochesterMarket ? rochesterMarket.rochesterOwnListing(partNumber) : [],
+      company?.prepareMarketRows
+        ? company.prepareMarketRows(partNumber).catch((err) => {
+            console.warn("[Market pricing] company rows skipped:", err?.message || err);
+            return null;
+          })
+        : null,
     ]);
-    if (rochesterMarket) rochesterMarket.applyRochesterMarketRows(result, own, partNumber);
-    if (marketClientId === "advanced-energy") {
-      // AE's own stock (advancedenergy.com "Stock Check") is a robots.txt-disallowed
-      // dynamic table — it is never scraped. Shown as its own row, "Not published" unless an
-      // approved AE stock endpoint (AE_STOCK_ENDPOINT_TEMPLATE) returned a row.
-      const { productPageFor } = await import("./aeProductPages.js");
-      const page = productPageFor(partNumber)?.page;
-      const aeRow = (result.stock || []).find((s) => /advanced energy/i.test(s.distributor || ""));
-      result.suppliers = [
-        ...(result.suppliers || []),
-        aeRow
-          ? { supplier: "Advanced Energy (direct)", matchStatus: "Exact", mpn: aeRow.manufacturerPartNumber, stockText: aeRow.availability, unitPrice: "Not published", priceBreaks: "Not published", leadTime: "Not published", url: aeRow.url || page?.url || "" }
-          : {
-              supplier: "Advanced Energy (direct)",
-              matchStatus: "Not published",
-              note: "AE's own stock check on advancedenergy.com is not available to automated lookups — check it on the product page",
-              url: page?.url || "https://www.advancedenergy.com/en-us/products/",
-              variants: [],
-            },
-      ];
-    }
+    if (addOwnRows) addOwnRows(result);
     if (!result.providerErrors?.length) {
       marketCache.set(key, { at: Date.now(), result });
       if (marketCache.size > 500) marketCache.delete(marketCache.keys().next().value);
@@ -231,7 +215,7 @@ async function getEmbeddingPipeline() {
     console.log(`[Embedding] Initializing Transformers.js feature-extraction (${model})…`);
     logProcessMemory("before MiniLM load", { model });
     const { getTransformersPipeline } = await import(
-      "../rochester/pipeline/src/rag/transformersShared.js"
+      "./common/transformersShared.js"
     );
     extractorPipeline = await getTransformersPipeline("feature-extraction", model, {}, process.env);
     logProcessMemory("after MiniLM load", { model });
@@ -1123,27 +1107,12 @@ app.get("/api/company/sessions", authMiddleware, async (req, res) => {
         for (const s of older) if (s?.id && !have.has(s.id)) sessions.push(s);
         sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       }
-      // Littelfuse threads saved earlier still hold web.archive.org / dead littelfuse.com
-      // /media links: show them with live littelfuse.com links only (as new answers are).
+      // Company fix-ups of stored threads (e.g. Littelfuse rewrites dead links to live ones).
       try {
-        const { ragProfileForClient } = await import("./ragProfile.js");
-        if (ragProfileForClient(clientId)?.id === "littelfuse") {
-          const { rewriteLittelfuseLinks, liveLittelfuseUrl } = await import("./lfUrls.js");
-          for (const s of sessions) {
-            if (!Array.isArray(s?.messages)) continue;
-            s.messages = s.messages.map((m) => {
-              if (!m || typeof m !== "object") return m;
-              const sources = Array.isArray(m.sources)
-                ? m.sources
-                    .map((src) => (typeof src === "string" ? liveLittelfuseUrl(src) : src && src.url ? { ...src, url: liveLittelfuseUrl(src.url) } : src))
-                    .filter((src) => (typeof src === "string" ? src : src?.url))
-                : m.sources;
-              return { ...m, ...(typeof m.answer === "string" ? { answer: rewriteLittelfuseLinks(m.answer) } : {}), ...(sources ? { sources } : {}) };
-            });
-          }
-        }
+        const company = companyModuleFor(clientId);
+        if (company?.rewriteSessionMessages) await company.rewriteSessionMessages(sessions);
       } catch (err) {
-        console.warn("[company sessions] Littelfuse link cleanup skipped:", err?.message || err);
+        console.warn("[company sessions] thread clean-up skipped:", err?.message || err);
       }
       return res.json({ sessions });
     }
@@ -1499,7 +1468,7 @@ registerUsageRoutes(app, { adminAuthMiddleware });
 registerSuperAdminRoutes(app, { jwtSecret: JWT_SECRET });
 
 import { getCrawlerStatus, runCrawlerCycle, startPeriodicCrawler } from "./crawler.js";
-import { registerRochesterRoutes } from "../rochester/server/routes/rochesterRoutes.js";
+import { companyModuleFor, registerCompanyRoutes, warmUpCompanies } from "./companies.js";
 
 app.get("/api/admin/stats", adminAuthMiddleware, async (req, res) => {
   try {
@@ -1565,8 +1534,8 @@ app.post("/api/admin/crawler/run", adminAuthMiddleware, aeAdminOnly, async (req,
   }
 });
 
-// Rochester admin index + datasheet-RAG API routes (perplexity/rochester/server/routes).
-registerRochesterRoutes(app, { adminAuthMiddleware, usageTurnMiddleware });
+// Company routes (e.g. Rochester admin index + datasheet-RAG API), from each company module.
+registerCompanyRoutes(app, { adminAuthMiddleware, usageTurnMiddleware });
 
 app.post("/api/admin/clean-duplicates", adminAuthMiddleware, aeAdminOnly, async (req, res) => {
   try {
@@ -1974,7 +1943,7 @@ app.listen(PORT, "0.0.0.0", () => {
           return;
         }
         const { getTransformersPipeline } = await import(
-          "../rochester/pipeline/src/rag/transformersShared.js"
+          "./common/transformersShared.js"
         );
         const rerankModel = process.env.RAG_RERANKER_MODEL || "Xenova/bge-reranker-base";
         console.log(`[rag:reranker] pre-warming BGE (${rerankModel})…`);
@@ -1989,76 +1958,10 @@ app.listen(PORT, "0.0.0.0", () => {
       });
   }
 
-  // Document index per datasheet-RAG profile: built from Milvus when the crawler
-  // mapping file is not deployed (or AE_DOC_INDEX=milvus), so product-type scoping,
-  // series detection and datasheet links work the same as locally.
-  setTimeout(async () => {
-    try {
-      const fsMod = await import("node:fs");
-      const { RAG_PROFILES } = await import("./ragProfile.js");
-      const { warmAeDocumentIndex } = await import("./aeConversation.js");
-      const force = /^milvus$/i.test(String(process.env.AE_DOC_INDEX || "").trim());
-      for (const profile of Object.values(RAG_PROFILES)) {
-        if (!profile?.milvusTarget) continue;
-        const hasMapping = (() => {
-          try {
-            return fsMod.statSync(profile.mappingPath).isFile();
-          } catch {
-            return false;
-          }
-        })();
-        if (force || !hasMapping) await warmAeDocumentIndex(profile);
-      }
-    } catch (err) {
-      console.warn("[doc index] warm-up failed:", err?.message || err);
-    }
+  // Company warm-ups (document index, first Milvus search): each company module's warmUp().
+  setTimeout(() => {
+    warmUpCompanies().catch((err) => console.warn("[companies] warm-up failed:", err?.message || err));
   }, 1_000);
-
-  // AE Pro warm-up: one real Milvus RAG search loads the exact models the first
-  // user query needs (bge-small query embedder, fp32 BGE reranker, Zilliz
-  // client). Without it the first AE question paid ~10 s of model loading on
-  // top of retrieval. AE_MILVUS_WARMUP=0 disables.
-  if (!/^(0|false|off|no)$/i.test(String(process.env.AE_MILVUS_WARMUP ?? "1").trim())) {
-    setTimeout(async () => {
-      const t0 = Date.now();
-      try {
-        const { searchAeDatasheetsMilvus } = await import("./aeMilvusRag.js");
-        const out = await searchAeDatasheetsMilvus("LCM300 output voltage", { topK: 2, timeoutMs: 120_000 });
-        console.log(`[AE RAG] warm-up done in ${Date.now() - t0} ms (${out?.rows?.length || 0} rows${out?.error ? `, ${out.error}` : ""})`);
-      } catch (err) {
-        console.warn("[AE RAG] warm-up failed:", err?.message || err);
-      }
-      // Miller MMIC collection lives on the same (AE) cluster; warm its client too.
-      // MILLER_MILVUS_WARMUP=0 disables.
-      if (!/^(0|false|off|no)$/i.test(String(process.env.MILLER_MILVUS_WARMUP ?? "1").trim())) {
-        const t1 = Date.now();
-        try {
-          const { searchAeDatasheetsMilvus } = await import("./aeMilvusRag.js");
-          const { runWithRagProfile, RAG_PROFILES } = await import("./ragProfile.js");
-          const out = await runWithRagProfile(RAG_PROFILES.miller, () =>
-            searchAeDatasheetsMilvus("MML011 noise figure", { topK: 2, timeoutMs: 120_000 })
-          );
-          console.log(`[Miller RAG] warm-up done in ${Date.now() - t1} ms (${out?.rows?.length || 0} rows${out?.error ? `, ${out.error}` : ""})`);
-        } catch (err) {
-          console.warn("[Miller RAG] warm-up failed:", err?.message || err);
-        }
-      }
-      // SEI / Stackpole collection (same AE cluster). SEI_MILVUS_WARMUP=0 disables.
-      if (!/^(0|false|off|no)$/i.test(String(process.env.SEI_MILVUS_WARMUP ?? "1").trim())) {
-        const t2 = Date.now();
-        try {
-          const { searchAeDatasheetsMilvus } = await import("./aeMilvusRag.js");
-          const { runWithRagProfile, RAG_PROFILES } = await import("./ragProfile.js");
-          const out = await runWithRagProfile(RAG_PROFILES.sei, () =>
-            searchAeDatasheetsMilvus("RMCF0603 power rating", { topK: 2, timeoutMs: 120_000 })
-          );
-          console.log(`[SEI RAG] warm-up done in ${Date.now() - t2} ms (${out?.rows?.length || 0} rows${out?.error ? `, ${out.error}` : ""})`);
-        } catch (err) {
-          console.warn("[SEI RAG] warm-up failed:", err?.message || err);
-        }
-      }
-    }, 2_000);
-  }
 
   initChroma()
     .then(() => hydrateFromChroma())
