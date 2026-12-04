@@ -15,8 +15,8 @@ import {
   stripRelatedQuestionsSection,
 } from "./conversationContext.js";
 import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
-import { isRochesterCatalogDiscoveryTurn } from "../rochester/server/commerce/rochesterCommerceIntent.js";
-import { isPriorProductListFollowUp, isProcurementQuantityFollowUp } from "../rochester/server/intent/rochesterProductMemory.js";
+import { isRochesterCatalogDiscoveryTurn } from "./common/answerHelpers.js";
+import { isPriorProductListFollowUp, isProcurementQuantityFollowUp } from "./common/answerHelpers.js";
 
 const PRONOUN_RE =
   /\b(it|its|it's|this|that|the same|same part|that part|what about it)\b/i;

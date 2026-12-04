@@ -15,7 +15,7 @@ import {
   isConversationalGreeting,
   isConversationalSmallTalk,
   isPureConversationalAcknowledgement,
-} from "../rochester/server/intent/rochesterConversationalIntent.js";
+} from "./common/answerHelpers.js";
 import { currentRagProfile } from "./ragProfile.js";
 
 const keyOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");

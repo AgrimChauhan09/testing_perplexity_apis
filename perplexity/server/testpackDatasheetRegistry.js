@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { normalizePartKey } from "./partNumbers.js";
-import { isDirectDatasheetPdfUrl, refineDatasheetUrlForPart, sanitizeCitationUrl } from "../rochester/server/answer/rochesterDatasheetUrl.js";
+import { isDirectDatasheetPdfUrl, refineDatasheetUrlForPart, sanitizeCitationUrl } from "./common/answerHelpers.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 

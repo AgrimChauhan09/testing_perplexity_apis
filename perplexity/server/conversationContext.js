@@ -9,12 +9,11 @@ import {
   parseOrderedProductsFromAssistantBody,
   pendingCommerceQuantityAwaitingMpn,
   resolveComparisonPairFromThread,
-  resolveOrdinalProductIndex,
-} from "./conversationEntities.js";
-import { buildMergedParametricUserQuery } from "../rochester/server/intent/rochesterQueryConstraints.js";
+  } from "./conversationEntities.js";
+import { buildMergedParametricUserQuery } from "./common/answerHelpers.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
-import { isExplicitTopicSwitchRequest } from "../rochester/server/intent/rochesterConversationalIntent.js";
-import { isCommercePricingTableFollowUp } from "../rochester/server/intent/rochesterProductMemory.js";
+import { isExplicitTopicSwitchRequest } from "./common/answerHelpers.js";
+import { isCommercePricingTableFollowUp } from "./common/answerHelpers.js";
 
 function recentPartFromThread(messages = []) {
   const list = Array.isArray(messages) ? messages : [];

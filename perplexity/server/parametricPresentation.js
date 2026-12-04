@@ -4,7 +4,7 @@
 import {
   isDirectDatasheetPdfUrl,
   sanitizeCitationUrl,
-} from "../rochester/server/answer/rochesterDatasheetUrl.js";
+} from "./common/answerHelpers.js";
 
 function stripValidationFooter(snippet = "") {
   return String(snippet || "")

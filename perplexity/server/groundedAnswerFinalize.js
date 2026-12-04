@@ -2,17 +2,16 @@ import { isWeakAeUrl } from "./aeSearchConfig.js";
 import { splitEmbeddedRelatedQuestions } from "./answerRelatedQuestions.js";
 import { extractPartCandidates, normalizePartKey, partPrefixKey } from "./partNumbers.js";
 import { naturalizeAssistantVoice } from "./assistantVoice.js";
-import { pruneHollowDatasheetSections } from "../rochester/server/answer/rochesterAnswerValidate.js";
+import { pruneHollowDatasheetSections } from "./common/answerHelpers.js";
 import { flattenRochesterResearchHeadings } from "./answerSanitizer.js";
 import {
   isDirectDatasheetPdfUrl,
   isRochesterProductPageUrl,
-  normalizeRochesterDatasheetUrl,
   sanitizeCitationUrl,
   datasheetUrlMatchesPart,
   catalogDatasheetUrlFromSnippet,
   refineDatasheetUrlForPart,
-} from "../rochester/server/answer/rochesterDatasheetUrl.js";
+} from "./common/answerHelpers.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import {
   applyVerifiedDatasheetsMarkdown,
@@ -20,7 +19,7 @@ import {
   datasheetPartsForTurn,
   shouldAttachRochesterDatasheet,
   stripDatasheetSections,
-} from "../rochester/server/answer/rochesterDatasheetLinkInject.js";
+} from "./common/answerHelpers.js";
 import { buildParametricDatasheetSourcesMarkdown } from "./parametricPresentation.js";
 import { rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
 import {
@@ -28,15 +27,14 @@ import {
   buildDatasheetSectionLinks,
   collectVerifiedDatasheetUrls,
   enforceVerifiedDatasheetLinks,
-} from "../rochester/server/answer/rochesterDatasheetLinks.js";
-import { pickBestDatasheetUrl } from "../rochester/server/answer/rochesterDeterministicAnswers.js";
+} from "./common/answerHelpers.js";
+import { pickBestDatasheetUrl } from "./common/answerHelpers.js";
 import {
   formatCommerceNumberRuns,
-  formatPriceTiersInline,
   formatPriceTiersMarkdownTable,
   parsePublishedPriceTiers,
   transformInlinePriceTierContent,
-} from "../rochester/server/commerce/rochesterPricingPresentation.js";
+} from "./common/answerHelpers.js";
 
 /** Remove model-written Official sources (often broken after client URL stripping). */
 export function stripOfficialSourcesSection(text = "") {

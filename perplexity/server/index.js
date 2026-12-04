@@ -143,35 +143,6 @@ app.use(express.static(distPath));
 // Short cache: page clicks must not burn the DigiKey daily API quota.
 const MARKET_CACHE_MS = Number(process.env.MARKET_PRICING_CACHE_MS || 5 * 60_000);
 const marketCache = new Map();
-/**
- * Rochester's own live catalogue line for a part (price + stock), shown next to the
- * distributor listings in the company-site market-pricing widget.
- */
-async function rochesterOwnListing(partNumber) {
-  const [{ fetchRochesterCatalogProducts, fetchRochesterCatalogRowsByIds }, { partKey, profileFromCatalogProduct }] = await Promise.all([
-    import("../rochester/server/catalog/rochesterCatalog.js"),
-    import("../rochester/server/catalog/rochesterPartIndex.js"),
-  ]);
-  const clientConfig = getClientConfig("rochester-electronics");
-  const products = await fetchRochesterCatalogProducts({ query: partNumber, clientConfig }).catch(() => []);
-  const want = partKey(partNumber);
-  const exact = products.map(profileFromCatalogProduct).filter((p) => partKey(p.mpn) === want || partKey(p.mpn).startsWith(want)).slice(0, 3);
-  if (!exact.length) return [];
-  const { rows } = await fetchRochesterCatalogRowsByIds({ productIds: exact.map((p) => p.productId), clientConfig });
-  const pick = (s, label) => (String(s || "").match(new RegExp(`^${label}:\\s*(.+)$`, "mi")) || [])[1]?.trim() || "";
-  return rows
-    .filter((r) => r.sourceType === "catalog")
-    .map((r) => ({
-      distributor: "Rochester Electronics",
-      manufacturerPartNumber: pick(r.snippet, "Manufacturer OPN") || partNumber,
-      availability: `${pick(r.snippet, "Total inventory on hand") || "0"} in stock`,
-      unitPrice: pick(r.snippet, "Unit price"),
-      priceTiers: pick(r.snippet, "Price tiers"),
-      url: r.url,
-      source: "rochester_catalog",
-    }));
-}
-
 app.get("/api/market-pricing/lookup", async (req, res) => {
   // Company widgets send the whole question ("Find an equivalent for LM358DR"): use its part number.
   const { toolPartNumber } = await import("./companyTools.js");
@@ -191,47 +162,14 @@ app.get("/api/market-pricing/lookup", async (req, res) => {
     const key = `${marketClientId}|${partNumber.toUpperCase().replace(/\s+/g, "")}`;
     const hit = marketCache.get(key);
     if (hit && Date.now() - hit.at < MARKET_CACHE_MS) return res.json({ ...hit.result, cached: true });
+    // Rochester adds its own live catalogue row (perplexity/rochester/server/routes/rochesterMarket.js).
+    const rochesterMarket =
+      marketClientId === "rochester-electronics" ? await import("../rochester/server/routes/rochesterMarket.js") : null;
     const [result, own] = await Promise.all([
       getMarketAvailability(partNumber, process.env),
-      marketClientId === "rochester-electronics"
-        ? rochesterOwnListing(partNumber).catch((err) => {
-            console.warn("[Market pricing] Rochester catalogue lookup failed:", err?.message || err);
-            return [];
-          })
-        : [],
+      rochesterMarket ? rochesterMarket.rochesterOwnListing(partNumber) : [],
     ]);
-    if (marketClientId === "rochester-electronics") {
-      // One Rochester row in the fixed supplier schema: the exact MPN first; a suffix variant
-      // (MAX708SEUA+ next to MAX708SEUA) is labelled, never mixed in as a second unlabeled row.
-      const { mpnMatch } = await import("./marketPricingProviders.js");
-      const matched = own
-        .map((r) => ({ ...r, matchStatus: mpnMatch(r.manufacturerPartNumber, partNumber) }))
-        .filter((r) => r.matchStatus)
-        .sort((a, b) => (a.matchStatus === "exact" ? 0 : 1) - (b.matchStatus === "exact" ? 0 : 1) || parseInt(b.availability) - parseInt(a.availability));
-      // Main row: the EXACT requested MPN only; suffix variants (MAX708SEUA+, -G, V2.1) are
-      // listed separately as "Variant — not exact requested MPN".
-      const { suffixDifference } = await import("./marketPricingProviders.js");
-      const toRow = (r) => ({
-        supplier: "Rochester Electronics",
-        mpn: r.manufacturerPartNumber,
-        stock: parseInt(r.availability) || 0,
-        stockText: r.availability || "Not available",
-        unitPrice: r.unitPrice && !/not\s*shown/i.test(r.unitPrice) ? r.unitPrice : "Not available",
-        priceBreaks: r.priceTiers || "Not available",
-        leadTime: (parseInt(r.availability) || 0) > 0 ? "In stock" : "Not available",
-        url: r.url,
-      });
-      const exactRow = matched.find((r) => r.matchStatus === "exact");
-      const variantRows = matched
-        .filter((r) => r.matchStatus !== "exact")
-        .map((r) => ({ ...toRow(r), matchStatus: "Variant — not exact requested MPN", difference: suffixDifference(partNumber, r.manufacturerPartNumber).text }));
-      const roch = exactRow
-        ? { ...toRow(exactRow), matchStatus: "Exact", variants: variantRows }
-        : { supplier: "Rochester Electronics", matchStatus: "No exact MPN match", variants: variantRows };
-      result.suppliers = [roch, ...(result.suppliers || [])];
-      result.stock = [...own, ...(result.stock || [])];
-      result.enabledProviders = ["Rochester Electronics", ...(result.enabledProviders || [])];
-    }
+    if (rochesterMarket) rochesterMarket.applyRochesterMarketRows(result, own, partNumber);
     if (marketClientId === "advanced-energy") {
       // AE's own stock (advancedenergy.com "Stock Check") is a robots.txt-disallowed
       // dynamic table — it is never scraped. Shown as its own row, "Not published" unless an
@@ -1561,10 +1499,7 @@ registerUsageRoutes(app, { adminAuthMiddleware });
 registerSuperAdminRoutes(app, { jwtSecret: JWT_SECRET });
 
 import { getCrawlerStatus, runCrawlerCycle, startPeriodicCrawler } from "./crawler.js";
-import {
-  getRochesterIndexStats,
-  runRochesterIndexMaintenance,
-} from "../rochester/server/catalog/rochesterIndexMaintenance.js";
+import { registerRochesterRoutes } from "../rochester/server/routes/rochesterRoutes.js";
 
 app.get("/api/admin/stats", adminAuthMiddleware, async (req, res) => {
   try {
@@ -1630,81 +1565,8 @@ app.post("/api/admin/crawler/run", adminAuthMiddleware, aeAdminOnly, async (req,
   }
 });
 
-/** Rochester smart index: sitemap discovery (incremental) + optional LWR refresh batch. */
-app.get("/api/admin/rochester/index/stats", adminAuthMiddleware, async (req, res) => {
-  try {
-    return res.json(await getRochesterIndexStats());
-  } catch (err) {
-    console.error("Rochester index stats error:", err);
-    return res.status(500).json({ error: "Failed to read Rochester index stats" });
-  }
-});
-
-app.post("/api/admin/rochester/index/sync", adminAuthMiddleware, async (req, res) => {
-  try {
-    const body = req.body && typeof req.body === "object" ? req.body : {};
-    const result = await runRochesterIndexMaintenance({
-      maxSitemapUrls: Number(body.maxSitemapUrls) || 2500,
-      refreshVolatilePages: Boolean(body.refreshVolatilePages),
-      sampleProductIds: Array.isArray(body.sampleProductIds) ? body.sampleProductIds : [],
-    });
-    return res.json({ message: "Rochester index sync completed", result });
-  } catch (err) {
-    console.error("Rochester index sync error:", err);
-    return res.status(500).json({ error: "Failed to sync Rochester index" });
-  }
-});
-
-/** Rochester datasheet RAG — Postman / API testing (same Chroma DB + Xenova embeddings as ingest). */
-function rochesterClientSecretMiddleware(req, res, next) {
-  try {
-    const cfg = getClientConfig("rochester-electronics");
-    const secret =
-      req.headers["x-client-secret"] ||
-      req.headers["x-rochester-client-secret"] ||
-      req.body?.client_secret;
-    assertClientSecret(cfg, secret);
-    return next();
-  } catch {
-    return res.status(401).json({
-      error: "Invalid client secret. Send header x-client-secret (ROCHESTER_CLIENT_SECRET from .env).",
-    });
-  }
-}
-
-app.post("/api/rochester/datasheet-rag/search", rochesterClientSecretMiddleware, async (req, res) => {
-  try {
-    const query = String(req.body?.query || "").trim();
-    const topK = Number(req.body?.topK || req.body?.top_k || process.env.RAG_TOP_K || 8);
-    if (!query) return res.status(400).json({ error: "query is required" });
-    const { searchDatasheetRag } = await import("../rochester/server/rag/rochesterDatasheetRag.js");
-    return res.json(await searchDatasheetRag(query, topK));
-  } catch (err) {
-    console.error("[rochester/datasheet-rag/search]", err);
-    return res.status(500).json({ error: err.message || "Search failed" });
-  }
-});
-
-app.post("/api/rochester/datasheet-rag/ask", rochesterClientSecretMiddleware, usageTurnMiddleware({ clientId: "rochester-electronics", app: "rochester" }), async (req, res) => {
-  try {
-    const query = String(req.body?.query || "").trim();
-    const topK = Number(req.body?.topK || req.body?.top_k || process.env.RAG_TOP_K || 8);
-    if (!query) return res.status(400).json({ error: "query is required" });
-    const { answerDatasheetRagWithGroq } = await import("../rochester/server/rag/rochesterDatasheetRag.js");
-    const messages = Array.isArray(req.body?.messages) ? req.body.messages : [];
-    return res.json(
-      await answerDatasheetRagWithGroq(query, topK, {
-        messages,
-        isFollowUp: Boolean(req.body?.isFollowUp),
-        isNarrowFollowUp: Boolean(req.body?.isNarrowFollowUp),
-        topicHint: req.body?.topicHint,
-      })
-    );
-  } catch (err) {
-    console.error("[rochester/datasheet-rag/ask]", err);
-    return res.status(500).json({ error: err.message || "Ask failed" });
-  }
-});
+// Rochester admin index + datasheet-RAG API routes (perplexity/rochester/server/routes).
+registerRochesterRoutes(app, { adminAuthMiddleware, usageTurnMiddleware });
 
 app.post("/api/admin/clean-duplicates", adminAuthMiddleware, aeAdminOnly, async (req, res) => {
   try {

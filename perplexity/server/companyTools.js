@@ -31,7 +31,6 @@ const CROSS_REF_VIA_RAG = new Set(["miller-mmic"]);
 /** "rag" = the client's Pro pipeline with a rephrased request; "rag_facts" = web specs → RAG; "perplexity" = web tool prompt. */
 export function companyToolRoute(toolMode, clientConfig = {}) {
   if (!TOOL_MODES.includes(toolMode)) return null;
-  if (clientConfig.clientId === "rochester-electronics") return "rag";
   if (toolMode === "product_recommendation") return "rag";
   // Web-only cross reference found no Stackpole (CRCW0603 → RMCF0603) or Littelfuse
   // (MF-R050 → PTC) candidate either: every manufacturer uses web specs → own RAG.
@@ -91,12 +90,7 @@ export function toolPartNumber(text = "") {
 export function companyToolQuery(toolMode, query = "", clientConfig = {}) {
   const q = String(query || "").trim();
   const brand = brandOf(clientConfig);
-  const distributor = clientConfig.clientId === "rochester-electronics";
   if (toolMode === "product_recommendation") {
-    // Rochester's part finder resolves requirement text best as typed: a long preamble
-    // ("Recommend Rochester Electronics catalogue parts that …") pulled the resolver to the
-    // wrong catalogue group (600V gate drivers → Switching Regs). Only a short verb is added.
-    if (distributor) return /^(?:find|list|show|recommend|suggest|i\s+need|looking\s+for)\b/i.test(q) ? q : `Find ${q}`;
     return `Recommend ${brand} products that match these requirements, with key specs and why each fits: ${q}`;
   }
   // cross_reference / market_pricing
@@ -104,9 +98,7 @@ export function companyToolQuery(toolMode, query = "", clientConfig = {}) {
   // Short on purpose: the long form (instructions + the user's whole sentence with "pricing",
   // "availability") made the intent classifier return nothing → commerce fallback → "no
   // equivalents, shall I check Mouser?" (N87C196KC-20). The part number is all the finder needs.
-  return distributor
-    ? `I need a replacement / cross reference for ${part}${toolMode === "market_pricing" ? " (live supplier prices are shown in a separate table)" : ""}.`
-    : `Find ${brand} equivalents for the competitor part ${part}.${q !== part ? ` Context: ${q}` : ""}`;
+  return (`Find ${brand} equivalents for the competitor part ${part}.${q !== part ? ` Context: ${q}` : ""}`);
 }
 
 const VALIDATION = (brand) =>

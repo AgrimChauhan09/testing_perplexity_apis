@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { ROCHESTER_SYSTEM_PROMPT } from "../rochester/server/prompts/rochesterPrompt.js";
+import { ROCHESTER_CLIENT_CONFIG } from "../rochester/server/config/rochesterClientConfig.js";
 
 export const DEFAULT_CLIENT_ID = "advanced-energy";
 
@@ -207,50 +207,8 @@ export const CLIENTS = {
     // Own admin login + SEI-only telemetry and Usage & Cost in the Admin Portal.
     separateAdmin: true,
   },
-  "rochester-electronics": {
-    domains: ["rocelec.com"],
-    // Part pages are client-rendered and link their PDFs on a Widen CDN, so
-    // datasheets are only reachable by searching those hosts; scraping the
-    // returned pages for PDF links just buys an empty app shell.
-    documentDomains: ["rocelec.widen.net", "embed.widencdn.net", "widencdn.net"],
-    /** Manufacturer PDFs from testpack / other_product_datasheets RAG (not scraped from rocelec). */
-    manufacturerDatasheetDomains: [
-      "st.com",
-      "ti.com",
-      "onsemi.com",
-      "nxp.com",
-      "microchip.com",
-      "analog.com",
-      "nexperia.com",
-    ],
-    crawlLinkedPdfs: false,
-    catalog: {
-      type: "salesforce-commerce",
-      /** Guest API + optional LWR page enrichment (see rochesterDynamicCrawler.js). */
-      crawler: true,
-      origin: "https://www.rocelec.com",
-      webstoreId: "0ZE4w0000008UotGAE",
-      apiVersion: "v68.0",
-      productPath: "/part/",
-    },
-    systemPrompt: ROCHESTER_SYSTEM_PROMPT,
-    model: "sonar",
-    maxTokens: 4096,
-    searchContextSize: "high",
-    defaultSource: {
-      title: "Rochester Electronics",
-      url: "https://www.rocelec.com/",
-    },
-    collection: "rochester-electronics",
-    chromaSessions: "rochester_sessions",
-    chromaQueryLogs: "rochester_query_logs",
-    legacyCacheIds: false,
-    clientSecret: "rochester_demo_secret_2026",
-    adminEmail: "admin@rochester.com",
-    adminPassword: "admin123",
-    separateAdmin: true,
-    chromaEnvSuffix: "ROCHESTER",
-  },
+  // Rochester Electronics: perplexity/rochester/server/config/rochesterClientConfig.js
+  "rochester-electronics": ROCHESTER_CLIENT_CONFIG,
   /** Littelfuse — hardcoded Chroma collections (do not auto-generate littelfuse_* duplicates). */
   litt_0259c6c4: {
     domains: ["littelfuse.com"],

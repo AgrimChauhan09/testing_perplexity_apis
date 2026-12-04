@@ -28,13 +28,7 @@ import {
   validateChatCompletionsUrl,
   buildWebSearchOptions,
   validateOpenRouterWebSetup,
-  resolveRochesterSynthesisConfig,
-} from "./llmProviderConfig.js";
-import {
-  isRochesterPipelineDebug,
-  logRochesterPipeline,
-  summarizeUiMessages,
-} from "../rochester/server/core/rochesterPipelineDebug.js";
+  } from "./llmProviderConfig.js";
 import { getUserById } from "./userStore.js";
 import { resolveAeRetrievalMode } from "./aeMilvusRag.js";
 import {
@@ -49,10 +43,6 @@ import {
   groundedPromptForClient,
   streamProTierAnswer,
 } from "./proSearchTier.js";
-import {
-  fetchRochesterCommerceSearchResults,
-  usesRochesterCatalog,
-} from "../rochester/server/catalog/rochesterCatalog.js";
 import { resolveGroundedSearchQuery } from "./conversationContext.js";
 import { rankSearchResultsForQuery } from "./groundedAnswerFinalize.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
@@ -75,6 +65,7 @@ import {
 } from "./clientConfig.js";
 import { handleRochesterChat, isRochesterClient } from "../rochester/server/chat/rochesterChatHandler.js";
 export const CACHE_ENABLED = false;
+false
 
 function withClientPrompt(payload, clientConfig, options = {}) {
   const prompt = groundedPromptForClient(clientConfig, options);
@@ -93,18 +84,6 @@ function withClientPrompt(payload, clientConfig, options = {}) {
  * as the fallback when its own search misses the part.
  */
 function resolveKeywordSearch(readEnvVar, initialEnv, clientConfig) {
-  if (clientConfig && usesRochesterCatalog(clientConfig)) {
-    return {
-      fetchSearchResults: (opts) =>
-        fetchRochesterCommerceSearchResults({
-          query: opts.query,
-          maxResults: opts.maxResults,
-          clientConfig,
-        }),
-      apiKey: "rochester-commerce",
-      searchUrl: clientConfig.catalog?.origin || "https://www.rocelec.com",
-    };
-  }
   const apiKey = cleanHeaderValue(resolveSerperApiKey(readEnvVar, initialEnv));
   if (!apiKey) return null;
   return {
@@ -115,9 +94,6 @@ function resolveKeywordSearch(readEnvVar, initialEnv, clientConfig) {
 }
 
 function resolveClientSynthesisConfig(clientConfig, readEnvVar, initialEnv, { tier = "standard" } = {}) {
-  if (clientConfig?.clientId === "rochester-electronics") {
-    return resolveRochesterSynthesisConfig(readEnvVar, initialEnv);
-  }
   const url = resolveStandardChatUrl(readEnvVar, initialEnv);
   const apiKey = resolveLlmApiKey(readEnvVar, initialEnv, "openai");
   const model =
@@ -553,8 +529,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             "10";
           const maxSearchResults = Math.min(20, Math.max(1, parseInt(maxSearchRaw, 10) || 10));
 
-          const rochesterCommerceSearch = usesRochesterCatalog(clientConfig);
-          if (!perplexityApiKey && !rochesterCommerceSearch && !aeRagOnly) {
+          if ((!perplexityApiKey) && !aeRagOnly) {
             stopHeartbeat();
             res.write(
               `data: ${JSON.stringify({
@@ -571,25 +546,12 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             res.write(
               `data: ${JSON.stringify({
                 error:
-                  clientConfig.clientId === "rochester-electronics"
-                    ? "Set OPENAI_API_KEY and LLM_STANDARD_CHAT_URL=https://api.openai.com/v1/chat/completions (LLM_STANDARD_MODEL, e.g. gpt-4.1-mini) for Pro synthesis."
-                    : "Set SUPERDEV_API_KEY and LLM_STANDARD_CHAT_URL for OpenRouter synthesis on Pro",
+                  ("Set SUPERDEV_API_KEY and LLM_STANDARD_CHAT_URL for OpenRouter synthesis on Pro"),
               })}\n\n`
             );
             res.write("data: [DONE]\n\n");
             res.end();
             return;
-          }
-
-          if (isRochesterPipelineDebug() && clientConfig.clientId === "rochester-electronics") {
-            logRochesterPipeline("DIRECTLINE_UI", {
-              tier: "pro",
-              userQuery,
-              messageCount: messages.length,
-              uiThread: summarizeUiMessages(messages, 12),
-              synthesisModel,
-              synthesisUrl,
-            });
           }
 
           const proResult = await streamProTierAnswer({
@@ -741,8 +703,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   ? resolveTavilyApiKey(readEnvVar, initialEnv)
                   : resolveSerperApiKey(readEnvVar, initialEnv)
             );
-            const rochesterCommerceSearch = usesRochesterCatalog(clientConfig);
-            if (!searchApiKey && !rochesterCommerceSearch && !aeRagOnly) {
+            if ((!searchApiKey) && !aeRagOnly) {
               stopHeartbeat();
               res.write(
                 `data: ${JSON.stringify({
@@ -762,9 +723,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               res.write(
                 `data: ${JSON.stringify({
                   error:
-                    clientConfig.clientId === "rochester-electronics"
-                      ? "Set OPENAI_API_KEY and LLM_STANDARD_CHAT_URL for GPT-5 nano grounded answer synthesis."
-                      : "Set SUPERDEV_API_KEY (OpenRouter sk-or-…) and LLM_STANDARD_CHAT_URL for grounded answer synthesis.",
+                    ("Set SUPERDEV_API_KEY (OpenRouter sk-or-…) and LLM_STANDARD_CHAT_URL for grounded answer synthesis."),
                 })}\n\n`
               );
               res.write("data: [DONE]\n\n");
@@ -781,17 +740,6 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               initialEnv.LLM_STANDARD_SEARCH_MAX_RESULTS ||
               "8";
             const maxSearchResults = Math.min(20, Math.max(1, parseInt(maxSearchRaw, 10) || 8));
-
-            if (isRochesterPipelineDebug() && clientConfig.clientId === "rochester-electronics") {
-              logRochesterPipeline("DIRECTLINE_UI", {
-                tier: "standard",
-                userQuery,
-                messageCount: messages.length,
-                uiThread: summarizeUiMessages(messages, 12),
-                synthesisModel,
-                synthesisUrl: resolveStandardChatUrl(readEnvVar, initialEnv),
-              });
-            }
 
             const standardResult = await streamProTierAnswer({
               res,

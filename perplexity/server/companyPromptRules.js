@@ -15,7 +15,6 @@ const CATALOGUE_SYNTHESIS_RULES =
   "- Name the datasheet PDF in the opening paragraph and under ## Datasheet and specifications as a markdown link.\n" +
   "- Do not invent electrical ratings that are not in the catalogue snippet or datasheet snippet.\n";
 
-import { buildRochesterGroundedSynthesisRules } from "../rochester/server/prompts/rochesterPrompt.js";
 
 /** Accuracy rules for answers synthesised from live search snippets. */
 export function buildGroundedSynthesisRules({
@@ -24,9 +23,6 @@ export function buildGroundedSynthesisRules({
   catalog = false,
   clientId = "",
 } = {}) {
-  if (clientId === "rochester-electronics") {
-    return buildRochesterGroundedSynthesisRules();
-  }
   return (
     "\n\nGROUNDED SEARCH SYNTHESIS (you are reading Search API results — you are not a browsing model):\n" +
     `- The user message lists numbered results [1], [2], … each with a URL and snippet from ${domain}. Use ONLY those facts.\n` +
