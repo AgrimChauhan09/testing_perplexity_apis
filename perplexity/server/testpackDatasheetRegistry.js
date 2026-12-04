@@ -12,7 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const DISCOVERY_MAPPING = path.resolve(
   __dirname,
-  "../../rochester-product-discovery/output/testpack-manufacturer/testpack_datasheet_mapping.json"
+  "../rochester/pipeline/output/testpack-manufacturer/testpack_datasheet_mapping.json"
 );
 
 /** Shipped with the server so Render/deploy has MPN→PDF URLs without discovery output/. */

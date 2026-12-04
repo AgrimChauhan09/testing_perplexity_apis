@@ -17,13 +17,13 @@ const userQuery =
 
 const { searchParametricDatasheetRag } = await import("../server/rochesterParametricRag.js");
 const { discoverCandidatesFromRag, rankDiscoveredCandidates } = await import(
-  "../../rochester-product-discovery/src/rag/retrieval/constrainedDiscovery.js"
+  "../rochester/pipeline/src/rag/retrieval/constrainedDiscovery.js"
 );
 const { extractStructuredRequirements } = await import(
-  "../../rochester-product-discovery/src/rag/retrieval/requirementExtraction.js"
+  "../rochester/pipeline/src/rag/retrieval/requirementExtraction.js"
 );
 const { listParametricDiscoveryProfiles } = await import(
-  "../../rochester-product-discovery/src/rag/manufacturerProfiles.js"
+  "../rochester/pipeline/src/rag/manufacturerProfiles.js"
 );
 const { lookupTestpackPartByDocumentId } = await import("../server/testpackDatasheetRegistry.js");
 const { getClientConfig } = await import("../server/clientConfig.js");

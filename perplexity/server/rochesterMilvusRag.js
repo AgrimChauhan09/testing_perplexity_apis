@@ -9,7 +9,7 @@
  */
 import { extractPartCandidates } from "./partNumbers.js";
 
-const RAG_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
+const RAG_MILVUS_URL = new URL("../rochester/pipeline/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 
 let modPromise = null;
 function milvusModule() {

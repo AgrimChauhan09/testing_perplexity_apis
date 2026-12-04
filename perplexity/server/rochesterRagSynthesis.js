@@ -1,4 +1,4 @@
-import { formatNumericClockHint } from "../../rochester-product-discovery/src/rag/numericClockAnswer.js";
+import { formatNumericClockHint } from "../rochester/pipeline/src/rag/numericClockAnswer.js";
 
 export function ragTopK() {
   return Number(process.env.RAG_TOP_K || 8);

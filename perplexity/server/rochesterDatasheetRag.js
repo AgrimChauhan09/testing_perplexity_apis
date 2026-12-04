@@ -43,36 +43,36 @@ import {
 } from "./rochesterDatasheetUrl.js";
 import { loadRochesterCommerceRecord } from "./rochesterCommerceRecord.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
-import { filterResultsForProductScope } from "../../rochester-product-discovery/src/rag/retrieval/productContextFilter.js";
+import { filterResultsForProductScope } from "../rochester/pipeline/src/rag/retrieval/productContextFilter.js";
 import {
   appendRagNumericHint,
   ragGroqBudget,
   ragSnippetChars,
   ragTopK,
 } from "./rochesterRagSynthesis.js";
-import { buildSpecRichSnippet } from "../../rochester-product-discovery/src/rag/retrieval/specEnrichment.js";
+import { buildSpecRichSnippet } from "../rochester/pipeline/src/rag/retrieval/specEnrichment.js";
 import { extractManufacturerHint } from "./rochesterCommerceIntent.js";
 import { mergeConversationConstraints } from "./rochesterQueryConstraints.js";
 import { resolveComparisonPairFromThread } from "./conversationEntities.js";
 
 const RAG_ORCHESTRATOR_URL = new URL(
-  "../../rochester-product-discovery/src/rag/ragOrchestrator.js",
+  "../rochester/pipeline/src/rag/ragOrchestrator.js",
   import.meta.url
 ).href;
 const RAG_HYBRID_URL = new URL(
-  "../../rochester-product-discovery/src/rag/hybridRetrieve.js",
+  "../rochester/pipeline/src/rag/hybridRetrieve.js",
   import.meta.url
 ).href;
 const RAG_PROFILES_URL = new URL(
-  "../../rochester-product-discovery/src/rag/manufacturerProfiles.js",
+  "../rochester/pipeline/src/rag/manufacturerProfiles.js",
   import.meta.url
 ).href;
 const RAG_DOCUMENT_LOADER_URL = new URL(
-  "../../rochester-product-discovery/src/rag/retrieval/documentStoreLoader.js",
+  "../rochester/pipeline/src/rag/retrieval/documentStoreLoader.js",
   import.meta.url
 ).href;
 const RAG_DOCUMENT_SCOPE_URL = new URL(
-  "../../rochester-product-discovery/src/rag/retrieval/documentScopedSearch.js",
+  "../rochester/pipeline/src/rag/retrieval/documentScopedSearch.js",
   import.meta.url
 ).href;
 

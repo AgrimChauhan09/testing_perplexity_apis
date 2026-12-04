@@ -228,7 +228,7 @@ let vectors = null;
 const dim = 384;
 const model = process.env.RAG_EMBEDDING_MODEL || "Xenova/all-MiniLM-L6-v2";
 if (!noEmbed) {
-  const { getTransformersPipeline } = await import("../../../rochester-product-discovery/src/rag/transformersShared.js");
+  const { getTransformersPipeline } = await import("../../rochester/pipeline/src/rag/transformersShared.js");
   const pipe = await getTransformersPipeline("feature-extraction", model, {}, process.env);
   const buf = new Float32Array(chunks.length * dim);
   const t0 = Date.now();

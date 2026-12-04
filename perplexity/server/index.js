@@ -293,7 +293,7 @@ async function getEmbeddingPipeline() {
     console.log(`[Embedding] Initializing Transformers.js feature-extraction (${model})…`);
     logProcessMemory("before MiniLM load", { model });
     const { getTransformersPipeline } = await import(
-      "../../rochester-product-discovery/src/rag/transformersShared.js"
+      "../rochester/pipeline/src/rag/transformersShared.js"
     );
     extractorPipeline = await getTransformersPipeline("feature-extraction", model, {}, process.env);
     logProcessMemory("after MiniLM load", { model });
@@ -2112,7 +2112,7 @@ app.listen(PORT, "0.0.0.0", () => {
           return;
         }
         const { getTransformersPipeline } = await import(
-          "../../rochester-product-discovery/src/rag/transformersShared.js"
+          "../rochester/pipeline/src/rag/transformersShared.js"
         );
         const rerankModel = process.env.RAG_RERANKER_MODEL || "Xenova/bge-reranker-base";
         console.log(`[rag:reranker] pre-warming BGE (${rerankModel})…`);

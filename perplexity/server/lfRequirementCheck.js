@@ -76,7 +76,7 @@ export function applyLittelfuseRequirementCheck(answer = "", question = "") {
   return { text: changed.length ? lines.join("\n") : text, changed };
 }
 
-const RAG_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
+const RAG_MILVUS_URL = new URL("../rochester/pipeline/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 let modPromise = null;
 const milvusModule = () => (modPromise ||= import(RAG_MILVUS_URL));
 // Row-level requirement units (series-level ratings like 1500 W / J / kA are printed

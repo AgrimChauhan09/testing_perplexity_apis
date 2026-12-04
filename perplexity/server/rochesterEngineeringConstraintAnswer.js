@@ -6,7 +6,7 @@ import { sliceMessagesForActiveTopicWindow, stripRelatedQuestionsSection } from 
 import { mergeConversationConstraints, parseOperatingTempMinCFromQuery } from "./rochesterQueryConstraints.js";
 import { isEngineeringSpecNumericTurn } from "./rochesterProductMemory.js";
 import { textMentionsPart, sanitizeDisplayMpn } from "./partNumbers.js";
-import { validateRequirementsAgainstEvidence } from "../../rochester-product-discovery/src/rag/retrieval/parametricValidation.js";
+import { validateRequirementsAgainstEvidence } from "../rochester/pipeline/src/rag/retrieval/parametricValidation.js";
 
 function normalizeMinus(text = "") {
   return String(text || "").replace(/\u2212/g, "-");

@@ -10,7 +10,7 @@
  * Tavily (non–datasheet-rag mode) still handles product discovery on rocelec.com;
  * Perplexity Search replaces Tavily for informational turns in both modes.
  */
-import { classifyRetrievalQuery } from "../../rochester-product-discovery/src/rag/retrieval/queryRouter.js";
+import { classifyRetrievalQuery } from "../rochester/pipeline/src/rag/retrieval/queryRouter.js";
 import { extractPartCandidates, extractRequestedCatalogPart, normalizePartKey } from "./partNumbers.js";
 import {
   isPriorProductListFollowUp,

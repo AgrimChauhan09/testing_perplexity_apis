@@ -19,7 +19,7 @@ import { currentRagProfile } from "./ragProfile.js";
 
 const CATALOG_URL = new URL("../datasheets_AE/ae_datasheet_catalog.json", import.meta.url);
 const MAPPING_URL = new URL("../datasheets_AE/ae_datasheet_mapping.json", import.meta.url);
-const RAG_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
+const RAG_MILVUS_URL = new URL("../rochester/pipeline/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 
 export function aeProductFinderEnabled(env = process.env) {
   return !/^(0|false|off|no)$/i.test(String(env.AE_PRODUCT_FINDER ?? "1").trim());

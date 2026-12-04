@@ -2,18 +2,18 @@
  * Parametric product discovery in datasheet RAG mode:
  * discover (indexed PDFs first) → gather evidence → validate → rank.
  */
-import { categoryEvidence, evidenceIsOtherCategory, identityIsOtherCategory as identityTextIsOtherCategory, identityIsInconclusive as identityTextIsInconclusive, isMeasurementOrDocToken } from "../../rochester-product-discovery/src/rag/retrieval/categoryEvidence.js";
+import { categoryEvidence, evidenceIsOtherCategory, identityIsOtherCategory as identityTextIsOtherCategory, identityIsInconclusive as identityTextIsInconclusive, isMeasurementOrDocToken } from "../rochester/pipeline/src/rag/retrieval/categoryEvidence.js";
 import { fetchRochesterCommerceSearchResults } from "./rochesterCatalog.js";
 import { parseQueryConstraints } from "./rochesterCatalogFilters.js";
 import { extractPartCandidates, isPartLikeToken, sanitizeDisplayMpn } from "./partNumbers.js";
-import { buildSpecRichSnippet } from "../../rochester-product-discovery/src/rag/retrieval/specEnrichment.js";
+import { buildSpecRichSnippet } from "../rochester/pipeline/src/rag/retrieval/specEnrichment.js";
 import { planRochesterCommerceSearch, extractManufacturerHint } from "./rochesterCommerceIntent.js";
 import { ragSnippetChars } from "./rochesterRagSynthesis.js";
 import { sanitizeCitationUrl } from "./rochesterDatasheetUrl.js";
 import {
   extractStructuredRequirements,
   requirementsToValidationPayload,
-} from "../../rochester-product-discovery/src/rag/retrieval/requirementExtraction.js";
+} from "../rochester/pipeline/src/rag/retrieval/requirementExtraction.js";
 import { buildMergedParametricUserQuery, mergeConversationConstraints } from "./rochesterQueryConstraints.js";
 import {
   lookupTestpackPartByDocumentId,
@@ -23,17 +23,17 @@ import {
   formatValidationForSnippet,
   qualificationTier,
   validateRequirementsAgainstEvidence,
-} from "../../rochester-product-discovery/src/rag/retrieval/parametricValidation.js";
+} from "../rochester/pipeline/src/rag/retrieval/parametricValidation.js";
 import {
   discoverCandidatesFromRag,
   gatherValidatedEvidenceForPart,
   rankDiscoveredCandidates,
   scoreParametricCandidate,
-} from "../../rochester-product-discovery/src/rag/retrieval/constrainedDiscovery.js";
+} from "../rochester/pipeline/src/rag/retrieval/constrainedDiscovery.js";
 import {
   partNumberFailsMinOutputCurrent,
   resolveFixedVoltageSku,
-} from "../../rochester-product-discovery/src/rag/retrieval/partRatingInference.js";
+} from "../rochester/pipeline/src/rag/retrieval/partRatingInference.js";
 
 const MAX_VALIDATE_PARTS = Number(process.env.RAG_PARAMETRIC_MAX_VALIDATE || 6);
 
@@ -138,7 +138,7 @@ async function loadCandidateIdentityText(entries = []) {
   if (!ids.length) return new Map();
   try {
     const { loadDocumentIdentityTextMilvus } = await import(
-      "../../rochester-product-discovery/src/rag/milvus/searchMilvus.js"
+      "../rochester/pipeline/src/rag/milvus/searchMilvus.js"
     );
     return await loadDocumentIdentityTextMilvus(ids);
   } catch (err) {

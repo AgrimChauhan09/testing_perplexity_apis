@@ -82,7 +82,7 @@ function indexMappingRows(rows = []) {
 // Same index built from Milvus (one row per document) for a deploy without the
 // crawler mapping file: per profile { docs | null, loading: Promise | null, at }.
 const milvusDocIndexes = new Map();
-const RAG_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
+const RAG_MILVUS_URL = new URL("../rochester/pipeline/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 const MILVUS_DOC_INDEX_TTL_MS = 6 * 60 * 60 * 1000;
 
 function milvusRowsToMappingRows(list = []) {

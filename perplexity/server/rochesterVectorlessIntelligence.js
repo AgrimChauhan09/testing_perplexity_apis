@@ -6,8 +6,8 @@ import { buildRochesterConversationState } from "./rochesterConversationState.js
 import { mergeConversationConstraints } from "./rochesterQueryConstraints.js";
 import { extractManufacturerHint } from "./rochesterCommerceIntent.js";
 import { classifyRochesterUserTurn, ROCHESTER_CONVERSATIONAL_INTENT } from "./rochesterConversationalIntent.js";
-import { classifyProductionQueryIntent, QueryIntent } from "../../rochester-product-discovery/src/rag/retrieval/queryClassifier.js";
-import { extractStructuredRequirements } from "../../rochester-product-discovery/src/rag/retrieval/requirementExtraction.js";
+import { classifyProductionQueryIntent, QueryIntent } from "../rochester/pipeline/src/rag/retrieval/queryClassifier.js";
+import { extractStructuredRequirements } from "../rochester/pipeline/src/rag/retrieval/requirementExtraction.js";
 
 export const SearchStrategy = {
   EXACT_MPN: "exact_mpn",

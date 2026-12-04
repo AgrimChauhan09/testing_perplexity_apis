@@ -12,8 +12,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, "..");
 
 const DEFAULT_INPUTS = [
-  path.join(ROOT, "..", "rochester-product-discovery", "output", "full-catalog", "products.json"),
-  path.join(ROOT, "..", "rochester-product-discovery", "output", "product_datasheet_mapping.json"),
+  path.join(ROOT, "..", "perplexity", "rochester", "pipeline", "output", "full-catalog", "products.json"),
+  path.join(ROOT, "..", "perplexity", "rochester", "pipeline", "output", "product_datasheet_mapping.json"),
 ];
 
 function parseArgs(argv) {

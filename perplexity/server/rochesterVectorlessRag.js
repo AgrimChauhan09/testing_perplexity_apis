@@ -6,8 +6,8 @@ import { buildRochesterConversationState } from "./rochesterConversationState.js
 import { mergeConversationConstraints } from "./rochesterQueryConstraints.js";
 import { extractManufacturerHint } from "./rochesterCommerceIntent.js";
 import { resolveComparisonPairFromThread } from "./conversationEntities.js";
-import { filterProfilesByManufacturerHint, listDatasheetRagProfiles } from "../../rochester-product-discovery/src/rag/manufacturerProfiles.js";
-import { orchestratedVectorlessRetrieve } from "../../rochester-product-discovery/src/rag/vectorlessOrchestrator.js";
+import { filterProfilesByManufacturerHint, listDatasheetRagProfiles } from "../rochester/pipeline/src/rag/manufacturerProfiles.js";
+import { orchestratedVectorlessRetrieve } from "../rochester/pipeline/src/rag/vectorlessOrchestrator.js";
 import { buildVectorlessSearchPlan } from "./rochesterVectorlessIntelligence.js";
 import { ragHitsToSearchResults } from "./rochesterDatasheetRag.js";
 import {

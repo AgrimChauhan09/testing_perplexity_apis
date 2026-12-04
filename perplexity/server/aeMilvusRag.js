@@ -1,6 +1,6 @@
 /**
  * Advanced Energy datasheet RAG on Milvus (separate Zilliz cluster + collection
- * `ae_datasheet_chunks_v2`, filled by rochester-product-discovery `npm run ae:*`).
+ * `ae_datasheet_chunks_v2`, filled by perplexity/rochester/pipeline `npm run ae:*`).
  *
  * Mode per request: payload.ae_retrieval_mode / retrieval_mode
  * ("milvus_rag" | "web"), else env AE_RETRIEVAL_MODE, default "milvus_rag".
@@ -14,7 +14,7 @@ import { aeDocumentIndex, aeDocumentsForModel } from "./aeConversation.js";
 import { currentRagProfile, profileEnv } from "./ragProfile.js";
 import { cleanLittelfuseDocName, isArchivedLittelfuseCopy, isJunkLittelfuseDoc, liveLittelfuseUrl } from "./lfUrls.js";
 
-const RAG_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
+const RAG_MILVUS_URL = new URL("../rochester/pipeline/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 
 let modPromise = null;
 function milvusModule() {

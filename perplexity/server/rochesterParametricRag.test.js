@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { isParametricNoisePart } from "./rochesterParametricRag.js";
-import { scoreParametricCandidate } from "../../rochester-product-discovery/src/rag/retrieval/constrainedDiscovery.js";
-import { validateRequirementsAgainstEvidence } from "../../rochester-product-discovery/src/rag/retrieval/parametricValidation.js";
+import { scoreParametricCandidate } from "../rochester/pipeline/src/rag/retrieval/constrainedDiscovery.js";
+import { validateRequirementsAgainstEvidence } from "../rochester/pipeline/src/rag/retrieval/parametricValidation.js";
 
 test("TPS77533 remains eligible for a high-current LDO search", () => {
   assert.equal(

@@ -6,7 +6,7 @@
  * ("Logic operational for VS of -5 to +600 V", "VOFFSET 600 V max",
  * "| VB | High-side floating supply voltage | -0.3 | 625 | V |").
  */
-const SEARCH_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
+const SEARCH_MILVUS_URL = new URL("../rochester/pipeline/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 let milvusMod = null;
 const milvus = async () => (milvusMod ||= await import(SEARCH_MILVUS_URL));
 

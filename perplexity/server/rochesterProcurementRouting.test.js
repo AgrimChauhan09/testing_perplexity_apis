@@ -364,10 +364,10 @@ test("merged MCU follow-up routes to parametric RAG not default part RAG", () =>
 
 test("STM32L151 beats P1010 for low-power MCU parametric scoring", async () => {
   const { scoreParametricCandidate } = await import(
-    "../../rochester-product-discovery/src/rag/retrieval/constrainedDiscovery.js"
+    "../rochester/pipeline/src/rag/retrieval/constrainedDiscovery.js"
   );
   const { extractStructuredRequirements } = await import(
-    "../../rochester-product-discovery/src/rag/retrieval/requirementExtraction.js"
+    "../rochester/pipeline/src/rag/retrieval/requirementExtraction.js"
   );
   const merged =
     "I need a low-power microcontroller for a battery-powered industrial sensor. It needs at least 128 KB of flash and an industrial temperature rating.";
@@ -499,7 +499,7 @@ test("legacy availability builder delegates to tier commerce path", () => {
 
 test("parametric MCU query seeds STM32L151VCT6TR for validation", async () => {
   const { extractStructuredRequirements } = await import(
-    "../../rochester-product-discovery/src/rag/retrieval/requirementExtraction.js"
+    "../rochester/pipeline/src/rag/retrieval/requirementExtraction.js"
   );
   const structured = extractStructuredRequirements(
     "I need a low-power microcontroller for a battery-powered industrial sensor."

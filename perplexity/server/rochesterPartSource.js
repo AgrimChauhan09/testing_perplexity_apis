@@ -394,7 +394,7 @@ async function requirementCandidatesOnce(q, clientConfig) {
  * sensors" listed ADM1032 / TMP36 (1.8M / 389k pcs) and never AD590 / AD592.
  * ROCHESTER_FINDER_RELEVANCE=0 disables.
  */
-const SEARCH_MILVUS_URL = new URL("../../rochester-product-discovery/src/rag/milvus/searchMilvus.js", import.meta.url).href;
+const SEARCH_MILVUS_URL = new URL("../rochester/pipeline/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 async function queryDocRelevance(q, pool) {
   if (!q.relevanceQuery || process.env.ROCHESTER_FINDER_RELEVANCE === "0") return null;
   const t0 = Date.now();

@@ -8,7 +8,7 @@
  * Compliance", dual MOPP, Type BF, PD3.0 / QC3.0 / PPS) never reached the writer.
  *
  * Data: server/data/ae_product_pages.json, built by
- * rochester-product-discovery/src/advancedEnergy/crawl_ae_product_pages.py +
+ * perplexity/rochester/pipeline/src/advancedEnergy/crawl_ae_product_pages.py +
  * buildAeSiteDocs.js (the same pages are in Milvus, manufacturer_key
  * "advanced_energy_product_page"). Generic for every AE series page.
  * Kill switch: AE_PRODUCT_PAGES=0.

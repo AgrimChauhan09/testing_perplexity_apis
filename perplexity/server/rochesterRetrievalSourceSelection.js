@@ -7,7 +7,7 @@ import { isRochesterPolicyOnlyTurn } from "./rochesterPolicyEvidence.js";
 import { isSourcingDocumentationFollowUp } from "./rochesterClaimContext.js";
 import { buildMergedParametricUserQuery } from "./rochesterQueryConstraints.js";
 import { isRochesterParametricEngineeringQuery } from "./rochesterPrompt.js";
-import { classifyRetrievalQuery } from "../../rochester-product-discovery/src/rag/retrieval/queryRouter.js";
+import { classifyRetrievalQuery } from "../rochester/pipeline/src/rag/retrieval/queryRouter.js";
 
 export const ROCHESTER_EVIDENCE_NEED = {
   COMMERCE: "commerce",

@@ -1,10 +1,10 @@
 /**
- * After ingesting a v2 output dir (e.g. rochester-product-discovery/output/rag_v2_rest →
+ * After ingesting a v2 output dir (e.g. perplexity/rochester/pipeline/output/rag_v2_rest →
  * AE-cluster collection rochester_datasheet_chunks_extra_v2), mark its catalogue parts as
  * having a Milvus datasheet: MongoDB rochester_part_profiles (hasDocs, documentIds) and
  * server/data/rochester_part_meta.json.gz (docs map) — part finder + spec verification.
  *
- *   node scripts/rochesterMarkExtraDocs.mjs ../rochester-product-discovery/output/rag_v2_rest
+ *   node scripts/rochesterMarkExtraDocs.mjs rochester/pipeline/output/rag_v2_rest
  * Only documents present in that dir's Milvus ingest state are marked.
  */
 import "dotenv/config";
@@ -13,7 +13,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { MongoClient } from "mongodb";
 
-const outDir = path.resolve(process.argv[2] || "../rochester-product-discovery/output/rag_v2_rest");
+const outDir = path.resolve(process.argv[2] || "rochester/pipeline/output/rag_v2_rest");
 const docsDir = path.join(outDir, "docs");
 const stateFile = fs.readdirSync(outDir).find((f) => /^milvus_state_.*\.json$/.test(f));
 const ingested = stateFile ? new Set(Object.keys(JSON.parse(fs.readFileSync(path.join(outDir, stateFile), "utf8")) || {})) : null;
