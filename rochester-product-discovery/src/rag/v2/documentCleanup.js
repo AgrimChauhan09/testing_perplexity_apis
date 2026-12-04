@@ -88,8 +88,10 @@ export function classifyChunkContent(body = "", meta = {}) {
   const specHits = (text.match(SPEC_UNIT) || []).length;
   if ((legalHits >= 3 || /legal|disclaimer|important notice/i.test(sectionLabel)) && specHits < 3) return "legal";
   const revLines = lines.filter((l) => REVISION_LINE.test(l.trim())).length;
-  if ((REVISION_CUE.test(sectionLabel) || REVISION_CUE.test(text)) && (revLines >= 2 || /revision history/i.test(sectionLabel)))
-    return "revision_history";
+  // A "Revision History" section label alone is not enough: a missed heading after it would
+  // turn every later page (pin tables, specs) into non-evidence. Need revision cues in the text.
+  if (revLines >= 2 && (REVISION_CUE.test(sectionLabel) || REVISION_CUE.test(text))) return "revision_history";
+  if (REVISION_CUE.test(sectionLabel) && REVISION_CUE.test(text) && specHits < 3) return "revision_history";
   if (ORDERING_CUE.test(sectionLabel) || (ORDERING_CUE.test(text) && /\|/.test(text))) return "ordering";
   return "body";
 }

@@ -36,8 +36,12 @@ function isHeadingLine(line = "") {
   const t = line.trim();
   if (!t || t.length > 120) return null;
   if (t.length < 4) return null;
+  // TOC entries ("2.2 | Pin Configuration . . . . 10") are not headings.
+  if (/(?:\.\s?){5,}\s*\|?\s*\d{1,4}\s*$/.test(t)) return null;
+  // Multi-level numbered headings, incl. the table-layout " | " join: "2.2.1 | Pin Configuration".
+  const s = t.replace(/^\d+(?:\.\d+)*\.?\s*(?:\|\s*)?(?=[A-Za-z])/, "");
   for (const row of SECTION_PATTERNS) {
-    if (row.re.test(t)) return row.name;
+    if (row.re.test(s)) return row.name;
   }
   if (
     t.length <= 80 &&
