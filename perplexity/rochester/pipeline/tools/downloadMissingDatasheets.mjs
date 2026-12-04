@@ -69,7 +69,7 @@ function catalogueCopies(u) {
   if (stem.length < 4 || /^DM\d+$/.test(stem)) return [];
   if (!byName) {
     byName = new Map();
-    const gz = path.join(ROOT, "..", "..", "server", "data", "rochester_part_profiles.jsonl.gz");
+    const gz = path.join(ROOT, "..", "data", "rochester_part_profiles.jsonl.gz");
     if (fs.existsSync(gz)) {
       for (const line of zlib.gunzipSync(fs.readFileSync(gz)).toString("utf8").split("\n")) {
         if (!line) continue;

@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { normalizePartKey } from "./partNumbers.js";
-import { isDirectDatasheetPdfUrl, refineDatasheetUrlForPart, sanitizeCitationUrl } from "./rochesterDatasheetUrl.js";
+import { isDirectDatasheetPdfUrl, refineDatasheetUrlForPart, sanitizeCitationUrl } from "../rochester/server/answer/rochesterDatasheetUrl.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -16,7 +16,7 @@ const DISCOVERY_MAPPING = path.resolve(
 );
 
 /** Shipped with the server so Render/deploy has MPN→PDF URLs without discovery output/. */
-const BUNDLED_MAPPING = path.resolve(__dirname, "data/rochester_datasheet_mapping.json");
+const BUNDLED_MAPPING = path.resolve(__dirname, "../rochester/data/rochester_datasheet_mapping.json");
 
 let cache = null;
 

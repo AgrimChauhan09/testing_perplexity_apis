@@ -23,7 +23,7 @@ import {
   resolveStComDirectPdfUrl,
   sanitizeCitationUrl,
   widenDatasheetFetchCandidates,
-} from "./rochesterDatasheetUrl.js";
+} from "../rochester/server/answer/rochesterDatasheetUrl.js";
 
 const CHROME_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";

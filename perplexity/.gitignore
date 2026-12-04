@@ -9,7 +9,7 @@ dist/
 server/query_logs.json
 server/qa_turns.json
 server/data/ae_users.json
-data/rochester-crawl-index/
+rochester/data/rochester-crawl-index/
 
 # Local test scripts — not needed in production
 server/test-docker-stack.js

@@ -30,7 +30,7 @@ const sha = (u) => crypto.createHash("sha256").update(String(u).trim()).digest("
 const MFR = { TIS: "TIS", ANA: "ANA", MAX: "MAX", STM: "STM", ONS: "ONS", NXP: "NXP", INF: "INF" };
 const byUrl = new Map();
 const byName = new Map();
-const gz = path.join(ROOT, "..", "..", "server", "data", "rochester_part_profiles.jsonl.gz");
+const gz = path.join(ROOT, "..", "data", "rochester_part_profiles.jsonl.gz");
 for (const line of zlib.gunzipSync(fs.readFileSync(gz)).toString("utf8").split("\n")) {
   if (!line) continue;
   const p = JSON.parse(line);

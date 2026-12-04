@@ -16,7 +16,7 @@ import { rerankCandidates } from "./retrieval/bgeReranker.js";
 import {
   isRochesterPolicyOnlyTurn,
   policyEvidenceForRochesterQuery,
-} from "../../../../server/rochesterPolicyEvidence.js";
+} from "../../../server/rag/rochesterPolicyEvidence.js";
 
 test("chunk metadata uses catalog manufacturer only", () => {
   const chunk = enrichChunkMetadata(

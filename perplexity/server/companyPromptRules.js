@@ -15,7 +15,7 @@ const CATALOGUE_SYNTHESIS_RULES =
   "- Name the datasheet PDF in the opening paragraph and under ## Datasheet and specifications as a markdown link.\n" +
   "- Do not invent electrical ratings that are not in the catalogue snippet or datasheet snippet.\n";
 
-import { buildRochesterGroundedSynthesisRules } from "./rochesterPrompt.js";
+import { buildRochesterGroundedSynthesisRules } from "../rochester/server/prompts/rochesterPrompt.js";
 
 /** Accuracy rules for answers synthesised from live search snippets. */
 export function buildGroundedSynthesisRules({

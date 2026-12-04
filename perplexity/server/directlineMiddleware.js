@@ -34,7 +34,7 @@ import {
   isRochesterPipelineDebug,
   logRochesterPipeline,
   summarizeUiMessages,
-} from "./rochesterPipelineDebug.js";
+} from "../rochester/server/core/rochesterPipelineDebug.js";
 import { getUserById } from "./userStore.js";
 import { resolveAeRetrievalMode } from "./aeMilvusRag.js";
 import {
@@ -52,7 +52,7 @@ import {
 import {
   fetchRochesterCommerceSearchResults,
   usesRochesterCatalog,
-} from "./rochesterCatalog.js";
+} from "../rochester/server/catalog/rochesterCatalog.js";
 import { resolveGroundedSearchQuery } from "./conversationContext.js";
 import { rankSearchResultsForQuery } from "./groundedAnswerFinalize.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";

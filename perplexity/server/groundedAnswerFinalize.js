@@ -2,7 +2,7 @@ import { isWeakAeUrl } from "./aeSearchConfig.js";
 import { splitEmbeddedRelatedQuestions } from "./answerRelatedQuestions.js";
 import { extractPartCandidates, normalizePartKey, partPrefixKey } from "./partNumbers.js";
 import { naturalizeAssistantVoice } from "./assistantVoice.js";
-import { pruneHollowDatasheetSections } from "./rochesterAnswerValidate.js";
+import { pruneHollowDatasheetSections } from "../rochester/server/answer/rochesterAnswerValidate.js";
 import { flattenRochesterResearchHeadings } from "./answerSanitizer.js";
 import {
   isDirectDatasheetPdfUrl,
@@ -12,7 +12,7 @@ import {
   datasheetUrlMatchesPart,
   catalogDatasheetUrlFromSnippet,
   refineDatasheetUrlForPart,
-} from "./rochesterDatasheetUrl.js";
+} from "../rochester/server/answer/rochesterDatasheetUrl.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import {
   applyVerifiedDatasheetsMarkdown,
@@ -20,7 +20,7 @@ import {
   datasheetPartsForTurn,
   shouldAttachRochesterDatasheet,
   stripDatasheetSections,
-} from "./rochesterDatasheetLinkInject.js";
+} from "../rochester/server/answer/rochesterDatasheetLinkInject.js";
 import { buildParametricDatasheetSourcesMarkdown } from "./parametricPresentation.js";
 import { rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
 import {
@@ -28,15 +28,15 @@ import {
   buildDatasheetSectionLinks,
   collectVerifiedDatasheetUrls,
   enforceVerifiedDatasheetLinks,
-} from "./rochesterDatasheetLinks.js";
-import { pickBestDatasheetUrl } from "./rochesterDeterministicAnswers.js";
+} from "../rochester/server/answer/rochesterDatasheetLinks.js";
+import { pickBestDatasheetUrl } from "../rochester/server/answer/rochesterDeterministicAnswers.js";
 import {
   formatCommerceNumberRuns,
   formatPriceTiersInline,
   formatPriceTiersMarkdownTable,
   parsePublishedPriceTiers,
   transformInlinePriceTierContent,
-} from "./rochesterPricingPresentation.js";
+} from "../rochester/server/commerce/rochesterPricingPresentation.js";
 
 /** Remove model-written Official sources (often broken after client URL stripping). */
 export function stripOfficialSourcesSection(text = "") {

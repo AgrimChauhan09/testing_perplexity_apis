@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { ROCHESTER_SYSTEM_PROMPT } from "./rochesterPrompt.js";
+import { ROCHESTER_SYSTEM_PROMPT } from "../rochester/server/prompts/rochesterPrompt.js";
 
 export const DEFAULT_CLIENT_ID = "advanced-energy";
 

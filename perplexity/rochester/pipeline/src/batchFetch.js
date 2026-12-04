@@ -1,4 +1,4 @@
-import { crawlCommerceBulkProducts } from "../../../server/rochesterDynamicCrawler.js";
+import { crawlCommerceBulkProducts } from "../../server/catalog/rochesterDynamicCrawler.js";
 import { mapCommerceProduct } from "./fetchProducts.js";
 import { logInfo, logWarn } from "./logger.js";
 

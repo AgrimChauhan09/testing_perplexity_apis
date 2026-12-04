@@ -149,8 +149,8 @@ const marketCache = new Map();
  */
 async function rochesterOwnListing(partNumber) {
   const [{ fetchRochesterCatalogProducts, fetchRochesterCatalogRowsByIds }, { partKey, profileFromCatalogProduct }] = await Promise.all([
-    import("./rochesterCatalog.js"),
-    import("./rochesterPartIndex.js"),
+    import("../rochester/server/catalog/rochesterCatalog.js"),
+    import("../rochester/server/catalog/rochesterPartIndex.js"),
   ]);
   const clientConfig = getClientConfig("rochester-electronics");
   const products = await fetchRochesterCatalogProducts({ query: partNumber, clientConfig }).catch(() => []);
@@ -1564,7 +1564,7 @@ import { getCrawlerStatus, runCrawlerCycle, startPeriodicCrawler } from "./crawl
 import {
   getRochesterIndexStats,
   runRochesterIndexMaintenance,
-} from "./rochesterIndexMaintenance.js";
+} from "../rochester/server/catalog/rochesterIndexMaintenance.js";
 
 app.get("/api/admin/stats", adminAuthMiddleware, async (req, res) => {
   try {
@@ -1677,7 +1677,7 @@ app.post("/api/rochester/datasheet-rag/search", rochesterClientSecretMiddleware,
     const query = String(req.body?.query || "").trim();
     const topK = Number(req.body?.topK || req.body?.top_k || process.env.RAG_TOP_K || 8);
     if (!query) return res.status(400).json({ error: "query is required" });
-    const { searchDatasheetRag } = await import("./rochesterDatasheetRag.js");
+    const { searchDatasheetRag } = await import("../rochester/server/rag/rochesterDatasheetRag.js");
     return res.json(await searchDatasheetRag(query, topK));
   } catch (err) {
     console.error("[rochester/datasheet-rag/search]", err);
@@ -1690,7 +1690,7 @@ app.post("/api/rochester/datasheet-rag/ask", rochesterClientSecretMiddleware, us
     const query = String(req.body?.query || "").trim();
     const topK = Number(req.body?.topK || req.body?.top_k || process.env.RAG_TOP_K || 8);
     if (!query) return res.status(400).json({ error: "query is required" });
-    const { answerDatasheetRagWithGroq } = await import("./rochesterDatasheetRag.js");
+    const { answerDatasheetRagWithGroq } = await import("../rochester/server/rag/rochesterDatasheetRag.js");
     const messages = Array.isArray(req.body?.messages) ? req.body.messages : [];
     return res.json(
       await answerDatasheetRagWithGroq(query, topK, {

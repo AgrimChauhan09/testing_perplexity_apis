@@ -15,7 +15,7 @@ import {
   buildRochesterTurnInstructions,
   isRochesterParametricEngineeringQuery,
   rochesterQueryRequestsCommerce,
-} from "./rochesterPrompt.js";
+} from "../rochester/server/prompts/rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "./datasheetDiscovery.js";
 import { mapCitationUrlsForBrowser, rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
 import { buildAeOfficialSources, officialSourceUrls, partPageLinks, relevantAeSourceRows, replaceAeOfficialSources } from "./aeSources.js";
@@ -24,11 +24,11 @@ import {
   fetchRochesterCommerceSearchResults,
   lookupRochesterCatalog,
   usesRochesterCatalog,
-} from "./rochesterCatalog.js";
+} from "../rochester/server/catalog/rochesterCatalog.js";
 import {
   isRochesterCatalogDiscoveryTurn,
   productListCountFromQuery,
-} from "./rochesterCommerceIntent.js";
+} from "../rochester/server/commerce/rochesterCommerceIntent.js";
 import {
   buildRochesterInformationalSearchQuery,
   buildRochesterRagPerplexityFallbackQuery,
@@ -39,15 +39,15 @@ import {
   isWeakRochesterDatasheetRagEvidence,
   perplexityDomainFilterForQueryRoute,
   ROCHESTER_QUERY_ROUTE,
-} from "./rochesterQueryInterpretation.js";
+} from "../rochester/server/intent/rochesterQueryInterpretation.js";
 import {
   classifyRochesterEvidenceNeed,
   resolvePreferredRetrievalSource,
-} from "./rochesterRetrievalSourceSelection.js";
+} from "../rochester/server/rag/rochesterRetrievalSourceSelection.js";
 import {
   policyEvidenceForRochesterQuery,
-} from "./rochesterPolicyEvidence.js";
-import { isRochesterSiteIndexEnabled, searchRochesterSite } from "./rochesterSiteIndex.js";
+} from "../rochester/server/rag/rochesterPolicyEvidence.js";
+import { isRochesterSiteIndexEnabled, searchRochesterSite } from "../rochester/server/rag/rochesterSiteIndex.js";
 
 /**
  * Rochester informational turns read our crawled rocelec.com index; the web search
@@ -192,8 +192,8 @@ import {
   ragGroqBudget,
   ragSnippetChars,
   ragTopK,
-} from "./rochesterRagSynthesis.js";
-import { dedupeCatalogSearchResults } from "./rochesterCatalogExtract.js";
+} from "../rochester/server/rag/rochesterRagSynthesis.js";
+import { dedupeCatalogSearchResults } from "../rochester/server/catalog/rochesterCatalogExtract.js";
 import { aeRequestedSeries, resolveAeRetrievalMode, searchAeComparisonMilvus, searchAeDatasheetsMilvus } from "./aeMilvusRag.js";
 import { aeGroundingEnabled, aeSpecRowsMissing, formatAeSpecRowsBlock, loadAeSpecRows, verifyAeAnswerGrounding } from "./aeSpecGrounding.js";
 import { aeDocumentsForModel, buildAeNoEvidenceReply, classifyAeUserTurn, isAeDocumentContentQuestion, questionConfirmedByAffirmation, routeAeIntent } from "./aeConversation.js";
@@ -237,16 +237,16 @@ import { buildCatalogFacts } from "./aeCatalogFacts.js";
 import { buildMillerCatalogBlock, millerPartsIn } from "./millerCatalog.js";
 import { polishRagAnswer } from "./answerPolish.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
-import { queryWantsParametricCatalogFallback } from "./rochesterCatalogFilters.js";
+import { queryWantsParametricCatalogFallback } from "../rochester/server/catalog/rochesterCatalogFilters.js";
 import { createTtlCache, isApiCacheDisabled } from "./ttlCache.js";
 import { sanitizeGroundedAnswerText } from "./answerSanitizer.js";
 import { parametricRagCitationUrls } from "./parametricPresentation.js";
-import { buildRochesterConversationState } from "./rochesterConversationState.js";
-import { resolveCatalogListContinuation } from "./rochesterCatalogContinuation.js";
+import { buildRochesterConversationState } from "../rochester/server/intent/rochesterConversationState.js";
+import { resolveCatalogListContinuation } from "../rochester/server/catalog/rochesterCatalogContinuation.js";
 import {
   buildRochesterSafeSynthesisFallback,
   validateRochesterAnswer,
-} from "./rochesterAnswerValidate.js";
+} from "../rochester/server/answer/rochesterAnswerValidate.js";
 import { toSonarDeltaFrame } from "./aeAgentStream.js";
 import {
   sanitizeRelatedQuestions,
@@ -296,11 +296,11 @@ import {
   isRochesterTechnicalAndCommerceQuery,
   shouldReplaceWithNearMissEvidenceAnswer,
   isNearMissPartEvidenceTurn,
-} from "./rochesterDeterministicAnswers.js";
+} from "../rochester/server/answer/rochesterDeterministicAnswers.js";
 import { tryBuildDeterministicParametricAnswer } from "./parametricPresentation.js";
-import { tryAnswerEngineeringConstraintFollowUp } from "./rochesterEngineeringConstraintAnswer.js";
+import { tryAnswerEngineeringConstraintFollowUp } from "../rochester/server/answer/rochesterEngineeringConstraintAnswer.js";
 import { resolveActivePartForFollowUp } from "./conversationEntityResolve.js";
-import { presentRochesterAnswer } from "./rochesterAnswerPresentation.js";
+import { presentRochesterAnswer } from "../rochester/server/answer/rochesterAnswerPresentation.js";
 import {
   collectUserIntroducedParts,
   isCompareClosestMatchesQuery,
@@ -316,9 +316,9 @@ import {
   normalizePartKey,
   sanitizeDisplayMpn,
 } from "./partNumbers.js";
-import { buildPartScopedRagQuery } from "./rochesterInformationNeed.js";
-import { ensureReachableDatasheetUrls } from "./rochesterDatasheetLinks.js";
-import { composeEvidenceNotes } from "./rochesterEvidenceNotes.js";
+import { buildPartScopedRagQuery } from "../rochester/server/intent/rochesterInformationNeed.js";
+import { ensureReachableDatasheetUrls } from "../rochester/server/answer/rochesterDatasheetLinks.js";
+import { composeEvidenceNotes } from "../rochester/server/answer/rochesterEvidenceNotes.js";
 import {
   buildRochesterProductMemory,
   formatProductMemoryForSynthesis,
@@ -339,14 +339,14 @@ import {
   isCommercePricingTableFollowUp,
   isQuantityComparisonRequest,
   isEngineeringSpecNumericTurn,
-} from "./rochesterProductMemory.js";
+} from "../rochester/server/intent/rochesterProductMemory.js";
 import {
   isRochesterPipelineDebug,
   logRochesterPipeline,
   summarizeEvidenceRows,
   summarizeOpenRouterPayload,
   summarizeUiMessages,
-} from "./rochesterPipelineDebug.js";
+} from "../rochester/server/core/rochesterPipelineDebug.js";
 import {
   fitGroqSynthesisPayload,
   parseBudgetFromEnv,
@@ -392,16 +392,16 @@ import {
   classifyRochesterQueryIntent,
   formatConstraintsForSynthesis,
   mergeConversationConstraints,
-} from "./rochesterQueryConstraints.js";
+} from "../rochester/server/intent/rochesterQueryConstraints.js";
 import {
   applyRochesterEvidenceSafeguards,
   validateRetrievalPayload,
-} from "./rochesterEvidenceValidation.js";
-import { classifyRochesterUserTurn } from "./rochesterConversationalIntent.js";
+} from "../rochester/server/answer/rochesterEvidenceValidation.js";
+import { classifyRochesterUserTurn } from "../rochester/server/intent/rochesterConversationalIntent.js";
 import {
   runRochesterOrchestrator,
   shouldDelegateToRochesterOrchestrator,
-} from "./rochesterOrchestrator.js";
+} from "../rochester/server/core/rochesterOrchestrator.js";
 
 export { extractLastUserQuery };
 
@@ -1393,7 +1393,7 @@ export async function streamProTierAnswer({
   let rochesterRagRequestOpts = null;
   if (clientConfig.clientId === "rochester-electronics") {
     const { resolveRochesterRetrievalModeFromRequest, logRochesterRetrievalModeChoice, enterRochesterWebOnlyTier } =
-      await import("./rochesterRetrievalModeContext.js");
+      await import("../rochester/server/rag/rochesterRetrievalModeContext.js");
     // Tiers: Standard = Serper + LLM (no datasheet RAG); Pro = datasheet RAG +
     // Perplexity Search API + LLM; Max = Perplexity Agent API (not this path).
     if (searchMode === "standard") enterRochesterWebOnlyTier();
@@ -2152,7 +2152,7 @@ export async function streamProTierAnswer({
   // Keyword routing is only the fallback when this returns null.
   let rochesterLlmIntent = null;
   if (isRochesterClient && !rochesterConversationalAnswer) {
-    const { classifyRochesterTurnWithLlm } = await import("./rochesterIntentClassifier.js");
+    const { classifyRochesterTurnWithLlm } = await import("../rochester/server/intent/rochesterIntentClassifier.js");
     const t0 = Date.now();
     rochesterLlmIntent = await classifyRochesterTurnWithLlm({
       userQuery,
@@ -2541,7 +2541,7 @@ export async function streamProTierAnswer({
   try {
     if (rochesterDatasheetRagMode) {
       const { searchDatasheetRag, searchDatasheetRagForProductList, ragHitsToSearchResults } =
-        await import("./rochesterDatasheetRag.js");
+        await import("../rochester/server/rag/rochesterDatasheetRag.js");
       const listPlan = productListCountFromQuery(userQuery);
       if (listPlan?.count) rochesterProductListCount = listPlan.count;
       const topK = ragTopK();
@@ -2564,7 +2564,7 @@ export async function streamProTierAnswer({
           isQuantityComparisonRequest(userQuery));
 
       const { partFinderApplies, runRochesterPartFinder, isShownPartsFollowUp, runShownPartsFollowUp } = await import(
-        "./rochesterPartFinder.js"
+        "../rochester/server/rag/rochesterPartFinder.js"
       );
       // "Which of these are TVS diodes?" / "Compare the top three": about the listed parts.
       const shownFollowUp =
@@ -2701,7 +2701,7 @@ export async function streamProTierAnswer({
           );
         }
       } else if (parametricTurn) {
-        const { searchParametricDatasheetRag } = await import("./rochesterParametricRag.js");
+        const { searchParametricDatasheetRag } = await import("../rochester/server/rag/rochesterParametricRag.js");
         const { buildParametricTurnAddendum } = await import("./parametricPresentation.js");
         const parametricOut = await searchParametricDatasheetRag(userQuery, clientConfig, {
           messages,
@@ -4260,7 +4260,7 @@ export async function streamProTierAnswer({
     const wantOfficialSources = rochesterUserRequestedOfficialSources(userQuery, topicHint);
     // Part finder: the candidate table comes from the server (live stock / price, fixed columns and order).
     if (partFinderTurn && partFinderContext?.table && String(accumulatedText || "").trim()) {
-      const { replaceFirstMarkdownTable } = await import("./rochesterPartFinder.js");
+      const { replaceFirstMarkdownTable } = await import("../rochester/server/rag/rochesterPartFinder.js");
       accumulatedText = replaceFirstMarkdownTable(accumulatedText, partFinderContext.table);
     }
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {

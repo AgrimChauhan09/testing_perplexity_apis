@@ -1,9 +1,9 @@
-import { crawlCommerceBulkProducts } from "../../../server/rochesterDynamicCrawler.js";
+import { crawlCommerceBulkProducts } from "../../server/catalog/rochesterDynamicCrawler.js";
 import {
   catalogFamilyKey,
   readCatalogField,
-} from "../../../server/rochesterCatalogExtract.js";
-import { normalizeRochesterDatasheetUrl } from "../../../server/rochesterDatasheetUrl.js";
+} from "../../server/catalog/rochesterCatalogExtract.js";
+import { normalizeRochesterDatasheetUrl } from "../../server/answer/rochesterDatasheetUrl.js";
 import { logInfo, logWarn } from "./logger.js";
 
 function partPageUrl(cfg, product) {

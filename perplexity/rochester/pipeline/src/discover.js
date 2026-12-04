@@ -1,7 +1,7 @@
 import {
   crawlCommerceSearchPage,
-} from "../../../server/rochesterDynamicCrawler.js";
-import { readCatalogField } from "../../../server/rochesterCatalogExtract.js";
+} from "../../server/catalog/rochesterDynamicCrawler.js";
+import { readCatalogField } from "../../server/catalog/rochesterCatalogExtract.js";
 import { logDebug, logInfo, logWarn } from "./logger.js";
 import { SEARCH_PAGE_SIZE } from "./config.js";
 
