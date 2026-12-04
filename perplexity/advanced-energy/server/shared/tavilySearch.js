@@ -26,7 +26,7 @@ export async function fetchTavilySearchResults({
       search_depth: "advanced",
       chunks_per_source: 5,
       // Candidate discovery may use page text to identify a product URL, but
-      // downstream Rochester answers never treat this field as product truth.
+      // downstream Advanced Energy answers never treat this field as product truth.
       include_raw_content: "text",
     }),
     signal: AbortSignal.timeout(30_000),

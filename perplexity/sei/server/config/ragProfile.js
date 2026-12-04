@@ -1,13 +1,13 @@
 /**
  * Datasheet-RAG clients: one profile per manufacturer whose datasheets are
- * indexed in Milvus by perplexity/rochester/pipeline (v2 pipeline). The AE
- * stack (aeMilvusRag / aeConversation / aeIntentClassifier / aeSpecGrounding /
- * aeSources / aeSearchConfig prompts) is generic over this profile, so a new
+ * indexed in Milvus by perplexity/sei/pipeline (v2 pipeline). The SEI
+ * stack (seiMilvusRag / seiConversation / seiIntentClassifier / seiSpecGrounding /
+ * seiSources / seiSearchConfig prompts) is generic over this profile, so a new
  * manufacturer only needs an entry here + its crawler mapping + collection.
  *
  * The profile for the current request is set once (directlineMiddleware →
  * enterRagProfile) and read with currentRagProfile(); anything that runs
- * outside a request (tests, warm-up) gets the Advanced Energy profile, i.e.
+ * outside a request (tests, warm-up) gets the Stackpole profile, i.e.
  * exactly the behaviour these modules had before.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -79,16 +79,14 @@ export function runWithRagProfile(profile, fn) {
   return store.run(profile || RAG_PROFILES.sei, fn);
 }
 
-/** The current request's profile; Advanced Energy outside a datasheet-RAG request. */
+/** The current request's profile; Stackpole outside a datasheet-RAG request. */
 export function currentRagProfile() {
   return RAG_PROFILES.sei;
 }
 
-/** Env knob with the profile prefix first, then the AE name (shared defaults). */
+/** Env knob with the profile prefix. */
 export function profileEnv(name, fallback, profile = currentRagProfile(), env = process.env) {
   const own = env[`${profile.envPrefix}_${name}`];
   if (own != null && String(own).trim() !== "") return own;
-  const ae = env[`AE_${name}`];
-  if (ae != null && String(ae).trim() !== "") return ae;
   return fallback;
 }

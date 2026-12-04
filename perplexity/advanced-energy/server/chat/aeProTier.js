@@ -6,8 +6,8 @@ import {
 import { filterOfficialCitations, getClientConfig } from "../../../server/clientConfig.js";
 import { currentRagProfile } from "../config/ragProfile.js";
 import {
-  isRochesterParametricEngineeringQuery,
-  rochesterQueryRequestsCommerce,
+  isAeParametricEngineeringQuery,
+  aeQueryRequestsCommerce,
 } from "../shared/answerHelpers.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "../shared/datasheetDiscovery.js";
 import { rewriteMarkdownDatasheetLinksForBrowser } from "../../../server/datasheetViewRoute.js";
@@ -72,11 +72,11 @@ import {
   datasheetUrlFromResult,
   } from "../shared/groundedAnswerFinalize.js";
 import {
-  isRochesterPriorAnswerRecallTurn,
-  isRochesterCompliancePolicyQuery,
+  isAePriorAnswerRecallTurn,
+  isAeCompliancePolicyQuery,
   isBarePartNumberTurn,
   isPartIdentificationQuery,
-  rochesterUserRequestedOfficialSources,
+  aeUserRequestedOfficialSources,
   isNearMissPartEvidenceTurn,
 } from "../shared/answerHelpers.js";
 import {
@@ -121,6 +121,35 @@ import {
 } from "../shared/conversationContext.js";
 
 /** One short non-streaming call to the synthesis model; resolves to the reply text. */
+// Memory recall ("remind me my project name", "which parts did we discuss"): the
+// answer is in the conversation, not in the documents. Retrieval answered
+// "the documentation does not state your project name".
+const CONVERSATION_RECALL_RE =
+  /\b(?:remind\s+me|what(?:'s|\s+is|\s+was)\s+my\s+(?:project|name|application|use\s*case|requirements?|design|target|budget)\b|what\s+did\s+i\s+(?:say|ask|mention|tell|call)|which\s+(?:two\s+|three\s+)?(?:parts?|products?|series|models?|devices?)\s+(?:did|have)\s+(?:we|i)\s+(?:discuss|talk|ask|look|cover|mention)|what\s+(?:have|did)\s+we\s+(?:discuss|talk|cover)|summari[sz]e\s+(?:our|this|the)\s+(?:conversation|chat|discussion))/i;
+
+async function answerFromConversation({ messages = [], userQuery = "", call }) {
+  const transcript = messages
+    .slice(0, -1)
+    .filter((m) => m && (m.role === "user" || m.role === "assistant"))
+    .slice(-16)
+    .map((m) => (m.role === "user" ? "User: " : "Assistant: ") + String(m.content || "").replace(/\s+/g, " ").slice(0, 700))
+    .join("\n");
+  if (!transcript) return "";
+  const text = await call({
+    messages: [
+      {
+        role: "system",
+        content:
+          "You answer questions about THIS conversation only, using only the transcript. Recall exactly what the user told you (names, project, requirements) and every part / product / series number that was discussed, in the order they came up. If something was never said, say so plainly. Add no specifications or new information. Answer in 1-4 sentences or a short list.",
+      },
+      { role: "user", content: "Transcript:\n" + transcript + "\n\nQuestion: " + userQuery },
+    ],
+    temperature: 0,
+    max_tokens: 300,
+  });
+  return String(text || "").trim();
+}
+
 async function callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs = 4_000 }) {
   if (!synthesisUrl || !synthesisApiKey) throw new Error("synthesis model not configured");
   const body = normalizeOpenAiChatCompletionsPayload(
@@ -235,15 +264,15 @@ export async function fetchPerplexitySearchResults({
   return results;
 }
 
-/** Placeholder when Rochester runs commerce-only without a real Search API key. */
+/** Placeholder when Advanced Energy runs commerce-only without a real Search API key. */
 function isUsablePerplexitySearchApiKey(apiKey = "") {
   const k = String(apiKey || "").trim();
-  return Boolean(k && k !== "rochester-commerce");
+  return Boolean(k && k !== "no-search-key");
 }
 
 /**
  * Standard tier = Serper + LLM only. Same call shape as fetchPerplexitySearchResults
- * so the Rochester site-search / RAG-fallback helpers can run on Serper instead.
+ * so the Advanced Energy site-search / RAG-fallback helpers can run on Serper instead.
  */
 function serperSearchAsSiteSearch({ query, apiKey, searchUrl, domains, maxResults = 10, useDomainFilter = true }) {
   return fetchSerperSearchResults({
@@ -293,7 +322,7 @@ function formatSearchResultsBlock(results = [], options = {}) {
           : item.officialTechnicalPdf || item.sourceType === "datasheet"
             ? `[${idx + 1}] (OFFICIAL DATASHEET PDF) ${title}`
             : item.sourceType === "catalog"
-              ? `[${idx + 1}] (ROCHESTER CATALOGUE) ${title}`
+              ? `[${idx + 1}] (AE CATALOGUE) ${title}`
               : `[${idx + 1}] ${title}`;
       return `${label}\nURL: ${url}\n${String(snippet).trim()}`;
     })
@@ -412,6 +441,13 @@ function buildProSynthesisPayload(
     // placed last so it overrides the generic length guidance above.
     bodyInstructions = `${bodyInstructions}\n${options.aeTurnInstructions}\n`;
   }
+  // Numeric grounding: web snippets often describe a sibling part / series, and the
+  // writer filled gaps from memory (SEI RMCF0603 50 V vs 75 V, MM3014 18 dB vs 15 dB,
+  // SMBJ "AEC-Q101 versions" that the datasheet does not list).
+  bodyInstructions +=
+    "\nNUMBERS AND CLAIMS: every value, rating, range, qualification or certification you state must appear in the numbered results below for the asked part. A datasheet table for its family / ordering-code variant counts as that part (e.g. LD1117#33 or LD1117 3.3 V for LD1117S33CTR; the RMCF datasheet row for RMCF0603) - use it and pick the matching variant row. " +
+    "Do not take it from an unrelated part or a different series, earlier conversation turns, or your own knowledge. " +
+    "If the results do not give it, say in one sentence that the sources found do not state it (and offer to check the datasheet), instead of estimating.\n";
   const enrichedUser = {
     role: "user",
     content: `${bodyInstructions}\n${searchBlock}\n\nQuestion: ${question}`,
@@ -529,11 +565,11 @@ export async function streamProTierAnswer({
     resolveGroundedSearchQuery(messages, {
       advancedEnergy: true,
     });
-  let rochesterConversationalAnswer = null;
+  let aeConversationalAnswer = null;
   let aeTurnKind = null;
   let aeDirect = false; // AE turn answered without retrieval / synthesis
   let aeIntent = null; // LLM turn understanding (aeIntentClassifier.js)
-  let millerCandidateParts = []; // Miller: catalogue-matched parts for a selection question
+  let aeCandidateParts = []; // Advanced Energy: catalogue-matched parts for a selection question
   let aeTurnInstructions = "";
   let aePolicyTurn = false; // AE support / policy question (site pages + policy PDFs)
   let aeSiteKind = ""; // aeSiteQuestionKind: "policy" | "overview" | ""
@@ -559,7 +595,7 @@ export async function streamProTierAnswer({
     aeTurnKind = aeTurn.kind;
     if (aeTurn.skipRetrieval) {
       aeDirect = true;
-      rochesterConversationalAnswer = aeTurn.reply;
+      aeConversationalAnswer = aeTurn.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
@@ -568,12 +604,12 @@ export async function streamProTierAnswer({
   }
   // Stock / price / lead time: datasheets have no inventory, so answer from the
   // live distributor APIs (aeStockLookup.js) instead of Milvus RAG.
-  if ((!rochesterConversationalAnswer)) {
+  if ((!aeConversationalAnswer)) {
     const stockTurn = await answerAeStockTurn(userQuery, messages);
     if (stockTurn?.reply) {
       aeDirect = true;
       aeTurnKind = "live_stock";
-      rochesterConversationalAnswer = stockTurn.reply;
+      aeConversationalAnswer = stockTurn.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
@@ -584,7 +620,7 @@ export async function streamProTierAnswer({
   // Replacement / EOL / cross-reference turn naming a model of AE's End-of-Life
   // Product Support database: answered from that table (aeEolLookup.js), no LLM —
   // "Cross reference: F1109" said "replacement not named" although AE lists 2505A.
-  if ((!rochesterConversationalAnswer)) {
+  if ((!aeConversationalAnswer)) {
     // Competitor turn: userQuery is the server's rewritten request with the competitor's specs
     // ("… power convection w: 120 …") — "120" matched an EOL model and replaced the cross
     // reference (TDK-Lambda CUS150M-12). Look up only the part the user named.
@@ -593,7 +629,7 @@ export async function streamProTierAnswer({
     if (eolTurn?.reply) {
       aeDirect = true;
       aeTurnKind = "eol_cross_reference";
-      rochesterConversationalAnswer = eolTurn.reply;
+      aeConversationalAnswer = eolTurn.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
@@ -605,7 +641,7 @@ export async function streamProTierAnswer({
   // Perplexity Search API call + ONE extraction call (requestPayload.ae_competitor). Here the AE
   // catalogue is filtered in code (category → input → cooling → voltage → power, datasheet regex
   // hints from Milvus) and the normal RAG writer answers from the shortlisted datasheets.
-  if ((!rochesterConversationalAnswer) && searchMode === "pro" && requestPayload?.ae_competitor?.fields) {
+  if ((!aeConversationalAnswer) && searchMode === "pro" && requestPayload?.ae_competitor?.fields) {
     try {
       aeCompetitorSl = await aeCompetitorShortlist(requestPayload.ae_competitor);
       if (aeCompetitorSl) {
@@ -629,11 +665,30 @@ export async function streamProTierAnswer({
   }
   const pendingQtyForNamedMpn = pendingCommerceQuantityAwaitingMpn(messages, userQuery);
   const threadUserParts = ([]);
+  if (!aeConversationalAnswer && CONVERSATION_RECALL_RE.test(userQuery) && messages.length > 1) {
+    const recall = await answerFromConversation({
+      messages,
+      userQuery,
+      call: (payload) => callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs: 15_000 }),
+    }).catch((err) => {
+      console.warn("[recall] conversation answer failed:", err?.message || err);
+      return "";
+    });
+    if (recall) {
+      aeDirect = true;
+      aeConversationalAnswer = recall;
+      topicHint = "";
+      isFollowUp = false;
+      isNarrowFollowUp = false;
+      searchQuery = userQuery;
+    }
+  }
+
   // AE stage 2: one LLM call resolves intent, products and the standalone
   // query (it replaces the follow-up contextualizer below for AE turns).
   // Competitor cross reference: the shortlist, the evidence and the writer structure are
   // already fixed — the classifier's ~3 s call changed nothing in that answer.
-  if ((!rochesterConversationalAnswer) && !aeCompetitorSl && aeIntentClassifierEnabled()) {
+  if ((!aeConversationalAnswer) && !aeCompetitorSl && aeIntentClassifierEnabled()) {
     aeIntent = await classifyAeTurnWithLlm({
       userQuery,
       messages,
@@ -652,7 +707,7 @@ export async function streamProTierAnswer({
     if (aeIntent?.searchFacets?.length) {
       const q = String(aeIntent.standaloneQuery || userQuery);
       const categoryAsk =
-        /\b(?:product\s+)?categor(?:y|ies)\b|\b(?:types?|kinds?|families)\s+of\b|\bprioriti[sz]e\b|\bhow\s+(?:do|should|can|would)\s+(?:i|we)\s+protect\b|\bwhat\s+(?:circuit[-\s]+)?protection\b|\bwhich\s+(?:littelfuse\s+)?(?:products|components|devices|solutions)\b|\bwhat\s+(?:littelfuse\s+)?(?:products|components|devices|solutions)\b|\bprotection\s+(?:strategy|scheme|approach|architecture|layers?)\b|\b(?:components?|products?|devices?|solutions?)\b[^?]{0,40}\b(?:recommended|suitable|relevant|used|needed|required)\s+(?:for|in|at)\b|\b(?:list|identify|map)\b[^?]{0,40}\b(?:families|products|categories|components|technologies)\b|\b(?:product\s+)?families\b|\btechnologies\b[^?]{0,30}\b(?:relevant|used|suitable)\b/i.test(q);
+        /\b(?:product\s+)?categor(?:y|ies)\b|\b(?:types?|kinds?|families)\s+of\b|\bprioriti[sz]e\b|\bhow\s+(?:do|should|can|would)\s+(?:i|we)\s+protect\b|\bwhat\s+(?:circuit[-\s]+)?protection\b|\bwhich\s+(?:ae\s+)?(?:products|components|devices|solutions)\b|\bwhat\s+(?:ae\s+)?(?:products|components|devices|solutions)\b|\bprotection\s+(?:strategy|scheme|approach|architecture|layers?)\b|\b(?:components?|products?|devices?|solutions?)\b[^?]{0,40}\b(?:recommended|suitable|relevant|used|needed|required)\s+(?:for|in|at)\b|\b(?:list|identify|map)\b[^?]{0,40}\b(?:families|products|categories|components|technologies)\b|\b(?:product\s+)?families\b|\btechnologies\b[^?]{0,30}\b(?:relevant|used|suitable)\b/i.test(q);
       if (!categoryAsk) aeIntent = { ...aeIntent, searchFacets: [] };
     }
     console.info("[AE intent] " + JSON.stringify({ query: String(userQuery).slice(0, 120), intent: aeIntent }));
@@ -665,7 +720,7 @@ export async function streamProTierAnswer({
     if (routed?.reply) {
       aeDirect = true;
       aeTurnKind = routed.kind;
-      rochesterConversationalAnswer = routed.reply;
+      aeConversationalAnswer = routed.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
@@ -680,13 +735,13 @@ export async function streamProTierAnswer({
     }
   }
   // Catalogue facts (series identity, unknown series, catalogue overview, contact details).
-  if ((!rochesterConversationalAnswer) && process.env.AE_CATALOG_FACTS !== "0") {
+  if ((!aeConversationalAnswer) && process.env.AE_CATALOG_FACTS !== "0") {
     try {
       const facts = buildCatalogFacts({ question: searchQuery || userQuery, intent: aeIntent });
       if (facts.unknownReply) {
         aeDirect = true;
         aeTurnKind = "unknown_series";
-        rochesterConversationalAnswer = facts.unknownReply;
+        aeConversationalAnswer = facts.unknownReply;
         topicHint = "";
         searchQuery = userQuery;
       } else if (facts.block) {
@@ -710,7 +765,7 @@ export async function streamProTierAnswer({
   // the writer, the evidence is the candidates' own datasheets, and the server's
   // verdict + requirement table is put above the answer.
   if (
-    (!rochesterConversationalAnswer) &&
+    (!aeConversationalAnswer) &&
     !aeFinderResult &&
     !aeCompetitorSl &&
     // a cross-reference turn whose competitor lookup failed is still a cross reference —
@@ -743,7 +798,7 @@ export async function streamProTierAnswer({
   // crawled advancedenergy.com pages + policy PDFs, not datasheets — writer rules for them.
   // Overview / theory question with no model ("what types of power supplies", "how does
   // AE support medical design"): category / application / series pages first.
-  if ((!rochesterConversationalAnswer) && !aeFinderResult && !aeCompetitorSl) {
+  if ((!aeConversationalAnswer) && !aeFinderResult && !aeCompetitorSl) {
     const kindQuery = aeIntent?.isFollowUp && aeIntent?.standaloneQuery ? aeIntent.standaloneQuery : userQuery;
     aeSiteKind = aeSiteQuestionKind(kindQuery, aeIntent);
   }
@@ -759,7 +814,7 @@ export async function streamProTierAnswer({
   // AE product pages are official sources too (aeProductPages.js): the named products'
   // pages join the evidence, and a cross reference of a part that IS a current AE
   // product gets a server header ("Drop-in / exact current AE product match").
-  if ((!rochesterConversationalAnswer) && !aePolicyTurn) {
+  if ((!aeConversationalAnswer) && !aePolicyTurn) {
     try {
       aeExactXref = aeExactCrossReference(userQuery, { toolMode: requestPayload?.tool_mode || "", products: aeIntent?.products || [] });
       aeProductPageHits = productPagesForTurn(searchQuery || userQuery, aeIntent?.products || []);
@@ -775,7 +830,7 @@ export async function streamProTierAnswer({
   // AE questions ABOUT documents ("what documentation is available for X", "what does the
   // X datasheet cover"): the product's official document library from the crawler mapping
   // (title, type, date, size, link) — the answer was a bare "not found" link reply.
-  if ((!rochesterConversationalAnswer) && isAeDocumentContentQuestion(userQuery)) {
+  if ((!aeConversationalAnswer) && isAeDocumentContentQuestion(userQuery)) {
     try {
       const names = [...new Set([...(aeIntent?.products || []), aeRequestedSeries(userQuery)].filter(Boolean))].slice(0, 3);
       const lines = [];
@@ -799,7 +854,7 @@ export async function streamProTierAnswer({
     }
   }
   if (
-    !rochesterConversationalAnswer &&
+    !aeConversationalAnswer &&
     !((aeIntent)) &&
     shouldContextualizeSearchQuery(userQuery, {
       isFollowUp,
@@ -824,9 +879,9 @@ export async function streamProTierAnswer({
         resolveAuthoritativeListedMpnFromThread(messages, userQuery) || threadUserParts.at(-1);
       if (anchor) searchQuery = buildPartSearchQuery(userQuery, anchor);
     }
-    if (contextualPart && !isRochesterPriorAnswerRecallTurn(userQuery)) {
+    if (contextualPart && !isAePriorAnswerRecallTurn(userQuery)) {
       const commerceFollowUp =
-        rochesterQueryRequestsCommerce(userQuery) ||
+        aeQueryRequestsCommerce(userQuery) ||
         isStockOrPriceFollowUp(userQuery) ||
         isProcurementQuantityFollowUp(userQuery);
       if (commerceFollowUp && ((topicHint))) {
@@ -843,7 +898,7 @@ export async function streamProTierAnswer({
     if (!isFollowUp && topicHint) isFollowUp = true;
   }
 
-  // Rochester-site search (rocelec.com domains) for policy / delivery /
+  // Advanced Energy-site search (advancedenergy.com domains) for policy / delivery /
   // sourcing turns and the RAG web fallback. Pro uses the Perplexity Search
   // API; Standard is Serper + LLM only, so it never calls Perplexity.
   const standardTierSearch = searchMode === "standard" && !/perplexity/i.test(String(searchUrl || ""));
@@ -853,27 +908,27 @@ export async function streamProTierAnswer({
   ).trim();
   const tierKeyIsPerplexity =
     isUsablePerplexitySearchApiKey(perplexityApiKey) && /perplexity/i.test(String(searchUrl || ""));
-  const rochesterSiteSearchKey = standardTierSearch
+  const aeSiteSearchKey = standardTierSearch
     ? isUsablePerplexitySearchApiKey(perplexityApiKey)
       ? perplexityApiKey
       : "" // no SERPER_API_KEY: skip the site search instead of a 403 call
     : tierKeyIsPerplexity
       ? perplexityApiKey
       : envPerplexityKey;
-  const rochesterSiteSearchUrl = standardTierSearch
+  const aeSiteSearchUrl = standardTierSearch
     ? searchUrl
     : tierKeyIsPerplexity
       ? searchUrl
       : "https://api.perplexity.ai/search";
 
-  // Rochester-site rows fetched this turn (kept for the Sources block even if
+  // Advanced Energy-site rows fetched this turn (kept for the Sources block even if
   // later evidence selection replaces searchResults).
-  let rochesterSiteRowsForSources = [];
+  let aeSiteRowsForSources = [];
 
-  /* Tavily product discovery is retired. Rochester product, price, and stock
-     evidence now comes exclusively from the Rochester commerce crawler. */
+  /* Tavily product discovery is retired. Advanced Energy product, price, and stock
+     evidence now comes exclusively from the Advanced Energy commerce crawler. */
   /*
-  const tavilyApiKey = isRochesterClient
+  const tavilyApiKey = isAdvanced EnergyClient
     ? String(resolveTavilyApiKey(readEnvVar || (() => ""), initialEnv || {}) || "").trim()
     : "";
   const tavilySearchUrl =
@@ -882,16 +937,16 @@ export async function streamProTierAnswer({
     DEFAULT_TAVILY_SEARCH_URL;
 
   if (
-    isRochesterClient &&
+    isAdvanced EnergyClient &&
     !tavilyApiKey &&
-    !rochesterDatasheetRagMode &&
+    !aeDatasheetRagMode &&
     !String(perplexityApiKey || "").trim()
   ) {
     stopHeartbeat();
     res.write(
       `data: ${JSON.stringify({
         error:
-          "Rochester requires PERPLEXITY_API_KEY (Search API) and/or TAVILY_API_KEY in .env for site search. Groq synthesis is unchanged.",
+          "Advanced Energy requires PERPLEXITY_API_KEY (Search API) and/or TAVILY_API_KEY in .env for site search. Groq synthesis is unchanged.",
       })}\n\n`
     );
     res.write("data: [DONE]\n\n");
@@ -899,7 +954,7 @@ export async function streamProTierAnswer({
     return;
   }
 
-  const rochesterTavilyFetch = async (opts) => {
+  const aeTavilyFetch = async (opts) => {
     const queries = buildParametricSearchQueries(opts.query || userQuery);
     const seen = new Set();
     const merged = [];
@@ -911,13 +966,13 @@ export async function streamProTierAnswer({
           searchUrl: tavilySearchUrl,
           maxResults: opts.maxResults,
         }).then((urls) => urls.map((url) => ({
-          title: "Rochester product candidate",
+          title: "Advanced Energy product candidate",
           url,
           // Do not propagate Tavily page text into product synthesis.
           snippet: "",
           sourceType: "discovery",
         }))).catch((err) => {
-          console.warn("[Rochester search] Tavily query failed:", query, err.message);
+          console.warn("[Advanced Energy search] Tavily query failed:", query, err.message);
           return [];
         })
       )
@@ -932,7 +987,7 @@ export async function streamProTierAnswer({
     }
     const filtered = applySearchResultHardFilters(merged, userQuery);
     console.info(
-      "[Rochester search] " +
+      "[Advanced Energy search] " +
         JSON.stringify({
           provider: "tavily",
           queries,
@@ -946,12 +1001,12 @@ export async function streamProTierAnswer({
 
   let siteSearchFetch = fetchSearchResults;
   if ((resolveAeRetrievalMode(requestPayload) === "milvus_rag")) {
-    // AE "RAG Milvus" (like Rochester): answers come only from the AE datasheet
+    // AE "RAG Milvus" (like Advanced Energy): answers come only from the AE datasheet
     // RAG in Milvus — no web search provider / API key involved.
     siteSearchFetch = async () => [];
   }
 
-  const rochesterThreadFollowUp = Boolean(isFollowUp || isNarrowFollowUp);
+  const aeThreadFollowUp = Boolean(isFollowUp || isNarrowFollowUp);
   const narrowFollowUp = isNarrowFollowUp;
   if (!userQuery) {
     stopHeartbeat();
@@ -984,21 +1039,18 @@ export async function streamProTierAnswer({
   // which product fits?"): the raw question's filler words pulled attenuator / plot
   // chunks; the classifier's datasheet-worded query ("Low Noise Amplifier LNA 45 - 90 GHz")
   // ranks the matching part's Features page first. Profiles: AE_RETRIEVAL_REWRITE_PROFILES.
-  const rewriteProfiles = String(process.env.AE_RETRIEVAL_REWRITE_PROFILES ?? "miller").split(/[\s,]+/).filter(Boolean);
+  const rewriteProfiles = String(process.env.AE_RETRIEVAL_REWRITE_PROFILES ?? "ae").split(/[\s,]+/).filter(Boolean);
   const aeMilvusQuery =
     (aeIntent?.retrievalQuery) && !(aeIntent.products || []).length && rewriteProfiles.includes(currentRagProfile().id)
       ? aeIntent.retrievalQuery
       : (searchQuery || userQuery);
   if (aeMilvusQuery !== (searchQuery || userQuery)) console.info("[AE retrieval query] " + JSON.stringify({ query: String(userQuery).slice(0, 120), retrieval: aeMilvusQuery }));
-  // Littelfuse Pro, resource questions (application notes, white papers, guides,
-  // fundamentals, TechPoint, support): the Milvus index holds product datasheets
-  // only, so a littelfuse.com-only Perplexity search runs next to it (stop-gap until
-  // those documents are ingested; LF_RESOURCE_WEB_SEARCH=0 turns it off).
-  const lfResourceQuery = String(aeIntent?.standaloneQuery || userQuery || "");
-  const lfResourceLookup = (Promise.resolve([]));
-  let lfResourceRows = [];
+  // No resource web search for this client: Milvus datasheets only.
+  const aeResourceQuery = String(aeIntent?.standaloneQuery || userQuery || "");
+  const aeResourceLookup = (Promise.resolve([]));
+  let aeResourceRows = [];
   const aeMilvusLookup =
-    aeRetrievalMode === "milvus_rag" && !rochesterConversationalAnswer
+    aeRetrievalMode === "milvus_rag" && !aeConversationalAnswer
       ? aeFinderResult
         ? // recommendation turn: the verified candidates' own datasheets are the evidence
           aeFinderEvidence(aeFinderResult, searchQuery || userQuery)
@@ -1007,18 +1059,18 @@ export async function streamProTierAnswer({
           aeFinderEvidence(shortlistAsFinderResult(aeCompetitorSl), searchQuery || userQuery, { perProduct: 4, products: 4 })
         : aeIntent?.intent === "comparison" && aeIntent.products.length >= 2
         ? searchAeComparisonMilvus(aeIntent.products, searchQuery || userQuery)
-        : millerCandidateParts.length && !(aeIntent?.products || []).length
-          ? // Miller selection turn: the catalogue-matched parts' own datasheets are the evidence
-            searchAeComparisonMilvus(millerCandidateParts.slice(0, 4), searchQuery || userQuery)
+        : aeCandidateParts.length && !(aeIntent?.products || []).length
+          ? // Advanced Energy selection turn: the catalogue-matched parts' own datasheets are the evidence
+            searchAeComparisonMilvus(aeCandidateParts.slice(0, 4), searchQuery || userQuery)
         : searchAeDatasheetsMilvus(aeMilvusQuery, {
             series: aeIntent?.products?.[0] || "",
-            // Littelfuse selection turns: also search the classifier's datasheet-worded query.
+            // Advanced Energy selection turns: also search the classifier's datasheet-worded query.
             altQuery:
               ((aeSiteKind === "overview")) && !(aeIntent?.products || []).length ? aeIntent?.retrievalQuery || "" : "",
-            // Littelfuse category / application questions: one search per product category.
+            // Advanced Energy category / application questions: one search per product category.
             facetQueries:
               ([]),
-            // Littelfuse resource questions: search the ingested application notes / white papers / guides first.
+            // Advanced Energy resource questions: search the ingested application notes / white papers / guides first.
             resourceQuestion: false,
             // AE support / policy / company questions: the crawled advancedenergy.com pages
             // + policy PDFs (warranty, T&C, RMA, quality, ISO …) are searched first.
@@ -1038,7 +1090,7 @@ export async function streamProTierAnswer({
   const aeSpecTurn =
     aeMilvusLookup &&
     aeRetrievalMode === "milvus_rag" &&
-    !rochesterConversationalAnswer &&
+    !aeConversationalAnswer &&
     aeGroundingEnabled() &&
     aeSpecProducts.length > 0 &&
     (Boolean(aeCompetitorSl) || !["pinout", "datasheet", "troubleshooting", "out_of_scope", "conversational", "clarification_needed"].includes(aeIntent?.intent));
@@ -1059,7 +1111,7 @@ export async function streamProTierAnswer({
     (Promise.resolve([]));
 
   // Widen Google search is a fallback only. The catalogue already has the PDF
-  // URL, and a 20s empty site:rocelec.widen.net lookup is what made answers slow.
+  // URL, and a 20s empty site:advancedenergy.widen.net lookup is what made answers slow.
   const datasheetLookup = catalogLookup.then((rows) => {
     const hasUsablePdf = rows.some((item) => datasheetUrlFromResult(item));
     if (hasUsablePdf) return [];
@@ -1083,7 +1135,7 @@ export async function streamProTierAnswer({
   let searchResults;
   let catalogResults = [];
   const requestedComparison = ({ pair: [], needsClarification: false });
-  if (!rochesterConversationalAnswer) {
+  if (!aeConversationalAnswer) {
   try {
     {
 
@@ -1113,10 +1165,10 @@ export async function streamProTierAnswer({
     catalogResults = [];
   }
 
-  // Rochester-site policy / process pages never mention the part number, so
+  // Advanced Energy-site policy / process pages never mention the part number, so
   // the part-scoping below would drop them; they are re-added afterwards.
   const preservedSiteRows = Array.isArray(searchResults)
-    ? searchResults.filter((r) => r?.rochesterSiteEvidence)
+    ? searchResults.filter((r) => r?.aeSiteEvidence)
     : [];
 
   searchResults = [...catalogResults, ...searchResults];
@@ -1130,11 +1182,11 @@ export async function streamProTierAnswer({
     }
     aeSpecOut = await aeSpecLookup;
     if (aeMilvusOut?.rows?.length) searchResults = [...aeMilvusOut.rows, ...(searchResults || [])];
-    // Littelfuse resource question: littelfuse.com pages first, then the datasheets.
-    lfResourceRows = await lfResourceLookup;
-    if (lfResourceRows.length) {
-      searchResults = [...lfResourceRows, ...(searchResults || [])];
-      console.info("[Littelfuse resource search] " + JSON.stringify({ query: String(userQuery).slice(0, 120), pages: lfResourceRows.map((r) => r.url) }));
+    // Advanced Energy resource question: ae.com pages first, then the datasheets.
+    aeResourceRows = await aeResourceLookup;
+    if (aeResourceRows.length) {
+      searchResults = [...aeResourceRows, ...(searchResults || [])];
+      console.info("[Advanced Energy resource search] " + JSON.stringify({ query: String(userQuery).slice(0, 120), pages: aeResourceRows.map((r) => r.url) }));
     }
     // Pro fallback: no datasheet evidence in Milvus (timeout / not indexed) →
     // official advancedenergy.com pages via the Perplexity search API.
@@ -1151,9 +1203,9 @@ export async function streamProTierAnswer({
       aeRetrievalMode === "milvus_rag" &&
       aeMilvusLookup &&
       !aeMilvusOut?.rows?.length &&
-      !rochesterConversationalAnswer &&
+      !aeConversationalAnswer &&
       perplexityApiKey &&
-      !/^(x|none|rochester-commerce)$/i.test(String(perplexityApiKey)) &&
+      !/^(x|none|ae-commerce)$/i.test(String(perplexityApiKey)) &&
       !/^(0|false|off|no)$/i.test(String(process.env.AE_WEB_FALLBACK ?? "1").trim())
     ) {
       try {
@@ -1196,14 +1248,14 @@ export async function streamProTierAnswer({
 
   const catalogUserPart =
     extractRequestedCatalogPart(userQuery) || extractPartCandidates(userQuery, { max: 1 })[0];
-  let rochesterDeterministicAnswer = "";
-  if (rochesterConversationalAnswer) {
-    rochesterDeterministicAnswer = rochesterConversationalAnswer;
+  let aeDeterministicAnswer = "";
+  if (aeConversationalAnswer) {
+    aeDeterministicAnswer = aeConversationalAnswer;
   }
   // AE evidence guard: a technical turn with zero retrieved chunks must not be
   // answered from model memory (the "3.3 V from the -3 suffix" answer).
   if (
-    (!rochesterDeterministicAnswer) &&
+    (!aeDeterministicAnswer) &&
     aeRetrievalMode === "milvus_rag" &&
     !aeDirect &&
     !(aeMilvusOut?.rows?.length) &&
@@ -1212,7 +1264,7 @@ export async function streamProTierAnswer({
     const aeProduct = aeIntent?.products?.[0] || topicHint || "";
     const technical = !aeIntent || !["other", "conversational", "out_of_scope"].includes(aeIntent.intent) || Boolean(aeProduct);
     if (technical) {
-      rochesterDeterministicAnswer = buildAeNoEvidenceReply(aeProduct, { timedOut: /timeout/i.test(String(aeMilvusOut?.error || "")) });
+      aeDeterministicAnswer = buildAeNoEvidenceReply(aeProduct, { timedOut: /timeout/i.test(String(aeMilvusOut?.error || "")) });
       aeDirect = true;
       aeTurnKind = "no_evidence";
     }
@@ -1246,10 +1298,10 @@ export async function streamProTierAnswer({
   // Datasheets are appended after the search hits, so without ranking they are
   // the first thing the input-size trim throws away.
   let evidence = (searchResults);
-  // The ranker drops rows that do not mention the active part; Rochester
+  // The ranker drops rows that do not mention the active part; Advanced Energy
   // policy / process pages never do, but they are this turn's answer.
   {
-    const siteRows = (searchResults || []).filter((r) => r?.rochesterSiteEvidence);
+    const siteRows = (searchResults || []).filter((r) => r?.aeSiteEvidence);
     if (siteRows.length) {
       const kept = new Set(evidence);
       evidence = [...evidence, ...siteRows.filter((r) => !kept.has(r))];
@@ -1289,20 +1341,20 @@ export async function streamProTierAnswer({
   let lastParsedPayload = null;
   let relatedQuestionsFromStream = [];
   let isStream = false;
-  // Rochester answers are always rewritten after synthesis (validation, near-miss
+  // Advanced Energy answers are always rewritten after synthesis (validation, near-miss
   // handling, verified datasheet links, sanitizing). Streaming the raw draft and
   // then swapping in display_text made every answer visibly "jump". Hold the
   // draft and replay the FINAL text progressively instead (see below).
   // AE grounded turns are checked number-by-number after synthesis (values not
-  // in the evidence are removed) — same hold + progressive replay as Rochester.
+  // in the evidence are removed) — same hold + progressive replay as Advanced Energy.
   // (Only on the OpenAI-compatible writer path: it ends with display_text.)
   const aeGroundingCheck = (useGroqSynthesis) && !aeDirect && aeGroundingEnabled() && Boolean(aeMilvusOut?.rows?.length);
   // A recommendation turn gets the server verdict prepended after synthesis: hold it too.
   const holdClientStreamUntilFinalize = (aeGroundingCheck) || Boolean(aeFinderResult) || Boolean(aeExactXref) || Boolean(aeCompetitorSl);
 
-  if (rochesterDeterministicAnswer) {
+  if (aeDeterministicAnswer) {
     stopHeartbeat();
-    accumulatedText = rochesterDeterministicAnswer;
+    accumulatedText = aeDeterministicAnswer;
     if (!holdClientStreamUntilFinalize) {
       res.write(`data: ${JSON.stringify(toSonarDeltaFrame(accumulatedText))}\n\n`);
       // Already sent in full: the end-of-turn "!isStream" replay would send it twice.
@@ -1543,7 +1595,7 @@ export async function streamProTierAnswer({
   // AE greeting / thanks / document-link replies are final as written: no
   // grounded finalize (it appended a second "## Datasheet" block and proxy links).
   const aeDirectReply = (aeDirect);
-  if (useGroqSynthesis && !aeDirectReply && true && !isRochesterCompliancePolicyQuery(userQuery)) {
+  if (useGroqSynthesis && !aeDirectReply && true && !isAeCompliancePolicyQuery(userQuery)) {
     const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
     const partIdentityConfirmTurn = isPartIdentityConfirmationFollowUp(userQuery, messages);
     const barePartNarrativeTurn =
@@ -1554,7 +1606,7 @@ export async function streamProTierAnswer({
       topicHint;
     const nearMissTurn =
       (isNearMissPartEvidenceTurn(searchResults, reqPartNearMiss));
-    const wantOfficialSources = rochesterUserRequestedOfficialSources(userQuery, topicHint);
+    const wantOfficialSources = aeUserRequestedOfficialSources(userQuery, topicHint);
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
       query: searchQuery || userQuery,
@@ -1572,20 +1624,20 @@ export async function streamProTierAnswer({
         false &&
         true &&
         true &&
-        !(rochesterSiteRowsForSources || []).length,
+        !(aeSiteRowsForSources || []).length,
       commerceProseTurn: false,
       datasheetOnly: false,
-      priorAnswerRecall: isRochesterPriorAnswerRecallTurn(userQuery),
+      priorAnswerRecall: isAePriorAnswerRecallTurn(userQuery),
       typoSuffixTurn,
       nearMissTurn,
       barePartNarrativeTurn,
       policyInformationalTurn: false,
       pruneHollowDatasheet: false,
-      skipDatasheetInject: Boolean(rochesterConversationalAnswer),
-      conversationalTurn: Boolean(rochesterConversationalAnswer),
+      skipDatasheetInject: Boolean(aeConversationalAnswer),
+      conversationalTurn: Boolean(aeConversationalAnswer),
       messages,
       companyName: clientName(clientConfig),
-      parametricResearch: isRochesterParametricEngineeringQuery(userQuery),
+      parametricResearch: isAeParametricEngineeringQuery(userQuery),
       omitOfficialSources: false,
       partIdentityConfirmTurn,
       enforceVerifiedPdfLinks: false,
@@ -1595,7 +1647,7 @@ export async function streamProTierAnswer({
   // AE numeric grounding: every spec value must be in the evidence the writer
   // saw; comparison-table cells must be in THAT product's evidence.
   if (aeGroundingCheck && String(accumulatedText || "").trim()) {
-    // Miller discovery turns name no product up front; check each candidate
+    // Advanced Energy discovery turns name no product up front; check each candidate
     // part's table row against THAT part's own datasheet chunks.
     const groundingProducts =
       (aeSpecProducts);
@@ -1618,15 +1670,15 @@ export async function streamProTierAnswer({
   // AE evidence block: every document used, with all cited sections / pages.
   let aeSourceUrls = [];
   if ((!aeDirect) && aeMilvusOut?.rows?.length && String(accumulatedText || "").trim()) {
-    // The asked part's own website page (SEI seielect.com/?stockcheck=PART) is evidence too.
+    // The asked part's own website page (AE advancedenergy.com/?stockcheck=PART) is evidence too.
     let websiteLinks = [];
     try {
       websiteLinks = partPageLinks(resolveStockPartNumber(userQuery, messages));
     } catch {
       websiteLinks = [];
     }
-    // Littelfuse resource pages are listed outside the datasheet cap (they are the answer).
-    for (const r of lfResourceRows.slice(0, 4)) websiteLinks.push({ label: r.title.replace(/\s*\(littelfuse\.com\)$/i, ""), url: r.url });
+    // Advanced Energy resource pages are listed outside the datasheet cap (they are the answer).
+    for (const r of aeResourceRows.slice(0, 4)) websiteLinks.push({ label: r.title.replace(/\s*\(ae\.com\)$/i, ""), url: r.url });
     // Competitor cross reference with no AE candidate: the retrieved pages are unrelated
     // products (CSU2000ADC, SIL60C2 … for a CompactPCI part) — no "Official sources" list.
     // Only documents the answer actually uses (named product / site pages on a site turn).
@@ -1635,14 +1687,14 @@ export async function streamProTierAnswer({
         ? relevantAeSourceRows(searchResults || [], accumulatedText, { siteTurn: Boolean(aeSiteKind), products: aeIntent?.products || [] })
         : searchResults || [];
     let aeBlock = aeCompetitorSl && !aeCompetitorSl.cands.length ? "" : buildAeOfficialSources(sourceRows, { extraLinks: websiteLinks });
-    // Resource question: the littelfuse.com resources answer it — list them first.
-    if (aeBlock && lfResourceRows.length) {
-      const resourceUrls = new Set(lfResourceRows.map((r) => r.url));
+    // Resource question: the ae.com resources answer it — list them first.
+    if (aeBlock && aeResourceRows.length) {
+      const resourceUrls = new Set(aeResourceRows.map((r) => r.url));
       const [head, ...items] = aeBlock.split("\n");
       const isResource = (l) => [...resourceUrls].some((u) => l.includes(u));
       aeBlock = [head, ...items.filter(isResource), ...items.filter((l) => !isResource(l))]
         .join("\n")
-        .replace(/\s*\(littelfuse\.com\)\]/g, "]");
+        .replace(/\s*\(ae\.com\)\]/g, "]");
     }
     aeSourceUrls = officialSourceUrls(aeBlock);
     // Policy answers: the writer still added "## What this means for your design" (a
@@ -1682,14 +1734,14 @@ export async function streamProTierAnswer({
   // evidence in the Sources panel (citations were always empty for AE before).
   const wantOfficialSources =
     ((!aeDirect));
-  const rochesterCitePart =
+  const aeCitePart =
     (((aeMilvusOut?.rows?.length))
         ? "" // AE Milvus rows are already MPN-filtered by retrieval
         : String(topicHint || "").trim());
   let cites =
     (!wantOfficialSources)
       ? []
-      : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, rochesterCitePart, {
+      : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, aeCitePart, {
           parametricResearch: false,
         });
   if (!useGroqSynthesis && Array.isArray(lastParsedPayload?.citations) && lastParsedPayload.citations.length) {
@@ -1711,7 +1763,7 @@ export async function streamProTierAnswer({
       })
       .slice(0, 12);
   }
-  // Datasheet-RAG answers (Miller, SEI, Littelfuse, AE): flat lists, tables without
+  // Datasheet-RAG answers (Advanced Energy, AE, Advanced Energy, AE): flat lists, tables without
   // all-"not stated" columns, no stray blank lines.
   if ((String(accumulatedText || "").trim())) {
     try {

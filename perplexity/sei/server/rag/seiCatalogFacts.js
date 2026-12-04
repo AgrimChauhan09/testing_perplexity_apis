@@ -14,7 +14,7 @@
  *  - "What product categories …": the indexed catalogue (families → technologies →
  *    series), instead of a list the writer padded with "not explicitly listed" rows.
  */
-import { aeDocumentIndex, aeDocumentsForModel, aeModelMentions } from "../intent/seiConversation.js";
+import { seiDocumentIndex, seiDocumentsForModel, seiModelMentions } from "../intent/seiConversation.js";
 import { currentRagProfile } from "../config/ragProfile.js";
 
 const keyOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -33,7 +33,7 @@ function namedProducts(question = "", intent = null) {
   };
   for (const p of intent?.products || []) add(p);
   for (const m of String(question).matchAll(/\b([A-Z][A-Z0-9/-]{1,11})\s+(?:series|family|product line|ferrite|inductors?|resistors?|varistors?|capacitors?)\b/g)) add(m[1]);
-  for (const m of aeModelMentions(question)) add(m);
+  for (const m of seiModelMentions(question)) add(m);
   return out.filter((p) => !NOT_A_SERIES.has(keyOf(p)) && !PACKAGE_RE.test(p) && keyOf(p).length >= 2);
 }
 
@@ -87,14 +87,14 @@ export function buildCatalogFacts({ question = "", intent = null, profile = curr
   const out = { block: "", unknownReply: "", unknown: [], known: [] };
   // Opt-in per profile (SEI): its 134 documents are the whole indexed catalogue.
   if (!profile.unknownSeriesGuard && !profile.companyFacts) return out;
-  const docs = aeDocumentIndex(profile);
+  const docs = seiDocumentIndex(profile);
   if (!docs.length) return out;
   const lines = [];
 
   // 1) identity of every named series / part (or that it is not indexed)
   const identities = [];
   for (const name of namedProducts(question, intent)) {
-    const found = aeDocumentsForModel(name).docs;
+    const found = seiDocumentsForModel(name).docs;
     if (found.length) {
       out.known.push(name);
       identities.push(identityLine(name, found[0]));

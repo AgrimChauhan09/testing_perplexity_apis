@@ -429,6 +429,7 @@ export function validateRochesterAnswer(text = "", options = {}) {
       options.conversationState
     );
 
+  let keepTechnicalAnswer = false;
   if (options.parametricResearch) {
     out = repairParametricAnswerProse(out, {
       searchResults: options.searchResults,
@@ -439,6 +440,15 @@ export function validateRochesterAnswer(text = "", options = {}) {
         : null,
     });
   } else if (options.repairPartPresentation !== false && !policyInformationalTurn) {
+    // A technical question answered from web/datasheet evidence keeps its answer: the
+    // near-miss template ("not listed exactly … nearest catalogue line") is for stock/order
+    // turns. Replacing a filled spec answer with it threw the specs away.
+    keepTechnicalAnswer =
+      !isProcurementQuantityFollowUp(String(options.userQuery || "")) &&
+      !isStockOrPriceFollowUp(String(options.userQuery || "")) &&
+      String(out).trim().length >= 160 &&
+      /\d/.test(out) &&
+      (options.searchResults || []).some((r) => r?.ragPerplexityFallback);
     const requestedForNearMiss =
       extractPartCandidates(String(options.userQuery || ""), { max: 1 })[0] ||
       String(options.topicHint || "").trim();
@@ -446,7 +456,7 @@ export function validateRochesterAnswer(text = "", options = {}) {
       options.searchResults || [],
       requestedForNearMiss
     );
-    if (nearMissTurn) {
+    if (nearMissTurn && !keepTechnicalAnswer) {
       const substantialResearch =
         /##\s*Technical overview/i.test(out) &&
         String(out).length >= 400 &&
@@ -533,6 +543,7 @@ export function validateRochesterAnswer(text = "", options = {}) {
     }
   } else if (
     requestedPart &&
+    !keepTechnicalAnswer &&
     shouldReplaceWithNearMissEvidenceAnswer(
       out,
       options.searchResults,
@@ -552,6 +563,10 @@ export function validateRochesterAnswer(text = "", options = {}) {
   }
   }
 
+  if (keepTechnicalAnswer && requestedPart && evidenceMatch.listedPart && !evidenceMatch.exact &&
+      !String(out).includes(evidenceMatch.listedPart)) {
+    out = `${String(out).trim()}\n\nRochester's closest catalogue line is **${evidenceMatch.listedPart}**; confirm the full OPN before ordering.`;
+  }
   out = pruneHollowDatasheetSections(out);
   out = naturalizeAssistantVoice(out);
 

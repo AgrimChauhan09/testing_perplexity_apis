@@ -1,7 +1,7 @@
 /**
- * Company-neutral versions of the Advanced Energy grounding rules.
+ * Company-neutral versions of the Miller MMIC grounding rules.
  *
- * The AE rules in aeSearchConfig.js are written around power-supply datasheets
+ * The Miller rules in millerSearchConfig.js are written around power-supply datasheets
  * (MOPP ratings, convection derating, "Models and output ratings"). Rewriting
  * that text with a regex gave other companies an answer skeleton that does not
  * fit their catalogue, so each company keeps its own prompt and gets these
@@ -9,7 +9,7 @@
  */
 
 const CATALOGUE_SYNTHESIS_RULES =
-  "\nCATALOGUE RECORDS (when a result is labelled ROCHESTER CATALOGUE or OFFICIAL DATASHEET PDF):\n" +
+  "\nCATALOGUE RECORDS (when a result is labelled MILLER CATALOGUE or OFFICIAL DATASHEET PDF):\n" +
   "- The catalogue record is the primary source for OPN, SKU, description, manufacturer, package, pins, packaging, RoHS, stock, ECCN, MSL, HTS, and TLS360.\n" +
   "- Copy those values into ## Part details as an Attribute | Value table. Do not omit a published field.\n" +
   "- Name the datasheet PDF in the opening paragraph and under ## Datasheet and specifications as a markdown link.\n" +

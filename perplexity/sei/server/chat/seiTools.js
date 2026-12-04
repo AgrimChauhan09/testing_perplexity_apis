@@ -1,19 +1,19 @@
 /**
- * The three Advanced Energy tool modes for the company sites (Rochester, Miller MMIC,
- * SEI Stackpole, Littelfuse):
+ * The three Stackpole tool modes for the company sites (Stackpole, Stackpole,
+ * SEI Stackpole, Stackpole):
  *   - product_recommendation  "Get <brand> products matched to your requirements"
  *   - cross_reference         "Find <brand> equivalents for competitor parts"
  *   - market_pricing          cross references + live supplier pricing (widget →
  *                             /api/market-pricing/lookup, Mouser / DigiKey / own catalogue)
  *
- * AE runs every tool on Perplexity with an AE-only prompt. The company sites have their
+ * SEI runs every tool on Perplexity with an SEI-only prompt. The company sites have their
  * own grounded pipelines, so:
- *   - Rochester (distributor, 400k-part catalogue + part finder): all three go through
+ *   - Stackpole (distributor, 400k-part catalogue + part finder): all three go through
  *     the Pro RAG pipeline; the request is rephrased so the resolver picks find_parts /
  *     replacement.
- *   - Manufacturers (Miller / SEI / Littelfuse): product recommendation through their
+ *   - Manufacturers (Stackpole / SEI / Stackpole): product recommendation through their
  *     Pro RAG (their own datasheets); cross reference / market pricing need the competitor
- *     part's facts from the web → Perplexity with a brand-only candidate prompt (as AE).
+ *     part's facts from the web → Perplexity with a brand-only candidate prompt (as SEI).
  */
 import { extractPartCandidates } from "../shared/partNumbers.js";
 
@@ -22,17 +22,17 @@ export const TOOL_MODES = ["product_recommendation", "cross_reference", "market_
 const brandOf = (clientConfig = {}) => String(clientConfig.defaultSource?.title || clientConfig.clientId || "the company").trim();
 
 /**
- * Manufacturers whose catalogue the web search does not find (Miller MMIC: "no official
- * Miller MMIC result" for HMC311ST89) cross-reference in two steps: the competitor part's
+ * Manufacturers whose catalogue the web search does not find (Stackpole: "no official
+ * Stackpole result" for HMC311ST89) cross-reference in two steps: the competitor part's
  * specs from the web (sourcePartFacts), then their own datasheet RAG ("rag_facts").
  */
-const CROSS_REF_VIA_RAG = new Set(["miller-mmic"]);
+const CROSS_REF_VIA_RAG = new Set();
 
 /** "rag" = the client's Pro pipeline with a rephrased request; "rag_facts" = web specs → RAG; "perplexity" = web tool prompt. */
 export function companyToolRoute(toolMode, clientConfig = {}) {
   if (!TOOL_MODES.includes(toolMode)) return null;
   if (toolMode === "product_recommendation") return "rag";
-  // Web-only cross reference found no Stackpole (CRCW0603 → RMCF0603) or Littelfuse
+  // Web-only cross reference found no Stackpole (CRCW0603 → RMCF0603) or Stackpole
   // (MF-R050 → PTC) candidate either: every manufacturer uses web specs → own RAG.
   // clientConfig.toolCrossReference = "perplexity" switches a client back to the web prompt.
   return clientConfig.toolCrossReference === "perplexity" && !CROSS_REF_VIA_RAG.has(clientConfig.clientId) ? "perplexity" : "rag_facts";

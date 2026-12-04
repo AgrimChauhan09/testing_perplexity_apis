@@ -29,16 +29,16 @@ const nameOf = (c) => cell((c.page.seriesTitle || c.page.series || "").replace(/
  * Evidence for the writer: the best candidates' OWN datasheet chunks (one scoped search
  * per series, interleaved), so every "Met" row can be cited with its page.
  */
-export async function aeFinderEvidence(result, query = "", { perProduct = 3, products = 3 } = {}) {
+export async function lfFinderEvidence(result, query = "", { perProduct = 3, products = 3 } = {}) {
   const cands = [result?.best, ...(result?.ranked || [])].filter(Boolean).filter((c, i, a) => a.indexOf(c) === i && c.docs?.length).slice(0, products);
   if (!cands.length) return { rows: [], ms: 0, error: null };
   const t0 = Date.now();
   try {
-    const [{ searchDatasheetChunks }, { aeMilvusRowToSearchResult }] = await Promise.all([import(RAG_MILVUS_URL), import("./lfMilvusRag.js")]);
+    const [{ searchDatasheetChunks }, { lfMilvusRowToSearchResult }] = await Promise.all([import(RAG_MILVUS_URL), import("./lfMilvusRag.js")]);
     const lists = await Promise.all(
       cands.map((c) =>
         searchDatasheetChunks({ query, documentIds: c.docs.map((d) => d.sha256), topK: perProduct, target: currentRagProfile().milvusTarget })
-          .then((o) => (o.results || []).map(aeMilvusRowToSearchResult).map((r) => ({ ...r, title: `[${nameOf(c)}] ${r.title}` })))
+          .then((o) => (o.results || []).map(lfMilvusRowToSearchResult).map((r) => ({ ...r, title: `[${nameOf(c)}] ${r.title}` })))
           .catch(() => [])
       )
     );

@@ -1,13 +1,13 @@
 /**
  * Datasheet-RAG clients: one profile per manufacturer whose datasheets are
- * indexed in Milvus by perplexity/rochester/pipeline (v2 pipeline). The AE
- * stack (aeMilvusRag / aeConversation / aeIntentClassifier / aeSpecGrounding /
- * aeSources / aeSearchConfig prompts) is generic over this profile, so a new
+ * indexed in Milvus by perplexity/littelfuse/pipeline (v2 pipeline). The LF
+ * stack (lfMilvusRag / lfConversation / lfIntentClassifier / lfSpecGrounding /
+ * lfSources / lfSearchConfig prompts) is generic over this profile, so a new
  * manufacturer only needs an entry here + its crawler mapping + collection.
  *
  * The profile for the current request is set once (directlineMiddleware →
  * enterRagProfile) and read with currentRagProfile(); anything that runs
- * outside a request (tests, warm-up) gets the Advanced Energy profile, i.e.
+ * outside a request (tests, warm-up) gets the Littelfuse profile, i.e.
  * exactly the behaviour these modules had before.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -17,7 +17,7 @@ const mapping = (rel) => new URL(rel, import.meta.url);
 export const RAG_PROFILES = {
 
   // Littelfuse: existing client id litt_0259c6c4 (aliases littelfuse / littlefuse),
-  // 7,171 datasheets in Milvus littelfuse_datasheets_chunks (AE cluster).
+  // 7,171 datasheets in Milvus littelfuse_datasheets_chunks (LF cluster).
   littelfuse: {
     id: "littelfuse",
     clientId: "litt_0259c6c4",
@@ -53,16 +53,14 @@ export function enterRagProfile(profile) {
   if (profile) store.enterWith(profile);
 }
 
-/** The current request's profile; Advanced Energy outside a datasheet-RAG request. */
+/** The current request's profile; Littelfuse outside a datasheet-RAG request. */
 export function currentRagProfile() {
   return RAG_PROFILES.littelfuse;
 }
 
-/** Env knob with the profile prefix first, then the AE name (shared defaults). */
+/** Env knob with the profile prefix first, then the LF name (shared defaults). */
 export function profileEnv(name, fallback, profile = currentRagProfile(), env = process.env) {
   const own = env[`${profile.envPrefix}_${name}`];
   if (own != null && String(own).trim() !== "") return own;
-  const ae = env[`AE_${name}`];
-  if (ae != null && String(ae).trim() !== "") return ae;
   return fallback;
 }

@@ -1,4 +1,4 @@
-import { AE_DOMAINS } from "../prompts/millerSearchConfig.js";
+import { MILLER_DOMAINS } from "../prompts/millerSearchConfig.js";
 import { isAllowedDomain } from "../../../server/clientConfig.js";
 
 const DEFAULT_TAVILY_SEARCH_URL = "https://api.tavily.com/search";
@@ -8,7 +8,7 @@ export async function fetchTavilySearchResults({
   query,
   apiKey,
   searchUrl = DEFAULT_TAVILY_SEARCH_URL,
-  domains = AE_DOMAINS,
+  domains = MILLER_DOMAINS,
   maxResults = 10,
   fetchImpl = fetch,
 }) {
@@ -26,7 +26,7 @@ export async function fetchTavilySearchResults({
       search_depth: "advanced",
       chunks_per_source: 5,
       // Candidate discovery may use page text to identify a product URL, but
-      // downstream Rochester answers never treat this field as product truth.
+      // downstream Miller MMIC answers never treat this field as product truth.
       include_raw_content: "text",
     }),
     signal: AbortSignal.timeout(30_000),

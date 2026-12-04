@@ -1,6 +1,6 @@
 /**
- * Advanced Energy — structured spec retrieval + numeric grounding (generic for
- * every AE product, not tied to one series).
+ * Miller MMIC — structured spec retrieval + numeric grounding (generic for
+ * every Miller product, not tied to one series).
  *
  * 1. Structured table retrieval: for each product the turn is about, load ALL
  *    chunks of that product's own datasheet / technical reference (crawler
@@ -16,11 +16,11 @@
  *    must exist in the evidence the writer saw; comparison-table cells must
  *    exist in THAT product's evidence. Unsupported values are removed.
  *
- * Config: AE_GROUNDING (default on; "0" disables both the spec rows and the
- * guard), AE_GROUNDING_NOTE (default on: one line telling the user how many
- * values were removed), AE_SPEC_ROWS_TIMEOUT_MS (default 8000).
+ * Config: Miller_GROUNDING (default on; "0" disables both the spec rows and the
+ * guard), Miller_GROUNDING_NOTE (default on: one line telling the user how many
+ * values were removed), Miller_SPEC_ROWS_TIMEOUT_MS (default 8000).
  */
-import { aeDocumentsForModel } from "../intent/millerConversation.js";
+import { millerDocumentsForModel } from "../intent/millerConversation.js";
 import { currentRagProfile, profileEnv } from "../config/ragProfile.js";
 
 const RAG_MILVUS_URL = new URL("../milvus-lib/rag/milvus/searchMilvus.js", import.meta.url).href;
@@ -28,11 +28,11 @@ let modPromise = null;
 const milvusModule = () => (modPromise ||= import(RAG_MILVUS_URL));
 
 const off = (v) => /^(0|false|off|no)$/i.test(String(v ?? "").trim());
-export const aeGroundingEnabled = (env = process.env) => !off(env.AE_GROUNDING);
+export const millerGroundingEnabled = (env = process.env) => !off(env.MILLER_GROUNDING);
 const keyOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 /**
- * Miller MMIC (RF / microwave MMICs). Same shape as AE_SPEC_PARAMS; rows come
+ * Miller MMIC (RF / microwave MMICs). Same shape as Miller_SPEC_PARAMS; rows come
  * from "Parameters | Min. | Typ. | Max. | Units" tables (Docling), so a row
  * reads "Gain; Min.=18; Typ.=22; Units=dB" and keeps its column.
  */
@@ -84,14 +84,14 @@ const defaultComparisonFor = (profile = currentRagProfile()) =>
 const STOP = new Set(
   ("what which with between compare comparison versus difference differences about does have their there these those than " +
     "from into this that same give show tell need want list both each other model models series product products supply supplies " +
-    "power advanced energy miller mmic die chip part parts datasheet data sheet spec specs specification specifications value values please also more better " +
+    "power miller miller mmic die chip part parts datasheet data sheet spec specs specification specifications value values please also more better " +
     "best which should would could typical maximum minimum rated how much many does both time times rating ratings option options " +
     "variant variants including include across various condition conditions every each " +
     "version versions unit units type types feature features detail details information info explain tell").split(" ")
 );
 
 /** Parameter families the question asks about (+ ad-hoc query terms). */
-export function detectAeSpecParams(query = "", { products = [], comparison = false } = {}) {
+export function detectMillerSpecParams(query = "", { products = [], comparison = false } = {}) {
   let q = String(query || "");
   for (const p of products) q = q.replace(new RegExp(String(p).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), " ");
   const PARAMS = specParamsFor();
@@ -128,7 +128,7 @@ function productPrefix(product) {
   return (String(product).match(/[A-Za-z]{2,}/) || [""])[0].toUpperCase();
 }
 
-/** Label names a different AE model ("SLE06 05 3B01" inside the LPP300 datasheet). */
+/** Label names a different Miller model ("SLE06 05 3B01" inside the LPP300 datasheet). */
 function labelNamesForeignModel(label, product) {
   const own = productPrefix(product);
   const ownNum = (String(product).match(/\d{2,}/) || [""])[0];
@@ -334,7 +334,7 @@ function specRowsFromChunk(text = "", { carryHeader = null, carryLabel = "" } = 
   return { header, rows: out, lastHeader: colHeader, lastLabel: prevLabel };
 }
 
-/** Header carry / label-less sub-rows: Miller and SEI only (AE output unchanged). */
+/** Header carry / label-less sub-rows: Miller and MILLER only (Miller output unchanged). */
 function carryAware(colHeader) {
   return Boolean(colHeader) && true;
 }
@@ -351,7 +351,7 @@ function pageOf(meta = {}) {
  * @param chunks rows in milvusRowToChunkRow shape ({ text, metadata })
  * @param docInfo Map documentId → { title, typeKey }
  */
-export function selectAeSpecRows(chunks = [], params = [], { product = "", docInfo = new Map(), perParam = 4, strongOnly = false } = {}) {
+export function selectMillerSpecRows(chunks = [], params = [], { product = "", docInfo = new Map(), perParam = 4, strongOnly = false } = {}) {
   const byParam = new Map(params.map((p) => [p.id, []]));
   const productKey = keyOf(product);
   // Document order, so a table continued in the next chunk inherits its header.
@@ -451,7 +451,7 @@ export function selectAeSpecRows(chunks = [], params = [], { product = "", docIn
       variantKeys.add(k);
       return true;
     }).slice(0, 16);
-    // SEI: every row of the asked part (each TCR / range sub-row) is kept.
+    // MILLER: every row of the asked part (each TCR / range sub-row) is kept.
     // A header-less part row (table continued in the next chunk) counts only on a
     // page where a headed row of the same part matched this parameter — the
     // part's tape / land-pattern rows elsewhere are not its electrical rows.
@@ -604,7 +604,7 @@ function productsNamedIn(text, products) {
  */
 
 // Temperatures (°C) as their own set: "150" may be in the documents as "150 seconds",
-// which must not ground "-55 °C to +150 °C" (SEI RGC eval: real range -55 to 155 °C).
+// which must not ground "-55 °C to +150 °C" (MILLER RGC eval: real range -55 to 155 °C).
 const TEMP_RANGE_RE = /([-+−]?\d+(?:\.\d+)?)\s*(?:[°º]\s*C)?\s*(?:to|~|…|–|-)\s*([-+−]?\d+(?:\.\d+)?)\s*[°º]\s*C/g;
 const TEMP_ONE_RE = /([-+−]?\d+(?:\.\d+)?)\s*[°º]\s*C/g;
 const tempKey = (v) => String(Number(String(v).replace("−", "-").replace(/^\+/, "")));
@@ -616,7 +616,7 @@ function temperatureValues(text = "") {
   return out;
 }
 
-export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows = [], products = [], specByProduct = null, question = "", undocumentedFeature = false, trustedText = "" } = {}) {
+export function verifyMillerAnswerGrounding(answer = "", { evidenceText = "", rows = [], products = [], specByProduct = null, question = "", undocumentedFeature = false, trustedText = "" } = {}) {
   let text = String(answer || "");
   if (!text.trim()) return { text, removed: [] };
   // No document row for the asked feature: absence is not a "does not support".
@@ -636,7 +636,7 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
     .replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, " ");
   const askedNums = numbersIn(conditionText);
   // Competitor cross reference: the competitor's own values (12 V, 150 W …) appear next to an
-  // AE product in every comparison sentence / row — they are not "another AE product's" numbers.
+  // Miller product in every comparison sentence / row — they are not "another Miller product's" numbers.
   const trusted = numbersIn(trustedText);
   const allTemps = temperatureValues([evidenceText, question, ...(rows || []).map((r) => r.snippet || "")].join("\n"));
   const badTemps = (u) => [...temperatureValues(u)].filter((v) => !allTemps.has(v));
@@ -645,13 +645,13 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
   for (const m of `${question} ${products.join(" ")}`.matchAll(/\d+(?:\.\d+)?/g)) all.add(String(Number(m[0])));
   const perProduct = products.length ? productNumberSets(products, rows, specByProduct) : new Map();
   const perProductLines = products.length ? productEvidenceLines(products, rows, specByProduct) : new Map();
-  const askedConds = detectAeConditions(question);
-  // Numbers that act as an asked CONDITION. AE: every number of the question
+  const askedConds = detectMillerConditions(question);
+  // Numbers that act as an asked CONDITION. Miller: every number of the question
   // ("at 50% load"). RF parts: a frequency band in the question ("LNA for 2-18
   // GHz") is a selection range, not a test condition — gain / NF / band live in
   // different table rows, so co-occurrence would drop correct values. Only
   // real conditions (temperature, voltage, load) count there.
-  // SEI: size codes ("0603", "2512") are part identities, not conditions — same rule.
+  // MILLER: size codes ("0603", "2512") are part identities, not conditions — same rule.
   const condNums = (new Set(askedConds.map((c) => c.num).filter(Boolean)));
   const sameCond = (a, b) => a.kind === b.kind && (a.num ? a.num === b.num : a.word === b.word);
   const removed = [];
@@ -680,7 +680,7 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
       }
       let changed = false;
       // Conditions the row label puts on its cells ("Output current at 240 VAC (convection)").
-      const rowConds = askedConds.length ? detectAeConditions(cells[0]).filter((c) => askedConds.some((a) => sameCond(a, c))) : [];
+      const rowConds = askedConds.length ? detectMillerConditions(cells[0]).filter((c) => askedConds.some((a) => sameCond(a, c))) : [];
       const fixed = cells.map((cell, i) => {
         const nums = checkedNumbers(cell).filter((n) => !askedNums.has(n));
         if (!nums.length && !badTemps(cell).length) return cell;
@@ -755,9 +755,9 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
     cleaned.push(out[i]);
   }
   let result = cleaned.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
-  // The note reads like an internal tool to users — opt-in only (AE_GROUNDING_NOTE=1);
-  // what was removed is logged by the caller ("[AE grounding]").
-  if (removed.length && /^(1|true|on|yes)$/i.test(String(process.env.AE_GROUNDING_NOTE ?? "").trim())) {
+  // The note reads like an internal tool to users — opt-in only (Miller_GROUNDING_NOTE=1);
+  // what was removed is logged by the caller ("[Miller grounding]").
+  if (removed.length && /^(1|true|on|yes)$/i.test(String(process.env.MILLER_GROUNDING_NOTE ?? "").trim())) {
     result += `\n\n> Grounding check: ${removed.length} value${removed.length > 1 ? "s" : ""} not supported by the retrieved ${currentRagProfile().brand} documents ${removed.length > 1 ? "were" : "was"} removed.`;
   }
   return { text: tail ? `${result}\n${tail}` : result, removed };
@@ -785,14 +785,14 @@ async function loadDocRows(ids) {
  * Model rows: table lines that name the exact model ("TR30", not "TR300" / "TR30H"),
  * with the table header. Some extracted tables merge cells ("± 200 TR30 TO-220 30
  * 2.25 420"), so the parameter matcher misses the model's own values; the writer
- * gets the raw line and the header order instead (SEI TR comparison eval, 2026-11-25).
+ * gets the raw line and the header order instead (MILLER TR comparison eval, 2026-11-25).
  * Only for a model that is not itself the series name.
  */
 const MODEL_ROW_PARAM = { id: "model_row", label: "Model row (values in the order of the table header)", adhoc: true };
 function modelRowsFor(chunks = [], product = "", docInfo = new Map()) {
   const name = String(product || "").trim();
   if (!/\d/.test(name) || name.length < 3) return [];
-  const series = aeDocumentsForModel(name).docs.map((d) => keyOf(d.series));
+  const series = millerDocumentsForModel(name).docs.map((d) => keyOf(d.series));
   if (series.includes(keyOf(name))) return [];
   const esc = name.replace(/[.*+?^${}()|[\]\\/-]/g, (c) => "\\" + c);
   const re = new RegExp(`(?:^|[^A-Za-z0-9])${esc}(?![A-Za-z0-9])`, "i");
@@ -832,8 +832,8 @@ function modelRowsFor(chunks = [], product = "", docInfo = new Map()) {
 }
 
 /** The product's own spec documents: datasheet + technical reference first. */
-function aeSpecDocuments(product) {
-  const docs = aeDocumentsForModel(product).docs.filter((d) => d.sha256);
+function millerSpecDocuments(product) {
+  const docs = millerDocumentsForModel(product).docs.filter((d) => d.sha256);
   const primary = docs.filter((d) => ["datasheet", "technicalreference"].includes(d.typeKey));
   return (primary.length ? primary : docs).slice(0, 4);
 }
@@ -842,24 +842,24 @@ function aeSpecDocuments(product) {
  * Structured spec rows for each product.
  * @returns {Promise<{ params, explicit, products: Map<product, { docs, rows: Map<paramId, row[]>, conflicts }> } | null>}
  */
-export async function loadAeSpecRows(products = [], query = "", { comparison = false, timeoutMs = Number(process.env.AE_SPEC_ROWS_TIMEOUT_MS || 8_000) } = {}) {
+export async function loadMillerSpecRows(products = [], query = "", { comparison = false, timeoutMs = Number(process.env.MILLER_SPEC_ROWS_TIMEOUT_MS || 8_000) } = {}) {
   const maxProducts = Number(profileEnv("SPEC_MAX_PRODUCTS", (3))) || 3;
   const list = [...new Set(products.map((p) => String(p || "").trim()).filter(Boolean))].slice(0, maxProducts);
   if (!list.length) return null;
-  const { params, explicit } = detectAeSpecParams(query, { products: list, comparison });
+  const { params, explicit } = detectMillerSpecParams(query, { products: list, comparison });
   if (!params.length) return null;
   const t0 = Date.now();
   const work = (async () => {
     const out = new Map();
     for (const product of list) {
-      const docs = aeSpecDocuments(product);
+      const docs = millerSpecDocuments(product);
       if (!docs.length) {
         out.set(product, { docs: [], rows: new Map(), conflicts: [] });
         continue;
       }
       const docInfo = new Map(docs.map((d) => [d.sha256, { title: d.documentTitle || `${product} ${d.typeKey}`, typeKey: d.typeKey }]));
       const chunks = await loadDocRows(docs.map((d) => d.sha256));
-      const rows = selectAeSpecRows(chunks, params, { product, docInfo, perParam: explicit ? 5 : 3, strongOnly: !explicit });
+      const rows = selectMillerSpecRows(chunks, params, { product, docInfo, perParam: explicit ? 5 : 3, strongOnly: !explicit });
       const own = modelRowsFor(chunks, product, docInfo);
       if (own.length) rows.set(MODEL_ROW_PARAM.id, own);
       out.set(product, { docs, rows, conflicts: findConflicts(rows) });
@@ -871,7 +871,7 @@ export async function loadAeSpecRows(products = [], query = "", { comparison = f
     const counts = Object.fromEntries([...map].map(([p, v]) => [p, [...v.rows.values()].reduce((s, l) => s + l.length, 0)]));
     console.info(`[${currentRagProfile().logTag} spec rows] ` + JSON.stringify({ products: list, params: params.map((p) => p.id), rows: counts, ms: Date.now() - t0 }));
     const withModel = [...map.values()].some((v) => v.rows.get(MODEL_ROW_PARAM.id)?.length) ? [MODEL_ROW_PARAM, ...params] : params;
-    return { params: withModel, explicit, products: map, conditions: detectAeConditions(query) };
+    return { params: withModel, explicit, products: map, conditions: detectMillerConditions(query) };
   } catch (err) {
     console.warn(`[${currentRagProfile().logTag} spec rows] failed:`, err?.message || err);
     return null;
@@ -881,7 +881,7 @@ export async function loadAeSpecRows(products = [], query = "", { comparison = f
 const CONDITION = /\b(?:I\s?O\s*=|V\s?IN|condition|% load|load step|@\s*\d|\d+\s*%\s*(?:load|IO))/i;
 
 /** An explicitly asked parameter with no row in ANY product's documents ("PMBus" on LPP300). */
-export function aeSpecRowsMissing(spec) {
+export function millerSpecRowsMissing(spec) {
   if (!spec?.explicit || !spec.products?.size) return false;
   const asked = spec.params.filter((p) => !p.adhoc);
   return asked.length > 0 && [...spec.products.values()].every((e) => e.docs.length && asked.every((p) => !(e.rows.get(p.id) || []).length));
@@ -929,7 +929,7 @@ const CONDITION_WORDS = [
 ];
 
 /** Conditions named in the question: input voltages, load %, temperature, cooling. */
-function detectAeConditions(query = "") {
+function detectMillerConditions(query = "") {
   const q = String(query || "");
   const out = [];
   for (const m of q.matchAll(/(\d{2,3}(?:\.\d+)?)\s*(V(?:AC|DC|ac|dc)?|volts?)\b/g)) out.push({ kind: "voltage", num: String(Number(m[1])), label: `${m[1]} ${/dc/i.test(m[2]) ? "VDC" : "VAC"}` });
@@ -941,7 +941,7 @@ function detectAeConditions(query = "") {
 }
 
 /** Evidence block placed BEFORE the numbered search results. */
-export function formatAeSpecRowsBlock(spec, { maxChars = Number(process.env.AE_SPEC_BLOCK_CHARS || 20_000) } = {}) {
+export function formatMillerSpecRowsBlock(spec, { maxChars = Number(process.env.MILLER_SPEC_BLOCK_CHARS || 20_000) } = {}) {
   if (!spec?.products?.size) return "";
   const products = [...spec.products.keys()];
   const used = spec.params.filter((p) => products.some((pr) => spec.products.get(pr).rows.get(p.id)?.length));

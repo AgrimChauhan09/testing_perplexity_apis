@@ -1,6 +1,6 @@
 
 import { extractPartCandidates } from "../shared/partNumbers.js";
-import { aeDocumentIndex, aeDocumentsForModel } from "../intent/lfConversation.js";
+import { lfDocumentIndex, lfDocumentsForModel } from "../intent/lfConversation.js";
 import { currentRagProfile, profileEnv } from "../config/ragProfile.js";
 import { cleanLittelfuseDocName, isArchivedLittelfuseCopy, isJunkLittelfuseDoc, liveLittelfuseUrl } from "./lfUrls.js";
 
@@ -12,11 +12,11 @@ function milvusModule() {
   return modPromise;
 }
 
-export const AE_RETRIEVAL_MODES = ["milvus_rag", "web"];
+export const LF_RETRIEVAL_MODES = ["milvus_rag", "web"];
 
-export function resolveAeRetrievalMode(requestPayload = {}, env = process.env) {
+export function resolveLfRetrievalMode(requestPayload = {}, env = process.env) {
   const raw = String(
-    requestPayload.ae_retrieval_mode ?? requestPayload.retrieval_mode ?? requestPayload.rochester_retrieval_mode ?? env.AE_RETRIEVAL_MODE ?? "milvus_rag"
+    requestPayload.retrieval_mode ?? env.LITTELFUSE_RETRIEVAL_MODE ?? "milvus_rag"
   )
     .trim()
     .toLowerCase();
@@ -25,13 +25,13 @@ export function resolveAeRetrievalMode(requestPayload = {}, env = process.env) {
 }
 
 /**
- * AE model names are often typed with a space ("LCM 300", "NCF 425"); the
+ * LF model names are often typed with a space ("LCM 300", "NCF 425"); the
  * datasheets print them joined. Join letter-prefix + number pairs so BM25 and
  * the MPN filter see the real token.
  */
-export function normalizeAeQuery(query = "") {
+export function normalizeLfQuery(query = "") {
   const original = String(query).replace(/\s+/g, " ").trim();
-  const joined = joinAeModelNames(original);
+  const joined = joinLfModelNames(original);
   if (joined === original) return original;
   // Keep the user's wording (datasheets print "Trek 610E" spaced too) and add
   // the joined model tokens so BM25 / the MPN filter can match either form.
@@ -43,7 +43,7 @@ export function normalizeAeQuery(query = "") {
   return extra.length ? `${original} ${[...new Set(extra)].join(" ")}` : original;
 }
 
-function joinAeModelNames(query = "") {
+function joinLfModelNames(query = "") {
   return String(query)
     // Not when the number continues ("Trek 20/20C-HS", "IGA 6/23", "5.2").
     .replace(/\b([A-Za-z]{2,6})[\s-]+(\d{2,5}[A-Za-z]{0,3})\b(?![/.\d-])/g, (m, a, b, off, str) => {
@@ -59,19 +59,19 @@ function joinAeModelNames(query = "") {
     .trim();
 }
 
-// Series names of the ingested AE datasheets (crawler mapping) → exact match
+// Series names of the ingested LF datasheets (crawler mapping) → exact match
 // against the query's words: "TREK 20/20C-HS" → "Trek 20/20C-HS".
-// One index per RAG profile (AE series names, Miller part numbers …).
+// One index per RAG profile (LF series names, Littelfuse part numbers …).
 const BRANDS = /^(trek|ultravolt|impac|mikron|luxtron|thyro)\s+/i;
 const keyOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 const seriesIndexes = new Map();
-function aeSeriesIndex(profile = currentRagProfile()) {
+function lfSeriesIndex(profile = currentRagProfile()) {
   let seriesIndex = seriesIndexes.get(profile.id);
   if (seriesIndex) return seriesIndex;
   seriesIndex = new Map();
   try {
     // Crawler mapping when present, else the Milvus-built document index (deploy).
-    const rows = aeDocumentIndex(profile);
+    const rows = lfDocumentIndex(profile);
     // Not loaded yet (Milvus index still warming): do not cache an empty index.
     if (rows.length) seriesIndexes.set(profile.id, seriesIndex);
     for (const r of rows) {
@@ -85,7 +85,7 @@ function aeSeriesIndex(profile = currentRagProfile()) {
       add(keyOf(name.replace(BRANDS, ""))); // "610E" for "Trek 610E"
       add(keyOf(name.replace(/\s+series\b.*$/i, ""))); // "Impac IGA 6/23"
       add(keyOf(name.replace(BRANDS, "").replace(/\s+series\b.*$/i, ""))); // "IGA 6/23"
-      // SEI: digit-less catalogue series ("CSR", "RMCF", "RNCP") of every shared
+      // LITTELFUSE: digit-less catalogue series ("CSR", "RMCF", "RNCP") of every shared
       // PDF. 3+ characters only — 2-letter keys ("tr", "sm") would match words.
       for (const s of Array.isArray(r.allSeries) ? r.allSeries : []) {
         const k = keyOf(s);
@@ -109,8 +109,8 @@ function numericRatingAt(words, i, n) {
 }
 
 /** Catalogue series named in the query (1-4 consecutive words joined), longest match. */
-export function aeCatalogSeries(query = "") {
-  const index = aeSeriesIndex();
+export function lfCatalogSeries(query = "") {
+  const index = lfSeriesIndex();
   if (!index.size) return "";
   const words = String(query).split(/\s+/).map(keyOf).filter(Boolean);
   let best = "";
@@ -149,10 +149,10 @@ export function aeCatalogSeries(query = "") {
 }
 
 /** A series name from the query ("LCM300", "MINT1275", "NCF425"), if any. */
-export function aeRequestedSeries(query = "") {
-  const fromCatalog = aeCatalogSeries(query);
+export function lfRequestedSeries(query = "") {
+  const fromCatalog = lfCatalogSeries(query);
   if (fromCatalog) return fromCatalog;
-  const q = normalizeAeQuery(query);
+  const q = normalizeLfQuery(query);
   // Standards / ratings look like model names ("IP67", "EN55032", "UL60950").
   const notSeries = /^(IP|IEC|EN|UL|CSA|MIL|VITA|ISO|CISPR|FCC|CE|RS|USB|PMBUS|DC|AC|AWG|TUV|CB|SEMI|STD|DO|RTCA|IPC|ROHS|REACH|ANSI|ETSI|NEMA)[-\s]?(STD)?[-\s]?\d/i;
   for (const m of q.matchAll(/\b([A-Z]{2,6}\d{2,5}[A-Z]{0,3})\b/g)) {
@@ -186,10 +186,10 @@ export function isSiteRoot(url = "") {
   }
 }
 
-// manufacturer_key of the non-datasheet AE rows (see buildAeSiteDocs.js).
-export const AE_SITE_KEY = "advanced_energy_site";
-export const AE_EOL_KEY = "advanced_energy_eol";
-const AE_SITE_KEYS = new Set([AE_SITE_KEY, AE_EOL_KEY, "advanced_energy_product_page"]);
+// manufacturer_key of the non-datasheet LF rows (see buildLfSiteDocs.js).
+export const LF_SITE_KEY = "littelfuse_site";
+export const LF_EOL_KEY = "littelfuse_eol";
+const LF_SITE_KEYS = new Set([LF_SITE_KEY, LF_EOL_KEY, "littelfuse_product_page"]);
 
 /**
  * Support / policy / company questions (warranty, terms, RMA / repair, ordering,
@@ -197,42 +197,42 @@ const AE_SITE_KEYS = new Set([AE_SITE_KEY, AE_EOL_KEY, "advanced_energy_product_
  * Product spec words that look similar ("return loss", "delivers 300 W", UL / CE
  * certification, the TREK / TEGAM product brands) are not policy.
  */
-export const AE_POLICY_QUESTION_RE =
-  /\b(?:warrant\w*|guarantee\w*|terms?\s+(?:and|&)\s+conditions|t\s*&\s*c|terms\s+of\s+(?:sale|purchase|use|service)|conditions\s+of\s+(?:sale|purchase|supply)|returns?\s+(?:policy|process|material)|return\s+(?:a|my|the)\s+\w+|rma|repairs?|repair\s+services?|refurbish\w*|calibration\s+(?:service|program|plan)s?|service\s+(?:plans?|cent(?:er|re)s?|contracts?|requests?|locations?|offerings?)|field\s+service|total\s+service\s+plan|trade[-\s]?in|used\s+equipment|retrofit\w*|upgrades?\s+(?:service|program)|shipping|payment\s+terms|invoic\w*|order(?:ing)?\s+(?:support|process|status|online)|online\s+order\w*|how\s+(?:to|do\s+i|can\s+i)\s+(?:buy|order|purchase)|buy\s+online|online\s+store|authori[sz]ed\s+distributors?|sales\s+(?:office|contact|representative|rep)s?|technical\s+support|tech\s+support|customer\s+(?:support|service|experience)|contact\s+(?:ae|advanced\s+energy|support|sales)|privacy|personal\s+data|gdpr|cookies?\s+policy|code\s+of\s+(?:conduct|ethics|ethical\s+conduct)|ethic(?:s|al)\b|supplier\s+code|slavery|human\s+trafficking|conflict\s+minerals?|responsible\s+minerals?|ehs\b|environmental,?\s+health|sustainab\w*|esg\b|carbon\s+(?:neutral|footprint|emissions?)|quality\s+(?:policy|management|system|assurance|manual)|corporate\s+quality|iso\s*-?\s*(?:9001|13485|14001|45001|17025)|iso\s+(?:certif\w*|accredit\w*)|decontaminat\w*|tolerance\s+conformity|decision\s+rules?|eol\s+(?:policy|process|program|notice|notification)s?|end[-\s]of[-\s]life\s+(?:policy|process|program|support|notice|notification)s?|last[-\s]time[-\s]buy\s+(?:policy|process|program)|acquisitions?|acquired\s+(?:companies|brands|technolog\w*)|headquarter\w*|leadership\s+team|\bceo\b|careers?|job\s+openings?|trademarks?|company\s+(?:history|overview|profile|information)|about\s+(?:ae|advanced\s+energy)|who\s+is\s+advanced\s+energy|when\s+was\s+advanced\s+energy)\b/i;
+export const LF_POLICY_QUESTION_RE =
+  /\b(?:warrant\w*|guarantee\w*|terms?\s+(?:and|&)\s+conditions|t\s*&\s*c|terms\s+of\s+(?:sale|purchase|use|service)|conditions\s+of\s+(?:sale|purchase|supply)|returns?\s+(?:policy|process|material)|return\s+(?:a|my|the)\s+\w+|rma|repairs?|repair\s+services?|refurbish\w*|calibration\s+(?:service|program|plan)s?|service\s+(?:plans?|cent(?:er|re)s?|contracts?|requests?|locations?|offerings?)|field\s+service|total\s+service\s+plan|trade[-\s]?in|used\s+equipment|retrofit\w*|upgrades?\s+(?:service|program)|shipping|payment\s+terms|invoic\w*|order(?:ing)?\s+(?:support|process|status|online)|online\s+order\w*|how\s+(?:to|do\s+i|can\s+i)\s+(?:buy|order|purchase)|buy\s+online|online\s+store|authori[sz]ed\s+distributors?|sales\s+(?:office|contact|representative|rep)s?|technical\s+support|tech\s+support|customer\s+(?:support|service|experience)|contact\s+(?:littelfuse|advanced\s+energy|support|sales)|privacy|personal\s+data|gdpr|cookies?\s+policy|code\s+of\s+(?:conduct|ethics|ethical\s+conduct)|ethic(?:s|al)\b|supplier\s+code|slavery|human\s+trafficking|conflict\s+minerals?|responsible\s+minerals?|ehs\b|environmental,?\s+health|sustainab\w*|esg\b|carbon\s+(?:neutral|footprint|emissions?)|quality\s+(?:policy|management|system|assurance|manual)|corporate\s+quality|iso\s*-?\s*(?:9001|13485|14001|45001|17025)|iso\s+(?:certif\w*|accredit\w*)|decontaminat\w*|tolerance\s+conformity|decision\s+rules?|eol\s+(?:policy|process|program|notice|notification)s?|end[-\s]of[-\s]life\s+(?:policy|process|program|support|notice|notification)s?|last[-\s]time[-\s]buy\s+(?:policy|process|program)|acquisitions?|acquired\s+(?:companies|brands|technolog\w*)|headquarter\w*|leadership\s+team|\bceo\b|careers?|job\s+openings?|trademarks?|company\s+(?:history|overview|profile|information)|about\s+(?:littelfuse|advanced\s+energy)|who\s+is\s+advanced\s+energy|when\s+was\s+advanced\s+energy)\b/i;
 
 // Contact / sales / samples / support hours / where to buy — only the support pages
 // answer these ("24/5 live chat", "Find a Partner", "Online Order Support"); the
 // datasheet footers gave an e-mail and the writer listed five unrelated PDFs.
-export const AE_CONTACT_QUESTION_RE =
-  /\b(?:samples?|talk\s+(?:to|with)\s+(?:sales|someone|somebody|a\s+(?:person|human)|an?\s+(?:expert|engineer|representative|agent))|speak\s+(?:to|with)\s+(?:sales|someone|somebody|an?\s+\w+)|contact\w*|get\s+in\s+touch|reach\s+(?:ae|advanced\s+energy|sales|support|someone|you)|phone\s+(?:number|support)|e-?mail\s+(?:address|support)|live\s+chat|chat\s+support|support\s+(?:hours|available|availability)|(?:what|which)\s+hours|business\s+hours|opening\s+hours|24\s*[x×/*]\s*[57]|(?:request|get|need)\s+(?:a\s+)?quot(?:e|ation)|rfq|where\s+(?:can\s+i|to|do\s+i|should\s+i)\s+(?:buy|purchase|order)|distributors?|partners?\s+(?:and|&)\s+distributors|buy\s+(?:directly|direct|online|from\s+(?:ae|advanced\s+energy))|purchase\s+(?:directly|online))\b|\b(?:buy|purchase|order)\b[^?]{0,50}\b(?:online|directly|direct\s+from)\b|\bonline\s+store\b/i;
+export const LF_CONTACT_QUESTION_RE =
+  /\b(?:samples?|talk\s+(?:to|with)\s+(?:sales|someone|somebody|a\s+(?:person|human)|an?\s+(?:expert|engineer|representative|agent))|speak\s+(?:to|with)\s+(?:sales|someone|somebody|an?\s+\w+)|contact\w*|get\s+in\s+touch|reach\s+(?:littelfuse|advanced\s+energy|sales|support|someone|you)|phone\s+(?:number|support)|e-?mail\s+(?:address|support)|live\s+chat|chat\s+support|support\s+(?:hours|available|availability)|(?:what|which)\s+hours|business\s+hours|opening\s+hours|24\s*[x×/*]\s*[57]|(?:request|get|need)\s+(?:a\s+)?quot(?:e|ation)|rfq|where\s+(?:can\s+i|to|do\s+i|should\s+i)\s+(?:buy|purchase|order)|distributors?|partners?\s+(?:and|&)\s+distributors|buy\s+(?:directly|direct|online|from\s+(?:littelfuse|advanced\s+energy))|purchase\s+(?:directly|online))\b|\b(?:buy|purchase|order)\b[^?]{0,50}\b(?:online|directly|direct\s+from)\b|\bonline\s+store\b/i;
 
-// Overview / theory questions with no model number: what AE offers, product types and
+// Overview / theory questions with no model number: what LF offers, product types and
 // families, applications and industries, standard vs custom, OCP / M-CRPS concepts …
-// The product-category, application and support pages (crawl_ae_site.py --sitemap)
+// The product-category, application and support pages (crawl_littelfuse_site.py --sitemap)
 // answer them; the datasheet search alone returned unrelated sheets.
-const AE_OVERVIEW_RE =
-  /\b(?:what|which)\b[^?]{0,60}\b(?:types?|kinds?|categor(?:y|ies)|products?|solutions?|services?|families|portfolio|technolog(?:y|ies)|offer\w*|provide\w*|supports?|makes?|manufactur\w*|sells?)\b|\bhow\s+(?:does|is|can|do)\s+(?:ae|advanced\s+energy)\b|\b(?:ae|advanced\s+energy)(?:['’]s)?\s+(?:offer\w*|solutions?|products?|portfolio|support\w*|involvement|capabilit\w*)\b|\bapplications?\b|\bindustr(?:y|ies)\b|\bmanufacturing\b|\bmarkets?\b|\bdifference\s+between\b[^?]{0,60}\b(?:standard|custom|configurable|modular|rack)\b|\bwhat\s+(?:is|are)\s+(?:an?\s+|the\s+)?(?:m-?crps|crps|ocp|orv3|open\s+rack|configurable|modular|custom|modified)\b|\bdocumentation\b|\bdocuments?\s+(?:are\s+)?(?:available|exist)\b|\bsupport\s+services\b|\bpower\s+range\b/i;
+const LF_OVERVIEW_RE =
+  /\b(?:what|which)\b[^?]{0,60}\b(?:types?|kinds?|categor(?:y|ies)|products?|solutions?|services?|families|portfolio|technolog(?:y|ies)|offer\w*|provide\w*|supports?|makes?|manufactur\w*|sells?)\b|\bhow\s+(?:does|is|can|do)\s+(?:littelfuse|advanced\s+energy)\b|\b(?:littelfuse|advanced\s+energy)(?:['’]s)?\s+(?:offer\w*|solutions?|products?|portfolio|support\w*|involvement|capabilit\w*)\b|\bapplications?\b|\bindustr(?:y|ies)\b|\bmanufacturing\b|\bmarkets?\b|\bdifference\s+between\b[^?]{0,60}\b(?:standard|custom|configurable|modular|rack)\b|\bwhat\s+(?:is|are)\s+(?:an?\s+|the\s+)?(?:m-?crps|crps|ocp|orv3|open\s+rack|configurable|modular|custom|modified)\b|\bdocumentation\b|\bdocuments?\s+(?:are\s+)?(?:available|exist)\b|\bsupport\s+services\b|\bpower\s+range\b/i;
 
 /**
- * "policy" (support / terms / contact), "overview" (what AE offers, applications,
+ * "policy" (support / terms / contact), "overview" (what LF offers, applications,
  * product types — no model named), or "" (product / technical question).
  */
-export function aeSiteQuestionKind(query = "", intent = null) {
+export function lfSiteQuestionKind(query = "", intent = null) {
   const q = String(query || "");
-  if (isAePolicyQuestion(q, intent) || (AE_CONTACT_QUESTION_RE.test(q) && !["pinout", "comparison", "troubleshooting"].includes(intent?.intent))) return "policy";
-  const named = (intent?.products || []).filter(Boolean).length || aeRequestedSeries(q);
-  // "How should a customer handle an end-of-life AE product?" (no model) — EOL support page;
-  // a named model goes to the EOL table lookup (aeEolLookup.js) before this.
+  if (isLfPolicyQuestion(q, intent) || (LF_CONTACT_QUESTION_RE.test(q) && !["pinout", "comparison", "troubleshooting"].includes(intent?.intent))) return "policy";
+  const named = (intent?.products || []).filter(Boolean).length || lfRequestedSeries(q);
+  // "How should a customer handle an end-of-life LF product?" (no model) — EOL support page;
+  // a named model goes to the EOL table lookup (lfEolLookup.js) before this.
   if (!named && /\bend[-\s]of[-\s]life\b|\beol\b|\bdiscontinued\b|\bobsolete\b|\blast[-\s]time[-\s]buy\b|\bltb\b/i.test(q)) return "policy";
-  if (!named && AE_OVERVIEW_RE.test(q) && !["pinout", "comparison", "troubleshooting", "recommendation"].includes(intent?.intent)) return "overview";
+  if (!named && LF_OVERVIEW_RE.test(q) && !["pinout", "comparison", "troubleshooting", "recommendation"].includes(intent?.intent)) return "overview";
   return "";
 }
 
 // manufacturer_key of the category / application / support pages and the series pages
-export const AE_PAGE_KEYS = [AE_SITE_KEY, "advanced_energy_product_page"];
+export const LF_PAGE_KEYS = [LF_SITE_KEY, "littelfuse_product_page"];
 
 /** Query wording the pages use: "24x5" → "24/5 live chat", "sample" → sales support. */
-export function expandAeSiteQuery(q = "") {
+export function expandLfSiteQuery(q = "") {
   let s = String(q || "");
   if (/\b24\s*[x×*]\s*([57])\b/i.test(s)) s += " 24/5 live chat support hours technical support team";
   if (/\bsamples?\b|\btalk\s+to\s+sales|\bsales\b/i.test(s)) s += " sales technical support contact find a partner distributors";
@@ -243,48 +243,48 @@ export function expandAeSiteQuery(q = "") {
 
 // Per-product UL / CSA / TUV / CB certificates, REACH / RoHS declarations and CoCs
 // (crawled from category pages) — evidence only when compliance is asked.
-export const AE_CERT_ASKED_RE = /\b(?:certificat\w*|certif(?:ied|ication)|declarations?|compliance|compliant\s+with|rohs|reach|ul|csa|tuv|t[üu]v|cb\s+scheme|iec\s*\d+|en\s*\d+|conformity|coc)\b/i;
+export const LF_CERT_ASKED_RE = /\b(?:certificat\w*|certif(?:ied|ication)|declarations?|compliance|compliant\s+with|rohs|reach|ul|csa|tuv|t[üu]v|cb\s+scheme|iec\s*\d+|en\s*\d+|conformity|coc)\b/i;
 export function isCertificateDoc(r) {
   return /\b(?:certificate|declaration|coc|conformity|ul\/csa|tuv|t[üu]v|rohs|reach)\b/i.test(String(r?.docName || ""));
 }
 
-export function isAePolicyQuestion(query = "", intent = null) {
+export function isLfPolicyQuestion(query = "", intent = null) {
   const q = String(query || "").replace(/\breturn\s+loss\b/gi, "");
-  if (!AE_POLICY_QUESTION_RE.test(q)) return false;
+  if (!LF_POLICY_QUESTION_RE.test(q)) return false;
   // A spec question that only mentions a datasheet warranty line stays a product
   // question when the classifier calls it a pinout / comparison / troubleshooting turn.
   return !["pinout", "comparison", "troubleshooting"].includes(intent?.intent);
 }
 
 /** Milvus row → search-result row (formatSearchResultsBlock / citations shape). */
-export function aeMilvusRowToSearchResult(r) {
+export function lfMilvusRowToSearchResult(r) {
   const series = r.product_generic || r.product_name || currentRagProfile().brand;
   const where = [r.section_path || r.section, pageLabel(r)].filter(Boolean).join(", ");
   // The chunk header names the real document kind ("[CSV2000 technical
-  // reference | Advanced Energy | …]") — a TRN page is not "the datasheet".
+  // reference | Littelfuse | …]") — a TRN page is not "the datasheet".
   let docName = (String(r.text || "").match(/^\[([^|\]]+?)\s+\|/) || [])[1]?.trim() || `${series} datasheet`;
   // Littelfuse: legacy /media links are 404 — use the live (or archived) copy.
   let url = r.datasheet_url || "";
   url = liveLittelfuseUrl(url);
   docName = cleanLittelfuseDocName(docName);
   if (url && isArchivedLittelfuseCopy(url)) docName = `${docName} (archived copy)`;
-  // advancedenergy.com support / policy pages and the EOL database (buildAeSiteDocs.js):
+  // littelfuse.com support / policy pages and the EOL database (buildLfSiteDocs.js):
   // not product datasheets — no "series product page" link, PDF only when it is one.
-  const siteRow = AE_SITE_KEYS.has(String(r.manufacturer_key || ""));
+  const siteRow = LF_SITE_KEYS.has(String(r.manufacturer_key || ""));
   const isPdf = !siteRow || /\.pdf(?:$|[?#])/i.test(url);
   return {
     title: `${docName}${where ? ` — ${where}` : ""}`,
     docName,
     where,
-    // Product (series) page — shown next to the PDF. A bare site root (SEI has no
+    // Product (series) page — shown next to the PDF. A bare site root (LITTELFUSE has no
     // per-series page URL) is not a product page.
     productUrl: siteRow || isSiteRoot(r.product_url) ? "" : r.product_url || "",
     url,
     snippet: String(r.text || "").trim(),
     sourceType: siteRow ? "official_page" : "datasheet",
     officialTechnicalPdf: isPdf,
-    ...(siteRow ? { aeSitePage: true, isPdf } : {}),
-    aeMilvus: true,
+    ...(siteRow ? { lfSitePage: true, isPdf } : {}),
+    lfMilvus: true,
     retrievalBackend: "milvus",
     documentId: r.document_id || null,
     chunkId: r.chunk_id || null,
@@ -362,7 +362,7 @@ async function lfSeriesRatingDocs(query, { target } = {}) {
   const { withUnit = [] } = querySpecRequirements(query);
   const ratings = withUnit.filter((x) => SERIES_LEVEL_UNIT_RE.test(x.unit) && x.value.length >= 2);
   if (!ratings.length) return [];
-  const typed = aeDocumentIndex().filter((d) => d.sha256 && typeRx.test(String(d.localPdfStem || "").toLowerCase()));
+  const typed = lfDocumentIndex().filter((d) => d.sha256 && typeRx.test(String(d.localPdfStem || "").toLowerCase()));
   if (!typed.length) return [];
   const { findDocumentsWithTextMilvus } = await milvusModule();
   let ids = null;
@@ -432,7 +432,7 @@ async function addSpecRowChunks(query, rows, { target, max = 4 } = {}) {
   const { findChunksContainingAllMilvus } = await milvusModule();
   const typeRx = lfProductTypePattern(query);
   const typedIds = typeRx
-    ? aeDocumentIndex()
+    ? lfDocumentIndex()
         .filter((d) => d.sha256 && typeRx.test(String(d.localPdfStem || "").toLowerCase()))
         .map((d) => d.sha256)
     : [];
@@ -457,7 +457,7 @@ async function addSpecRowChunks(query, rows, { target, max = 4 } = {}) {
     const n = perDoc.get(x.c.document_id) || 0;
     if (n >= 2) continue;
     perDoc.set(x.c.document_id, n + 1);
-    const r = aeMilvusRowToSearchResult(x.c);
+    const r = lfMilvusRowToSearchResult(x.c);
     if (r.snippet) extra.push(r);
     if (extra.length >= max) break;
   }
@@ -559,7 +559,7 @@ async function addDocumentRowChunks(query, rows, { target, maxDocs = 6, max = 3 
     const md = c.metadata || {};
     found.push({
       score,
-      row: aeMilvusRowToSearchResult({
+      row: lfMilvusRowToSearchResult({
         chunk_id: c.chunk_id,
         text: c.text,
         document_id: md.documentId,
@@ -673,7 +673,7 @@ async function addCapacitorCatalogMatch(query, rows, { target } = {}) {
   }
   const first = (matched[0] || all[0]).chunk;
   const md = first.metadata || {};
-  const base = aeMilvusRowToSearchResult({
+  const base = lfMilvusRowToSearchResult({
     chunk_id: `capacitor-catalog-match:${md.documentId}`,
     text: first.text,
     document_id: md.documentId,
@@ -740,7 +740,7 @@ export function lfProductTypeDocs(query = "") {
   const q = String(query);
   const hit = LF_PRODUCT_TYPES.find(([rx]) => rx.test(q));
   if (!hit) return [];
-  const docs = aeDocumentIndex().filter((d) => d.sha256 && hit[1].test(String(d.localPdfStem || "").toLowerCase()));
+  const docs = lfDocumentIndex().filter((d) => d.sha256 && hit[1].test(String(d.localPdfStem || "").toLowerCase()));
   if (!docs.length) return [];
   const words = [...new Set(q.toLowerCase().match(/[a-z]{4,}/g) || [])].filter((w) => !QUALIFIER_STOP.has(w) && !hit[0].test(w));
   // "vehicle connector" → connector datasheets whose file name also says "vehicle"
@@ -754,22 +754,34 @@ export function lfProductTypeDocs(query = "") {
 }
 
 /**
- * Top datasheet chunks for an AE question. Never throws — a Milvus outage
+ * Top datasheet chunks for an LF question. Never throws — a Milvus outage
  * falls back to the web-search evidence path.
  */
-export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv("MILVUS_TOP_K", 6)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)), series: seriesHint = "", altQuery = "", facetQueries = [], resourceQuestion = false, policyQuestion = false, overviewQuestion = false } = {}) {
+const LF_PROTECTION_FACETS = [
+  [/\bover[\s-]?current|short[\s-]?circuit|overload\b/i, "overcurrent protection fuse"],
+  [/\bphase[\s-]?(?:loss|failure|unbalance|imbalance|reversal|anomal\w*)|single[\s-]?phasing\b/i, "phase loss phase unbalance monitoring relay"],
+  [/\bvoltage\s+(?:or\s+phase\s+)?(?:monitor\w*|anomal\w*|unbalance|imbalance)|under[\s-]?voltage|over[\s-]?voltage\s+relay\b/i, "three-phase voltage monitor relay over undervoltage"],
+  [/\bsurge|transient\b/i, "surge protective device"],
+  [/\bground[\s-]?fault|earth[\s-]?fault|residual\s+current\b/i, "ground fault protection relay"],
+  [/\barc[\s-]?flash\b/i, "arc flash relay"],
+];
+function lfProtectionFacets(q = "") {
+  return [...new Set(LF_PROTECTION_FACETS.filter(([re]) => re.test(q)).map(([, sub]) => sub))];
+}
+
+export async function searchLfDatasheetsMilvus(query, { topK = Number(profileEnv("MILVUS_TOP_K", 6)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)), series: seriesHint = "", altQuery = "", facetQueries = [], resourceQuestion = false, policyQuestion = false, overviewQuestion = false } = {}) {
   const profile = currentRagProfile();
-  const q = normalizeAeQuery(query);
+  const q = normalizeLfQuery(query);
   if (!q) return { rows: [], ms: 0, error: null };
   const t0 = Date.now();
   try {
     const { searchDatasheetChunks } = await milvusModule();
     // Product from the turn classifier ("it" → CSV2000BP-3) wins over regex guessing.
-    const series = (seriesHint && aeRequestedSeries(seriesHint)) || aeRequestedSeries(q);
+    const series = (seriesHint && lfRequestedSeries(seriesHint)) || lfRequestedSeries(q);
     // Known model → its own documents from the crawler mapping (sha256 =
     // Milvus document_id). "CSV1600" is not an MPN in the index (series "CSV"),
     // and the text-match fallback picked CSU1600AT instead.
-    const docs = seriesHint ? aeDocumentsForModel(seriesHint).docs : [];
+    const docs = seriesHint ? lfDocumentsForModel(seriesHint).docs : [];
     const documentIds = [...new Set(docs.map((d) => d.sha256).filter(Boolean))];
     const work = searchDatasheetChunks({
       query: q,
@@ -781,16 +793,16 @@ export async function searchAeDatasheetsMilvus(query, { topK = Number(profileEnv
     // Selection questions ("suggest a fuse with 20 A and 32 V DC") match datasheet
     // tables poorly as typed; the classifier's datasheet-worded query ("Automotive
     // blade fuse 32 VDC 20 A") finds the right series. Search both, rewrite first.
-    const alt = normalizeAeQuery(altQuery);
+    const alt = normalizeLfQuery(altQuery);
     const altWork =
       alt && alt.toLowerCase() !== q.toLowerCase() && !series && !documentIds.length
         ? searchDatasheetChunks({ query: alt, topK: Math.min(Math.max(1, topK), 12), target: profile.milvusTarget }).catch(() => null)
         : Promise.resolve(null);
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`${profile.logTag} Milvus timeout after ${timeoutMs} ms`)), timeoutMs));
     const [{ results, mpnKey, mpnFiltered }, altOut] = await Promise.race([Promise.all([work, altWork]), timeout]);
-    let rows = results.map(aeMilvusRowToSearchResult).filter((r) => r.snippet);
+    let rows = results.map(lfMilvusRowToSearchResult).filter((r) => r.snippet);
     if (altOut?.results?.length) {
-      const altRows = altOut.results.map(aeMilvusRowToSearchResult).filter((r) => r.snippet);
+      const altRows = altOut.results.map(lfMilvusRowToSearchResult).filter((r) => r.snippet);
       const seen = new Set();
       rows = [...altRows, ...rows].filter((r) => (seen.has(r.chunkId) ? false : seen.add(r.chunkId))).slice(0, Math.max(topK, 6) + 2);
     }
@@ -814,7 +826,7 @@ rows = rows.filter((r) => !isJunkLittelfuseDoc(r.docName));
             target: profile.milvusTarget,
           });
           const have = new Set(rows.map((r) => r.chunkId));
-          const extra = (scoped.results || []).map(aeMilvusRowToSearchResult).filter((r) => r.snippet && !have.has(r.chunkId));
+          const extra = (scoped.results || []).map(lfMilvusRowToSearchResult).filter((r) => r.snippet && !have.has(r.chunkId));
           typeRows = extra.length;
           const typeIds = new Set(typeDocs.map((d) => d.sha256));
           // Same-type rows of the general search stay; other types go to the back.
@@ -828,7 +840,9 @@ rows = rows.filter((r) => !isJunkLittelfuseDoc(r.docName));
     // product categories should I prioritize?"): one long query finds one product type
     // (relays). One search per classifier facet ("surface mount fuse vibration",
     // "PTC resettable fuse 24 V", "TVS diode 24 V") covers every category.
-    const facets = [...new Set((Array.isArray(facetQueries) ? facetQueries : []).map(normalizeAeQuery).filter(Boolean))].slice(0, 5);
+    // Protection-type facets named in the question ("overcurrent, phase-loss and surge") go first:
+    // the classifier's facets missed the phase / voltage monitoring relays (460, VM500, 777).
+    const facets = [...new Set([...lfProtectionFacets(q), ...(Array.isArray(facetQueries) ? facetQueries : [])].map(normalizeLfQuery).filter(Boolean))].slice(0, 5);
     let facetRows = 0;
     if ((facets.length >= 2) && !series && !documentIds.length) {
       const perFacet = await Promise.all(
@@ -837,7 +851,7 @@ rows = rows.filter((r) => !isJunkLittelfuseDoc(r.docName));
           // "surface mount fuse 24 V DC vibration": vector search ranks PTC catalogs first;
           // search the fuse datasheets themselves (~330 sheets: fuse-440, nano2, pico …).
           if (!typeDocs.length && /\bfuses?\b/i.test(f) && !/\bptcs?\b|resettable|polyfuse|polyswitch|holders?|blocks?/i.test(f)) {
-            typeDocs = aeDocumentIndex().filter((d) => {
+            typeDocs = lfDocumentIndex().filter((d) => {
               const s = String(d.localPdfStem || "").toLowerCase();
               return (
                 d.sha256 &&
@@ -859,7 +873,7 @@ rows = rows.filter((r) => !isJunkLittelfuseDoc(r.docName));
           if (/\bfuses?\b/i.test(f) && !/\bptcs?\b|resettable|polyfuse|polyswitch/i.test(f)) offTypes.push(/ptc|polyswitch|resettable|telenetwork|polyfuse/i);
           if (/\bfuses?\b/i.test(f) && !/holders?|blocks?/i.test(f)) offTypes.push(/holder|fuse-?block|fuseblock/i);
           const got = (out?.results || [])
-            .map(aeMilvusRowToSearchResult)
+            .map(lfMilvusRowToSearchResult)
             .filter((r) => r.snippet && !isJunkLittelfuseDoc(r.docName) && offTypes.every((rx) => rx.test(f) || !rx.test(String(r.docName || ""))));
           // Distinct datasheets first: three series of one category beat three chunks of one sheet.
           const seenDoc = new Set();
@@ -879,7 +893,7 @@ rows = rows.filter((r) => !isJunkLittelfuseDoc(r.docName));
     // the ingested technical resources answer them — search those documents first.
     let resourceHits = 0;
     if ((resourceQuestion) && !series && !documentIds.length) {
-      const resourceDocs = aeDocumentIndex().filter(
+      const resourceDocs = lfDocumentIndex().filter(
         (d) =>
           d.sha256 &&
           (/^(?:whitepaper|technicalpaper|applicationnote|guide|catalog|applicationsolutionbrief)$/i.test(String(d.documentType || "").replace(/[^a-z]/gi, "")) ||
@@ -910,7 +924,7 @@ rows = rows.filter((r) => !isJunkLittelfuseDoc(r.docName));
           topical.length ? searchDatasheetChunks({ query: q, documentIds: topical, topK: 6, target: profile.milvusTarget }).catch(() => null) : Promise.resolve(null),
         ]);
         const topicalSet = new Set(topical);
-        const got = [...(topicOut?.results || []), ...(out?.results || [])].map(aeMilvusRowToSearchResult).filter((r) => r.snippet);
+        const got = [...(topicOut?.results || []), ...(out?.results || [])].map(lfMilvusRowToSearchResult).filter((r) => r.snippet);
         // topic-named documents first, then the asked document kind, then vector order
         const rank = (r) => (topicalSet.has(r.documentId) ? 2 : 0) + (askedKind && askedKind.test(r.docName || "") ? 1 : 0);
         const ordered = got.map((r, i) => ({ r, i })).sort((a, b) => rank(b.r) - rank(a.r) || a.i - b.i).map((x) => x.r);
@@ -956,9 +970,9 @@ rows = rows.filter((r) => !isJunkLittelfuseDoc(r.docName));
  * scoped to ONE series, so the second product's chunks never came back), then
  * interleaved so every product is represented in the evidence.
  */
-export async function searchAeComparisonMilvus(products = [], query = "", { perProduct = Number(profileEnv("COMPARE_TOP_K", 4)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)) } = {}) {
+export async function searchLfComparisonMilvus(products = [], query = "", { perProduct = Number(profileEnv("COMPARE_TOP_K", 4)), timeoutMs = Number(profileEnv("MILVUS_TIMEOUT_MS", 45_000)) } = {}) {
   const list = [...new Set((products || []).map((p) => String(p || "").trim()).filter(Boolean))].slice(0, 3);
-  if (list.length < 2) return searchAeDatasheetsMilvus(query, { series: list[0] || "", timeoutMs });
+  if (list.length < 2) return searchLfDatasheetsMilvus(query, { series: list[0] || "", timeoutMs });
   const t0 = Date.now();
   const outs = await Promise.all(
     list.map((p) => {
@@ -967,7 +981,7 @@ export async function searchAeComparisonMilvus(products = [], query = "", { perP
       let q = String(query || "");
       for (const o of others) q = q.replace(new RegExp(o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), " ");
       if (!q.toLowerCase().includes(p.toLowerCase())) q = `${p} ${q}`;
-      return searchAeDatasheetsMilvus(q.replace(/\b(vs\.?|versus|and|compare|comparison|difference between|with)\b/gi, " ").replace(/\s+/g, " ").trim(), {
+      return searchLfDatasheetsMilvus(q.replace(/\b(vs\.?|versus|and|compare|comparison|difference between|with)\b/gi, " ").replace(/\s+/g, " ").trim(), {
         topK: perProduct,
         timeoutMs,
         series: p,

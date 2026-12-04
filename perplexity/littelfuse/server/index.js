@@ -10,18 +10,18 @@ export { handleLittelfuseChat as handleChat } from "./chat/lfChatHandler.js";
 
 /**
  * Startup warm-up (called once by server/index.js after listen):
- * - document index from Milvus when the crawler mapping file is not deployed (or AE_DOC_INDEX=milvus)
+ * - document index from Milvus when the crawler mapping file is not deployed (or LF_DOC_INDEX=milvus)
  */
 export async function warmUp(env = process.env) {
   const profile = RAG_PROFILES.littelfuse;
   try {
-    const { warmAeDocumentIndex } = await import("./intent/lfConversation.js");
-    const force = /^milvus$/i.test(String(env.AE_DOC_INDEX || "").trim());
+    const { warmLfDocumentIndex } = await import("./intent/lfConversation.js");
+    const force = /^milvus$/i.test(String(env.LITTELFUSE_DOC_INDEX || "").trim());
     let hasMapping = false;
     try {
       hasMapping = fs.statSync(profile.mappingPath).isFile();
     } catch {}
-    if (force || !hasMapping) await warmAeDocumentIndex(profile);
+    if (force || !hasMapping) await warmLfDocumentIndex(profile);
   } catch (err) {
     console.warn("[Littelfuse doc index] warm-up failed:", err?.message || err);
   }

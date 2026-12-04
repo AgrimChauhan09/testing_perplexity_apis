@@ -57,7 +57,7 @@ const FIELDS = {
 
 const ENUMS = { category: Object.keys(CATEGORY_LABEL), category_also: Object.keys(CATEGORY_LABEL), input_type: Object.keys(INPUT_LABEL), adapter_style: ["wall", "desktop"], cooling: ["convection", "forced_air", "conduction"] };
 
-// ── AE candidate filter (fixed order) ───────────────────────────────────────
+// ── LF candidate filter (fixed order) ───────────────────────────────────────
 
 /** Near misses: the least severe failure first (voltage / form factor < power < cooling), then the power class closest above the competitor's. */
 const FAIL_WEIGHT = { voltage: 1, "form factor": 1, power: 3, cooling: 4 };
@@ -116,7 +116,7 @@ export function competitorEvidenceText(sl) {
   return lines.length ? `COMPETITOR ${sl.comp.part} (manufacturer / distributor sources):\n${lines.join("\n")}` : "";
 }
 
-/** Evidence: each candidate's own datasheet chunks (aeProductFinder.aeFinderEvidence shape). */
+/** Evidence: each candidate's own datasheet chunks (lfProductFinder.lfFinderEvidence shape). */
 export function shortlistAsFinderResult(sl) {
   if (!sl?.cands?.length) return null;
   const ranked = sl.cands.filter((c) => c.docs?.length).map((c) => ({ page: { seriesTitle: c.page.name, series: c.page.name }, docs: c.docs }));

@@ -1,5 +1,5 @@
 /**
- * "## Official sources" for an Advanced Energy RAG answer: one line per
+ * "## Official sources" for an Stackpole RAG answer: one line per
  * document actually used, with every cited section / page, the link opening on
  * the first cited page. Web-fallback pages follow. Replaces the generic block,
  * which de-duplicated by URL and so kept only the first chunk of each PDF.
@@ -28,13 +28,13 @@ export function officialSourceUrls(block = "") {
   return [...String(block).matchAll(/\]\((https?:\/\/[^)\s]+)\)/g)].map((m) => m[1]);
 }
 
-export function buildAeOfficialSources(rows = [], { max = 6, extraLinks = [] } = {}) {
+export function buildSeiOfficialSources(rows = [], { max = 6, extraLinks = [] } = {}) {
   const docs = new Map();
   const web = [];
   for (const r of rows || []) {
     const url = String(r?.url || "").trim();
     if (!/^https?:\/\//i.test(url)) continue;
-    if (r.aeMilvus) {
+    if (r.seiMilvus) {
       if (!docs.has(url)) {
         docs.set(url, { name: r.docName || String(r.title || "").split(" — ")[0], wheres: [], firstPage: null, pdf: r.isPdf !== false });
       }
@@ -50,8 +50,8 @@ export function buildAeOfficialSources(rows = [], { max = 6, extraLinks = [] } =
   const products = new Map();
   for (const r of rows || []) {
     const p = String(r?.productUrl || "").trim();
-    // A product page already listed as evidence (AE product-page rows) is not repeated.
-    if (r?.aeMilvus && /^https?:\/\//i.test(p) && !products.has(p) && !docs.has(p) && !web.some((w) => w.url === p)) products.set(p, safeLabel(r.series || currentRagProfile().brand));
+    // A product page already listed as evidence (SEI product-page rows) is not repeated.
+    if (r?.seiMilvus && /^https?:\/\//i.test(p) && !products.has(p) && !docs.has(p) && !web.some((w) => w.url === p)) products.set(p, safeLabel(r.series || currentRagProfile().brand));
   }
   const lines = [];
   for (const [url, d] of docs) {
@@ -74,7 +74,7 @@ export function buildAeOfficialSources(rows = [], { max = 6, extraLinks = [] } =
 }
 
 /** Swap (or insert before Related questions) the Official sources block of a finished answer. */
-export function replaceAeOfficialSources(text = "", block = "") {
+export function replaceSeiOfficialSources(text = "", block = "") {
   if (!block) return text;
   const body = String(text);
   const re = /\n#{1,3}\s*Official sources\s*\n[\s\S]*?(?=\n#{1,3}\s|\s*$)/i;

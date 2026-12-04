@@ -39,7 +39,7 @@ function extractAgentCitationUrls(output = [], clientConfig = null, { open = fal
     }
   }
 
-  // AE cross reference: the competitor's own datasheet / distributor pages are sources too.
+  // SEI cross reference: the competitor's own datasheet / distributor pages are sources too.
   if (open) return urls;
   if ((clientConfig)) {
     return filterClientCitations(urls, clientConfig).map((source) => source.url);

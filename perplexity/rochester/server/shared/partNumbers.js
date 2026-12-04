@@ -1,6 +1,6 @@
 /**
  * Vendor-neutral part / program identifiers (NB6L295MMNTXG, STM32L151VCT6TR, TLS360).
- * The Advanced Energy helpers in groundedAnswerFinalize.js only know LCM/LPP/NCF
+ * The Rochester helpers in groundedAnswerFinalize.js only know LCM/LPP/NCF
  * shapes, so distributor catalogues need a generic reader.
  */
 
@@ -145,8 +145,12 @@ export function sanitizeDisplayMpn(token = "") {
 }
 
 /** Part numbers, series, and program codes named in free text, newest first. */
+// Package designators are not part numbers ("available in TO-220 package" answered
+// "We do not list TO-220 exactly").
+const PACKAGE_DESIGNATOR_RE = /^(?:TO|SOT|SOD|SC|DO|SMA|SMB|SMC|SOIC|SOP|SSOP|TSSOP|MSOP|QSOP|DIP|PDIP|CDIP|SDIP|PLCC|QFN|DFN|QFP|LQFP|TQFP|BGA|LGA|CSP|WLCSP|DPAK|D2PAK|TSOP|CERDIP|LCC|CLCC|SIP|ZIP)-?\d{1,3}[A-Z]{0,3}$/i;
 function pushPartToken(found, seen, token, max) {
   if (!isPartLikeToken(token)) return;
+  if (PACKAGE_DESIGNATOR_RE.test(String(token || "").trim())) return;
   const key = normalizePartKey(token);
   if (seen.has(key)) return;
   seen.add(key);

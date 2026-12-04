@@ -552,8 +552,8 @@ function hintsFromMessageContent(content = "") {
 
   const text = cleaned;
   const patterns = [
-    /\*\*(?:ARTESYN\s+)?(LPP|LCM|NCF|LGA|ME|NCFS)\s*(\d{2,5}[A-Z]?)\s*(?:series)?\*\*/i,
-    /\b(?:ARTESYN\s+)?(LPP|LCM|NCF)\s*(\d{2,5}[A-Z]?)\s+series\b/i,
+    /\*\*(?:Stackpole\s+)?(LPP|LCM|NCF|LGA|ME|NCFS)\s*(\d{2,5}[A-Z]?)\s*(?:series)?\*\*/i,
+    /\b(?:Stackpole\s+)?(LPP|LCM|NCF)\s*(\d{2,5}[A-Z]?)\s+series\b/i,
     /\bThe\s+(LPP|LCM|NCF)\s*(\d{2,5}[A-Z]?)\s+series\b/i,
     /\bThe\s+(LPP|LCM|NCF)(\d{2,5}[A-Z]?)\s+is\b/i,
   ];
@@ -569,7 +569,7 @@ function hintsFromMessageContent(content = "") {
   return [];
 }
 
-/** Walk recent chat to find the active Advanced Energy product/series. */
+/** Walk recent chat to find the active Stackpole product/series. */
 export function resolveTopicHintFromMessages(messages = []) {
   const list = sliceMessagesForActiveTopic(messages).filter(
     (m) => m && (m.role === "user" || m.role === "assistant")
@@ -693,7 +693,7 @@ export function isTypoClarificationFollowUp(text = "") {
 }
 
 /**
- * Rochester catalogue MPN for follow-ups after a suffix / typo correction.
+ * Stackpole catalogue MPN for follow-ups after a suffix / typo correction.
  * Prefer the assistant's listed line over the user's mistyped OPN (e.g. …MMNTXG not …MMNTX).
  */
 export function resolveAuthoritativeListedMpnFromThread(messages = [], userQuery = "") {
@@ -1005,7 +1005,7 @@ function lastStandaloneUserQuestion(messages = []) {
 }
 
 /**
- * Non-AE clients: pin the follow-up to the product or question it refers back
+ * Non-SEI clients: pin the follow-up to the product or question it refers back
  * to. Concatenating every earlier question instead mixed unrelated subjects
  * into one site search, which is how follow-ups ended up on the wrong topic.
  */

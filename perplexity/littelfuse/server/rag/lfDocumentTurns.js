@@ -2,14 +2,14 @@
  * Littelfuse document turns: "give me the datasheet(s) of …", "datasheets of all
  * the parts above", "is this the correct datasheet?".
  *
- * The shared AE path matched model names by prefix (V271BA60 → the "V2" tactile
+ * The shared LF path matched model names by prefix (V271BA60 → the "V2" tactile
  * switch series). Here every part is resolved by its exact part number in the
  * indexed chunk text (Milvus infix LIKE + token boundary), then by an exact
  * catalogue key, then by a Littelfuse series prefix — and each answer says WHERE
  * the part is printed. Verification questions get a Yes / No verdict.
  */
-import { aeCatalogSeries } from "./lfMilvusRag.js";
-import { aeDocumentIndex, aeModelMentions, isAeDocumentRequest } from "../intent/lfConversation.js";
+import { lfCatalogSeries } from "./lfMilvusRag.js";
+import { lfDocumentIndex, lfModelMentions, isLfDocumentRequest } from "../intent/lfConversation.js";
 import { currentRagProfile } from "../config/ragProfile.js";
 
 const RAG_MILVUS_URL = new URL("../milvus-lib/rag/milvus/searchMilvus.js", import.meta.url).href;
@@ -61,7 +61,7 @@ function partsIn(text = "", { strictSpaced = false, upperOnly = false } = {}) {
     }
     found.push({ name, at, generic });
   };
-  for (const m of aeModelMentions(t, { strictSpaced })) {
+  for (const m of lfModelMentions(t, { strictSpaced })) {
     // "Matches 275", "Voltage 440": a spaced mention with lower-case letters is prose.
     if (/\s/.test(m) && /[a-z]/.test(m)) continue;
     add(m, Math.max(0, t.indexOf(m)), false);
@@ -94,7 +94,7 @@ function linksIn(text = "") {
 }
 
 function docIndexes() {
-  const docs = aeDocumentIndex();
+  const docs = lfDocumentIndex();
   const bySha = new Map();
   const byKey = new Map();
   for (const d of docs) {
@@ -139,7 +139,7 @@ async function resolveLittelfusePartDocs(part = "") {
     if (!out.some((o) => o.doc.datasheetUrl === doc.datasheetUrl)) out.push({ doc, pages: [], how: "catalogue" });
   }
   if (out.length) return out.slice(0, 3);
-  const series = aeCatalogSeries(part);
+  const series = lfCatalogSeries(part);
   if (series && keyOf(series) !== keyOf(part)) {
     for (const doc of byKey.get(keyOf(series)) || []) {
       if (!out.some((o) => o.doc.datasheetUrl === doc.datasheetUrl)) out.push({ doc, pages: [], how: "series", series });
@@ -170,7 +170,7 @@ export async function answerLittelfuseDocumentTurn({ userQuery = "", messages = 
   const prevLinks = linksIn(prev);
   const mentionsDoc = /\b(?:data\s?-?sheets?|pdfs?|links?|documents?)\b/i.test(q);
   const verify = VERIFY_RE.test(q) && prev && prevLinks.length > 0 && (mentionsDoc || DOC_LIST_ANSWER_RE.test(prev.trim()));
-  const docReq = !verify && (intent?.intent === "datasheet" || isAeDocumentRequest(q) || (mentionsDoc && MULTI_RE.test(q)));
+  const docReq = !verify && (intent?.intent === "datasheet" || isLfDocumentRequest(q) || (mentionsDoc && MULTI_RE.test(q)));
   if (!verify && !docReq) return null;
   // "What documentation should I consult…", "Which resources explain coordination…",
   // "What selection tools / 3D models…", "Which pages or datasheets would you use to

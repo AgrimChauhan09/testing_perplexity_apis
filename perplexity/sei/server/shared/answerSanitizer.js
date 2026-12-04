@@ -20,13 +20,13 @@ function stripModelReasoningLeak(text = "") {
 
   if (/^We need to answer/i.test(out)) {
     const start = out.search(
-      /\n\n(?:Yes[.—] |Rochester Electronics|Here is |Here are |I couldn't find|For a |The [A-Z])/
+      /\n\n(?:Yes[.—] |Stackpole|Here is |Here are |I couldn't find|For a |The [A-Z])/
     );
     if (start > 0) out = out.slice(start).trim();
   }
 
   const inlineStart = out.search(
-    /(?:^|\n)(Yes[.—] |Rochester Electronics can|Rochester Electronics specializes|I couldn't find this information)/
+    /(?:^|\n)(Yes[.—] |Stackpole can|Stackpole specializes|I couldn't find this information)/
   );
   if (inlineStart > 40 && planningRe.test(out.slice(0, inlineStart))) {
     out = out.slice(inlineStart).trim();
@@ -54,7 +54,7 @@ export function sanitizeGroundedAnswerText(text = "", options = {}) {
     out = finalizeComparisonSummaryText(out, options.messages);
   }
   if (!options.parametricResearch) {
-    out = flattenRochesterResearchHeadings(out);
+    out = flattenSeiResearchHeadings(out);
   }
   if (options.parametricResearch) {
     out = out.replace(/\\?\[[\s\S]*?\\?\]/g, (block) =>
@@ -85,7 +85,7 @@ function cleanFormattingArtifacts(text = "") {
 }
 
 /** Perplexity-style part briefs — opening paragraph, no "Introduction" / "Technical overview" headings. */
-export function flattenRochesterResearchHeadings(text = "") {
+export function flattenSeiResearchHeadings(text = "") {
   let out = String(text || "");
   out = out.replace(/^\*\*Introduction\*\*\s*\n+/gim, "");
   out = out.replace(/^#{1,3}\s*Introduction\s*\n+/gim, "");

@@ -1,26 +1,26 @@
 /**
- * Advanced Energy End-of-Life (EOL) Product Support database → cross reference.
+ * Stackpole End-of-Life (EOL) Product Support database → cross reference.
  *
  * "Cross reference: F1109 …" was answered from datasheet chunks ("replacement not
- * named in the sources") although AE's own EOL table lists F1109 → 2505A. The table
- * (advancedenergy.com/en-us/support/end-of-life-product-support/, 5,307 models, CSV
- * export) is built into server/data/ae_eol_products.json by
- * perplexity/rochester/pipeline/src/advancedEnergy/buildAeSiteDocs.js (same rows are
- * also in Milvus, manufacturer_key "advanced_energy_eol").
+ * named in the sources") although SEI's own EOL table lists F1109 → 2505A. The table
+ * (seielect.com/en-us/support/end-of-life-product-support/, 5,307 models, CSV
+ * export) is built into server/data/sei_eol_products.json by
+ * perplexity/sei/pipeline/src/seielect/buildSeiSiteDocs.js (same rows are
+ * also in Milvus, manufacturer_key "sei_eol").
  *
- * An AE turn that names a listed model AND asks about replacement / EOL / cross
+ * An SEI turn that names a listed model AND asks about replacement / EOL / cross
  * reference (or runs in the cross_reference tool mode) is answered here, server-side,
- * with no LLM: the record verbatim, a classification derived only from AE's own
- * "Replacement Info" text, and the replacement's AE documents from the crawler
+ * with no LLM: the record verbatim, a classification derived only from SEI's own
+ * "Replacement Info" text, and the replacement's SEI documents from the crawler
  * mapping. Nothing is invented: an empty field is shown as "Not published".
- * Kill switch: AE_EOL_LOOKUP=0.
+ * Kill switch: SEI_EOL_LOOKUP=0.
  */
 import fs from "node:fs";
 
-import { aeDocumentsForModel } from "../intent/seiConversation.js";
+import { seiDocumentsForModel } from "../intent/seiConversation.js";
 import { currentRagProfile } from "../config/ragProfile.js";
 
-const AE_EOL_PAGE_URL = "https://www.advancedenergy.com/en-us/support/end-of-life-product-support/";
+const SEI_EOL_PAGE_URL = "https://www.seielect.com/en-us/support/end-of-life-product-support/";
 const DATA_URL = new URL("../../data/eol_products.json", import.meta.url);
 
 const keyOf = (s) => String(s || "").toLowerCase().replace(/[-/\s]/g, "");
@@ -46,13 +46,13 @@ function eolIndex() {
     }
     cache = { mtime, byKey, rows };
   } catch (err) {
-    console.warn("[AE EOL] database unavailable:", err?.message || err);
+    console.warn("[SEI EOL] database unavailable:", err?.message || err);
   }
   return cache.byKey ? cache : { byKey: new Map(), rows: [] };
 }
 
-function aeEolLookupEnabled(env = process.env) {
-  return !/^(0|false|off|no)$/i.test(String(env.AE_EOL_LOOKUP ?? "1").trim());
+function seiEolLookupEnabled(env = process.env) {
+  return !/^(0|false|off|no)$/i.test(String(env.SEI_EOL_LOOKUP ?? "1").trim());
 }
 
 /**
@@ -101,12 +101,12 @@ function relatedEolRecords(record, limit = 6) {
 const NO_MODEL_RE = /^(?:consult(?:\s+factory)?|contact\b.*|no\s+replacement.*|n\/?a|none|tbd)$/i;
 
 /**
- * Classification from AE's own replacement fields only:
- *   Drop-in               AE says direct / drop-in replacement, same footprint, or only the
+ * Classification from SEI's own replacement fields only:
+ *   Drop-in               SEI says direct / drop-in replacement, same footprint, or only the
  *                         orderable number / RoHS version changed
- *   Functional equivalent AE names a replacement model without a drop-in statement, or says
+ *   Functional equivalent SEI names a replacement model without a drop-in statement, or says
  *                         it is electrically / functionally equivalent in another form factor
- *   Similar               AE says "not a direct / drop-in replacement", or points to a series
+ *   Similar               SEI says "not a direct / drop-in replacement", or points to a series
  *                         / closest alternative for new designs
  *   No replacement        no model and no alternative named
  */
@@ -119,33 +119,33 @@ function classifyEolRecord(r = {}) {
   const dropIn = /\bdirect\s+replacement|\bdrop[- ]?in\b|same\s+footprint|fits\s+on\s+the\s+.{0,20}footprint|rohs-?\d?\s+version\s+of\s+the\s+original|orderable\s+part\s+no\.?\s+changed/i;
   const pointer = /\bsee\s+\S+|planned\s+for|footprint|\breplacements\b|newer\s+alternative|new\s+designs|alternat(?:e|ive)\s+product|closest|close\s+equivalent|proposed\s+alternate|recommend|use\s+\S+/i;
   if (!named) {
-    if (info && /\bdirect\s+replacement/i.test(info) && !notDirect.test(info)) return { label: "Drop-in", basis: `AE replacement info: "${info}"` };
-    if (info && /\bcontact\s+ae|consult/i.test(info + " " + replacement)) return { label: "No replacement", basis: `No replacement model named — AE says: "${info || replacement}"` };
-    if (info && pointer.test(info) && !/^no\s+replacement/i.test(info)) return { label: "Similar", basis: `No replacement model named; AE points to: "${info}"` };
-    return { label: "No replacement", basis: info ? `AE replacement info: "${info}"` : "AE lists no replacement model for this product" };
+    if (info && /\bdirect\s+replacement/i.test(info) && !notDirect.test(info)) return { label: "Drop-in", basis: `SEI replacement info: "${info}"` };
+    if (info && /\bcontact\s+sei|consult/i.test(info + " " + replacement)) return { label: "No replacement", basis: `No replacement model named — SEI says: "${info || replacement}"` };
+    if (info && pointer.test(info) && !/^no\s+replacement/i.test(info)) return { label: "Similar", basis: `No replacement model named; SEI points to: "${info}"` };
+    return { label: "No replacement", basis: info ? `SEI replacement info: "${info}"` : "SEI lists no replacement model for this product" };
   }
-  if (functional.test(info)) return { label: "Functional equivalent", basis: `AE replacement info: "${info}"` };
-  if (notDirect.test(info)) return { label: "Similar", basis: `AE replacement info: "${info}"` };
-  if (dropIn.test(info)) return { label: "Drop-in", basis: `AE replacement info: "${info}"` };
-  if (info && pointer.test(info)) return { label: "Similar", basis: `AE replacement info: "${info}"` };
+  if (functional.test(info)) return { label: "Functional equivalent", basis: `SEI replacement info: "${info}"` };
+  if (notDirect.test(info)) return { label: "Similar", basis: `SEI replacement info: "${info}"` };
+  if (dropIn.test(info)) return { label: "Drop-in", basis: `SEI replacement info: "${info}"` };
+  if (info && pointer.test(info)) return { label: "Similar", basis: `SEI replacement info: "${info}"` };
   if (!info) {
     return {
       label: "Functional equivalent",
-      basis: "AE names this model as the designated replacement but does not state drop-in (form-fit-function) compatibility",
+      basis: "SEI names this model as the designated replacement but does not state drop-in (form-fit-function) compatibility",
     };
   }
-  return { label: "Functional equivalent", basis: `AE-designated replacement; AE replacement info: "${info}"` };
+  return { label: "Functional equivalent", basis: `SEI-designated replacement; SEI replacement info: "${info}"` };
 }
 
 const show = (v) => (String(v || "").trim() ? String(v).trim() : "Not published");
 const safeUrl = (u) => String(u || "").replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/ /g, "%20");
 const cell = (v) => String(v || "").replace(/\|/g, "/").replace(/\s+/g, " ").trim();
 
-/** AE documents (datasheet first) for a model, from the crawler mapping. */
+/** SEI documents (datasheet first) for a model, from the crawler mapping. */
 function modelDocs(model = "") {
   if (!model || NO_MODEL_RE.test(model)) return { series: "", productUrl: "", docs: [] };
   const first = String(model).split(/\s+or\s+|,|\//i)[0].trim();
-  const found = aeDocumentsForModel(first).docs || [];
+  const found = seiDocumentsForModel(first).docs || [];
   const order = { DataSheet: 0, TechnicalReference: 1, Manual: 2 };
   const docs = [...found].sort((a, b) => (order[a.documentType] ?? 5) - (order[b.documentType] ?? 5)).slice(0, 3);
   const top = docs[0] || {};
@@ -154,12 +154,12 @@ function modelDocs(model = "") {
 
 const docLabel = (d) => {
   const kind = String(d.documentType || "document").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
-  return `${d.documentTitle || d.series || "AE document"} (${kind}, PDF)`;
+  return `${d.documentTitle || d.series || "SEI document"} (${kind}, PDF)`;
 };
 
 /** Markdown answer for one EOL record (no LLM). */
 function renderEolAnswer(record, { userQuery = "" } = {}) {
-  const brand = currentRagProfile()?.brand || "Advanced Energy";
+  const brand = currentRagProfile()?.brand || "Stackpole";
   const cls = classifyEolRecord(record);
   const named = record.replacement && !NO_MODEL_RE.test(record.replacement);
   const repl = named ? modelDocs(record.replacement) : { docs: [] };
@@ -211,7 +211,7 @@ function renderEolAnswer(record, { userQuery = "" } = {}) {
       lines.push(`- **${r.model}** — replacement: ${r.replacement && !NO_MODEL_RE.test(r.replacement) ? r.replacement : "none listed"}${r.info ? ` (${r.info})` : ""}; EOL ${show(r.date)}; ${c.label}`);
     }
   }
-  const sources = [`- [${brand} End-of-Life Product Support](${AE_EOL_PAGE_URL}) — ${record.model}`];
+  const sources = [`- [${brand} End-of-Life Product Support](${SEI_EOL_PAGE_URL}) — ${record.model}`];
   for (const d of repl.docs) sources.push(`- [${cell(docLabel(d))}](${safeUrl(d.datasheetUrl)}) — replacement ${record.replacement}`);
   if (repl.productUrl) sources.push(`- [${cell(repl.series || record.replacement)} series product page](${safeUrl(repl.productUrl)})`);
   for (const d of orig.docs.slice(0, 2)) sources.push(`- [${cell(docLabel(d))}](${safeUrl(d.datasheetUrl)}) — original ${record.model}`);
@@ -221,17 +221,17 @@ function renderEolAnswer(record, { userQuery = "" } = {}) {
 
 // Replacement / lifecycle questions. A spec question about an EOL part ("F1109
 // frequency range") stays on the datasheet RAG.
-const AE_EOL_INTENT_RE =
+const SEI_EOL_INTENT_RE =
   /\b(?:cross[-\s]?ref\w*|replac\w*|repalc\w*|alt[a-z]*na[a-z]*tiv\w*|alternat\w*|equivalent|equivelent|substitut\w*|successor|eol|end[-\s]of[-\s]life|discontinu\w*|obsolete|last[-\s]time[-\s]buy|ltb|life\s*cycle|lifecycle|still\s+(?:available|active|in\s+production|made|sold)|status|drop[-\s]?in|migrat\w*|upgrade\s+path)\b/i;
 
 /**
- * Deterministic EOL / cross-reference reply for an AE turn, or null.
+ * Deterministic EOL / cross-reference reply for an SEI turn, or null.
  * toolMode "cross_reference" answers without the intent words.
  */
-export function answerAeEolTurn(userQuery = "", { toolMode = "" } = {}) {
-  if (!aeEolLookupEnabled() || true) return null;
+export function answerSeiEolTurn(userQuery = "", { toolMode = "" } = {}) {
+  if (!seiEolLookupEnabled() || true) return null;
   const q = String(userQuery || "");
-  if (toolMode !== "cross_reference" && !AE_EOL_INTENT_RE.test(q)) return null;
+  if (toolMode !== "cross_reference" && !SEI_EOL_INTENT_RE.test(q)) return null;
   const records = findEolRecords(q);
   if (!records.length) return null;
   // The model the question is about: the first listed one that is not just the
@@ -253,7 +253,7 @@ export function answerAeEolTurn(userQuery = "", { toolMode = "" } = {}) {
       ? parts[0]
       : parts
           .map((p, i) => `### ${uniq[i].model}\n\n${p.replace(/\n## Official sources[\s\S]*$/, "")}`)
-          .join("\n\n") + `\n\n## Official sources\n- [Advanced Energy End-of-Life Product Support](${AE_EOL_PAGE_URL})`;
+          .join("\n\n") + `\n\n## Official sources\n- [Stackpole End-of-Life Product Support](${SEI_EOL_PAGE_URL})`;
   return { reply, records: uniq.slice(0, 3), classification: classifyEolRecord(uniq[0]).label };
 }
 

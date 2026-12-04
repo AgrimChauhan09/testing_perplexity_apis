@@ -2,7 +2,7 @@
  * A-Z coverage check for the Miller MMIC v2 output — run after miller:prepare,
  * before / after miller:ingest.
  *
- *   node src/miller/verifyMillerCoverage.js [--profile miller|sei|…] [--out output/rag_v2_<profile>] [--min-recall 0.98]
+ *   node src/miller/verifyMillerCoverage.js [--profile miller|miller|…] [--out output/rag_v2_<profile>] [--min-recall 0.98]
  *
  * For EVERY PDF in miller_datasheet_mapping.json:
  *  - prepared (meta status done) and has ingestible chunks (not boilerplate)
@@ -22,14 +22,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { extractPdfPages } from "../../rochester/pipeline/src/rag/extractPdf.js";
-import { guardTokens } from "../../rochester/pipeline/src/rag/v2/doclingTables.js";
-import { loadHiddenSpans } from "../../rochester/pipeline/src/rag/v2/hiddenText.js";
-import { MANUFACTURER_PROFILES } from "../../rochester/pipeline/src/rag/manufacturerProfiles.js";
+import { extractPdfPages } from "../../miller/pipeline/src/rag/extractPdf.js";
+import { guardTokens } from "../../miller/pipeline/src/rag/v2/doclingTables.js";
+import { loadHiddenSpans } from "../../miller/pipeline/src/rag/v2/hiddenText.js";
+import { MANUFACTURER_PROFILES } from "../../miller/pipeline/src/rag/manufacturerProfiles.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// Ingest output stays with the shared ingest toolkit (perplexity/rochester/pipeline/output).
-const ROOT = path.resolve(__dirname, "..", "..", "rochester", "pipeline");
+// Ingest output stays with the shared ingest toolkit (perplexity/miller/pipeline/output).
+const ROOT = path.resolve(__dirname, "..", "..", "miller", "pipeline");
 
 function parseArgs(argv) {
   const o = { profile: "miller", out: null, minRecall: 0.98, minExtractor: 0.9 };

@@ -95,8 +95,8 @@ async function linkedPdfsFromPages(results, allowedHosts) {
 }
 
 /**
- * Rochester's part pages are client-rendered and their PDFs live on a separate
- * document CDN (rocelec.widen.net), so the only way to reach a datasheet is a
+ * Advanced Energy's part pages are client-rendered and their PDFs live on a separate
+ * document CDN (advancedenergy.widen.net), so the only way to reach a datasheet is a
  * second search scoped to those hosts.
  */
 export async function findDocumentDatasheets({

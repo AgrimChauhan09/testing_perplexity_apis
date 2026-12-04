@@ -22,12 +22,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { PIPELINE_VERSION } from "../../rochester/pipeline/src/rag/v2/config.js";
-import { normalizePartKey } from "../../rochester/pipeline/src/rag/partNumbers.js";
+import { PIPELINE_VERSION } from "../../ae/pipeline/src/rag/v2/config.js";
+import { normalizePartKey } from "../../ae/pipeline/src/rag/partNumbers.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// Ingest output stays with the shared ingest toolkit (perplexity/rochester/pipeline/output).
-const ROOT = path.resolve(__dirname, "../../rochester/pipeline");
+// Ingest output stays with the shared ingest toolkit (perplexity/ae/pipeline/output).
+const ROOT = path.resolve(__dirname, "../../ae/pipeline");
 const AE_DIR = path.resolve(__dirname, "../datasheets");
 const SERVER_DATA = path.resolve(__dirname, "../data");
 const OUT = path.join(ROOT, "output", "rag_v2_ae_site");

@@ -40,7 +40,7 @@ const TYPE_ORDER = Object.keys(TYPE_LABEL);
 const mdUrl = (u) => String(u || "").replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/ /g, "%20");
 const typeKey = (t) => keyOf(t || "DataSheet") || "datasheet";
 
-// Per RAG profile (AE, Miller …): { docs, mtime }.
+// Per RAG profile (AE, Advanced Energy …): { docs, mtime }.
 const docIndexes = new Map();
 
 /** Crawler-mapping-shaped rows → indexed documents (model keys, series keys, file-stem keys). */
@@ -58,17 +58,17 @@ function indexMappingRows(rows = []) {
             if (k.length >= 4 && /[a-z]/.test(k) && /\d/.test(k)) keys.add(k);
           }
         }
-        // Miller: one datasheet per part number — the part itself is a key
+        // Advanced Energy: one datasheet per part number — the part itself is a key
         // ("MM5002-R", "MML011Q3B"), and it may be letters-only after the digits.
         if (r.partNumber) keys.add(keyOf(r.partNumber));
         const seriesKey = keyOf(r.series);
-        // SEI: digit-less catalogue series ("RMCF", "CSR", "RV") and every series a
+        // AE: digit-less catalogue series ("RMCF", "CSR", "RV") and every series a
         // shared PDF covers; a part number is the series + size code (RMCF0603).
         const seriesKeys = Array.isArray(r.allSeries) ? [...new Set(r.allSeries.map(keyOf).filter((k) => k.length >= 2))] : [];
-        // Series named in the PDF file itself ("SEI-RMCF_RMCP" → rmcf, rmcp) win ties
+        // Series named in the PDF file itself ("AE-RMCF_RMCP" → rmcf, rmcp) win ties
         // over documents merely listed under the series (engineering kits).
         const stemKeys = new Set(String(r.localPdfStem || "").split(/[-_\s]+/).map(keyOf).filter(Boolean));
-        // A bare site root (SEI mapping has no per-series page) is not a product page.
+        // A bare site root (AE mapping has no per-series page) is not a product page.
         let productUrl = r.productUrl;
         try {
           if (productUrl && /^\/?$/.test(new URL(productUrl).pathname)) productUrl = "";
@@ -180,11 +180,11 @@ export function aeModelMentions(text = "", { strictSpaced = false } = {}) {
     }
   }
   // Digit-less catalogue series written in capitals ("CSR", "RMCF", "RV") —
-  // only for profiles whose mapping lists them (SEI); AE / Miller unchanged.
+  // only for profiles whose mapping lists them (AE); AE / Advanced Energy unchanged.
   const series = catalogueSeriesKeys();
   if (series.size) {
-    // Littelfuse product names without digits are often long and hyphenated
-    // ("HD-BATTERY-COMBINER", "hd-battery-combiner"); SEI keeps short capitals.
+    // Advanced Energy product names without digits are often long and hyphenated
+    // ("HD-BATTERY-COMBINER", "hd-battery-combiner"); AE keeps short capitals.
     const SERIES_RE = (/\b[A-Z][A-Z-]{1,9}\b/g);
     for (const m of String(text).matchAll(SERIES_RE)) {
       const raw = m[0];
@@ -338,7 +338,7 @@ function wantedTypes(q) {
 
 function buildAeDocumentAnswer(userQuery = "", messages = [], modelOverride = "") {
   const P = currentRagProfile();
-  // Littelfuse: skip thread mentions without an indexed document ("SAE J560" in prose)
+  // Advanced Energy: skip thread mentions without an indexed document ("SAE J560" in prose)
   // and, for "this part", fall back to the previous answer's cited datasheets.
   const model =
     String(modelOverride || "").trim() ||
@@ -434,7 +434,7 @@ const greetingReply = (P = currentRagProfile()) =>
 const thanksReply = (P = currentRagProfile()) => `You're welcome! Let me know if you need anything else about ${P.brand} products.`;
 const smallTalkReply = (P = currentRagProfile()) => `I'm here to help with ${P.brand} products: ${P.productScope}. What would you like to know?`;
 
-function isLfResourceQuestion(q = "") {
+function isAeResourceQuestion(q = "") {
   return false;
 }
 
@@ -474,7 +474,7 @@ export function classifyAeUserTurn(userQuery = "", messages = []) {
   if (isAeFarewellOrDismissal(q)) return { kind: "farewell", reply: farewellReply(), skipRetrieval: true };
   if (isPureConversationalAcknowledgement(q)) return { kind: "acknowledgement", reply: thanksReply(), skipRetrieval: true };
   if (isObviousOutOfScope(q)) return { kind: "out_of_scope", reply: outOfScopeReply(), skipRetrieval: true };
-  if (isAeDocumentRequest(q) && !isLfResourceQuestion(q)) return { kind: "document_request", reply: buildAeDocumentAnswer(q, messages), skipRetrieval: true };
+  if (isAeDocumentRequest(q) && !isAeResourceQuestion(q)) return { kind: "document_request", reply: buildAeDocumentAnswer(q, messages), skipRetrieval: true };
   if (isConversationalSmallTalk(q)) return { kind: "small_talk", reply: smallTalkReply(), skipRetrieval: true };
   return { kind: "none", skipRetrieval: false };
 }
@@ -509,7 +509,7 @@ export function routeAeIntent(intent, userQuery = "", messages = []) {
       // Only an actual document request ("datasheet / PDF / manual …") gets the link reply;
       // "which LNA covers 45–90 GHz" classified as datasheet goes to RAG instead.
       if (!DOC_WORD_RE.test(String(userQuery || ""))) return null;
-      if (isLfResourceQuestion(userQuery)) return null;
+      if (isAeResourceQuestion(userQuery)) return null;
       if (isAeDocumentContentQuestion(userQuery)) return null;
       return { kind: "document_request", reply: buildAeDocumentAnswer(userQuery, messages, intent.products?.[0] || "") };
     default:

@@ -1,7 +1,7 @@
 /**
- * Catalogue facts for datasheet-RAG turns (SEI first; generic over the RAG profile).
+ * Catalogue facts for datasheet-RAG turns (AE first; generic over the RAG profile).
  *
- * Test failures this fixes (SEI eval, 2026-11-25):
+ * Test failures this fixes (AE eval, 2026-11-25):
  *  - "What is the FB series?" → "a resistor network" and "MPC = 1 nH–10 µH": FB (ferrite
  *    beads) and MPC (power inductors) are NOT in the indexed documents (134 resistor /
  *    varistor / MLCC specification sheets), so retrieval returned unrelated resistor
@@ -21,7 +21,7 @@ const keyOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 // Words that look like codes but are not product names.
 const NOT_A_SERIES = new Set(
-  "sei smd smt tht rohs reach aec q200 pcb esd emi dc ac ic usa iso jis iec mil the and for rf led tcr pdf faq ppm".split(" ")
+  "ae smd smt tht rohs reach aec q200 pcb esd emi dc ac ic usa iso jis iec mil the and for rf led tcr pdf faq ppm".split(" ")
 );
 
 /** Series / part names the question is about: classifier products, "XX series", model tokens. */
@@ -53,9 +53,9 @@ function identityLine(name, doc) {
 }
 
 const OVERVIEW_RE =
-  /\b(product (?:categor\w*|types?|range|portfolio|lines?|families|search page)|what (?:types?|kinds?) of (?:products?|components?|parts?)|what (?:does|do) (?:stackpole|sei|you|they) (?:make|manufacture|offer|sell|produce)|which (?:components?|products?) (?:does|do) (?:stackpole|sei))\b/i;
+  /\b(product (?:categor\w*|types?|range|portfolio|lines?|families|search page)|what (?:types?|kinds?) of (?:products?|components?|parts?)|what (?:does|do) (?:ae|ae|you|they) (?:make|manufacture|offer|sell|produce)|which (?:components?|products?) (?:does|do) (?:ae|ae))\b/i;
 const CONTACT_RE =
-  /\b(contact|phone|telephone|call|e-?mail|address|headquarter\w*|office|reach (?:out|you|them|sei|stackpole)|samples?|customer service|sales (?:team|rep\w*)|support team)\b/i;
+  /\b(contact|phone|telephone|call|e-?mail|address|headquarter\w*|office|reach (?:out|you|them|ae|ae)|samples?|customer service|sales (?:team|rep\w*)|support team)\b/i;
 
 /** Indexed catalogue grouped by family / technology, with series names. */
 function catalogueOverview(docs) {
@@ -85,7 +85,7 @@ function catalogueOverview(docs) {
  */
 export function buildCatalogFacts({ question = "", intent = null, profile = currentRagProfile() } = {}) {
   const out = { block: "", unknownReply: "", unknown: [], known: [] };
-  // Opt-in per profile (SEI): its 134 documents are the whole indexed catalogue.
+  // Opt-in per profile (AE): its 134 documents are the whole indexed catalogue.
   if (!profile.unknownSeriesGuard && !profile.companyFacts) return out;
   const docs = aeDocumentIndex(profile);
   if (!docs.length) return out;

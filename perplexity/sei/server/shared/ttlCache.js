@@ -3,7 +3,7 @@
 export function isApiCacheDisabled() {
   const v =
     process.env.DISABLE_API_CACHE ??
-    process.env.ROCHESTER_DISABLE_CACHE ??
+    process.env.SEI_DISABLE_CACHE ??
     "";
   return String(v).trim() === "1" || /^true$/i.test(String(v));
 }

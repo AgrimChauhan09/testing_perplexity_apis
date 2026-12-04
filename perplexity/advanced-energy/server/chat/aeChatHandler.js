@@ -95,8 +95,8 @@ function resolveClientSynthesisConfig(clientConfig, readEnvVar, initialEnv, { ti
  * dozens of unrelated pages. Lead with the verified documents and keep only
  * the crawled pages that rank for the question.
  */
-function agentCitations(urls, { searchMode, isAdvancedEnergy, userQuery, evidence = [] }) {
-  if (searchMode !== "agent" || isAdvancedEnergy) return urls;
+function agentCitations(urls, { searchMode, skipCitationFilter, userQuery, evidence = [] }) {
+  if (searchMode !== "agent" || skipCitationFilter) return urls;
 
   const ranked = rankSearchResultsForQuery(
     urls.map((url) => ({ url, title: url })),
@@ -160,7 +160,7 @@ installLlmUsageTracker();
 export async function handleAdvancedEnergyChat({ req, res, requestPayload, clientConfig, initialEnv = {}, apiKey, usageCtx }) {
       const llmProvider = resolveLlmProvider(readEnvVar, initialEnv);
       try {
-        // Datasheet-RAG clients (Advanced Energy, Miller MMIC …): brand, Milvus
+        // Datasheet-RAG clients (Advanced Energy, Advanced Energy …): brand, Milvus
         // target and crawler mapping for the rest of this request (ragProfile.js).
         const ragProfile = ragProfileForClient(clientConfig);
         const datasheetRag = Boolean(ragProfile);
@@ -200,7 +200,7 @@ export async function handleAdvancedEnergyChat({ req, res, requestPayload, clien
           const ragTier = normalizeSearchMode(requestPayload.search_mode || requestPayload.searchMode);
           requestPayload.ae_retrieval_mode = ragTier === "pro" ? "milvus_rag" : "web";
         }
-        // "RAG Milvus" mode works like Rochester: evidence comes only from our
+        // "RAG Milvus" mode works like Advanced Energy: evidence comes only from our
         // own datasheet RAG, so no Serper / Perplexity search key is required.
         const aeRagOnly = datasheetRag && resolveAeRetrievalMode(requestPayload) === "milvus_rag";
         const officialUrls = (citations) =>
@@ -257,11 +257,11 @@ export async function handleAdvancedEnergyChat({ req, res, requestPayload, clien
           getUserById,
         });
 
-        // Advanced Energy / Miller MMIC have no paid plans: Pro and Max (Deep
+        // Advanced Energy / Advanced Energy have no paid plans: Pro and Max (Deep
         // Research) are open to everyone, guests included. Other clients keep their plan checks.
-        // OPEN_PLAN_CLIENTS (comma list, default rochester-electronics): no paid plans either —
-        // the site shows no plan cards / locks (rocelec.html data-plans="off").
-        const openPlanClients = String(process.env.OPEN_PLAN_CLIENTS ?? "rochester-electronics")
+        // OPEN_PLAN_CLIENTS (comma list, default none): no paid plans either —
+        // the site shows no plan cards / locks (advancedenergy.html data-plans="off").
+        const openPlanClients = String(process.env.OPEN_PLAN_CLIENTS ?? "")
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
@@ -348,7 +348,7 @@ export async function handleAdvancedEnergyChat({ req, res, requestPayload, clien
             initialEnv,
             queryStartTime,
             stopHeartbeat,
-            perplexityApiKey: perplexityApiKey || "rochester-commerce",
+            perplexityApiKey: perplexityApiKey || "no-search-key",
             synthesisApiKey,
             synthesisUrl,
             synthesisModel,
@@ -498,7 +498,7 @@ export async function handleAdvancedEnergyChat({ req, res, requestPayload, clien
               initialEnv,
               queryStartTime,
               stopHeartbeat,
-              perplexityApiKey: searchApiKey || "rochester-commerce",
+              perplexityApiKey: searchApiKey || "no-search-key",
               synthesisApiKey,
               synthesisUrl,
               synthesisModel,
@@ -797,7 +797,7 @@ export async function handleAdvancedEnergyChat({ req, res, requestPayload, clien
           : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : []);
         const cites = agentCitations(
           aeXrefOpenCitations ? [...new Set(streamCites.map((c) => (typeof c === "string" ? c : c?.url)).filter(Boolean))] : officialUrls(streamCites),
-          { searchMode, isAdvancedEnergy: true, userQuery, evidence: agentEvidence }
+          { searchMode, skipCitationFilter: true, userQuery, evidence: agentEvidence }
         );
         metaPayload.related_questions = related;
         if (cites.length) metaPayload.citations = cites;

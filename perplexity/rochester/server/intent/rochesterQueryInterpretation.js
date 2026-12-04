@@ -373,6 +373,21 @@ export function buildRochesterRagPerplexityFallbackQuery(
 }
 
 /** True when datasheet RAG should be supplemented with Perplexity Search before Groq. */
+/** True when some datasheet row belongs to the part (base ↔ orderable prefix match). */
+export function rowsHaveDatasheetForPart(rows = [], partKey = "") {
+  const want = normalizePartKey(partKey);
+  if (!want) return true;
+  const same = (k) => {
+    const n = normalizePartKey(k);
+    return n.length >= 4 && (n.startsWith(want) || want.startsWith(n));
+  };
+  return (rows || []).some(
+    (r) =>
+      (r?.sourceType === "datasheet" || r?.officialTechnicalPdf) &&
+      [r.listProductMpn, ...(Array.isArray(r.partTokens) ? r.partTokens : [])].some((k) => k && same(k))
+  );
+}
+
 export function isWeakRochesterDatasheetRagEvidence({
   searchResults = [],
   ragRoute = "",
@@ -410,6 +425,11 @@ export function isWeakRochesterDatasheetRagEvidence({
   }
 
   if (parametricExactMatches === 0) return true;
+
+  // The part the user asks about has no datasheet in our index: catalogue rows or another
+  // part's datasheet are not its specs. Supplement with web search (Perplexity in Pro).
+  const askedPart = normalizePartKey(topicHint || extractPartCandidates(userQuery, { max: 1 })[0] || "");
+  if (askedPart.length >= 4 && !rowsHaveDatasheetForPart(rows, askedPart)) return true;
 
   if (ragTheoryOnlyTurn && !rows.length) return true;
   if (String(ragRoute || "").toLowerCase() === "theory") {

@@ -1,7 +1,7 @@
 /**
- * Company-neutral versions of the Advanced Energy grounding rules.
+ * Company-neutral versions of the Rochester grounding rules.
  *
- * The AE rules in aeSearchConfig.js are written around power-supply datasheets
+ * The ROCHESTER rules in rochesterSearchConfig.js are written around power-supply datasheets
  * (MOPP ratings, convection derating, "Models and output ratings"). Rewriting
  * that text with a regex gave other companies an answer skeleton that does not
  * fit their catalogue, so each company keeps its own prompt and gets these

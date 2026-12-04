@@ -481,6 +481,11 @@ export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
         clarifyPrompt: `Compare **${pair[0]}** and **${pair[1]}** — the parts recommended earlier in this conversation.`,
       };
     }
+    // "For AD2S80A, compare the signal input and reference input …": parameters of ONE
+    // named part, not two parts. Asking for a second MPN replaced the answer.
+    if (namedInQuestion.length === 1 && !/\b(?:another|other|alternative|second|different|similar)\s+(?:part|mpn|opn|device|chip|ic|model)s?\b|\b(?:vs\.?|versus)\s|\bwith\s+(?:another|other|a\s+different)\b/i.test(q)) {
+      return { pair: [], needsClarification: false, clarifyPrompt: "" };
+    }
     const known =
       namedInQuestion[0] || userParts[userParts.length - 1] || "";
     return {

@@ -35,3 +35,7 @@ Environment knobs use the `MILLER_` prefix first, then the `AE_` name (e.g. `MIL
 Crawling and ingest commands are `miller:*` scripts in `perplexity/rochester/pipeline/package.json`
 (the shared offline ingest toolkit: Docling, v2 prepare / audit, Milvus ingest). They read and write
 `miller/datasheets`. The live chat never imports `rochester/`.
+
+## Environment
+
+Milvus: `MILLER_MILVUS_URI`, `MILLER_MILVUS_TOKEN` (optional `MILLER_MILVUS_COLLECTION`, `MILLER_MILVUS_SEARCH_COLLECTIONS`). Tuning knobs use the `MILLER_` prefix only.

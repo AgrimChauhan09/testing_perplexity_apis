@@ -1,6 +1,6 @@
 /**
  * After ingesting a v2 output dir (e.g. perplexity/rochester/pipeline/output/rag_v2_rest →
- * AE-cluster collection rochester_datasheet_chunks_extra_v2), mark its catalogue parts as
+ * ROCHESTER-cluster collection rochester_datasheet_chunks_extra_v2), mark its catalogue parts as
  * having a Milvus datasheet: MongoDB rochester_part_profiles (hasDocs, documentIds) and
  * rochester/data/rochester_part_meta.json.gz (docs map) — part finder + spec verification.
  *

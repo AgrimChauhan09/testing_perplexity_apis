@@ -41,22 +41,12 @@ export function aeIntentClassifierEnabled(env = process.env) {
 }
 
 // What the company makes — first paragraph of the router prompt, per RAG profile.
-const COMPANY_LINES = {
-  ae: `You route messages for the Advanced Energy (advancedenergy.com) technical product-support assistant. Advanced Energy makes AC-DC and DC-DC power supplies (e.g. LCM, LPP, NCF, MINT, CSV, CSU, CoolX, iMP, NeoPower), medical power, high-voltage modules and amplifiers (UltraVolt, Trek), RF / plasma power, SCR power controllers (Thyro), pyrometers and thermal imaging (Impac, Mikron, Luxtron) and test / measurement instruments.`,
-  miller: `You route messages for the Miller MMIC (millermmic.com) technical product-support assistant. Miller MMIC makes GaAs / GaN / InP RF and microwave MMICs, sold as bare die and in QFN / ceramic packages, with part numbers such as MML011 / MML806 (low-noise amplifiers), MM3014 / MM3030A (driver amplifiers), MMP145 / MMGP526 (power and GaN power amplifiers), MMG020 (gain blocks), MMW517 (distributed amplifiers), MMSG020 (switches), MM5003 / MM5019 (digital attenuators), MM6021T (phase shifters), MMX016 (mixers), MMD016 (power dividers), MMC101 (couplers), MME527 (equalizers), MMF130 (filters), MFA1001 (fixed attenuators), MLT005 (limiters), MM4001 (frequency multipliers), MMFD004 (frequency dividers), MMV10 (VCOs) and MM7004 (true-time-delay). Package variants add a suffix (MML011Q3B, MM3014Q3A).`,
-};
-COMPANY_LINES.sei = `You route messages for the Stackpole Electronics (SEI, seielect.com) technical product-support assistant. Stackpole makes passive components: thick-film chip resistors (RMCF, RMCP, RMCA, RMCS, RMEF …), thin-film (RNCP, RNCF, RNCS …), metal-film / foil / oxide / carbon-film / carbon-composition resistors (RNF, RNMF, MG, CF, RC …), current-sense and metal-strip shunts (CSR, CSRN, CSS, CSSH, CSRT, HCJ …), wirewound (WW, RW …), high-voltage (HVC, HVA, RHC …), pulse / anti-surge and fusible resistors, jumpers (JW), varistors (RV, ZV, SV, MLV …) and multilayer ceramic capacitors (CML). A part number is a series plus a size / code (RMCF0603, CSR1206, RNCP0805).`;
-COMPANY_LINES.littelfuse = `You route messages for the Littelfuse (littelfuse.com) technical product-support assistant. Littelfuse makes circuit protection, power semiconductors and sensing: fuses and fuse holders (0451, 0453, NANO2, 314, 326, MIDI, MEGA …), PTC resettable fuses (3425L, 1812L, 0603L …), TVS diodes (SMAJ, SMBJ, SMCJ, P6KE, 1.5KE …) and TVS diode arrays (SP4324, SP3012, SRV05, AQ… ), SIDACtor thyristors and gas discharge tubes, varistors (TMOV, UltraMOV, LA, CH …), power MOSFETs (IXFH, IXFK, IXTP, IXTA, IXFN …), IGBTs (IXYH, IXXH, IXGH, IXBH …), SiC MOSFETs and diodes (LSIC1MO, LSIC2SD …), thyristors / TRIACs / SCRs (Q, S, K series), rectifier and fast-recovery diodes (DSEP, DSEI, DPG, DHG, MBR …), power modules (MCC, MDD, VUO …), integrated circuits (CPC solid-state relays, IX gate drivers, LS protection ICs), reed and Hall-effect sensors, temperature sensors and C&K switches. A part number is often a series plus voltage / current / package code (SMCJ15A, IXFH230N10T, 3425L200/60).`;
-const DOMAIN_WORDS = { ae: "power / thermal / RF engineering support", miller: "RF / microwave engineering support", sei: "resistor / varistor / capacitor engineering support", littelfuse: "circuit-protection / power-semiconductor / sensor engineering support" };
-const DISCOVERY_EXAMPLES = {
-  ae: '"a 300 W medical supply", "what do you have for plasma etch"',
-  miller: '"an LNA for 2-18 GHz", "a GaN PA with 10 W output at X band"',
-  sei: '"a 1 W 2512 current-sense resistor under 10 mΩ", "a 0402 thin-film resistor with 25 ppm TCR"',
-  littelfuse: '"a 100 V MOSFET with RDS(on) under 5 mΩ", "a 600 W TVS diode for 24 V lines", "a 2 A PTC for USB ports"',
-};
+const COMPANY_LINES = `You route messages for the Advanced Energy (advancedenergy.com) technical product-support assistant. Advanced Energy makes AC-DC and DC-DC power supplies (e.g. LCM, LPP, NCF, MINT, CSV, CSU, CoolX, iMP, NeoPower), medical power, high-voltage modules and amplifiers (UltraVolt, Trek), RF / plasma power, SCR power controllers (Thyro), pyrometers and thermal imaging (Impac, Mikron, Luxtron) and test / measurement instruments.`;
+const DOMAIN_WORDS = "power / thermal / RF engineering support";
+const DISCOVERY_EXAMPLES = '"a 300 W medical supply", "what do you have for plasma etch"';
 
 function systemPromptFor(P = currentRagProfile()) {
-  return `${COMPANY_LINES[P.id] || COMPANY_LINES.ae}
+  return `${COMPANY_LINES}
 
 Classify the LATEST user message, using the conversation to resolve references ("it", "its", "that one", "the second model", "same for the 48 V version").
 
@@ -70,14 +60,14 @@ ${("")} "clarification_question": "<only for clarification_needed: one short que
  "answer_depth": "<short | detailed>"}
 
 Intent definitions:
-- product_discovery: find / recommend / list ${P.shortBrand} products for requirements or an application (${DISCOVERY_EXAMPLES[P.id] || DISCOVERY_EXAMPLES.ae}).
+- product_discovery: find / recommend / list ${P.shortBrand} products for requirements or an application (${DISCOVERY_EXAMPLES}).
 - specification: a spec / rating / feature / compliance / mechanical question about identified product(s).
 - datasheet: the user wants the datasheet, manual, technical reference or another document itself (a link / file / "as evidence"), not a value from it.
 - pinout: pin assignment, connector, signal or wiring question.
 - comparison: compare two or more products, or "difference between X and Y", or "which is better for ...".
 - troubleshooting: something is not working, a fault / alarm / LED / shutdown / unexpected behaviour, or how to diagnose / fix / configure.
 - clarification_needed: a technical question that cannot be answered because the product is not named and cannot be resolved from the conversation, e.g. "what is the efficiency?" as the first message. Do NOT use it when the conversation already identifies the product. Never use it when the user asks you to list / explain the possible interpretations, the ambiguity, the clarifying questions, the categories to search or the details needed ("identify the possible product interpretations", "does relay more likely mean …", "what details would resolve the ambiguity") — that is product_discovery or other, answered from the sources. Never use it when the previous assistant turn already asked a clarifying question.
-- out_of_scope: not about ${P.brand} products or ${DOMAIN_WORDS[P.id] || DOMAIN_WORDS.ae} (weather, sports, general chit-chat questions, coding help, other companies' products, personal advice).
+- out_of_scope: not about ${P.brand} products or ${DOMAIN_WORDS} (weather, sports, general chit-chat questions, coding help, other companies' products, personal advice).
 - conversational: greetings, thanks, goodbyes, declining further help ("no I don't want anything", "leave it"), acknowledgements.
 - other: anything else about ${P.brand} (company, support contacts, general engineering concepts related to ${P.shortBrand} products).
 
@@ -85,7 +75,7 @@ answer_depth is "short" for a single value or yes/no question, "detailed" for ex
 
 Products and topic changes: "products" lists only products the LATEST message names or clearly points to ("it", "those", "the TVS arrays you mentioned", "the recommended fuse"). A new self-contained question that does not point back ("I need a high-voltage fuse for a 400 V EV battery-disconnect application …", "Which sensor type is preferable for motor-winding temperature?") gets "products": [] and "is_follow_up": false even when earlier turns named products — do not carry earlier products into it.
 
-"RAG" / "the RAG" / "a RAG system" in a question means this assistant (a retrieval-augmented answer system), never a Littelfuse product; such questions are "other".
+"RAG" / "the RAG" / "a RAG system" in a question means this assistant (a retrieval-augmented answer system), never a Advanced Energy product; such questions are "other".
 
 Challenge / verification turns: when the user questions or doubts a product ("X is not suitable for my requirements??", "isn't X the right one?", "why not X?", "is X correct?"), do NOT accept the user's claim as a premise. Write standalone_query as a check of X against the requirements the user stated earlier in the conversation, listing them, e.g. "Does PL-624-R meet the stated requirements: 24 V DC input and red lens color?". intent is "specification".`;
 }
@@ -137,7 +127,7 @@ export function parseAeIntentJson(text = "") {
     retrievalQuery: retrieval,
     clarificationQuestion: intent === "clarification_needed" ? String(obj.clarification_question || "").trim().slice(0, 300) : "",
     answerDepth: String(obj.answer_depth || "").toLowerCase() === "short" ? "short" : "detailed",
-    // Littelfuse category / application questions: one datasheet search per product category.
+    // Advanced Energy category / application questions: one datasheet search per product category.
     searchFacets: (Array.isArray(obj.search_facets) ? obj.search_facets : [])
       .map((q) => String(q || "").replace(/\s+/g, " ").trim().slice(0, 160))
       .filter(Boolean)

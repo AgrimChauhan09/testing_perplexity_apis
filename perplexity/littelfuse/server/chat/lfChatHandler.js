@@ -26,7 +26,7 @@ import {
   validateOpenRouterWebSetup,
   } from "../shared/llmProviderConfig.js";
 import { getUserById } from "../../../server/userStore.js";
-import { resolveAeRetrievalMode } from "../rag/lfMilvusRag.js";
+import { resolveLfRetrievalMode } from "../rag/lfMilvusRag.js";
 import {
   agentAccessError,
   proAccessError,
@@ -102,8 +102,8 @@ function resolveClientSynthesisConfig(clientConfig, readEnvVar, initialEnv, { ti
  * dozens of unrelated pages. Lead with the verified documents and keep only
  * the crawled pages that rank for the question.
  */
-function agentCitations(urls, { searchMode, isAdvancedEnergy, userQuery, evidence = [] }) {
-  if (searchMode !== "agent" || isAdvancedEnergy) return urls;
+function agentCitations(urls, { searchMode, skipCitationFilter, userQuery, evidence = [] }) {
+  if (searchMode !== "agent" || skipCitationFilter) return urls;
 
   const ranked = rankSearchResultsForQuery(
     urls.map((url) => ({ url, title: url })),
@@ -164,11 +164,11 @@ installLlmUsageTracker();
 export async function handleLittelfuseChat({ req, res, requestPayload, clientConfig, initialEnv = {}, apiKey, usageCtx }) {
       const llmProvider = resolveLlmProvider(readEnvVar, initialEnv);
       try {
-        // Datasheet-RAG clients (Advanced Energy, Miller MMIC …): brand, Milvus
+        // Datasheet-RAG clients (Littelfuse, Littelfuse …): brand, Milvus
         // target and crawler mapping for the rest of this request (ragProfile.js).
         const ragProfile = ragProfileForClient(clientConfig);
         const datasheetRag = Boolean(ragProfile);
-        // Company sites (Rochester / Miller / SEI / Littelfuse) get AE's three tool modes.
+        // Company sites (Littelfuse / Littelfuse / LITTELFUSE / Littelfuse) get LF's three tool modes.
         // "rag" route: the client's Pro pipeline with the request rephrased for the tool;
         // "perplexity" route: brand-only cross-reference prompt (see companyTools.js).
         const companyToolRouteName =
@@ -204,11 +204,11 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
           // RAG + LLM (web search only as a fallback); Max = Perplexity Agent API.
           // Milvus runs ONLY on Pro.
           const ragTier = normalizeSearchMode(requestPayload.search_mode || requestPayload.searchMode);
-          requestPayload.ae_retrieval_mode = ragTier === "pro" ? "milvus_rag" : "web";
+          requestPayload.retrieval_mode = ragTier === "pro" ? "milvus_rag" : "web";
         }
-        // "RAG Milvus" mode works like Rochester: evidence comes only from our
+        // "RAG Milvus" mode works like Littelfuse: evidence comes only from our
         // own datasheet RAG, so no Serper / Perplexity search key is required.
-        const aeRagOnly = datasheetRag && resolveAeRetrievalMode(requestPayload) === "milvus_rag";
+        const lfRagOnly = datasheetRag && resolveLfRetrievalMode(requestPayload) === "milvus_rag";
         const officialUrls = (citations) =>
           filterOfficialCitations(citations, clientConfig).map((source) => source.url);
         const telemetryIdentity = {
@@ -263,11 +263,11 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
           getUserById,
         });
 
-        // Advanced Energy / Miller MMIC have no paid plans: Pro and Max (Deep
+        // Littelfuse / Littelfuse have no paid plans: Pro and Max (Deep
         // Research) are open to everyone, guests included. Other clients keep their plan checks.
-        // OPEN_PLAN_CLIENTS (comma list, default rochester-electronics): no paid plans either —
-        // the site shows no plan cards / locks (rocelec.html data-plans="off").
-        const openPlanClients = String(process.env.OPEN_PLAN_CLIENTS ?? "rochester-electronics")
+        // OPEN_PLAN_CLIENTS (comma list, default none): no paid plans either —
+        // the site shows no plan cards / locks (littelfuse.html data-plans="off").
+        const openPlanClients = String(process.env.OPEN_PLAN_CLIENTS ?? "")
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
@@ -322,7 +322,7 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
             "10";
           const maxSearchResults = Math.min(20, Math.max(1, parseInt(maxSearchRaw, 10) || 10));
 
-          if ((!perplexityApiKey) && !aeRagOnly) {
+          if ((!perplexityApiKey) && !lfRagOnly) {
             stopHeartbeat();
             res.write(
               `data: ${JSON.stringify({
@@ -354,7 +354,7 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
             initialEnv,
             queryStartTime,
             stopHeartbeat,
-            perplexityApiKey: perplexityApiKey || "rochester-commerce",
+            perplexityApiKey: perplexityApiKey || "no-search-key",
             synthesisApiKey,
             synthesisUrl,
             synthesisModel,
@@ -363,7 +363,7 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
             searchMode: "pro",
             synthesisKind: "groq",
             clientConfig,
-            keywordSearch: aeRagOnly ? null : resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
+            keywordSearch: lfRagOnly ? null : resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
           });
 
           if (proResult?.userQuery && proResult.accumulatedText?.trim().length > 10) {
@@ -396,7 +396,7 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
         let agentEvidence = [];
 
         if (toolMode) {
-          // Market pricing intentionally uses only Advanced Energy's public
+          // Market pricing intentionally uses only Littelfuse's public
           // catalog and quote paths. Third-party distributor calls (Mouser,
           // DigiKey, Octopart/Nexar) are disabled for this release.
           routeApiKey =
@@ -475,7 +475,7 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
                   ? resolveTavilyApiKey(readEnvVar, initialEnv)
                   : resolveSerperApiKey(readEnvVar, initialEnv)
             );
-            if ((!searchApiKey) && !aeRagOnly) {
+            if ((!searchApiKey) && !lfRagOnly) {
               stopHeartbeat();
               res.write(
                 `data: ${JSON.stringify({
@@ -520,7 +520,7 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
               initialEnv,
               queryStartTime,
               stopHeartbeat,
-              perplexityApiKey: searchApiKey || "rochester-commerce",
+              perplexityApiKey: searchApiKey || "no-search-key",
               synthesisApiKey,
               synthesisUrl,
               synthesisModel,
@@ -534,7 +534,7 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
                   ? fetchTavilySearchResults
                   : fetchSerperSearchResults,
               clientConfig,
-              keywordSearch: aeRagOnly ? null : resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
+              keywordSearch: lfRagOnly ? null : resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
             });
 
             if ((standardResult?.userQuery)) {
@@ -554,9 +554,9 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
               }).catch(() => {});
             } else if (standardResult?.userQuery) {
               const turnSources = (standardResult.cites || []).map((url) => ({
-                title: url.split("/").pop()?.replace(/[-_]/g, " ") || "Advanced Energy",
+                title: url.split("/").pop()?.replace(/[-_]/g, " ") || "Littelfuse",
                 url,
-                snippet: "Official product documentation on advancedenergy.com",
+                snippet: "Official product documentation on littelfuse.com",
               }));
               fetch("http://127.0.0.1:8000/api/semantic/store", {
                 method: "POST",
@@ -654,7 +654,7 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
             initialEnv.LLM_HTTP_REFERER ||
             "http://localhost:5174";
           const title =
-            readEnvVar("LLM_HTTP_TITLE") || initialEnv.LLM_HTTP_TITLE || "AE Product Search";
+            readEnvVar("LLM_HTTP_TITLE") || initialEnv.LLM_HTTP_TITLE || "LF Product Search";
           upstreamHeaders["HTTP-Referer"] = referer;
           upstreamHeaders["X-Title"] = title;
         }
@@ -834,7 +834,7 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
           : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : []);
         const cites = agentCitations(
           (officialUrls(streamCites)),
-          { searchMode, isAdvancedEnergy: false, userQuery, evidence: agentEvidence }
+          { searchMode, skipCitationFilter: false, userQuery, evidence: agentEvidence }
         );
         metaPayload.related_questions = related;
         if (cites.length) metaPayload.citations = cites;

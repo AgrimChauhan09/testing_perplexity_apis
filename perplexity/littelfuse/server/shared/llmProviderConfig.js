@@ -9,8 +9,8 @@ const OPENAI_KEY_ENV_KEYS = [
   "VITE_LLM_API_KEY",
 ];
 
-const ROCHESTER_SYNTHESIS_MODEL = "gpt-4.1-mini";
-const ROCHESTER_SYNTHESIS_CHAT_URL = "https://api.openai.com/v1";
+const LF_SYNTHESIS_MODEL = "gpt-4.1-mini";
+const LF_SYNTHESIS_CHAT_URL = "https://api.openai.com/v1";
 
 const PERPLEXITY_KEY_ENV_KEYS = ["VITE_PERPLEXITY_API_KEY", "PERPLEXITY_API_KEY"];
 
@@ -49,7 +49,7 @@ export function resolveStandardModel(readEnvVar, initialEnv = {}, { clientId = "
     "";
   if (fromEnv) return fromEnv;
   // GPT-4.1 mini everywhere (Groq / gpt-oss models are no longer used).
-  return ROCHESTER_SYNTHESIS_MODEL;
+  return LF_SYNTHESIS_MODEL;
 }
 
 /**
@@ -63,7 +63,7 @@ export function resolveSynthesisFallback(readEnvVar, initialEnv = {}) {
   const url = normalizeOpenAiChatCompletionsUrl(
     readEnvVar("LLM_SYNTHESIS_FALLBACK_CHAT_URL") ||
       initialEnv.LLM_SYNTHESIS_FALLBACK_CHAT_URL ||
-      ROCHESTER_SYNTHESIS_CHAT_URL
+      LF_SYNTHESIS_CHAT_URL
   );
   if (/groq\.com/i.test(url)) return null;
   const model =
@@ -316,7 +316,7 @@ function resolveSearchIncludeDomains(readEnvVar, initialEnv = {}) {
   const raw =
     readEnvVar("LLM_SEARCH_INCLUDE_DOMAINS") ||
     initialEnv.LLM_SEARCH_INCLUDE_DOMAINS ||
-    "advancedenergy.com";
+    "littelfuse.com";
   return String(raw)
     .split(",")
     .map((s) => s.trim())

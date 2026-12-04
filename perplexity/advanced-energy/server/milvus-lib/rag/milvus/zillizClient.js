@@ -14,7 +14,7 @@ const AE_DEFAULT_COLLECTION = "ae_datasheet_chunks_v2";
 /**
  * Advanced Energy has its OWN Zilliz cluster (perplexity/.env
  * Public_Endpoint_Adavanced_Energy / Token_Adavanced_Energy — spelling as in
- * .env). Nothing of Rochester is read or written there, and vice versa.
+ * .env). Nothing of Advanced Energy is read or written there, and vice versa.
  */
 function loadAeMilvusConfig(env = process.env) {
   // Endpoint: AE_MILVUS_URI, else .env Public_Endpoint_Adavanced_Energy, else
@@ -49,87 +49,9 @@ function loadAeMilvusConfig(env = process.env) {
   };
 }
 
-/** Default Milvus collection for Miller MMIC datasheets (Advanced Energy cluster). */
-const MILLER_DEFAULT_COLLECTION = "miller_datasheets_chunks";
-/** Default Milvus collection for SEI / Stackpole datasheets (Advanced Energy cluster). */
-const SEI_DEFAULT_COLLECTION = "sei_datasheets_chunks";
-/** Default Milvus collection for Littelfuse datasheets (Advanced Energy cluster). */
-const LITTELFUSE_DEFAULT_COLLECTION = "littelfuse_datasheets_chunks";
-
-/**
- * Other manufacturers on the ADVANCED ENERGY Zilliz cluster (perplexity/.env
- * Public_Endpoint_Adavanced_Energy / Token_Adavanced_Energy — spelling as in
- * .env), each in its own collection next to ae_datasheet_chunks_v2. Never on
- * the Rochester prod or RE clusters. <PREFIX>_MILVUS_URI / _TOKEN /
- * _COLLECTION / _SEARCH_COLLECTIONS override.
- */
-function loadAeClusterManufacturerConfig(env, { target, prefix, defaultCollection, label }) {
-  const clusterId = String(env.Cluster_ID_Adavanced_Energy || "").trim();
-  const region = String(env.Region_ID_Adavanced_Energy || "").trim();
-  const fromCluster = clusterId && region ? `https://${clusterId}.serverless.${region}.cloud.zilliz.com` : "";
-  const endpoint = String(env[`${prefix}_MILVUS_URI`] || env.Public_Endpoint_Adavanced_Energy || env.Public_Endpoint_Advanced_Energy || fromCluster || "")
-    .trim()
-    .replace(/\/$/, "");
-  const token = String(env[`${prefix}_MILVUS_TOKEN`] || env.Token_Adavanced_Energy || env.Token_Advanced_Energy || "").trim();
-  const collection = String(env[`${prefix}_MILVUS_COLLECTION`] || defaultCollection).trim();
-  const collections = [
-    ...new Set(
-      String(env[`${prefix}_MILVUS_SEARCH_COLLECTIONS`] || collection)
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    ),
-  ];
-  if (!endpoint || !token) {
-    throw new Error(`${label} Milvus credentials missing: set Public_Endpoint_Adavanced_Energy and Token_Adavanced_Energy (or ${prefix}_MILVUS_URI / ${prefix}_MILVUS_TOKEN).`);
-  }
-  return { target, endpoint, token, collection, collections, clusterId: clusterId || null, region: region || null };
-}
-
-function loadMillerMilvusConfig(env = process.env) {
-  return loadAeClusterManufacturerConfig(env, { target: "miller", prefix: "MILLER", defaultCollection: MILLER_DEFAULT_COLLECTION, label: "Miller" });
-}
-
-function loadSeiMilvusConfig(env = process.env) {
-  return loadAeClusterManufacturerConfig(env, { target: "sei", prefix: "SEI", defaultCollection: SEI_DEFAULT_COLLECTION, label: "SEI" });
-}
-
-function loadLittelfuseMilvusConfig(env = process.env) {
-  return loadAeClusterManufacturerConfig(env, { target: "littelfuse", prefix: "LITTELFUSE", defaultCollection: LITTELFUSE_DEFAULT_COLLECTION, label: "Littelfuse" });
-}
-
-// Rochester datasheets that did not fit on the Rochester cluster (5 GB free tier), on the AE cluster.
-const ROCHESTER_EXTRA_DEFAULT_COLLECTION = "rochester_datasheet_chunks_extra_v2";
-function loadRochesterExtraMilvusConfig(env = process.env) {
-  return loadAeClusterManufacturerConfig(env, { target: "rochester_extra", prefix: "ROCHESTER_EXTRA", defaultCollection: ROCHESTER_EXTRA_DEFAULT_COLLECTION, label: "Rochester extra" });
-}
-
-/** target "ae" → AE collection; "miller" / "sei" / "littelfuse" → their collections on the AE cluster; anything else → Rochester cluster. */
-export function loadMilvusConfig(env = process.env, { target } = {}) {
-  const t = String(target || "").toLowerCase();
-  if (t === "ae") return loadAeMilvusConfig(env);
-  if (t === "miller") return loadMillerMilvusConfig(env);
-  if (t === "sei") return loadSeiMilvusConfig(env);
-  if (t === "littelfuse") return loadLittelfuseMilvusConfig(env);
-  if (t === "rochester_extra") return loadRochesterExtraMilvusConfig(env);
-  const endpoint = String(env.MILVUS_URI || env.Public_Endpoint || "").trim().replace(/\/$/, "");
-  const token = String(env.MILVUS_TOKEN || env.Token || "").trim();
-  // Single collection: ingest target and default for one-collection tools.
-  const collection = String(env.MILVUS_COLLECTION || "datasheet_chunks_v2").trim();
-  // Search reads ALL of these (comma list) and merges the results. Every
-  // collection must use the same embedding model as MILVUS_EMBEDDING_MODEL.
-  const collections = [
-    ...new Set(
-      String(env.MILVUS_SEARCH_COLLECTIONS || `${collection},datasheet_chunks_all_v2`)
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    ),
-  ];
-  if (!endpoint || !token) {
-    throw new Error("Milvus credentials missing: set Public_Endpoint and Token (or MILVUS_URI / MILVUS_TOKEN).");
-  }
-  return { target: "rochester", endpoint, token, collection, collections, clusterId: env.Cluster_ID || null, region: env.Region_ID || null };
+/** Advanced Energy datasheets and site pages live on the AE cluster. */
+export function loadMilvusConfig(env = process.env) {
+  return loadAeMilvusConfig(env);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

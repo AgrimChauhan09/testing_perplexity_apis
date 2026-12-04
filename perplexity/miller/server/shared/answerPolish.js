@@ -1,6 +1,6 @@
 import { pruneUnknownTableCells } from "../rag/millerSpecGrounding.js";
 /**
- * Presentation polish for datasheet-RAG answers (Miller, SEI, Littelfuse, AE).
+ * Presentation polish for datasheet-RAG answers (Miller, MILLER, Miller MMIC, Miller).
  * The writer sometimes returns "• P1dB:\n  - Minimum 16 dBm …" (renders as loose
  * paragraphs), tables with a "Test Condition" column that says "not stated" in every
  * row, and stray blank lines. This keeps the content and fixes the shape.

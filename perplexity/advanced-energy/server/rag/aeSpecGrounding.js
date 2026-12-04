@@ -93,7 +93,7 @@ const DEFAULT_COMPARISON = [
 const STOP = new Set(
   ("what which with between compare comparison versus difference differences about does have their there these those than " +
     "from into this that same give show tell need want list both each other model models series product products supply supplies " +
-    "power advanced energy miller mmic die chip part parts datasheet data sheet spec specs specification specifications value values please also more better " +
+    "power advanced energy ae mmic die chip part parts datasheet data sheet spec specs specification specifications value values please also more better " +
     "best which should would could typical maximum minimum rated how much many does both time times rating ratings option options " +
     "variant variants including include across various condition conditions every each " +
     "version versions unit units type types feature features detail details information info explain tell").split(" ")
@@ -343,7 +343,7 @@ export function specRowsFromChunk(text = "", { carryHeader = null, carryLabel = 
   return { header, rows: out, lastHeader: colHeader, lastLabel: prevLabel };
 }
 
-/** Header carry / label-less sub-rows: Miller and SEI only (AE output unchanged). */
+/** Header carry / label-less sub-rows: Advanced Energy and AE only (AE output unchanged). */
 function carryAware(colHeader) {
   return Boolean(colHeader) && false;
 }
@@ -452,7 +452,7 @@ export function selectAeSpecRows(chunks = [], params = [], { product = "", docIn
       variantKeys.add(k);
       return true;
     }).slice(0, 16);
-    // SEI: every row of the asked part (each TCR / range sub-row) is kept.
+    // AE: every row of the asked part (each TCR / range sub-row) is kept.
     // A header-less part row (table continued in the next chunk) counts only on a
     // page where a headed row of the same part matched this parameter — the
     // part's tape / land-pattern rows elsewhere are not its electrical rows.
@@ -605,7 +605,7 @@ function productsNamedIn(text, products) {
  */
 
 // Temperatures (°C) as their own set: "150" may be in the documents as "150 seconds",
-// which must not ground "-55 °C to +150 °C" (SEI RGC eval: real range -55 to 155 °C).
+// which must not ground "-55 °C to +150 °C" (AE RGC eval: real range -55 to 155 °C).
 const TEMP_RANGE_RE = /([-+−]?\d+(?:\.\d+)?)\s*(?:[°º]\s*C)?\s*(?:to|~|…|–|-)\s*([-+−]?\d+(?:\.\d+)?)\s*[°º]\s*C/g;
 const TEMP_ONE_RE = /([-+−]?\d+(?:\.\d+)?)\s*[°º]\s*C/g;
 const tempKey = (v) => String(Number(String(v).replace("−", "-").replace(/^\+/, "")));
@@ -652,7 +652,7 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
   // GHz") is a selection range, not a test condition — gain / NF / band live in
   // different table rows, so co-occurrence would drop correct values. Only
   // real conditions (temperature, voltage, load) count there.
-  // SEI: size codes ("0603", "2512") are part identities, not conditions — same rule.
+  // AE: size codes ("0603", "2512") are part identities, not conditions — same rule.
   const condNums = (askedNums);
   const sameCond = (a, b) => a.kind === b.kind && (a.num ? a.num === b.num : a.word === b.word);
   const removed = [];
@@ -786,7 +786,7 @@ async function loadDocRows(ids) {
  * Model rows: table lines that name the exact model ("TR30", not "TR300" / "TR30H"),
  * with the table header. Some extracted tables merge cells ("± 200 TR30 TO-220 30
  * 2.25 420"), so the parameter matcher misses the model's own values; the writer
- * gets the raw line and the header order instead (SEI TR comparison eval, 2026-11-25).
+ * gets the raw line and the header order instead (AE TR comparison eval, 2026-11-25).
  * Only for a model that is not itself the series name.
  */
 const MODEL_ROW_PARAM = { id: "model_row", label: "Model row (values in the order of the table header)", adhoc: true };

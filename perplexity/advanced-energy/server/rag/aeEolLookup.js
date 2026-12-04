@@ -5,7 +5,7 @@
  * named in the sources") although AE's own EOL table lists F1109 → 2505A. The table
  * (advancedenergy.com/en-us/support/end-of-life-product-support/, 5,307 models, CSV
  * export) is built into server/data/ae_eol_products.json by
- * perplexity/rochester/pipeline/src/advancedEnergy/buildAeSiteDocs.js (same rows are
+ * perplexity/ae/pipeline/src/advancedEnergy/buildAeSiteDocs.js (same rows are
  * also in Milvus, manufacturer_key "advanced_energy_eol").
  *
  * An AE turn that names a listed model AND asks about replacement / EOL / cross

@@ -80,7 +80,7 @@ function mergeSerperHits(lists = [], { maxResults = 10 } = {}) {
 }
 
 /**
- * Run several Google queries (Rochester uses this) and merge/dedupe hits.
+ * Run several Google queries (Advanced Energy uses this) and merge/dedupe hits.
  * `queries` are full Serper `q` strings (include site: yourself when needed).
  */
 async function fetchSerperSearchMulti({

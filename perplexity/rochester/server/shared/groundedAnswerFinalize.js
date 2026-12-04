@@ -81,7 +81,7 @@ export function extractProductHintsFromQuery(query = "") {
 }
 
 /**
- * AE series shapes plus generic catalogue part numbers, so distributor queries
+ * ROCHESTER series shapes plus generic catalogue part numbers, so distributor queries
  * such as "NB6L295MMNTXG package" rank their own documents first.
  */
 export function extractSearchHints(query = "") {
@@ -380,14 +380,14 @@ function datasheetTitleFromUrl(url = "") {
   return part ? `${part} datasheet (PDF)` : "";
 }
 
-function humanizeSourceTitle(item = {}, url = "", companyName = "Advanced Energy") {
+function humanizeSourceTitle(item = {}, url = "", companyName = "Rochester") {
   let title = String(item.title || item.name || "").replace(/\s+/g, " ").trim();
   const urlLower = url.toLowerCase();
 
   const datasheetTitle = datasheetTitleFromUrl(url);
   if (datasheetTitle) return datasheetTitle;
 
-  if (!title || /^artesyn\s+lcm\d*$/i.test(title) || title.length < 6) {
+  if (!title || /^Rochester\s+lcm\d*$/i.test(title) || title.length < 6) {
     if (/lpp300/.test(urlLower)) title = "LPP300 series product page";
     else if (/lcm300/.test(urlLower)) title = "LCM300 series product page";
     else if (/\.pdf/.test(urlLower)) title = "Product datasheet (PDF)";
@@ -571,17 +571,24 @@ export function condenseNarrowFollowUpAnswer(text = "") {
 
   const headingAt = body.search(/(?:^|\n)#{1,3}\s+\S/m);
   if (headingAt > 0) {
-    body = body.slice(0, headingAt).trim();
+    const lead = body.slice(0, headingAt).trim();
+    // "The pin numbers are as follows:" + ## section: the section IS the answer.
+    if (lead.length >= 160 && !/:\s*$/.test(lead)) body = lead;
+    else body = body.replace(/\n#{1,3}\s*(?:Related questions|Official sources|Sources)\b[\s\S]*$/i, "").replace(/^#{1,3}\s+/gm, "").trim();
   }
-  body = body.replace(/^\s*[-*]\s+.+(\n\s*[-*]\s+.+)*$/gm, "").trim();
+  // Bullet lists carrying values ("- 15 V pins: min 30 / typ 50 / max 90 kΩ") ARE the
+  // answer to a narrow spec follow-up: dropping them left "the values are as follows:" with
+  // nothing after it. Only value-free bullet lists are trimmed.
+  body = body.replace(/^\s*[-*]\s+.+(\n\s*[-*]\s+.+)*$/gm, (block) => (/\d/.test(block) ? block : "")).trim();
 
   body = body.replace(/\n{3,}/g, "\n\n").trim();
   if (!body) {
     body = polishGroundedAnswerBody(stripOfficialSourcesSection(String(text))).trim();
   }
   // Keep whole sentences only — a hard 500-char cut ended answers mid-word ("… detailed fe…").
-  if (body.length > 900) {
-    const cut = body.slice(0, 900);
+  const cap = /^\s*[-*]\s+.*\d/m.test(body) ? 1800 : 900;
+  if (body.length > cap) {
+    const cut = body.slice(0, cap);
     const lastEnd = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"), cut.lastIndexOf("? "), cut.lastIndexOf("?\n"));
     if (lastEnd > 200) body = cut.slice(0, lastEnd + 1).trim();
   }

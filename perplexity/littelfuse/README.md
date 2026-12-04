@@ -42,3 +42,7 @@ Environment knobs use the `LITTELFUSE_` prefix first, then the `AE_` name (e.g. 
 Crawling and ingest commands are `littelfuse:*` scripts in `perplexity/rochester/pipeline/package.json`
 (the shared offline ingest toolkit: Docling, v2 prepare / audit, Milvus ingest). They read and write
 `littelfuse/datasheets`. The live chat never imports `rochester/`.
+
+## Environment
+
+Milvus: `LITTELFUSE_MILVUS_URI`, `LITTELFUSE_MILVUS_TOKEN` (optional `LITTELFUSE_MILVUS_COLLECTION`, `LITTELFUSE_MILVUS_SEARCH_COLLECTIONS`). Tuning knobs use the `LITTELFUSE_` prefix only.

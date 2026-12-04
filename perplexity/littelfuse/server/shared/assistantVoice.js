@@ -14,11 +14,11 @@ const REPLACEMENTS = [
     "",
   ],
   [
-    /\bI couldn't find this information on Rochester Electronics'?s? website\.?/gi,
+    /\bI couldn't find this information on Littelfuse'?s? website\.?/gi,
     "I couldn't find that information.",
   ],
   [
-    /\bI couldn't find (?:a |the )?datasheet for this part on Rochester Electronics'?s? website\.?/gi,
+    /\bI couldn't find (?:a |the )?datasheet for this part on Littelfuse'?s? website\.?/gi,
     "I couldn't find a datasheet for this part.",
   ],
   [
@@ -63,25 +63,25 @@ const REPLACEMENTS = [
     "I could not find",
   ],
   [
-    /\b(?:the )?Rochester (?:Electronics )?product page (?:shows|does not (?:show|provide|list)|states)\s*/gi,
+    /\b(?:the )?Littelfuse (?:Electronics )?product page (?:shows|does not (?:show|provide|list)|states)\s*/gi,
     "",
   ],
   [
-    /\b(?:on|from) the (?:Rochester )?(?:product|source) page[,.]?\s*/gi,
+    /\b(?:on|from) the (?:Littelfuse )?(?:product|source) page[,.]?\s*/gi,
     "",
   ],
-  // "X is listed in Rochester Electronics's catalogue. The part is a …" → "X is a …"
+  // "X is listed in Littelfuse's catalogue. The part is a …" → "X is a …"
   [
-    /\bis listed in Rochester Electronics'?s? [^.\n]+\.\s*The part is\b/gi,
+    /\bis listed in Littelfuse'?s? [^.\n]+\.\s*The part is\b/gi,
     "is",
   ],
   [
-    /\bis listed in Rochester Electronics'?s? [^.\n]+\.\s*(?=It is|It'?s|[A-Z]{2,}\d)/gi,
+    /\bis listed in Littelfuse'?s? [^.\n]+\.\s*(?=It is|It'?s|[A-Z]{2,}\d)/gi,
     "",
   ],
   [
     // Whole word ("catalogue" used to leave "ue."), only at the end of a clause, period kept:
-    // "… with available stock listed in the Rochester Electronics catalogue." → "… with available stock."
+    // "… with available stock listed in the Littelfuse catalogue." → "… with available stock."
     /\s*\blisted in (?:the )?[^.\n]+?\s+catalog(?:ue)?\b(?=\s*[,.;]|\s*$)/gi,
     // "X is listed in … catalog, and …" is the sentence's verb — keep it.
     (match, offset, whole) => (/\b(?:is|are|was|were|be|been|being)\s*$/i.test(whole.slice(Math.max(0, offset - 10), offset)) ? match : ""),
@@ -91,7 +91,7 @@ const REPLACEMENTS = [
     "and is listed at",
   ],
   [
-    /\bI found (?:this |that )?on Rochester Electronics'?s? website[,.]?\s*/gi,
+    /\bI found (?:this |that )?on Littelfuse'?s? website[,.]?\s*/gi,
     "",
   ],
   [
@@ -119,7 +119,7 @@ const REPLACEMENTS = [
     "Availability is inconsistent in the available information:",
   ],
   [
-    /\bRochester states[,]?\s*/gi,
+    /\bLittelfuse states[,]?\s*/gi,
     "",
   ],
   [

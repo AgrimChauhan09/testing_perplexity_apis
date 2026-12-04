@@ -1,6 +1,6 @@
 /**
  * Vendor-neutral part / program identifiers (NB6L295MMNTXG, STM32L151VCT6TR, TLS360).
- * The Advanced Energy helpers in groundedAnswerFinalize.js only know LCM/LPP/NCF
+ * The Miller MMIC helpers in groundedAnswerFinalize.js only know LCM/LPP/NCF
  * shapes, so distributor catalogues need a generic reader.
  */
 
@@ -10,7 +10,7 @@ const STANDARD_TOKEN = /^(iec|iso|mil|aec|jedec|ansi|ieee|eccn|astm|ipc|csa|vde|
 const AMBIGUOUS_STANDARD_TOKEN = /^(en|ul|din|jis)\d{4,6}(-\d+)?$/i;
 
 const NON_PART_TOKENS = new Set([
-  // Rochester's "Through Life Support 360" lifecycle program, not an MPN.
+  // Miller MMIC's "Through Life Support 360" lifecycle program, not an MPN.
   "tls360",
   // SAE / IATF quality and anti-counterfeit standards ("stored under AS6496" became a stock lookup).
   "as6496",
@@ -69,7 +69,7 @@ function sanitizePartTypography(text = "") {
 
 function isPartLikeToken(token = "") {
   const raw = String(token);
-  const maxLen = /^ROCHESTER-TEST-/i.test(raw) ? 48 : 28;
+  const maxLen = /^MILLER-TEST-/i.test(raw) ? 48 : 28;
   if (raw.length < 4 || raw.length > maxLen) return false;
 
   const compact = raw.replace(/[-/]/g, "");
@@ -91,7 +91,7 @@ function isPartLikeToken(token = "") {
   if (/^(?:com\/)?part\//i.test(raw)) return false;
 
   // CDN/DAM asset ids in PDF URLs (e.g. widenet …/mvjd1j55ya/) — not manufacturer OPNs.
-  if (!/^5962-|^3B47-|^ROCHESTER-TEST-/i.test(raw)) {
+  if (!/^5962-|^3B47-|^MILLER-TEST-/i.test(raw)) {
     const upper = (raw.match(/[A-Z]/g) || []).length;
     if (upper < 2 && raw.length >= 8 && /[a-z].*\d|\d.*[a-z]/i.test(compact)) {
       return false;
@@ -259,7 +259,7 @@ export function normalizePartKey(token = "") {
 }
 
 /**
- * Rochester hosts RE_DSHEET_MC14007UBFELG-ROC.pdf for the MC14007UBDG page, so
+ * Miller MMIC hosts RE_DSHEET_MC14007UBFELG-ROC.pdf for the MC14007UBDG page, so
  * an exact token match misses the document. Compare on the stable prefix.
  */
 export function partPrefixKey(token = "") {

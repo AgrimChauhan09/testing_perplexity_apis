@@ -1,18 +1,18 @@
-import { AE_DOMAINS } from "../prompts/lfSearchConfig.js";
+import { LF_DOMAINS } from "../prompts/lfSearchConfig.js";
 import { isAllowedDomain } from "../../../server/clientConfig.js";
 
 const DEFAULT_SERPER_SEARCH_URL = "https://google.serper.dev/search";
 
-function siteScopedQuery(query, domains = AE_DOMAINS) {
+function siteScopedQuery(query, domains = LF_DOMAINS) {
   const q = String(query || "").trim();
   if (!q) return q;
   if (!Array.isArray(domains) || domains.length === 0) return q;
-  const primary = domains[0] || "advancedenergy.com";
+  const primary = domains[0] || "littelfuse.com";
   if (/\bsite:\S+/i.test(q)) return q;
   return `${q} site:${primary}`;
 }
 
-function mapSerperOrganic(organic = [], domains = AE_DOMAINS) {
+function mapSerperOrganic(organic = [], domains = LF_DOMAINS) {
   const mapped = organic
     .map((item) => ({
       title: item.title || "",
@@ -21,7 +21,7 @@ function mapSerperOrganic(organic = [], domains = AE_DOMAINS) {
     }))
     .filter((item) => item.url && (!domains?.length || isAllowedDomain(item.url, domains)));
 
-  if (mapped.length || !domains?.includes("advancedenergy.com")) return mapped;
+  if (mapped.length || !domains?.includes("littelfuse.com")) return mapped;
 
   return organic
     .map((item) => ({
@@ -37,7 +37,7 @@ async function serperOrganicSearch({
   q,
   apiKey,
   searchUrl = DEFAULT_SERPER_SEARCH_URL,
-  domains = AE_DOMAINS,
+  domains = LF_DOMAINS,
   maxResults = 10,
 }) {
   const res = await fetch(searchUrl, {
@@ -80,14 +80,14 @@ function mergeSerperHits(lists = [], { maxResults = 10 } = {}) {
 }
 
 /**
- * Run several Google queries (Rochester uses this) and merge/dedupe hits.
+ * Run several Google queries (Littelfuse uses this) and merge/dedupe hits.
  * `queries` are full Serper `q` strings (include site: yourself when needed).
  */
 async function fetchSerperSearchMulti({
   queries = [],
   apiKey,
   searchUrl = DEFAULT_SERPER_SEARCH_URL,
-  domains = AE_DOMAINS,
+  domains = LF_DOMAINS,
   maxResults = 10,
   maxQueries = 4,
 }) {
@@ -117,7 +117,7 @@ export async function fetchSerperSearchResults({
   query,
   apiKey,
   searchUrl = DEFAULT_SERPER_SEARCH_URL,
-  domains = AE_DOMAINS,
+  domains = LF_DOMAINS,
   maxResults = 10,
   queries = null,
 }) {

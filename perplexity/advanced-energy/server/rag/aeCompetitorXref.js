@@ -21,7 +21,7 @@
 import { aeDocumentsForModel } from "../intent/aeConversation.js";
 import { docsForPage, datasheetText } from "./aeProductFinder.js";
 import { allProductPages, productPageText } from "./aeProductPages.js";
-import { buildSynthesisRequestHeaders, normalizeOpenAiChatCompletionsPayload, resolveLlmApiKey, resolveRochesterSynthesisConfig } from "../shared/llmProviderConfig.js";
+import { buildSynthesisRequestHeaders, normalizeOpenAiChatCompletionsPayload, resolveLlmApiKey, resolveAeSynthesisConfig } from "../shared/llmProviderConfig.js";
 import { getMarketAvailability } from "../../../server/marketPricingProviders.js";
 
 const readEnv = (k) => process.env[k];
@@ -176,7 +176,7 @@ function numberInQuote(v, quote) {
 }
 
 async function llmJson(system, user, { maxTokens = 3000, temperature = 0 } = {}) {
-  const cfg = resolveRochesterSynthesisConfig(readEnv, {});
+  const cfg = resolveAeSynthesisConfig(readEnv, {});
   if (!cfg.url || !cfg.apiKey) throw new Error("LLM not configured");
   const payload = normalizeOpenAiChatCompletionsPayload(
     { model: cfg.model, temperature, max_tokens: maxTokens, response_format: { type: "json_object" }, messages: [{ role: "system", content: system }, { role: "user", content: user }] },
@@ -271,7 +271,7 @@ function validateFields(obj, sources) {
 
 // ── competitor profile ──────────────────────────────────────────────────────
 async function perplexitySearch(query, apiKey) {
-  const res = await fetch(process.env.ROCHESTER_SPEC_SEARCH_URL || "https://api.perplexity.ai/search", {
+  const res = await fetch(process.env.AE_SPEC_SEARCH_URL || "https://api.perplexity.ai/search", {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query, max_results: 10 }),

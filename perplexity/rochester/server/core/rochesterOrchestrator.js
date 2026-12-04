@@ -61,6 +61,9 @@ export function rochesterOrchestratorEnabled() {
   return String(process.env.ROCHESTER_ORCHESTRATOR ?? "1").trim() !== "0";
 }
 
+const TECHNICAL_QUESTION_RE =
+  /\b(pins?|pinout|pin[- ]?count|package|packaging type|footprint|case|dimensions?|size|voltage|current|temperature|frequency|power|resistance|capacitance|inductance|gain|bandwidth|noise|tolerance|ratings?|specs?|specifications?|features?|functions?|characteristics?|datasheet|thermal|isolation|esd|interface|protocol|memory|speed|timing|channels?|bits?|efficiency|leakage|rds|vce|vgs|vds|vf)\b/i;
+
 export function shouldDelegateToRochesterOrchestrator({
   userQuery = "",
   messages = [],
@@ -93,6 +96,11 @@ export function shouldDelegateToRochesterOrchestrator({
       isStockPriceTableRequest(q));
   if (commerceTurn) return true;
   if (rochesterDatasheetRagMode) return false;
+  // Standard tier: a technical question about a part (pins, package, ratings …) is
+  // answered from web search, not from the stock / price tools.
+  if (part && TECHNICAL_QUESTION_RE.test(q)) return false;
+  // Cross reference / replacement asks for other parts, not this part's stock or price.
+  if (part && /\b(?:cross[\s-]?ref\w*|replacements?|replace|equivalents?|alternatives?|substitut\w*|second[\s-]source|drop[\s-]?in)\b/i.test(q)) return false;
   if (part) return true;
   return rochesterQueryRequestsCommerce(q);
 }

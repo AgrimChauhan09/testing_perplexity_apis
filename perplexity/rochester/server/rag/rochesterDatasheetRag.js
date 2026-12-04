@@ -245,6 +245,62 @@ function hitFromRow(id, text, metadata, distance) {
 }
 
 /** Map RAG hits into the same shape Tavily/datasheet rows use for formatSearchResultsBlock + Groq. */
+// PDF table extraction copies a merged cell down its column ("± 8" in the Min column of
+// every VELOCITY SIGNAL row of AD2S80A; only Output Voltage owns it). A value repeated in
+// the same column of 3+ consecutive rows is kept only where that row's own Min / Typ / Max
+// are consistent (min ≤ typ ≤ max, or a symmetric ±limit pair); elsewhere it is blanked.
+function tableNum(cell = "") {
+  const t = String(cell).replace(/[–−]/g, "-").replace(/\s+/g, "");
+  const m = t.match(/^(±|\+\/-)?([+-]?\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  return { v: Number(m[2]), pm: Boolean(m[1]) };
+}
+export function cleanCarriedDownTableCells(text = "") {
+  const lines = String(text).split("\n");
+  let header = null;
+  let block = [];
+  const flush = () => {
+    if (!header || block.length < 3) { block = []; return; }
+    const { minI, typI, maxI } = header;
+    for (const col of [minI, typI, maxI].filter((i) => i >= 0)) {
+      let i = 0;
+      while (i < block.length) {
+        const val = block[i].cells[col]?.trim();
+        let j = i;
+        while (j + 1 < block.length && val && block[j + 1].cells[col]?.trim() === val) j++;
+        if (val && j - i + 1 >= 3) {
+          for (let k = i; k <= j; k++) {
+            const c = block[k].cells;
+            const mn = tableNum(c[minI]), ty = typI >= 0 ? tableNum(c[typI]) : null, mx = tableNum(c[maxI]);
+            const a = (n) => (n ? (n.pm ? Math.abs(n.v) : n.v) : null);
+            const seq = [a(mn), a(ty), a(mx)].filter((x) => x != null);
+            const ordered = seq.every((x, n) => n === 0 || x >= seq[n - 1]);
+            const symmetric = mn && mx && !ty && Math.abs(mn.v) === Math.abs(mx.v) && Math.sign(mn.v) !== Math.sign(mx.v);
+            const keep = (ty && ordered && seq.length === 3) || symmetric || (col !== minI && ordered && seq.length >= 2 && !(col === typI && !mn && !mx));
+            if (!keep) { c[col] = " "; lines[block[k].idx] = c.join("|"); }
+          }
+        }
+        i = j + 1;
+      }
+    }
+    block = [];
+  };
+  lines.forEach((line, idx) => {
+    const cells = line.split("|");
+    if (cells.length >= 4 && /\bmin\b/i.test(line) && /\bmax\b/i.test(line) && /parameter|symbol|conditions/i.test(line)) {
+      flush();
+      const at = (re) => cells.findIndex((c) => re.test(c.trim()));
+      header = { n: cells.length, minI: at(/^min\.?$/i), typI: at(/^typ\.?$/i), maxI: at(/^max\.?$/i) };
+      if (header.minI < 0 || header.maxI < 0) header = null;
+      return;
+    }
+    if (header && cells.length === header.n) block.push({ idx, cells });
+    else flush();
+  });
+  flush();
+  return lines.join("\n");
+}
+
 export function ragHitsToSearchResults(hits = []) {
   const maxSnip = ragSnippetChars();
   return hits.map((h, idx) => {
@@ -261,7 +317,7 @@ export function ragHitsToSearchResults(hits = []) {
     return {
       title: `${part}${section}${page}`.trim(),
       url: sanitizeCitationUrl(verified || ""),
-      snippet: buildSpecRichSnippet(h.text || "", maxSnip),
+      snippet: buildSpecRichSnippet(cleanCarriedDownTableCells(h.text || ""), maxSnip),
       sourceType: "datasheet",
       officialTechnicalPdf: Boolean(verified),
       listProductMpn: part,

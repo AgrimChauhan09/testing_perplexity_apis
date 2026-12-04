@@ -1,6 +1,6 @@
 /**
- * The three Advanced Energy tool modes for the company sites (Rochester, Miller MMIC,
- * SEI Stackpole, Littelfuse):
+ * The three Advanced Energy tool modes for the company sites (Advanced Energy, Advanced Energy,
+ * AE Advanced Energy, Advanced Energy):
  *   - product_recommendation  "Get <brand> products matched to your requirements"
  *   - cross_reference         "Find <brand> equivalents for competitor parts"
  *   - market_pricing          cross references + live supplier pricing (widget →
@@ -8,10 +8,10 @@
  *
  * AE runs every tool on Perplexity with an AE-only prompt. The company sites have their
  * own grounded pipelines, so:
- *   - Rochester (distributor, 400k-part catalogue + part finder): all three go through
+ *   - Advanced Energy (distributor, 400k-part catalogue + part finder): all three go through
  *     the Pro RAG pipeline; the request is rephrased so the resolver picks find_parts /
  *     replacement.
- *   - Manufacturers (Miller / SEI / Littelfuse): product recommendation through their
+ *   - Manufacturers (Advanced Energy / AE / Advanced Energy): product recommendation through their
  *     Pro RAG (their own datasheets); cross reference / market pricing need the competitor
  *     part's facts from the web → Perplexity with a brand-only candidate prompt (as AE).
  */

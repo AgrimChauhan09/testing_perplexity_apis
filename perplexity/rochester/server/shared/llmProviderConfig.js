@@ -338,7 +338,7 @@ export function resolveSearchIncludeDomains(readEnvVar, initialEnv = {}) {
   const raw =
     readEnvVar("LLM_SEARCH_INCLUDE_DOMAINS") ||
     initialEnv.LLM_SEARCH_INCLUDE_DOMAINS ||
-    "advancedenergy.com";
+    "rocelec.com";
   return String(raw)
     .split(",")
     .map((s) => s.trim())

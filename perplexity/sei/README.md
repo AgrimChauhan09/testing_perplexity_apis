@@ -34,3 +34,7 @@ Environment knobs use the `SEI_` prefix first, then the `AE_` name (e.g. `SEI_MI
 Crawling and ingest commands are `sei:*` scripts in `perplexity/rochester/pipeline/package.json`
 (the shared offline ingest toolkit: Docling, v2 prepare / audit, Milvus ingest). They read and write
 `sei/datasheets`. The live chat never imports `rochester/`.
+
+## Environment
+
+Milvus: `SEI_MILVUS_URI`, `SEI_MILVUS_TOKEN` (optional `SEI_MILVUS_COLLECTION`, `SEI_MILVUS_SEARCH_COLLECTIONS`). Tuning knobs use the `SEI_` prefix only.

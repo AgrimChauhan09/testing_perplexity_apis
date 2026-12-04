@@ -1,5 +1,5 @@
 /**
- * Live stock / price / lead-time answers for datasheet-RAG clients (AE, Miller, SEI).
+ * Live stock / price / lead-time answers for datasheet-RAG clients (AE, Advanced Energy, AE).
  *
  * Datasheets never contain inventory, so "what is the stock of X" used to go to
  * Milvus RAG and come back as "the documentation does not provide stock

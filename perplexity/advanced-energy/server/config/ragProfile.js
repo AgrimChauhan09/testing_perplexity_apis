@@ -1,6 +1,6 @@
 /**
  * Datasheet-RAG clients: one profile per manufacturer whose datasheets are
- * indexed in Milvus by perplexity/rochester/pipeline (v2 pipeline). The AE
+ * indexed in Milvus by perplexity/ae/pipeline (v2 pipeline). The AE
  * stack (aeMilvusRag / aeConversation / aeIntentClassifier / aeSpecGrounding /
  * aeSources / aeSearchConfig prompts) is generic over this profile, so a new
  * manufacturer only needs an entry here + its crawler mapping + collection.

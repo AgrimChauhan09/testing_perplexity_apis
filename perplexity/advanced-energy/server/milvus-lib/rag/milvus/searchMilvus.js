@@ -40,50 +40,17 @@ const OUTPUT_FIELDS = [
   "text",
 ];
 
-// One client per Milvus target ("rochester" cluster, "ae" Advanced Energy
-// cluster); the embedder is shared — both use the same model + dtype.
-const shared = new Map();
-let sharedEmbedder = null;
-function deps(target) {
-  const t = String(target || "").toLowerCase();
-  const key = t === "ae" || t === "miller" || t === "sei" || t === "littelfuse" ? t : "rochester";
-  if (!shared.has(key)) {
-    let cfg = loadMilvusConfig(process.env, { target: key });
+// One client for the Advanced Energy cluster. `target` arguments are accepted for
+// call compatibility and ignored.
+let shared = null;
+function deps() {
+  if (!shared) {
+    const cfg = loadMilvusConfig(process.env);
     // Same model + dtype as the ingest (v2EmbedderEnv) — query and document
     // vectors must come from identical weights.
-    if (!sharedEmbedder) sharedEmbedder = createEmbedder(v2EmbedderEnv());
-    let client = new ZillizClient(cfg);
-    // Rochester datasheets that did not fit on the Rochester cluster live on the AE
-    // cluster (rochester_datasheet_chunks_extra_v2). ROCHESTER_EXTRA_SEARCH=1 adds that
-    // collection to every Rochester search / lookup; calls are routed by collection name.
-    if (key === "rochester" && String(process.env.ROCHESTER_EXTRA_SEARCH || "") === "1") {
-      try {
-        const extra = loadMilvusConfig(process.env, { target: "rochester_extra" });
-        const extraClient = new ZillizClient(extra);
-        const byCollection = new Map(extra.collections.map((c) => [c, extraClient]));
-        client = routingClient(client, byCollection);
-        cfg = { ...cfg, collections: [...new Set([...(cfg.collections?.length ? cfg.collections : [cfg.collection]), ...extra.collections])] };
-      } catch (err) {
-        console.warn("[milvus] rochester_extra collection not added:", err?.message || err);
-      }
-    }
-    shared.set(key, { cfg, client, embedder: sharedEmbedder });
+    shared = { cfg, client: new ZillizClient(cfg), embedder: createEmbedder(v2EmbedderEnv()) };
   }
-  return shared.get(key);
-}
-
-/** A client that sends hybridSearch / query to the cluster that holds the collection. */
-function routingClient(base, byCollection) {
-  const pick = (name) => byCollection.get(name) || base;
-  return new Proxy(base, {
-    get(target, prop) {
-      if (prop === "hybridSearch") return (args = {}) => pick(args.collectionName).hybridSearch(args);
-      if (prop === "search") return (args = {}) => pick(args.collectionName).search(args);
-      if (prop === "query") return (collection, ...rest) => pick(collection).query(collection, ...rest);
-      const v = target[prop];
-      return typeof v === "function" ? v.bind(target) : v;
-    },
-  });
+  return shared;
 }
 
 /** Collections to read: an explicit `collection` arg wins, else every search collection. */
@@ -656,8 +623,8 @@ const isIdentifierCell = (c) => /^[A-Za-z0-9][A-Za-z0-9\-/#.+]{2,}$/.test(c) && 
 
 /**
  * The table row of a part plus its column labels: [{ line, cells, labels, page,
- * product, documentId }]. Multi-line headers ("LITTELFUSE | LITTELFUSE ORDERING" /
- * "LITTELFUSE CATALOG | …" / "NUMBER | NUMBER") are joined column-wise when they
+ * product, documentId }]. Multi-line headers ("AE | AE ORDERING" /
+ * "AE CATALOG | …" / "NUMBER | NUMBER") are joined column-wise when they
  * have the row's cell count. labels[k] = "" when the header could not be aligned.
  */
 export async function findPartTableRowsMilvus(part = "", { collection, target, maxRows = 4 } = {}) {

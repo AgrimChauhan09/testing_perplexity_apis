@@ -1,6 +1,6 @@
 /**
- * Advanced Energy — structured spec retrieval + numeric grounding (generic for
- * every AE product, not tied to one series).
+ * Stackpole — structured spec retrieval + numeric grounding (generic for
+ * every SEI product, not tied to one series).
  *
  * 1. Structured table retrieval: for each product the turn is about, load ALL
  *    chunks of that product's own datasheet / technical reference (crawler
@@ -16,11 +16,11 @@
  *    must exist in the evidence the writer saw; comparison-table cells must
  *    exist in THAT product's evidence. Unsupported values are removed.
  *
- * Config: AE_GROUNDING (default on; "0" disables both the spec rows and the
- * guard), AE_GROUNDING_NOTE (default on: one line telling the user how many
- * values were removed), AE_SPEC_ROWS_TIMEOUT_MS (default 8000).
+ * Config: SEI_GROUNDING (default on; "0" disables both the spec rows and the
+ * guard), SEI_GROUNDING_NOTE (default on: one line telling the user how many
+ * values were removed), SEI_SPEC_ROWS_TIMEOUT_MS (default 8000).
  */
-import { aeDocumentsForModel } from "../intent/seiConversation.js";
+import { seiDocumentsForModel } from "../intent/seiConversation.js";
 import { currentRagProfile, profileEnv } from "../config/ragProfile.js";
 
 const RAG_MILVUS_URL = new URL("../milvus-lib/rag/milvus/searchMilvus.js", import.meta.url).href;
@@ -28,7 +28,7 @@ let modPromise = null;
 const milvusModule = () => (modPromise ||= import(RAG_MILVUS_URL));
 
 const off = (v) => /^(0|false|off|no)$/i.test(String(v ?? "").trim());
-export const aeGroundingEnabled = (env = process.env) => !off(env.AE_GROUNDING);
+export const seiGroundingEnabled = (env = process.env) => !off(env.SEI_GROUNDING);
 const keyOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 /**
@@ -66,14 +66,14 @@ const defaultComparisonFor = (profile = currentRagProfile()) =>
 const STOP = new Set(
   ("what which with between compare comparison versus difference differences about does have their there these those than " +
     "from into this that same give show tell need want list both each other model models series product products supply supplies " +
-    "power advanced energy miller mmic die chip part parts datasheet data sheet spec specs specification specifications value values please also more better " +
+    "power sei sei mmic die chip part parts datasheet data sheet spec specs specification specifications value values please also more better " +
     "best which should would could typical maximum minimum rated how much many does both time times rating ratings option options " +
     "variant variants including include across various condition conditions every each " +
     "version versions unit units type types feature features detail details information info explain tell").split(" ")
 );
 
 /** Parameter families the question asks about (+ ad-hoc query terms). */
-export function detectAeSpecParams(query = "", { products = [], comparison = false } = {}) {
+export function detectSeiSpecParams(query = "", { products = [], comparison = false } = {}) {
   let q = String(query || "");
   for (const p of products) q = q.replace(new RegExp(String(p).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), " ");
   const PARAMS = specParamsFor();
@@ -110,7 +110,7 @@ function productPrefix(product) {
   return (String(product).match(/[A-Za-z]{2,}/) || [""])[0].toUpperCase();
 }
 
-/** Label names a different AE model ("SLE06 05 3B01" inside the LPP300 datasheet). */
+/** Label names a different SEI model ("SLE06 05 3B01" inside the LPP300 datasheet). */
 function labelNamesForeignModel(label, product) {
   const own = productPrefix(product);
   const ownNum = (String(product).match(/\d{2,}/) || [""])[0];
@@ -316,7 +316,7 @@ export function specRowsFromChunk(text = "", { carryHeader = null, carryLabel = 
   return { header, rows: out, lastHeader: colHeader, lastLabel: prevLabel };
 }
 
-/** Header carry / label-less sub-rows: Miller and SEI only (AE output unchanged). */
+/** Header carry / label-less sub-rows: Stackpole and SEI only (SEI output unchanged). */
 function carryAware(colHeader) {
   return Boolean(colHeader) && true;
 }
@@ -333,7 +333,7 @@ function pageOf(meta = {}) {
  * @param chunks rows in milvusRowToChunkRow shape ({ text, metadata })
  * @param docInfo Map documentId → { title, typeKey }
  */
-export function selectAeSpecRows(chunks = [], params = [], { product = "", docInfo = new Map(), perParam = 4, strongOnly = false } = {}) {
+export function selectSeiSpecRows(chunks = [], params = [], { product = "", docInfo = new Map(), perParam = 4, strongOnly = false } = {}) {
   const byParam = new Map(params.map((p) => [p.id, []]));
   const productKey = keyOf(product);
   // Document order, so a table continued in the next chunk inherits its header.
@@ -605,7 +605,7 @@ function temperatureValues(text = "") {
   return out;
 }
 
-export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows = [], products = [], specByProduct = null, question = "", undocumentedFeature = false, trustedText = "" } = {}) {
+export function verifySeiAnswerGrounding(answer = "", { evidenceText = "", rows = [], products = [], specByProduct = null, question = "", undocumentedFeature = false, trustedText = "" } = {}) {
   let text = String(answer || "");
   if (!text.trim()) return { text, removed: [] };
   // No document row for the asked feature: absence is not a "does not support".
@@ -625,7 +625,7 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
     .replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, " ");
   const askedNums = numbersIn(conditionText);
   // Competitor cross reference: the competitor's own values (12 V, 150 W …) appear next to an
-  // AE product in every comparison sentence / row — they are not "another AE product's" numbers.
+  // SEI product in every comparison sentence / row — they are not "another SEI product's" numbers.
   const trusted = numbersIn(trustedText);
   const allTemps = temperatureValues([evidenceText, question, ...(rows || []).map((r) => r.snippet || "")].join("\n"));
   const badTemps = (u) => [...temperatureValues(u)].filter((v) => !allTemps.has(v));
@@ -634,8 +634,8 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
   for (const m of `${question} ${products.join(" ")}`.matchAll(/\d+(?:\.\d+)?/g)) all.add(String(Number(m[0])));
   const perProduct = products.length ? productNumberSets(products, rows, specByProduct) : new Map();
   const perProductLines = products.length ? productEvidenceLines(products, rows, specByProduct) : new Map();
-  const askedConds = detectAeConditions(question);
-  // Numbers that act as an asked CONDITION. AE: every number of the question
+  const askedConds = detectSeiConditions(question);
+  // Numbers that act as an asked CONDITION. SEI: every number of the question
   // ("at 50% load"). RF parts: a frequency band in the question ("LNA for 2-18
   // GHz") is a selection range, not a test condition — gain / NF / band live in
   // different table rows, so co-occurrence would drop correct values. Only
@@ -669,7 +669,7 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
       }
       let changed = false;
       // Conditions the row label puts on its cells ("Output current at 240 VAC (convection)").
-      const rowConds = askedConds.length ? detectAeConditions(cells[0]).filter((c) => askedConds.some((a) => sameCond(a, c))) : [];
+      const rowConds = askedConds.length ? detectSeiConditions(cells[0]).filter((c) => askedConds.some((a) => sameCond(a, c))) : [];
       const fixed = cells.map((cell, i) => {
         const nums = checkedNumbers(cell).filter((n) => !askedNums.has(n));
         if (!nums.length && !badTemps(cell).length) return cell;
@@ -744,9 +744,9 @@ export function verifyAeAnswerGrounding(answer = "", { evidenceText = "", rows =
     cleaned.push(out[i]);
   }
   let result = cleaned.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
-  // The note reads like an internal tool to users — opt-in only (AE_GROUNDING_NOTE=1);
-  // what was removed is logged by the caller ("[AE grounding]").
-  if (removed.length && /^(1|true|on|yes)$/i.test(String(process.env.AE_GROUNDING_NOTE ?? "").trim())) {
+  // The note reads like an internal tool to users — opt-in only (SEI_GROUNDING_NOTE=1);
+  // what was removed is logged by the caller ("[SEI grounding]").
+  if (removed.length && /^(1|true|on|yes)$/i.test(String(process.env.SEI_GROUNDING_NOTE ?? "").trim())) {
     result += `\n\n> Grounding check: ${removed.length} value${removed.length > 1 ? "s" : ""} not supported by the retrieved ${currentRagProfile().brand} documents ${removed.length > 1 ? "were" : "was"} removed.`;
   }
   return { text: tail ? `${result}\n${tail}` : result, removed };
@@ -781,7 +781,7 @@ const MODEL_ROW_PARAM = { id: "model_row", label: "Model row (values in the orde
 function modelRowsFor(chunks = [], product = "", docInfo = new Map()) {
   const name = String(product || "").trim();
   if (!/\d/.test(name) || name.length < 3) return [];
-  const series = aeDocumentsForModel(name).docs.map((d) => keyOf(d.series));
+  const series = seiDocumentsForModel(name).docs.map((d) => keyOf(d.series));
   if (series.includes(keyOf(name))) return [];
   const esc = name.replace(/[.*+?^${}()|[\]\\/-]/g, (c) => "\\" + c);
   const re = new RegExp(`(?:^|[^A-Za-z0-9])${esc}(?![A-Za-z0-9])`, "i");
@@ -821,8 +821,8 @@ function modelRowsFor(chunks = [], product = "", docInfo = new Map()) {
 }
 
 /** The product's own spec documents: datasheet + technical reference first. */
-function aeSpecDocuments(product) {
-  const docs = aeDocumentsForModel(product).docs.filter((d) => d.sha256);
+function seiSpecDocuments(product) {
+  const docs = seiDocumentsForModel(product).docs.filter((d) => d.sha256);
   const primary = docs.filter((d) => ["datasheet", "technicalreference"].includes(d.typeKey));
   return (primary.length ? primary : docs).slice(0, 4);
 }
@@ -831,24 +831,24 @@ function aeSpecDocuments(product) {
  * Structured spec rows for each product.
  * @returns {Promise<{ params, explicit, products: Map<product, { docs, rows: Map<paramId, row[]>, conflicts }> } | null>}
  */
-export async function loadAeSpecRows(products = [], query = "", { comparison = false, timeoutMs = Number(process.env.AE_SPEC_ROWS_TIMEOUT_MS || 8_000) } = {}) {
+export async function loadSeiSpecRows(products = [], query = "", { comparison = false, timeoutMs = Number(process.env.SEI_SPEC_ROWS_TIMEOUT_MS || 8_000) } = {}) {
   const maxProducts = Number(profileEnv("SPEC_MAX_PRODUCTS", (5))) || 3;
   const list = [...new Set(products.map((p) => String(p || "").trim()).filter(Boolean))].slice(0, maxProducts);
   if (!list.length) return null;
-  const { params, explicit } = detectAeSpecParams(query, { products: list, comparison });
+  const { params, explicit } = detectSeiSpecParams(query, { products: list, comparison });
   if (!params.length) return null;
   const t0 = Date.now();
   const work = (async () => {
     const out = new Map();
     for (const product of list) {
-      const docs = aeSpecDocuments(product);
+      const docs = seiSpecDocuments(product);
       if (!docs.length) {
         out.set(product, { docs: [], rows: new Map(), conflicts: [] });
         continue;
       }
       const docInfo = new Map(docs.map((d) => [d.sha256, { title: d.documentTitle || `${product} ${d.typeKey}`, typeKey: d.typeKey }]));
       const chunks = await loadDocRows(docs.map((d) => d.sha256));
-      const rows = selectAeSpecRows(chunks, params, { product, docInfo, perParam: explicit ? 5 : 3, strongOnly: !explicit });
+      const rows = selectSeiSpecRows(chunks, params, { product, docInfo, perParam: explicit ? 5 : 3, strongOnly: !explicit });
       const own = modelRowsFor(chunks, product, docInfo);
       if (own.length) rows.set(MODEL_ROW_PARAM.id, own);
       out.set(product, { docs, rows, conflicts: findConflicts(rows) });
@@ -860,7 +860,7 @@ export async function loadAeSpecRows(products = [], query = "", { comparison = f
     const counts = Object.fromEntries([...map].map(([p, v]) => [p, [...v.rows.values()].reduce((s, l) => s + l.length, 0)]));
     console.info(`[${currentRagProfile().logTag} spec rows] ` + JSON.stringify({ products: list, params: params.map((p) => p.id), rows: counts, ms: Date.now() - t0 }));
     const withModel = [...map.values()].some((v) => v.rows.get(MODEL_ROW_PARAM.id)?.length) ? [MODEL_ROW_PARAM, ...params] : params;
-    return { params: withModel, explicit, products: map, conditions: detectAeConditions(query) };
+    return { params: withModel, explicit, products: map, conditions: detectSeiConditions(query) };
   } catch (err) {
     console.warn(`[${currentRagProfile().logTag} spec rows] failed:`, err?.message || err);
     return null;
@@ -870,7 +870,7 @@ export async function loadAeSpecRows(products = [], query = "", { comparison = f
 const CONDITION = /\b(?:I\s?O\s*=|V\s?IN|condition|% load|load step|@\s*\d|\d+\s*%\s*(?:load|IO))/i;
 
 /** An explicitly asked parameter with no row in ANY product's documents ("PMBus" on LPP300). */
-export function aeSpecRowsMissing(spec) {
+export function seiSpecRowsMissing(spec) {
   if (!spec?.explicit || !spec.products?.size) return false;
   const asked = spec.params.filter((p) => !p.adhoc);
   return asked.length > 0 && [...spec.products.values()].every((e) => e.docs.length && asked.every((p) => !(e.rows.get(p.id) || []).length));
@@ -918,7 +918,7 @@ const CONDITION_WORDS = [
 ];
 
 /** Conditions named in the question: input voltages, load %, temperature, cooling. */
-function detectAeConditions(query = "") {
+function detectSeiConditions(query = "") {
   const q = String(query || "");
   const out = [];
   for (const m of q.matchAll(/(\d{2,3}(?:\.\d+)?)\s*(V(?:AC|DC|ac|dc)?|volts?)\b/g)) out.push({ kind: "voltage", num: String(Number(m[1])), label: `${m[1]} ${/dc/i.test(m[2]) ? "VDC" : "VAC"}` });
@@ -930,7 +930,7 @@ function detectAeConditions(query = "") {
 }
 
 /** Evidence block placed BEFORE the numbered search results. */
-export function formatAeSpecRowsBlock(spec, { maxChars = Number(process.env.AE_SPEC_BLOCK_CHARS || 20_000) } = {}) {
+export function formatSeiSpecRowsBlock(spec, { maxChars = Number(process.env.SEI_SPEC_BLOCK_CHARS || 20_000) } = {}) {
   if (!spec?.products?.size) return "";
   const products = [...spec.products.keys()];
   const used = spec.params.filter((p) => products.some((pr) => spec.products.get(pr).rows.get(p.id)?.length));

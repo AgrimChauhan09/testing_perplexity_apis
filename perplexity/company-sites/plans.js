@@ -12,7 +12,8 @@
   const DEEP_RESEARCH_KEY = `se_deep_research_${clientId}`;
   // v2 key: everyone starts on the Milvus default once (old key stored "vector").
   const RAG_STORAGE_KEY = `se_rag_retrieval_v2_${clientId}`;
-  const showRagPicker = clientId === "rochester-electronics";
+  // No retrieval picker: Pro always uses Milvus (server default), Standard = Serper, Max = Agent API.
+  const showRagPicker = false;
   const RAG_MODES = [
     { id: "milvus", value: "milvus_rag", label: "RAG Milvus", short: "Milvus", subtitle: "Milvus hybrid (dense + BM25)" },
     { id: "vector", value: "datasheet_rag", label: "RAG", short: "Chroma", subtitle: "Chroma hybrid retrieval" },

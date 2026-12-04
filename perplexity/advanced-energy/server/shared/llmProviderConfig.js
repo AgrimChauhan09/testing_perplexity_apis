@@ -9,8 +9,8 @@ const OPENAI_KEY_ENV_KEYS = [
   "VITE_LLM_API_KEY",
 ];
 
-/** Rochester widget + datasheet RAG — OpenAI (default gpt-4.1-mini; override via LLM_STANDARD_MODEL). */
-const ROCHESTER_SYNTHESIS_KEY_ENV_KEYS = [
+/** Advanced Energy widget + datasheet RAG — OpenAI (default gpt-4.1-mini; override via LLM_STANDARD_MODEL). */
+const AE_SYNTHESIS_KEY_ENV_KEYS = [
   "OPENAI_API_KEY",
   "LLM_API_KEY",
   "SUPERDEV_API_KEY",
@@ -18,8 +18,8 @@ const ROCHESTER_SYNTHESIS_KEY_ENV_KEYS = [
   "VITE_LLM_API_KEY",
 ];
 
-const ROCHESTER_SYNTHESIS_MODEL = "gpt-4.1-mini";
-const ROCHESTER_SYNTHESIS_CHAT_URL = "https://api.openai.com/v1";
+const AE_SYNTHESIS_MODEL = "gpt-4.1-mini";
+const AE_SYNTHESIS_CHAT_URL = "https://api.openai.com/v1";
 
 const PERPLEXITY_KEY_ENV_KEYS = ["VITE_PERPLEXITY_API_KEY", "PERPLEXITY_API_KEY"];
 
@@ -58,19 +58,19 @@ export function resolveStandardModel(readEnvVar, initialEnv = {}, { clientId = "
     "";
   if (fromEnv) return fromEnv;
   // GPT-4.1 mini everywhere (Groq / gpt-oss models are no longer used).
-  return ROCHESTER_SYNTHESIS_MODEL;
+  return AE_SYNTHESIS_MODEL;
 }
 
-/** Chat URL + API key + model for Rochester Electronics (Standard / Pro / datasheet RAG). */
-export function resolveRochesterSynthesisConfig(readEnvVar, initialEnv = {}) {
+/** Chat URL + API key + model for Advanced Energy (Standard / Pro / datasheet RAG). */
+export function resolveAeSynthesisConfig(readEnvVar, initialEnv = {}) {
   const url =
     resolveStandardChatUrl(readEnvVar, initialEnv) ||
-    normalizeOpenAiChatCompletionsUrl(ROCHESTER_SYNTHESIS_CHAT_URL);
-  const apiKey = firstEnv(readEnvVar, ROCHESTER_SYNTHESIS_KEY_ENV_KEYS, initialEnv);
+    normalizeOpenAiChatCompletionsUrl(AE_SYNTHESIS_CHAT_URL);
+  const apiKey = firstEnv(readEnvVar, AE_SYNTHESIS_KEY_ENV_KEYS, initialEnv);
   const model =
     readEnvVar("LLM_STANDARD_MODEL") ||
     initialEnv.LLM_STANDARD_MODEL ||
-    ROCHESTER_SYNTHESIS_MODEL;
+    AE_SYNTHESIS_MODEL;
   return { url, apiKey, model };
 }
 
@@ -85,7 +85,7 @@ export function resolveSynthesisFallback(readEnvVar, initialEnv = {}) {
   const url = normalizeOpenAiChatCompletionsUrl(
     readEnvVar("LLM_SYNTHESIS_FALLBACK_CHAT_URL") ||
       initialEnv.LLM_SYNTHESIS_FALLBACK_CHAT_URL ||
-      ROCHESTER_SYNTHESIS_CHAT_URL
+      AE_SYNTHESIS_CHAT_URL
   );
   if (/groq\.com/i.test(url)) return null;
   const model =

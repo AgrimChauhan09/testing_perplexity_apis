@@ -1,8 +1,8 @@
 import {
-  AE_DOMAINS,
-  resolveAeSystemPrompt,
-  resolveAeSystemPromptForAgent,
-  resolveAeSystemPromptForGroundedGroq,
+  MILLER_DOMAINS,
+  resolveMillerSystemPrompt,
+  resolveMillerSystemPromptForAgent,
+  resolveMillerSystemPromptForGroundedGroq,
 } from "../prompts/millerSearchConfig.js";
 import { filterOfficialCitations, getClientConfig, resolveSystemPrompt } from "../../../server/clientConfig.js";
 import { currentRagProfile } from "../config/ragProfile.js";
@@ -11,31 +11,31 @@ import {
   buildGroundedSynthesisRules,
 } from "../prompts/millerPromptRules.js";
 import {
-  isRochesterParametricEngineeringQuery,
-  rochesterQueryRequestsCommerce,
+  isMillerParametricEngineeringQuery,
+  millerQueryRequestsCommerce,
 } from "../shared/answerHelpers.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "../shared/datasheetDiscovery.js";
 import { rewriteMarkdownDatasheetLinksForBrowser } from "../../../server/datasheetViewRoute.js";
-import { buildAeOfficialSources, officialSourceUrls, partPageLinks, replaceAeOfficialSources } from "../rag/millerSources.js";
+import { buildMillerOfficialSources, officialSourceUrls, partPageLinks, replaceMillerOfficialSources } from "../rag/millerSources.js";
 
 import {
   appendRagNumericHint,
   ragSnippetChars,
   } from "../shared/answerHelpers.js";
-import { aeRequestedSeries, resolveAeRetrievalMode, searchAeComparisonMilvus, searchAeDatasheetsMilvus } from "../rag/millerMilvusRag.js";
-import { aeGroundingEnabled, aeSpecRowsMissing, formatAeSpecRowsBlock, loadAeSpecRows, verifyAeAnswerGrounding } from "../rag/millerSpecGrounding.js";
-import { buildAeNoEvidenceReply, classifyAeUserTurn, questionConfirmedByAffirmation, routeAeIntent } from "../intent/millerConversation.js";
-import { answerAeStockTurn, resolveStockPartNumber } from "../commerce/millerStockLookup.js";
-import { answerAeEolTurn } from "../rag/millerEolLookup.js";
+import { millerRequestedSeries, resolveMillerRetrievalMode, searchMillerComparisonMilvus, searchMillerDatasheetsMilvus } from "../rag/millerMilvusRag.js";
+import { millerGroundingEnabled, millerSpecRowsMissing, formatMillerSpecRowsBlock, loadMillerSpecRows, verifyMillerAnswerGrounding } from "../rag/millerSpecGrounding.js";
+import { buildMillerNoEvidenceReply, classifyMillerUserTurn, questionConfirmedByAffirmation, routeMillerIntent } from "../intent/millerConversation.js";
+import { answerMillerStockTurn, resolveStockPartNumber } from "../commerce/millerStockLookup.js";
+import { answerMillerEolTurn } from "../rag/millerEolLookup.js";
 import {
   competitorEvidenceText,
   shortlistAsFinderResult,
 } from "../rag/millerCompetitorXref.js";
-import { aeSiteQuestionKind } from "../rag/millerMilvusRag.js";
-import { aeFinderEvidence } from "../rag/millerProductFinder.js";
+import { millerSiteQuestionKind } from "../rag/millerMilvusRag.js";
+import { millerFinderEvidence } from "../rag/millerProductFinder.js";
 import { productPageRow } from "../rag/millerProductPages.js";
 
-import { aeIntentClassifierEnabled, aeTurnStyleInstructions, classifyAeTurnWithLlm } from "../intent/millerIntentClassifier.js";
+import { millerIntentClassifierEnabled, millerTurnStyleInstructions, classifyMillerTurnWithLlm } from "../intent/millerIntentClassifier.js";
 import { buildCatalogFacts } from "../rag/millerCatalogFacts.js";
 import { buildMillerCatalogBlock, millerPartsIn } from "../rag/millerCatalog.js";
 import { polishRagAnswer } from "../shared/answerPolish.js";
@@ -58,11 +58,11 @@ import {
   datasheetUrlFromResult,
   } from "../shared/groundedAnswerFinalize.js";
 import {
-  isRochesterPriorAnswerRecallTurn,
-  isRochesterCompliancePolicyQuery,
+  isMillerPriorAnswerRecallTurn,
+  isMillerCompliancePolicyQuery,
   isBarePartNumberTurn,
   isPartIdentificationQuery,
-  rochesterUserRequestedOfficialSources,
+  millerUserRequestedOfficialSources,
   isNearMissPartEvidenceTurn,
 } from "../shared/answerHelpers.js";
 import {
@@ -107,6 +107,35 @@ import {
 } from "../shared/conversationContext.js";
 
 /** One short non-streaming call to the synthesis model; resolves to the reply text. */
+// Memory recall ("remind me my project name", "which parts did we discuss"): the
+// answer is in the conversation, not in the documents. Retrieval answered
+// "the documentation does not state your project name".
+const CONVERSATION_RECALL_RE =
+  /\b(?:remind\s+me|what(?:'s|\s+is|\s+was)\s+my\s+(?:project|name|application|use\s*case|requirements?|design|target|budget)\b|what\s+did\s+i\s+(?:say|ask|mention|tell|call)|which\s+(?:two\s+|three\s+)?(?:parts?|products?|series|models?|devices?)\s+(?:did|have)\s+(?:we|i)\s+(?:discuss|talk|ask|look|cover|mention)|what\s+(?:have|did)\s+we\s+(?:discuss|talk|cover)|summari[sz]e\s+(?:our|this|the)\s+(?:conversation|chat|discussion))/i;
+
+async function answerFromConversation({ messages = [], userQuery = "", call }) {
+  const transcript = messages
+    .slice(0, -1)
+    .filter((m) => m && (m.role === "user" || m.role === "assistant"))
+    .slice(-16)
+    .map((m) => (m.role === "user" ? "User: " : "Assistant: ") + String(m.content || "").replace(/\s+/g, " ").slice(0, 700))
+    .join("\n");
+  if (!transcript) return "";
+  const text = await call({
+    messages: [
+      {
+        role: "system",
+        content:
+          "You answer questions about THIS conversation only, using only the transcript. Recall exactly what the user told you (names, project, requirements) and every part / product / series number that was discussed, in the order they came up. If something was never said, say so plainly. Add no specifications or new information. Answer in 1-4 sentences or a short list.",
+      },
+      { role: "user", content: "Transcript:\n" + transcript + "\n\nQuestion: " + userQuery },
+    ],
+    temperature: 0,
+    max_tokens: 300,
+  });
+  return String(text || "").trim();
+}
+
 async function callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs = 4_000 }) {
   if (!synthesisUrl || !synthesisApiKey) throw new Error("synthesis model not configured");
   const body = normalizeOpenAiChatCompletionsPayload(
@@ -187,7 +216,7 @@ export async function fetchPerplexitySearchResults({
   query,
   apiKey,
   searchUrl = "https://api.perplexity.ai/search",
-  domains = AE_DOMAINS,
+  domains = MILLER_DOMAINS,
   maxResults = 10,
   useDomainFilter = true,
 }) {
@@ -221,15 +250,15 @@ export async function fetchPerplexitySearchResults({
   return results;
 }
 
-/** Placeholder when Rochester runs commerce-only without a real Search API key. */
+/** Placeholder when Miller MMIC runs commerce-only without a real Search API key. */
 function isUsablePerplexitySearchApiKey(apiKey = "") {
   const k = String(apiKey || "").trim();
-  return Boolean(k && k !== "rochester-commerce");
+  return Boolean(k && k !== "no-search-key");
 }
 
 /**
  * Standard tier = Serper + LLM only. Same call shape as fetchPerplexitySearchResults
- * so the Rochester site-search / RAG-fallback helpers can run on Serper instead.
+ * so the Miller MMIC site-search / RAG-fallback helpers can run on Serper instead.
  */
 function serperSearchAsSiteSearch({ query, apiKey, searchUrl, domains, maxResults = 10, useDomainFilter = true }) {
   return fetchSerperSearchResults({
@@ -246,13 +275,13 @@ function clientName(clientConfig) {
 }
 
 /**
- * Advanced Energy keeps its tuned prompt. Every other company keeps its own
+ * Miller MMIC keeps its tuned prompt. Every other company keeps its own
  * curated prompt and receives the same grounding discipline through
- * company-neutral rules, rather than AE's power-supply text rewritten by regex.
+ * company-neutral rules, rather than Miller's power-supply text rewritten by regex.
  */
 export function groundedPromptForClient(clientConfig, { agent = false } = {}) {
   if (!clientConfig || true) {
-    return agent ? resolveAeSystemPromptForAgent() : resolveAeSystemPromptForGroundedGroq();
+    return agent ? resolveMillerSystemPromptForAgent() : resolveMillerSystemPromptForGroundedGroq();
   }
   const companyName = clientName(clientConfig);
   const domain = clientConfig.domains?.[0] || "the official website";
@@ -301,7 +330,7 @@ function formatSearchResultsBlock(results = [], options = {}) {
           : item.officialTechnicalPdf || item.sourceType === "datasheet"
             ? `[${idx + 1}] (OFFICIAL DATASHEET PDF) ${title}`
             : item.sourceType === "catalog"
-              ? `[${idx + 1}] (ROCHESTER CATALOGUE) ${title}`
+              ? `[${idx + 1}] (MILLER CATALOGUE) ${title}`
               : `[${idx + 1}] ${title}`;
       return `${label}\nURL: ${url}\n${String(snippet).trim()}`;
     })
@@ -377,8 +406,8 @@ function buildProSynthesisPayload(
   const incoming = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   const nonSystem = incoming.filter((m) => m && m.role !== "system");
   const system = (synthesizer === "perplexity"
-      ? resolveAeSystemPrompt()
-      : resolveAeSystemPromptForGroundedGroq());
+      ? resolveMillerSystemPrompt()
+      : resolveMillerSystemPromptForGroundedGroq());
   const lastUser = nonSystem[nonSystem.length - 1];
   const history = trimHistoryForGroq(nonSystem.slice(0, -1), budget || {});
   const question = lastUser ? String(lastUser.content || "").trim() : "";
@@ -415,11 +444,18 @@ function buildProSynthesisPayload(
       "End with ## Related questions (4–6 bullets). No --- horizontal rules. No bare URLs in the body.\n";
   }
 
-  if ((options.aeTurnInstructions)) {
+  if ((options.millerTurnInstructions)) {
     // Turn-specific style (comparison table, troubleshooting steps, short answer)
     // placed last so it overrides the generic length guidance above.
-    bodyInstructions = `${bodyInstructions}\n${options.aeTurnInstructions}\n`;
+    bodyInstructions = `${bodyInstructions}\n${options.millerTurnInstructions}\n`;
   }
+  // Numeric grounding: web snippets often describe a sibling part / series, and the
+  // writer filled gaps from memory (SEI RMCF0603 50 V vs 75 V, MM3014 18 dB vs 15 dB,
+  // SMBJ "AEC-Q101 versions" that the datasheet does not list).
+  bodyInstructions +=
+    "\nNUMBERS AND CLAIMS: every value, rating, range, qualification or certification you state must appear in the numbered results below for the asked part. A datasheet table for its family / ordering-code variant counts as that part (e.g. LD1117#33 or LD1117 3.3 V for LD1117S33CTR; the RMCF datasheet row for RMCF0603) - use it and pick the matching variant row. " +
+    "Do not take it from an unrelated part or a different series, earlier conversation turns, or your own knowledge. " +
+    "If the results do not give it, say in one sentence that the sources found do not state it (and offer to check the datasheet), instead of estimating.\n";
   const enrichedUser = {
     role: "user",
     content: `${bodyInstructions}\n${searchBlock}\n\nQuestion: ${question}`,
@@ -605,33 +641,33 @@ export async function streamProTierAnswer({
     resolveGroundedSearchQuery(messages, {
       advancedEnergy: true,
     });
-  let rochesterConversationalAnswer = null;
-  let aeTurnKind = null;
-  let aeDirect = false; // AE turn answered without retrieval / synthesis
-  let aeIntent = null; // LLM turn understanding (aeIntentClassifier.js)
+  let millerConversationalAnswer = null;
+  let millerTurnKind = null;
+  let millerDirect = false; // Miller turn answered without retrieval / synthesis
+  let millerIntent = null; // LLM turn understanding (millerIntentClassifier.js)
   let millerCandidateParts = []; // Miller: catalogue-matched parts for a selection question
   let millerLead = ""; // Miller: catalogue short answer shown first (GaN / GaAs, max frequency)
-  let aeTurnInstructions = "";
-  let aeProductPageHits = []; // AE product pages of the named products (official evidence)
-  let aeCatalogFactsBlock = ""; // aeCatalogFacts.js block (also grounding evidence)
-  // AE_CONVERSATION_RULES=0 disables the zero-LLM greeting / goodbye / document rules.
-  if ((!/^(0|false|off|no)$/i.test(String(process.env.AE_CONVERSATION_RULES ?? "1").trim()))) {
+  let millerTurnInstructions = "";
+  let millerProductPageHits = []; // Miller product pages of the named products (official evidence)
+  let millerCatalogFactsBlock = ""; // millerCatalogFacts.js block (also grounding evidence)
+  // Miller_CONVERSATION_RULES=0 disables the zero-LLM greeting / goodbye / document rules.
+  if ((!/^(0|false|off|no)$/i.test(String(process.env.MILLER_CONVERSATION_RULES ?? "1").trim()))) {
     // "yes" / "ok" answering the assistant's clarifying question → answer the user's
     // original question in full (it was answered with "You're welcome!").
     const confirmedQuestion = questionConfirmedByAffirmation(userQuery, messages);
     if (confirmedQuestion) {
-      console.info("[AE turn] affirmation after clarification → " + JSON.stringify(confirmedQuestion.slice(0, 160)));
+      console.info("[Miller turn] affirmation after clarification → " + JSON.stringify(confirmedQuestion.slice(0, 160)));
       userQuery = `${confirmedQuestion} (answer every part of this question)`;
       searchQuery = confirmedQuestion;
       isNarrowFollowUp = false;
     }
     // Greetings / thanks / document-link requests: answered without retrieval
     // or synthesis (no 25 s RAG round trip, no unrelated "Official sources").
-    let aeTurn = classifyAeUserTurn(userQuery, messages);
-    aeTurnKind = aeTurn.kind;
-    if (aeTurn.skipRetrieval) {
-      aeDirect = true;
-      rochesterConversationalAnswer = aeTurn.reply;
+    let millerTurn = classifyMillerUserTurn(userQuery, messages);
+    millerTurnKind = millerTurn.kind;
+    if (millerTurn.skipRetrieval) {
+      millerDirect = true;
+      millerConversationalAnswer = millerTurn.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
@@ -639,48 +675,67 @@ export async function streamProTierAnswer({
     }
   }
   // Stock / price / lead time: datasheets have no inventory, so answer from the
-  // live distributor APIs (aeStockLookup.js) instead of Milvus RAG.
-  if ((!rochesterConversationalAnswer)) {
-    const stockTurn = await answerAeStockTurn(userQuery, messages);
+  // live distributor APIs (millerStockLookup.js) instead of Milvus RAG.
+  if ((!millerConversationalAnswer)) {
+    const stockTurn = await answerMillerStockTurn(userQuery, messages);
     if (stockTurn?.reply) {
-      aeDirect = true;
-      aeTurnKind = "live_stock";
-      rochesterConversationalAnswer = stockTurn.reply;
+      millerDirect = true;
+      millerTurnKind = "live_stock";
+      millerConversationalAnswer = stockTurn.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
       searchQuery = userQuery;
-      console.info("[AE stock] " + JSON.stringify({ query: String(userQuery).slice(0, 120), part: stockTurn.partNumber }));
+      console.info("[Miller stock] " + JSON.stringify({ query: String(userQuery).slice(0, 120), part: stockTurn.partNumber }));
     }
   }
-  // Replacement / EOL / cross-reference turn naming a model of AE's End-of-Life
-  // Product Support database: answered from that table (aeEolLookup.js), no LLM —
-  // "Cross reference: F1109" said "replacement not named" although AE lists 2505A.
-  if ((!rochesterConversationalAnswer)) {
+  // Replacement / EOL / cross-reference turn naming a model of Miller's End-of-Life
+  // Product Support database: answered from that table (millerEolLookup.js), no LLM —
+  // "Cross reference: F1109" said "replacement not named" although Miller lists 2505A.
+  if ((!millerConversationalAnswer)) {
     // Competitor turn: userQuery is the server's rewritten request with the competitor's specs
     // ("… power convection w: 120 …") — "120" matched an EOL model and replaced the cross
     // reference (TDK-Lambda CUS150M-12). Look up only the part the user named.
-    const competitorPart = requestPayload?.ae_competitor?.part || "";
-    const eolTurn = answerAeEolTurn(competitorPart ? `Cross reference: ${competitorPart}` : userQuery, { toolMode: requestPayload?.tool_mode || "" });
+    const competitorPart = requestPayload?.miller_competitor?.part || "";
+    const eolTurn = answerMillerEolTurn(competitorPart ? `Cross reference: ${competitorPart}` : userQuery, { toolMode: requestPayload?.tool_mode || "" });
     if (eolTurn?.reply) {
-      aeDirect = true;
-      aeTurnKind = "eol_cross_reference";
-      rochesterConversationalAnswer = eolTurn.reply;
+      millerDirect = true;
+      millerTurnKind = "eol_cross_reference";
+      millerConversationalAnswer = eolTurn.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
       searchQuery = userQuery;
-      console.info("[AE EOL] " + JSON.stringify({ query: String(userQuery).slice(0, 120), models: eolTurn.records.map((r) => `${r.model}→${r.replacement || "none"}`), class: eolTurn.classification }));
+      console.info("[Miller EOL] " + JSON.stringify({ query: String(userQuery).slice(0, 120), models: eolTurn.records.map((r) => `${r.model}→${r.replacement || "none"}`), class: eolTurn.classification }));
     }
   }
   const pendingQtyForNamedMpn = pendingCommerceQuantityAwaitingMpn(messages, userQuery);
   const threadUserParts = ([]);
-  // AE stage 2: one LLM call resolves intent, products and the standalone
-  // query (it replaces the follow-up contextualizer below for AE turns).
+  if (!millerConversationalAnswer && CONVERSATION_RECALL_RE.test(userQuery) && messages.length > 1) {
+    const recall = await answerFromConversation({
+      messages,
+      userQuery,
+      call: (payload) => callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs: 15_000 }),
+    }).catch((err) => {
+      console.warn("[recall] conversation answer failed:", err?.message || err);
+      return "";
+    });
+    if (recall) {
+      millerDirect = true;
+      millerConversationalAnswer = recall;
+      topicHint = "";
+      isFollowUp = false;
+      isNarrowFollowUp = false;
+      searchQuery = userQuery;
+    }
+  }
+
+  // Miller stage 2: one LLM call resolves intent, products and the standalone
+  // query (it replaces the follow-up contextualizer below for Miller turns).
   // Competitor cross reference: the shortlist, the evidence and the writer structure are
   // already fixed — the classifier's ~3 s call changed nothing in that answer.
-  if ((!rochesterConversationalAnswer) && aeIntentClassifierEnabled()) {
-    aeIntent = await classifyAeTurnWithLlm({
+  if ((!millerConversationalAnswer) && millerIntentClassifierEnabled()) {
+    millerIntent = await classifyMillerTurnWithLlm({
       userQuery,
       messages,
       callChat: (payload) =>
@@ -689,82 +744,82 @@ export async function streamProTierAnswer({
           synthesisApiKey,
           synthesisModel,
           payload,
-          timeoutMs: Number(process.env.AE_INTENT_TIMEOUT_MS || 8_000),
+          timeoutMs: Number(process.env.MILLER_INTENT_TIMEOUT_MS || 8_000),
         }),
     });
     // Category search only for open category / application questions ("which product
     // categories should I prioritize", "how do I protect a 48 V pack") — "suggest a
     // 600 W TVS diode for 24 V lines" is one product type and keeps the selection table.
-    if (aeIntent?.searchFacets?.length) {
-      const q = String(aeIntent.standaloneQuery || userQuery);
+    if (millerIntent?.searchFacets?.length) {
+      const q = String(millerIntent.standaloneQuery || userQuery);
       const categoryAsk =
-        /\b(?:product\s+)?categor(?:y|ies)\b|\b(?:types?|kinds?|families)\s+of\b|\bprioriti[sz]e\b|\bhow\s+(?:do|should|can|would)\s+(?:i|we)\s+protect\b|\bwhat\s+(?:circuit[-\s]+)?protection\b|\bwhich\s+(?:littelfuse\s+)?(?:products|components|devices|solutions)\b|\bwhat\s+(?:littelfuse\s+)?(?:products|components|devices|solutions)\b|\bprotection\s+(?:strategy|scheme|approach|architecture|layers?)\b|\b(?:components?|products?|devices?|solutions?)\b[^?]{0,40}\b(?:recommended|suitable|relevant|used|needed|required)\s+(?:for|in|at)\b|\b(?:list|identify|map)\b[^?]{0,40}\b(?:families|products|categories|components|technologies)\b|\b(?:product\s+)?families\b|\btechnologies\b[^?]{0,30}\b(?:relevant|used|suitable)\b/i.test(q);
-      if (!categoryAsk) aeIntent = { ...aeIntent, searchFacets: [] };
+        /\b(?:product\s+)?categor(?:y|ies)\b|\b(?:types?|kinds?|families)\s+of\b|\bprioriti[sz]e\b|\bhow\s+(?:do|should|can|would)\s+(?:i|we)\s+protect\b|\bwhat\s+(?:circuit[-\s]+)?protection\b|\bwhich\s+(?:miller\s+)?(?:products|components|devices|solutions)\b|\bwhat\s+(?:miller\s+)?(?:products|components|devices|solutions)\b|\bprotection\s+(?:strategy|scheme|approach|architecture|layers?)\b|\b(?:components?|products?|devices?|solutions?)\b[^?]{0,40}\b(?:recommended|suitable|relevant|used|needed|required)\s+(?:for|in|at)\b|\b(?:list|identify|map)\b[^?]{0,40}\b(?:families|products|categories|components|technologies)\b|\b(?:product\s+)?families\b|\btechnologies\b[^?]{0,30}\b(?:relevant|used|suitable)\b/i.test(q);
+      if (!categoryAsk) millerIntent = { ...millerIntent, searchFacets: [] };
     }
-    console.info("[AE intent] " + JSON.stringify({ query: String(userQuery).slice(0, 120), intent: aeIntent }));
+    console.info("[Miller intent] " + JSON.stringify({ query: String(userQuery).slice(0, 120), intent: millerIntent }));
     // Support / policy / overview questions are answered, never bounced back with a
     // clarifying question ("What hours does support run (24x5)?" → "Are you asking …?").
-    if (aeIntent?.intent === "clarification_needed" && false && aeSiteQuestionKind(userQuery, { ...aeIntent, intent: "other" })) {
-      aeIntent = { ...aeIntent, intent: "other", clarificationQuestion: "" };
+    if (millerIntent?.intent === "clarification_needed" && false && millerSiteQuestionKind(userQuery, { ...millerIntent, intent: "other" })) {
+      millerIntent = { ...millerIntent, intent: "other", clarificationQuestion: "" };
     }
-    const routed = (routeAeIntent(aeIntent, userQuery, messages));
+    const routed = (routeMillerIntent(millerIntent, userQuery, messages));
     if (routed?.reply) {
-      aeDirect = true;
-      aeTurnKind = routed.kind;
-      rochesterConversationalAnswer = routed.reply;
+      millerDirect = true;
+      millerTurnKind = routed.kind;
+      millerConversationalAnswer = routed.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
       searchQuery = userQuery;
-    } else if (aeIntent) {
-      aeTurnKind = aeIntent.isFollowUp ? `follow_up:${aeIntent.intent}` : aeIntent.intent;
-      if (aeIntent.standaloneQuery) searchQuery = aeIntent.standaloneQuery;
-      if (!topicHint && aeIntent.products[0]) topicHint = aeIntent.products[0];
-      if (aeIntent.isFollowUp) isFollowUp = true;
-      aeTurnInstructions = aeTurnStyleInstructions(aeIntent);
+    } else if (millerIntent) {
+      millerTurnKind = millerIntent.isFollowUp ? `follow_up:${millerIntent.intent}` : millerIntent.intent;
+      if (millerIntent.standaloneQuery) searchQuery = millerIntent.standaloneQuery;
+      if (!topicHint && millerIntent.products[0]) topicHint = millerIntent.products[0];
+      if (millerIntent.isFollowUp) isFollowUp = true;
+      millerTurnInstructions = millerTurnStyleInstructions(millerIntent);
       isNarrowFollowUp = false;
     }
   }
   // Catalogue facts (series identity, unknown series, catalogue overview, contact details).
-  if ((!rochesterConversationalAnswer) && process.env.AE_CATALOG_FACTS !== "0") {
+  if ((!millerConversationalAnswer) && process.env.MILLER_CATALOG_FACTS !== "0") {
     try {
-      const facts = buildCatalogFacts({ question: searchQuery || userQuery, intent: aeIntent });
+      const facts = buildCatalogFacts({ question: searchQuery || userQuery, intent: millerIntent });
       if (facts.unknownReply) {
-        aeDirect = true;
-        aeTurnKind = "unknown_series";
-        rochesterConversationalAnswer = facts.unknownReply;
+        millerDirect = true;
+        millerTurnKind = "unknown_series";
+        millerConversationalAnswer = facts.unknownReply;
         topicHint = "";
         searchQuery = userQuery;
       } else if (facts.block) {
-        aeCatalogFactsBlock = facts.block;
-        aeTurnInstructions =`${aeTurnInstructions || ""}\n${facts.block}\n`.trim();
+        millerCatalogFactsBlock = facts.block;
+        millerTurnInstructions =`${millerTurnInstructions || ""}\n${facts.block}\n`.trim();
       }
       if (facts.known.length || facts.unknown.length) {
-        console.info("[AE catalog facts] " + JSON.stringify({ known: facts.known, unknown: facts.unknown, direct: Boolean(facts.unknownReply) }));
+        console.info("[Miller catalog facts] " + JSON.stringify({ known: facts.known, unknown: facts.unknown, direct: Boolean(facts.unknownReply) }));
       }
     } catch (err) {
-      console.warn("[AE catalog facts] skipped:", err?.message || err);
+      console.warn("[Miller catalog facts] skipped:", err?.message || err);
     }
   }
   // Miller MMIC: requirement matching against the millermmic.com catalogue, part identity
   // (driver vs power amplifier), category overview, GaN / GaAs summary.
-  if ((!rochesterConversationalAnswer) && process.env.MILLER_CATALOG === "1") {
+  if ((!millerConversationalAnswer) && process.env.MILLER_CATALOG === "1") {
     try {
       const mc = buildMillerCatalogBlock({ question: searchQuery || userQuery, userQuery, messages });
       if (mc.block) {
-        aeCatalogFactsBlock = `${aeCatalogFactsBlock ? `${aeCatalogFactsBlock}\n` : ""}${mc.block}`;
-        aeTurnInstructions = `${aeTurnInstructions || ""}\n${mc.block}\n`.trim();
+        millerCatalogFactsBlock = `${millerCatalogFactsBlock ? `${millerCatalogFactsBlock}\n` : ""}${mc.block}`;
+        millerTurnInstructions = `${millerTurnInstructions || ""}\n${mc.block}\n`.trim();
         millerCandidateParts = mc.candidates.map((p) => p.pn);
         millerLead = mc.lead || "";
         // The turn classifier guessed a part the user never named ("6-bit phase shifter
         // 8–12 GHz" → MM6021T, a 14–18 GHz part) and retrieval filtered on it. For a
         // selection turn without a typed part number, the catalogue candidates decide.
-        if (millerCandidateParts.length && aeIntent?.products?.length && !millerPartsIn(userQuery).length) {
-          const guessed = aeIntent.products;
-          aeIntent.products = [];
+        if (millerCandidateParts.length && millerIntent?.products?.length && !millerPartsIn(userQuery).length) {
+          const guessed = millerIntent.products;
+          millerIntent.products = [];
           if (guessed.includes(topicHint)) topicHint = "";
           // the writer instructions and the standalone query were built with the guess
-          aeTurnInstructions = `${aeTurnStyleInstructions(aeIntent) || ""}\n${aeCatalogFactsBlock}\n`.trim();
+          millerTurnInstructions = `${millerTurnStyleInstructions(millerIntent) || ""}\n${millerCatalogFactsBlock}\n`.trim();
           if (guessed.some((g) => new RegExp(`\\b${String(g).replace(/[^A-Za-z0-9]/g, "")}\\b`, "i").test(String(searchQuery || "")))) searchQuery = userQuery;
           console.info("[Miller catalogue] dropped classifier products " + JSON.stringify(guessed));
         }
@@ -775,8 +830,8 @@ export async function streamProTierAnswer({
     }
   }
   if (
-    !rochesterConversationalAnswer &&
-    !((aeIntent)) &&
+    !millerConversationalAnswer &&
+    !((millerIntent)) &&
     shouldContextualizeSearchQuery(userQuery, {
       isFollowUp,
       isNarrowFollowUp,
@@ -800,9 +855,9 @@ export async function streamProTierAnswer({
         resolveAuthoritativeListedMpnFromThread(messages, userQuery) || threadUserParts.at(-1);
       if (anchor) searchQuery = buildPartSearchQuery(userQuery, anchor);
     }
-    if (contextualPart && !isRochesterPriorAnswerRecallTurn(userQuery)) {
+    if (contextualPart && !isMillerPriorAnswerRecallTurn(userQuery)) {
       const commerceFollowUp =
-        rochesterQueryRequestsCommerce(userQuery) ||
+        millerQueryRequestsCommerce(userQuery) ||
         isStockOrPriceFollowUp(userQuery) ||
         isProcurementQuantityFollowUp(userQuery);
       if (commerceFollowUp && ((topicHint))) {
@@ -819,7 +874,7 @@ export async function streamProTierAnswer({
     if (!isFollowUp && topicHint) isFollowUp = true;
   }
 
-  // Rochester-site search (rocelec.com domains) for policy / delivery /
+  // Miller MMIC-site search (millermmic.com domains) for policy / delivery /
   // sourcing turns and the RAG web fallback. Pro uses the Perplexity Search
   // API; Standard is Serper + LLM only, so it never calls Perplexity.
   const standardTierSearch = searchMode === "standard" && !/perplexity/i.test(String(searchUrl || ""));
@@ -829,27 +884,27 @@ export async function streamProTierAnswer({
   ).trim();
   const tierKeyIsPerplexity =
     isUsablePerplexitySearchApiKey(perplexityApiKey) && /perplexity/i.test(String(searchUrl || ""));
-  const rochesterSiteSearchKey = standardTierSearch
+  const millerSiteSearchKey = standardTierSearch
     ? isUsablePerplexitySearchApiKey(perplexityApiKey)
       ? perplexityApiKey
       : "" // no SERPER_API_KEY: skip the site search instead of a 403 call
     : tierKeyIsPerplexity
       ? perplexityApiKey
       : envPerplexityKey;
-  const rochesterSiteSearchUrl = standardTierSearch
+  const millerSiteSearchUrl = standardTierSearch
     ? searchUrl
     : tierKeyIsPerplexity
       ? searchUrl
       : "https://api.perplexity.ai/search";
 
-  // Rochester-site rows fetched this turn (kept for the Sources block even if
+  // Miller MMIC-site rows fetched this turn (kept for the Sources block even if
   // later evidence selection replaces searchResults).
-  let rochesterSiteRowsForSources = [];
+  let millerSiteRowsForSources = [];
 
-  /* Tavily product discovery is retired. Rochester product, price, and stock
-     evidence now comes exclusively from the Rochester commerce crawler. */
+  /* Tavily product discovery is retired. Miller MMIC product, price, and stock
+     evidence now comes exclusively from the Miller MMIC commerce crawler. */
   /*
-  const tavilyApiKey = isRochesterClient
+  const tavilyApiKey = isMiller MMICClient
     ? String(resolveTavilyApiKey(readEnvVar || (() => ""), initialEnv || {}) || "").trim()
     : "";
   const tavilySearchUrl =
@@ -858,16 +913,16 @@ export async function streamProTierAnswer({
     DEFAULT_TAVILY_SEARCH_URL;
 
   if (
-    isRochesterClient &&
+    isMiller MMICClient &&
     !tavilyApiKey &&
-    !rochesterDatasheetRagMode &&
+    !millerDatasheetRagMode &&
     !String(perplexityApiKey || "").trim()
   ) {
     stopHeartbeat();
     res.write(
       `data: ${JSON.stringify({
         error:
-          "Rochester requires PERPLEXITY_API_KEY (Search API) and/or TAVILY_API_KEY in .env for site search. Groq synthesis is unchanged.",
+          "Miller MMIC requires PERPLEXITY_API_KEY (Search API) and/or TAVILY_API_KEY in .env for site search. Groq synthesis is unchanged.",
       })}\n\n`
     );
     res.write("data: [DONE]\n\n");
@@ -875,7 +930,7 @@ export async function streamProTierAnswer({
     return;
   }
 
-  const rochesterTavilyFetch = async (opts) => {
+  const millerTavilyFetch = async (opts) => {
     const queries = buildParametricSearchQueries(opts.query || userQuery);
     const seen = new Set();
     const merged = [];
@@ -887,13 +942,13 @@ export async function streamProTierAnswer({
           searchUrl: tavilySearchUrl,
           maxResults: opts.maxResults,
         }).then((urls) => urls.map((url) => ({
-          title: "Rochester product candidate",
+          title: "Miller MMIC product candidate",
           url,
           // Do not propagate Tavily page text into product synthesis.
           snippet: "",
           sourceType: "discovery",
         }))).catch((err) => {
-          console.warn("[Rochester search] Tavily query failed:", query, err.message);
+          console.warn("[Miller MMIC search] Tavily query failed:", query, err.message);
           return [];
         })
       )
@@ -908,7 +963,7 @@ export async function streamProTierAnswer({
     }
     const filtered = applySearchResultHardFilters(merged, userQuery);
     console.info(
-      "[Rochester search] " +
+      "[Miller MMIC search] " +
         JSON.stringify({
           provider: "tavily",
           queries,
@@ -921,13 +976,13 @@ export async function streamProTierAnswer({
   */
 
   let siteSearchFetch = fetchSearchResults;
-  if ((resolveAeRetrievalMode(requestPayload) === "milvus_rag")) {
-    // AE "RAG Milvus" (like Rochester): answers come only from the AE datasheet
+  if ((resolveMillerRetrievalMode(requestPayload) === "milvus_rag")) {
+    // Miller "RAG Milvus" (like Miller MMIC): answers come only from the Miller datasheet
     // RAG in Milvus — no web search provider / API key involved.
     siteSearchFetch = async () => [];
   }
 
-  const rochesterThreadFollowUp = Boolean(isFollowUp || isNarrowFollowUp);
+  const millerThreadFollowUp = Boolean(isFollowUp || isNarrowFollowUp);
   const narrowFollowUp = isNarrowFollowUp;
   if (!userQuery) {
     stopHeartbeat();
@@ -953,72 +1008,69 @@ export async function streamProTierAnswer({
     );
   };
 
-  // Advanced Energy: datasheet chunks from the AE Milvus collection, fetched in
+  // Miller MMIC: datasheet chunks from the Miller Milvus collection, fetched in
   // parallel with the web search and placed FIRST in the evidence list.
-  const aeRetrievalMode = (resolveAeRetrievalMode(requestPayload));
+  const millerRetrievalMode = (resolveMillerRetrievalMode(requestPayload));
   // Selection turn without a part ("need an LNA for a 60 GHz link that covers 45-90 GHz,
   // which product fits?"): the raw question's filler words pulled attenuator / plot
   // chunks; the classifier's datasheet-worded query ("Low Noise Amplifier LNA 45 - 90 GHz")
-  // ranks the matching part's Features page first. Profiles: AE_RETRIEVAL_REWRITE_PROFILES.
-  const rewriteProfiles = String(process.env.AE_RETRIEVAL_REWRITE_PROFILES ?? "miller").split(/[\s,]+/).filter(Boolean);
-  const aeMilvusQuery =
-    (aeIntent?.retrievalQuery) && !(aeIntent.products || []).length && rewriteProfiles.includes(currentRagProfile().id)
-      ? aeIntent.retrievalQuery
+  // ranks the matching part's Features page first. Profiles: Miller_RETRIEVAL_REWRITE_PROFILES.
+  const rewriteProfiles = String(process.env.MILLER_RETRIEVAL_REWRITE_PROFILES ?? "miller").split(/[\s,]+/).filter(Boolean);
+  const millerMilvusQuery =
+    (millerIntent?.retrievalQuery) && !(millerIntent.products || []).length && rewriteProfiles.includes(currentRagProfile().id)
+      ? millerIntent.retrievalQuery
       : (searchQuery || userQuery);
-  if (aeMilvusQuery !== (searchQuery || userQuery)) console.info("[AE retrieval query] " + JSON.stringify({ query: String(userQuery).slice(0, 120), retrieval: aeMilvusQuery }));
-  // Littelfuse Pro, resource questions (application notes, white papers, guides,
-  // fundamentals, TechPoint, support): the Milvus index holds product datasheets
-  // only, so a littelfuse.com-only Perplexity search runs next to it (stop-gap until
-  // those documents are ingested; LF_RESOURCE_WEB_SEARCH=0 turns it off).
-  const lfResourceQuery = String(aeIntent?.standaloneQuery || userQuery || "");
-  const lfResourceLookup = (Promise.resolve([]));
-  let lfResourceRows = [];
-  const aeMilvusLookup =
-    aeRetrievalMode === "milvus_rag" && !rochesterConversationalAnswer
+  if (millerMilvusQuery !== (searchQuery || userQuery)) console.info("[Miller retrieval query] " + JSON.stringify({ query: String(userQuery).slice(0, 120), retrieval: millerMilvusQuery }));
+  // No resource web search for this client: Milvus datasheets only.
+  const millerResourceQuery = String(millerIntent?.standaloneQuery || userQuery || "");
+  const millerResourceLookup = (Promise.resolve([]));
+  let millerResourceRows = [];
+  const millerMilvusLookup =
+    millerRetrievalMode === "milvus_rag" && !millerConversationalAnswer
       ? (shortlistAsFinderResult(null)
-        ? // competitor cross reference: the shortlisted AE series' own datasheets are the evidence
-          aeFinderEvidence(shortlistAsFinderResult(null), searchQuery || userQuery, { perProduct: 4, products: 4 })
-        : aeIntent?.intent === "comparison" && aeIntent.products.length >= 2
-        ? searchAeComparisonMilvus(aeIntent.products, searchQuery || userQuery)
-        : millerCandidateParts.length && !(aeIntent?.products || []).length
+        ? // competitor cross reference: the shortlisted Miller series' own datasheets are the evidence
+          millerFinderEvidence(shortlistAsFinderResult(null), searchQuery || userQuery, { perProduct: 4, products: 4 })
+        : millerIntent?.intent === "comparison" && millerIntent.products.length >= 2
+        ? searchMillerComparisonMilvus(millerIntent.products, searchQuery || userQuery)
+        : millerCandidateParts.length && !(millerIntent?.products || []).length
           ? // Miller selection turn: the catalogue-matched parts' own datasheets are the evidence
-            searchAeComparisonMilvus(millerCandidateParts.slice(0, 4), searchQuery || userQuery)
-        : searchAeDatasheetsMilvus(aeMilvusQuery, {
-            series: aeIntent?.products?.[0] || "",
-            // Littelfuse selection turns: also search the classifier's datasheet-worded query.
+            searchMillerComparisonMilvus(millerCandidateParts.slice(0, 4), searchQuery || userQuery)
+        : searchMillerDatasheetsMilvus(millerMilvusQuery, {
+            series: millerIntent?.products?.[0] || "",
+            // Miller MMIC selection turns: also search the classifier's datasheet-worded query.
             altQuery:
               (""),
-            // Littelfuse category / application questions: one search per product category.
+            // Miller MMIC category / application questions: one search per product category.
             facetQueries:
               ([]),
-            // Littelfuse resource questions: search the ingested application notes / white papers / guides first.
+            // Miller MMIC resource questions: search the ingested application notes / white papers / guides first.
             resourceQuestion: false,
-            // AE support / policy / company questions: the crawled advancedenergy.com pages
+            // Miller support / policy / company questions: the crawled millermmic.com pages
             // + policy PDFs (warranty, T&C, RMA, quality, ISO …) are searched first.
             policyQuestion: false,
-            // AE overview / theory questions: category, application and series pages first.
+            // Miller overview / theory questions: category, application and series pages first.
             overviewQuestion: false,
           }))
       : Promise.resolve(null);
-  let aeMilvusOut = null;
-  // Structured spec rows from each product's own datasheet / TRN (aeSpecGrounding.js),
+  let millerMilvusOut = null;
+  // Structured spec rows from each product's own datasheet / TRN (millerSpecGrounding.js),
   // in parallel with the semantic search. Products: classifier first, regex fallback.
-  // Competitor cross reference: the shortlisted AE series (their whole datasheets, not
+  // Competitor cross reference: the shortlisted Miller series (their whole datasheets, not
   // just the top chunks — temperature / dimensions / approvals rows were missing).
-  const aeSpecProducts = ((aeIntent?.products?.length ? aeIntent.products : [aeRequestedSeries(searchQuery || userQuery)]).filter(Boolean));
-  const aeSpecTurn =
-    aeMilvusLookup &&
-    aeRetrievalMode === "milvus_rag" &&
-    !rochesterConversationalAnswer &&
-    aeGroundingEnabled() &&
-    aeSpecProducts.length > 0 &&
-    ((!["pinout", "datasheet", "troubleshooting", "out_of_scope", "conversational", "clarification_needed"].includes(aeIntent?.intent)));
-  const aeSpecLookup = aeSpecTurn
-    ? loadAeSpecRows(aeSpecProducts, (searchQuery || userQuery), {
-        comparison: aeIntent?.intent === "comparison" || aeSpecProducts.length > 1,
+  const millerSpecProducts = ((millerIntent?.products?.length ? millerIntent.products : [millerRequestedSeries(searchQuery || userQuery)]).filter(Boolean));
+  const millerSpecTurn =
+    millerMilvusLookup &&
+    millerRetrievalMode === "milvus_rag" &&
+    !millerConversationalAnswer &&
+    millerGroundingEnabled() &&
+    millerSpecProducts.length > 0 &&
+    ((!["pinout", "datasheet", "troubleshooting", "out_of_scope", "conversational", "clarification_needed"].includes(millerIntent?.intent)));
+  const millerSpecLookup = millerSpecTurn
+    ? loadMillerSpecRows(millerSpecProducts, (searchQuery || userQuery), {
+        comparison: millerIntent?.intent === "comparison" || millerSpecProducts.length > 1,
       }).catch(() => null)
     : Promise.resolve(null);
-  let aeSpecOut = null;
+  let millerSpecOut = null;
 
   const documentSearch = keywordSearch || {
     fetchSearchResults: siteSearchFetch,
@@ -1030,7 +1082,7 @@ export async function streamProTierAnswer({
     (Promise.resolve([]));
 
   // Widen Google search is a fallback only. The catalogue already has the PDF
-  // URL, and a 20s empty site:rocelec.widen.net lookup is what made answers slow.
+  // URL, and a 20s empty site:millermmic.widen.net lookup is what made answers slow.
   const datasheetLookup = catalogLookup.then((rows) => {
     const hasUsablePdf = rows.some((item) => datasheetUrlFromResult(item));
     if (hasUsablePdf) return [];
@@ -1054,7 +1106,7 @@ export async function streamProTierAnswer({
   let searchResults;
   let catalogResults = [];
   const requestedComparison = ({ pair: [], needsClarification: false });
-  if (!rochesterConversationalAnswer) {
+  if (!millerConversationalAnswer) {
   try {
     {
 
@@ -1084,45 +1136,45 @@ export async function streamProTierAnswer({
     catalogResults = [];
   }
 
-  // Rochester-site policy / process pages never mention the part number, so
+  // Miller MMIC-site policy / process pages never mention the part number, so
   // the part-scoping below would drop them; they are re-added afterwards.
   const preservedSiteRows = Array.isArray(searchResults)
-    ? searchResults.filter((r) => r?.rochesterSiteEvidence)
+    ? searchResults.filter((r) => r?.millerSiteEvidence)
     : [];
 
   searchResults = [...catalogResults, ...searchResults];
   {
-    aeMilvusOut = await aeMilvusLookup;
-    // Named products' AE product pages first (product-level claims: GaN, PD3.0, MOPP, Level VII, lifecycle).
-    if (aeProductPageHits.length && aeRetrievalMode === "milvus_rag") {
-      const pageRows = aeProductPageHits.map((h) => productPageRow(h.page));
+    millerMilvusOut = await millerMilvusLookup;
+    // Named products' Miller product pages first (product-level claims: GaN, PD3.0, MOPP, Level VII, lifecycle).
+    if (millerProductPageHits.length && millerRetrievalMode === "milvus_rag") {
+      const pageRows = millerProductPageHits.map((h) => productPageRow(h.page));
       const have = new Set(pageRows.map((r) => r.url));
-      aeMilvusOut = { ...(aeMilvusOut || {}), rows: [...pageRows, ...((aeMilvusOut?.rows || []).filter((r) => !have.has(r.url)))] };
+      millerMilvusOut = { ...(millerMilvusOut || {}), rows: [...pageRows, ...((millerMilvusOut?.rows || []).filter((r) => !have.has(r.url)))] };
     }
-    aeSpecOut = await aeSpecLookup;
-    if (aeMilvusOut?.rows?.length) searchResults = [...aeMilvusOut.rows, ...(searchResults || [])];
-    // Littelfuse resource question: littelfuse.com pages first, then the datasheets.
-    lfResourceRows = await lfResourceLookup;
-    if (lfResourceRows.length) {
-      searchResults = [...lfResourceRows, ...(searchResults || [])];
-      console.info("[Littelfuse resource search] " + JSON.stringify({ query: String(userQuery).slice(0, 120), pages: lfResourceRows.map((r) => r.url) }));
+    millerSpecOut = await millerSpecLookup;
+    if (millerMilvusOut?.rows?.length) searchResults = [...millerMilvusOut.rows, ...(searchResults || [])];
+    // Miller MMIC resource question: miller.com pages first, then the datasheets.
+    millerResourceRows = await millerResourceLookup;
+    if (millerResourceRows.length) {
+      searchResults = [...millerResourceRows, ...(searchResults || [])];
+      console.info("[Miller MMIC resource search] " + JSON.stringify({ query: String(userQuery).slice(0, 120), pages: millerResourceRows.map((r) => r.url) }));
     }
     // Pro fallback: no datasheet evidence in Milvus (timeout / not indexed) →
-    // official advancedenergy.com pages via the Perplexity search API.
-    // AE Pro is RAG-only: the search API is a fallback for cross-reference turns
-    // only (policy / support pages are in Milvus now). AE_WEB_FALLBACK=all restores
-    // the fallback for every AE Pro turn; other profiles keep it.
-    const aeWebFallbackScope = String(process.env.AE_WEB_FALLBACK ?? "cross_reference").trim().toLowerCase();
-    const aeCrossRefTurn =
+    // official millermmic.com pages via the Perplexity search API.
+    // Miller Pro is RAG-only: the search API is a fallback for cross-reference turns
+    // only (policy / support pages are in Milvus now). Miller_WEB_FALLBACK=all restores
+    // the fallback for every Miller Pro turn; other profiles keep it.
+    const millerWebFallbackScope = String(process.env.MILLER_WEB_FALLBACK ?? "cross_reference").trim().toLowerCase();
+    const millerCrossRefTurn =
       requestPayload?.tool_mode === "cross_reference" || /\bcross[-\s]?ref\w*|\b(?:equivalent|alternative|replacement|substitute)\s+(?:for|to|of)\b/i.test(String(userQuery || ""));
     if (
-      (aeRetrievalMode === "milvus_rag") &&
-      aeMilvusLookup &&
-      !aeMilvusOut?.rows?.length &&
-      !rochesterConversationalAnswer &&
+      (millerRetrievalMode === "milvus_rag") &&
+      millerMilvusLookup &&
+      !millerMilvusOut?.rows?.length &&
+      !millerConversationalAnswer &&
       perplexityApiKey &&
-      !/^(x|none|rochester-commerce)$/i.test(String(perplexityApiKey)) &&
-      !/^(0|false|off|no)$/i.test(String(process.env.AE_WEB_FALLBACK ?? "1").trim())
+      !/^(x|none|miller-commerce)$/i.test(String(perplexityApiKey)) &&
+      !/^(0|false|off|no)$/i.test(String(process.env.MILLER_WEB_FALLBACK ?? "1").trim())
     ) {
       try {
         const fallbackRows = await fetchSearchResults({
@@ -1134,11 +1186,11 @@ export async function streamProTierAnswer({
         });
         if (fallbackRows?.length) {
           searchResults = [...fallbackRows, ...(searchResults || [])];
-          aeMilvusOut = { ...(aeMilvusOut || {}), webFallback: fallbackRows.length };
+          millerMilvusOut = { ...(millerMilvusOut || {}), webFallback: fallbackRows.length };
         }
-        console.info("[AE RAG] web fallback " + JSON.stringify({ query: String(searchQuery || userQuery).slice(0, 120), hits: fallbackRows?.length || 0 }));
+        console.info("[Miller RAG] web fallback " + JSON.stringify({ query: String(searchQuery || userQuery).slice(0, 120), hits: fallbackRows?.length || 0 }));
       } catch (err) {
-        console.warn("[AE RAG] web fallback failed:", err?.message || err);
+        console.warn("[Miller RAG] web fallback failed:", err?.message || err);
       }
     }
   }
@@ -1148,41 +1200,41 @@ export async function streamProTierAnswer({
   }
 
   {
-    // AE Milvus chunks bypass enrichment: it de-duplicates by URL, and every
+    // Miller Milvus chunks bypass enrichment: it de-duplicates by URL, and every
     // chunk of one datasheet shares the PDF URL — 6 retrieved chunks reached
     // the writer as 1 (MINT1500 pinout answered from one chunk).
-    const aeChunkRows = ((searchResults || []).filter((r) => r?.aeMilvus));
+    const millerChunkRows = ((searchResults || []).filter((r) => r?.millerMilvus));
     const enriched = await enrichWithDatasheets({
-      results: aeChunkRows.length ? (searchResults || []).filter((r) => !r?.aeMilvus) : searchResults,
+      results: millerChunkRows.length ? (searchResults || []).filter((r) => !r?.millerMilvus) : searchResults,
       domains: clientConfig.domains,
       documentDomains: clientConfig.documentDomains || [],
       documentDatasheets: await datasheetLookup,
       crawlLinkedPdfs: clientConfig.crawlLinkedPdfs !== false,
     });
-    searchResults = aeChunkRows.length ? [...aeChunkRows, ...(enriched || [])] : enriched;
+    searchResults = millerChunkRows.length ? [...millerChunkRows, ...(enriched || [])] : enriched;
   }
 
   const catalogUserPart =
     extractRequestedCatalogPart(userQuery) || extractPartCandidates(userQuery, { max: 1 })[0];
-  let rochesterDeterministicAnswer = "";
-  if (rochesterConversationalAnswer) {
-    rochesterDeterministicAnswer = rochesterConversationalAnswer;
+  let millerDeterministicAnswer = "";
+  if (millerConversationalAnswer) {
+    millerDeterministicAnswer = millerConversationalAnswer;
   }
-  // AE evidence guard: a technical turn with zero retrieved chunks must not be
+  // Miller evidence guard: a technical turn with zero retrieved chunks must not be
   // answered from model memory (the "3.3 V from the -3 suffix" answer).
   if (
-    (!rochesterDeterministicAnswer) &&
-    aeRetrievalMode === "milvus_rag" &&
-    !aeDirect &&
-    !(aeMilvusOut?.rows?.length) &&
-    !aeMilvusOut?.webFallback
+    (!millerDeterministicAnswer) &&
+    millerRetrievalMode === "milvus_rag" &&
+    !millerDirect &&
+    !(millerMilvusOut?.rows?.length) &&
+    !millerMilvusOut?.webFallback
   ) {
-    const aeProduct = aeIntent?.products?.[0] || topicHint || "";
-    const technical = !aeIntent || !["other", "conversational", "out_of_scope"].includes(aeIntent.intent) || Boolean(aeProduct);
+    const millerProduct = millerIntent?.products?.[0] || topicHint || "";
+    const technical = !millerIntent || !["other", "conversational", "out_of_scope"].includes(millerIntent.intent) || Boolean(millerProduct);
     if (technical) {
-      rochesterDeterministicAnswer = buildAeNoEvidenceReply(aeProduct, { timedOut: /timeout/i.test(String(aeMilvusOut?.error || "")) });
-      aeDirect = true;
-      aeTurnKind = "no_evidence";
+      millerDeterministicAnswer = buildMillerNoEvidenceReply(millerProduct, { timedOut: /timeout/i.test(String(millerMilvusOut?.error || "")) });
+      millerDirect = true;
+      millerTurnKind = "no_evidence";
     }
   }
 
@@ -1194,18 +1246,18 @@ export async function streamProTierAnswer({
   const configuredBudget = parseBudgetFromEnv(readEnvVar || (() => ""), initialEnv || {});
   let budget =
     (configuredBudget);
-  if (aeMilvusOut?.rows?.length) {
+  if (millerMilvusOut?.rows?.length) {
     // Datasheet chunks are ~1.5-2k chars each; the default 5.5k search block
     // would keep only the first two or three.
     budget = {
       ...budget,
       maxInputChars: Math.max(budget.maxInputChars ?? 26_000, 44_000),
-      maxSearchBlockChars: Math.max(budget.maxSearchBlockChars ?? 5_500, Number(process.env.AE_SEARCH_BLOCK_CHARS || 24_000)),
+      maxSearchBlockChars: Math.max(budget.maxSearchBlockChars ?? 5_500, Number(process.env.MILLER_SEARCH_BLOCK_CHARS || 24_000)),
     };
   }
   const snippetCap =
-    ((aeMilvusOut?.rows?.length))
-      ? // AE datasheet chunks are 1.5-2.5k chars: a 640-char cap cut pin / spec
+    ((millerMilvusOut?.rows?.length))
+      ? // Miller datasheet chunks are 1.5-2.5k chars: a 640-char cap cut pin / spec
         // tables after their first rows (MINT1500 J2 answered with one pin).
         Math.max(ragSnippetChars(), snippetLimitFromBudget(budget))
       : searchMode === "pro" || searchMode === "standard"
@@ -1214,26 +1266,26 @@ export async function streamProTierAnswer({
   // Datasheets are appended after the search hits, so without ranking they are
   // the first thing the input-size trim throws away.
   let evidence = (searchResults);
-  // The ranker drops rows that do not mention the active part; Rochester
+  // The ranker drops rows that do not mention the active part; Miller MMIC
   // policy / process pages never do, but they are this turn's answer.
   {
-    const siteRows = (searchResults || []).filter((r) => r?.rochesterSiteEvidence);
+    const siteRows = (searchResults || []).filter((r) => r?.millerSiteEvidence);
     if (siteRows.length) {
       const kept = new Set(evidence);
       evidence = [...evidence, ...siteRows.filter((r) => !kept.has(r))];
     }
   }
-  // AE: structured spec rows per product go BEFORE the numbered chunks; the
+  // Miller: structured spec rows per product go BEFORE the numbered chunks; the
   // block budget grows by their size so no retrieved chunk is trimmed for them.
-  const aeSpecBlock = (aeMilvusOut?.rows?.length) ? formatAeSpecRowsBlock(aeSpecOut) : ""; // per-product budget inside (AE_SPEC_BLOCK_CHARS, default 20k)
-  if (aeSpecBlock) {
+  const millerSpecBlock = (millerMilvusOut?.rows?.length) ? formatMillerSpecRowsBlock(millerSpecOut) : ""; // per-product budget inside (Miller_SPEC_BLOCK_CHARS, default 20k)
+  if (millerSpecBlock) {
     budget = {
       ...budget,
-      maxInputChars: (budget.maxInputChars ?? 44_000) + aeSpecBlock.length,
-      maxSearchBlockChars: (budget.maxSearchBlockChars ?? 24_000) + aeSpecBlock.length,
+      maxInputChars: (budget.maxInputChars ?? 44_000) + millerSpecBlock.length,
+      maxSearchBlockChars: (budget.maxSearchBlockChars ?? 24_000) + millerSpecBlock.length,
     };
   }
-  const searchBlock = ["", aeSpecBlock, appendRagNumericHint(
+  const searchBlock = ["", millerSpecBlock, appendRagNumericHint(
     formatSearchResultsBlock(evidence, {
       maxSnippetChars: snippetCap,
       clientConfig,
@@ -1241,9 +1293,9 @@ export async function streamProTierAnswer({
     }),
     null
   )].filter(Boolean).join("\n\n");
-  if ((/^(1|true|on|yes)$/i.test(String(process.env.AE_DEBUG || "")))) {
+  if ((/^(1|true|on|yes)$/i.test(String(process.env.MILLER_DEBUG || "")))) {
     console.info(
-      "[AE evidence] " +
+      "[Miller evidence] " +
         JSON.stringify({
           searchResults: (searchResults || []).length,
           evidence: evidence.length,
@@ -1257,20 +1309,20 @@ export async function streamProTierAnswer({
   let lastParsedPayload = null;
   let relatedQuestionsFromStream = [];
   let isStream = false;
-  // Rochester answers are always rewritten after synthesis (validation, near-miss
+  // Miller MMIC answers are always rewritten after synthesis (validation, near-miss
   // handling, verified datasheet links, sanitizing). Streaming the raw draft and
   // then swapping in display_text made every answer visibly "jump". Hold the
   // draft and replay the FINAL text progressively instead (see below).
-  // AE grounded turns are checked number-by-number after synthesis (values not
-  // in the evidence are removed) — same hold + progressive replay as Rochester.
+  // Miller grounded turns are checked number-by-number after synthesis (values not
+  // in the evidence are removed) — same hold + progressive replay as Miller MMIC.
   // (Only on the OpenAI-compatible writer path: it ends with display_text.)
-  const aeGroundingCheck = (useGroqSynthesis) && !aeDirect && aeGroundingEnabled() && Boolean(aeMilvusOut?.rows?.length);
+  const millerGroundingCheck = (useGroqSynthesis) && !millerDirect && millerGroundingEnabled() && Boolean(millerMilvusOut?.rows?.length);
   // A recommendation turn gets the server verdict prepended after synthesis: hold it too.
-  const holdClientStreamUntilFinalize = (aeGroundingCheck) || false || false || false;
+  const holdClientStreamUntilFinalize = (millerGroundingCheck);
 
-  if (rochesterDeterministicAnswer) {
+  if (millerDeterministicAnswer) {
     stopHeartbeat();
-    accumulatedText = rochesterDeterministicAnswer;
+    accumulatedText = millerDeterministicAnswer;
     if (!holdClientStreamUntilFinalize) {
       res.write(`data: ${JSON.stringify(toSonarDeltaFrame(accumulatedText))}\n\n`);
       // Already sent in full: the end-of-turn "!isStream" replay would send it twice.
@@ -1286,7 +1338,7 @@ export async function streamProTierAnswer({
     (isFollowUp);
   let synthPayload = buildProSynthesisPayload(synthesisRequest, searchBlock, synthesisModel, {
     budget,
-    aeTurnInstructions,
+    millerTurnInstructions,
     synthesizer: "groq",
     topicHint:
       ((topicHint)),
@@ -1508,10 +1560,10 @@ export async function streamProTierAnswer({
     related = sanitizeRelatedQuestions(split.questions);
   }
 
-  // AE greeting / thanks / document-link replies are final as written: no
+  // Miller greeting / thanks / document-link replies are final as written: no
   // grounded finalize (it appended a second "## Datasheet" block and proxy links).
-  const aeDirectReply = (aeDirect);
-  if (useGroqSynthesis && !aeDirectReply && true && !isRochesterCompliancePolicyQuery(userQuery)) {
+  const millerDirectReply = (millerDirect);
+  if (useGroqSynthesis && !millerDirectReply && true && !isMillerCompliancePolicyQuery(userQuery)) {
     const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
     const partIdentityConfirmTurn = isPartIdentityConfirmationFollowUp(userQuery, messages);
     const barePartNarrativeTurn =
@@ -1522,14 +1574,14 @@ export async function streamProTierAnswer({
       topicHint;
     const nearMissTurn =
       (isNearMissPartEvidenceTurn(searchResults, reqPartNearMiss));
-    const wantOfficialSources = rochesterUserRequestedOfficialSources(userQuery, topicHint);
+    const wantOfficialSources = millerUserRequestedOfficialSources(userQuery, topicHint);
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
       query: searchQuery || userQuery,
-      // AE Milvus rows are already MPN-filtered by retrieval; re-filtering them by
+      // Miller Milvus rows are already MPN-filtered by retrieval; re-filtering them by
       // the exact model string ("CSV2000BP-3" vs chunk title "CSV datasheet")
       // emptied Official sources on follow-ups.
-      topicHint: ((aeMilvusOut?.rows?.length)) ? "" : topicHint,
+      topicHint: ((millerMilvusOut?.rows?.length)) ? "" : topicHint,
       // Part finder answers ARE a table of several parts: never trim them as a narrow follow-up.
       // Policy / sourcing follow-ups ("Would the replacement work without redesigning our
       // board?") were condensed to 520 characters: the caveat paragraph was cut mid-word
@@ -1540,85 +1592,85 @@ export async function streamProTierAnswer({
         false &&
         true &&
         true &&
-        !(rochesterSiteRowsForSources || []).length,
+        !(millerSiteRowsForSources || []).length,
       commerceProseTurn: false,
       datasheetOnly: false,
-      priorAnswerRecall: isRochesterPriorAnswerRecallTurn(userQuery),
+      priorAnswerRecall: isMillerPriorAnswerRecallTurn(userQuery),
       typoSuffixTurn,
       nearMissTurn,
       barePartNarrativeTurn,
       policyInformationalTurn: false,
       pruneHollowDatasheet: false,
-      skipDatasheetInject: Boolean(rochesterConversationalAnswer),
-      conversationalTurn: Boolean(rochesterConversationalAnswer),
+      skipDatasheetInject: Boolean(millerConversationalAnswer),
+      conversationalTurn: Boolean(millerConversationalAnswer),
       messages,
       companyName: clientName(clientConfig),
-      parametricResearch: isRochesterParametricEngineeringQuery(userQuery),
+      parametricResearch: isMillerParametricEngineeringQuery(userQuery),
       omitOfficialSources: false,
       partIdentityConfirmTurn,
       enforceVerifiedPdfLinks: false,
     });
   }
 
-  // AE numeric grounding: every spec value must be in the evidence the writer
+  // Miller numeric grounding: every spec value must be in the evidence the writer
   // saw; comparison-table cells must be in THAT product's evidence.
-  if (aeGroundingCheck && String(accumulatedText || "").trim()) {
+  if (millerGroundingCheck && String(accumulatedText || "").trim()) {
     // Miller discovery turns name no product up front; check each candidate
     // part's table row against THAT part's own datasheet chunks.
     const groundingProducts =
-      (!aeSpecProducts.length)
-        ? [...new Set((aeMilvusOut?.rows || []).map((r) => r.series).filter(Boolean))].slice(0, 8)
-        : aeSpecProducts;
-    const grounded = verifyAeAnswerGrounding(accumulatedText, {
+      (!millerSpecProducts.length)
+        ? [...new Set((millerMilvusOut?.rows || []).map((r) => r.series).filter(Boolean))].slice(0, 8)
+        : millerSpecProducts;
+    const grounded = verifyMillerAnswerGrounding(accumulatedText, {
       // Catalogue facts (contact details, series identity) are evidence too.
-      evidenceText: [searchBlock, aeCatalogFactsBlock, competitorEvidenceText(null)].filter(Boolean).join("\n"),
+      evidenceText: [searchBlock, millerCatalogFactsBlock, competitorEvidenceText(null)].filter(Boolean).join("\n"),
       trustedText: competitorEvidenceText(null),
-      rows: aeMilvusOut?.rows || [],
+      rows: millerMilvusOut?.rows || [],
       products: groundingProducts,
-      specByProduct: aeSpecOut?.products || null,
+      specByProduct: millerSpecOut?.products || null,
       question: (userQuery), // competitor turns: the rewritten query lists the COMPETITOR specs, not asked conditions
-      undocumentedFeature: aeSpecRowsMissing(aeSpecOut),
+      undocumentedFeature: millerSpecRowsMissing(millerSpecOut),
     });
     if (grounded.text !== accumulatedText) {
-      console.info("[AE grounding] " + JSON.stringify({ query: String(userQuery).slice(0, 120), removed: grounded.removed.slice(0, 12) }));
+      console.info("[Miller grounding] " + JSON.stringify({ query: String(userQuery).slice(0, 120), removed: grounded.removed.slice(0, 12) }));
       accumulatedText = grounded.text;
     }
   }
   // Miller: the catalogue short answer goes first (the writer contradicted it before).
-  if (millerLead && !aeDirect && String(accumulatedText || "").trim()) {
+  if (millerLead && !millerDirect && String(accumulatedText || "").trim()) {
     accumulatedText = `**Short answer (millermmic.com catalogue):** ${millerLead}
 
 ${accumulatedText}`;
   }
 
-  // AE evidence block: every document used, with all cited sections / pages.
-  let aeSourceUrls = [];
-  if ((!aeDirect) && aeMilvusOut?.rows?.length && String(accumulatedText || "").trim()) {
-    // The asked part's own website page (SEI seielect.com/?stockcheck=PART) is evidence too.
+  // Miller evidence block: every document used, with all cited sections / pages.
+  let millerSourceUrls = [];
+  if ((!millerDirect) && millerMilvusOut?.rows?.length && String(accumulatedText || "").trim()) {
+    // The asked part's own website page (MILLER millermmic.com/?stockcheck=PART) is evidence too.
     let websiteLinks = [];
     try {
       websiteLinks = partPageLinks(resolveStockPartNumber(userQuery, messages));
     } catch {
       websiteLinks = [];
     }
-    // Littelfuse resource pages are listed outside the datasheet cap (they are the answer).
-    for (const r of lfResourceRows.slice(0, 4)) websiteLinks.push({ label: r.title.replace(/\s*\(littelfuse\.com\)$/i, ""), url: r.url });
-    // Competitor cross reference with no AE candidate: the retrieved pages are unrelated
+    // Miller MMIC resource pages are listed outside the datasheet cap (they are the answer).
+    for (const r of millerResourceRows.slice(0, 4)) websiteLinks.push({ label: r.title.replace(/\s*\(miller\.com\)$/i, ""), url: r.url });
+    // Competitor cross reference with no Miller candidate: the retrieved pages are unrelated
     // products (CSU2000ADC, SIL60C2 … for a CompactPCI part) — no "Official sources" list.
     // Only documents the answer actually uses (named product / site pages on a site turn).
     const sourceRows =
       (searchResults || []);
-    let aeBlock = (buildAeOfficialSources(sourceRows, { extraLinks: websiteLinks }));
-    // Resource question: the littelfuse.com resources answer it — list them first.
-    if (aeBlock && lfResourceRows.length) {
-      const resourceUrls = new Set(lfResourceRows.map((r) => r.url));
-      const [head, ...items] = aeBlock.split("\n");
+    let millerBlock = (buildMillerOfficialSources(sourceRows, { extraLinks: websiteLinks }));
+    // Resource question: the miller.com resources answer it — list them first.
+    if (millerBlock && millerResourceRows.length) {
+      const resourceUrls = new Set(millerResourceRows.map((r) => r.url));
+      const [head, ...items] = millerBlock.split("\n");
       const isResource = (l) => [...resourceUrls].some((u) => l.includes(u));
-      aeBlock = [head, ...items.filter(isResource), ...items.filter((l) => !isResource(l))]
+      millerBlock = [head, ...items.filter(isResource), ...items.filter((l) => !isResource(l))]
         .join("\n")
-        .replace(/\s*\(littelfuse\.com\)\]/g, "]");
+        .replace(/\s*\(miller\.com\)\]/g, "]");
     }
-    aeSourceUrls = officialSourceUrls(aeBlock);
+    millerSourceUrls = officialSourceUrls(millerBlock);
     // An unmatched "[" (copied from PDF text, e.g. "®/[EC/UL/EN60601-1") opens a link in
     // the UI's streaming markdown parser that never closes: every following line
     // collapsed into one paragraph. Drop "[" that has no "]" after it on the same line.
@@ -1633,39 +1685,39 @@ ${accumulatedText}`;
         return out;
       })
       .join("\n");
-    if (aeBlock) {
+    if (millerBlock) {
       accumulatedText = rewriteMarkdownDatasheetLinksForBrowser(
-        replaceAeOfficialSources(accumulatedText, aeBlock),
+        replaceMillerOfficialSources(accumulatedText, millerBlock),
         clientConfig.clientId
       );
     }
   }
   const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
-  // AE is a research engine: every grounded technical answer carries its
-  // evidence in the Sources panel (citations were always empty for AE before).
+  // Miller is a research engine: every grounded technical answer carries its
+  // evidence in the Sources panel (citations were always empty for Miller before).
   const wantOfficialSources =
-    ((!aeDirect));
-  const rochesterCitePart =
-    (((aeMilvusOut?.rows?.length))
-        ? "" // AE Milvus rows are already MPN-filtered by retrieval
+    ((!millerDirect));
+  const millerCitePart =
+    (((millerMilvusOut?.rows?.length))
+        ? "" // Miller Milvus rows are already MPN-filtered by retrieval
         : String(topicHint || "").trim());
   let cites =
     (!wantOfficialSources)
       ? []
-      : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, rochesterCitePart, {
+      : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, millerCitePart, {
           parametricResearch: false,
         });
   if (!useGroqSynthesis && Array.isArray(lastParsedPayload?.citations) && lastParsedPayload.citations.length) {
     cites = filterOfficialCitations(lastParsedPayload.citations, clientConfig).map((source) => source.url);
   }
-  // AE: the product page of every series the evidence came from sits next to
+  // Miller: the product page of every series the evidence came from sits next to
   // its PDFs in the Sources panel (users open the website, not only the file).
-  if ((!aeDirect) && aeMilvusOut?.rows?.length) {
-    const productPages = [...new Set((searchResults || []).filter((r) => r?.aeMilvus && r.productUrl).map((r) => r.productUrl))];
+  if ((!millerDirect) && millerMilvusOut?.rows?.length) {
+    const productPages = [...new Set((searchResults || []).filter((r) => r?.millerMilvus && r.productUrl).map((r) => r.productUrl))];
     // Sources panel = the same documents (and pages) as the "Official sources" block, then the rest.
     // One entry per document: "x.pdf#page=4" from the block wins over a plain "x.pdf".
     const seenDoc = new Set();
-    cites = [...aeSourceUrls, ...(cites || []), ...productPages]
+    cites = [...millerSourceUrls, ...(cites || []), ...productPages]
       .filter((u) => {
         const k = String(u || "").split("#")[0].toLowerCase();
         if (!k || seenDoc.has(k)) return false;
@@ -1674,13 +1726,13 @@ ${accumulatedText}`;
       })
       .slice(0, 12);
   }
-  // Datasheet-RAG answers (Miller, SEI, Littelfuse, AE): flat lists, tables without
+  // Datasheet-RAG answers (Miller, MILLER, Miller MMIC, Miller): flat lists, tables without
   // all-"not stated" columns, no stray blank lines.
   if ((String(accumulatedText || "").trim())) {
     try {
       accumulatedText = polishRagAnswer(accumulatedText, {
-        part: String((aeSpecProducts || [])[0] || aeIntent?.products?.[0] || topicHint || "").trim(),
-        lead: !aeDirect, // direct replies (document lists, verdicts) have their own first line
+        part: String((millerSpecProducts || [])[0] || millerIntent?.products?.[0] || topicHint || "").trim(),
+        lead: !millerDirect, // direct replies (document lists, verdicts) have their own first line
         // competitor turns: userQuery is the server's rewritten request listing every spec
         // name — not a parameter the user asked for
         question: (userQuery),
@@ -1694,13 +1746,13 @@ ${accumulatedText}`;
     search_mode: searchMode,
     citations: cites.length ? cites : undefined,
   };
-  if ((aeRetrievalMode)) {
+  if ((millerRetrievalMode)) {
     metaPayload.retrieval = {
-      backend: aeRetrievalMode === "milvus_rag" ? "milvus" : "web",
-      datasheet_chunks: aeMilvusOut?.rows?.length || 0,
-      turn: aeTurnKind || "none",
-      ...(aeMilvusOut?.webFallback ? { web_fallback: aeMilvusOut.webFallback } : {}),
-      ...(aeMilvusOut?.error ? { error: aeMilvusOut.error } : {}),
+      backend: millerRetrievalMode === "milvus_rag" ? "milvus" : "web",
+      datasheet_chunks: millerMilvusOut?.rows?.length || 0,
+      turn: millerTurnKind || "none",
+      ...(millerMilvusOut?.webFallback ? { web_fallback: millerMilvusOut.webFallback } : {}),
+      ...(millerMilvusOut?.error ? { error: millerMilvusOut.error } : {}),
     };
   }
   if (related.length && !narrowFollowUp && true && true) {

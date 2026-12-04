@@ -7,7 +7,7 @@ export function siteScopedQuery(query, domains = ROCHESTER_DOMAINS) {
   const q = String(query || "").trim();
   if (!q) return q;
   if (!Array.isArray(domains) || domains.length === 0) return q;
-  const primary = domains[0] || "advancedenergy.com";
+  const primary = domains[0] || "rocelec.com";
   if (/\bsite:\S+/i.test(q)) return q;
   return `${q} site:${primary}`;
 }
@@ -21,7 +21,7 @@ function mapSerperOrganic(organic = [], domains = ROCHESTER_DOMAINS) {
     }))
     .filter((item) => item.url && (!domains?.length || isAllowedDomain(item.url, domains)));
 
-  if (mapped.length || !domains?.includes("advancedenergy.com")) return mapped;
+  if (mapped.length || !domains?.includes("rocelec.com")) return mapped;
 
   return organic
     .map((item) => ({

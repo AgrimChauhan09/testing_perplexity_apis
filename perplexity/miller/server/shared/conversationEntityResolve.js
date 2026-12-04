@@ -15,7 +15,7 @@ import {
   stripRelatedQuestionsSection,
 } from "./conversationContext.js";
 import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
-import { isRochesterCatalogDiscoveryTurn } from "./answerHelpers.js";
+import { isMillerCatalogDiscoveryTurn } from "./answerHelpers.js";
 import { isPriorProductListFollowUp, isProcurementQuantityFollowUp } from "./answerHelpers.js";
 
 const PRONOUN_RE =
@@ -49,7 +49,7 @@ export function resolveActivePartForFollowUp(messages = [], userQuery = "") {
     return order[order.length - 1];
   }
 
-  if (isRochesterCatalogDiscoveryTurn(q)) return "";
+  if (isMillerCatalogDiscoveryTurn(q)) return "";
   const userParts = collectUserIntroducedParts(list);
 
   if (isBeforePartReferenceQuery(q)) {
@@ -125,7 +125,7 @@ export function resolveActivePartForFollowUp(messages = [], userQuery = "") {
 
   const scope = pickMessageScopeForSearch(list, q);
   const scopedPart = resolveCompanyTopicFromMessages([...scope, { role: "user", content: q }]);
-  if (scopedPart && !isBeforePartReferenceQuery(q) && !isRochesterCatalogDiscoveryTurn(q)) {
+  if (scopedPart && !isBeforePartReferenceQuery(q) && !isMillerCatalogDiscoveryTurn(q)) {
     return scopedPart;
   }
 

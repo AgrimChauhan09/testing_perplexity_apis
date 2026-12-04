@@ -202,8 +202,19 @@ export function parseIntentJson(text = "", groups = []) {
   if (!m) return null;
   try {
     const obj = JSON.parse(m[0]);
-    const intent = String(obj.intent || "").trim().toLowerCase();
-    if (!ROCHESTER_LLM_INTENTS.includes(intent)) return null;
+    let intent = String(obj.intent || "").trim().toLowerCase();
+    // The model often copies the task ("replacement", "cross_reference", "find_parts")
+    // into intent; rejecting it returned null for every cross-reference turn, so the
+    // part finder never ran ("Cross reference for MC74HC00AN" described the part only).
+    if (!ROCHESTER_LLM_INTENTS.includes(intent)) {
+      const task = String(obj.task || intent).trim().toLowerCase();
+      if (/replace|cross|equivalent|alternative|substitut/.test(task)) {
+        intent = "commerce";
+        if (!obj.task) obj.task = "replacement";
+      } else if (/find|recommend|search|parametric/.test(task)) {
+        intent = "parametric";
+      } else return null;
+    }
     const needsSiteInfo = obj.needs_site_info === true || String(obj.needs_site_info).toLowerCase() === "true";
     return {
       intent,

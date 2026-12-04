@@ -1024,7 +1024,11 @@ export function buildRochesterTurnInstructions({
     );
   }
 
+  // Datasheet questions ("tracking rates for 10/12/14/16-bit", "timing values … and units")
+  // went to the commerce near-miss template and quoted an unrelated catalogue line.
+  const explicitCommerceWord = /\b(?:stock|in[- ]stock|price|prices|pricing|cost|costs|quote|buy|buying|purchase|order|ordering|lead[- ]?times?|availability|available|inventory|moq|qty|quantity|pcs|pieces|reel|tape)\b/i.test(q);
   const commerceFacetTurn =
+    explicitCommerceWord &&
     !isEngineeringSpecNumericTurn(q) &&
     !isEngineeringHowManyQuestion(q) &&
     (wantsCommerce ||

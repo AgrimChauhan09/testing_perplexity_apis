@@ -2,13 +2,13 @@ import path from "node:path";
 import { RAG_ROOT } from "./config.js";
 
 /**
- * Single Transformers.js entry for Rochester RAG + perplexity server.
+ * Single Transformers.js entry for Littelfuse RAG + perplexity server.
  *
  * Package: `@huggingface/transformers` (npm name for Transformers.js; successor to `@xenova/transformers`).
  * Models: Hugging Face IDs under the `Xenova/*` ONNX ports (e.g. all-MiniLM-L6-v2, bge-reranker-base).
  * Runtime: one native `onnxruntime-node` per process (keep versions aligned via package overrides).
  */
-// Process-wide: every copy of this module (Rochester, each company folder) shares one
+// Process-wide: every copy of this module (Littelfuse, each company folder) shares one
 // Transformers.js module and one loaded model per (task, model), so models load once.
 const SHARED = (globalThis[Symbol.for("perplexity.transformersShared")] ??= { modulePromise: null, pipelines: new Map() });
 /** @type {Map<string, Promise<unknown>>} */

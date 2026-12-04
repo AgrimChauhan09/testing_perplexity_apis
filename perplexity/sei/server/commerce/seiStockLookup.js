@@ -1,21 +1,21 @@
 /**
- * Live stock / price / lead-time answers for datasheet-RAG clients (AE, Miller, SEI).
+ * Live stock / price / lead-time answers for datasheet-RAG clients (SEI, Stackpole, SEI).
  *
  * Datasheets never contain inventory, so "what is the stock of X" used to go to
  * Milvus RAG and come back as "the documentation does not provide stock
  * information". These turns are now answered from the official distributor
- * APIs in marketPricingProviders.js (Mouser, DigiKey; plus an approved AE
- * stock endpoint if AE_STOCK_ENDPOINT_TEMPLATE is configured).
+ * APIs in marketPricingProviders.js (Mouser, DigiKey; plus an approved SEI
+ * stock endpoint if SEI_STOCK_ENDPOINT_TEMPLATE is configured).
  *
  * The reply is built in code, not by the LLM, so every quantity / price / date
  * shown is exactly what the distributor API returned at check time.
- * advancedenergy.com's own stock dialog is NOT scraped: its robots.txt
+ * seielect.com's own stock dialog is NOT scraped: its robots.txt
  * disallows /stock/stock-check-table and /stock/distributor-table.
  *
- * Kill switch: <PREFIX>_LIVE_STOCK=0 (AE_LIVE_STOCK=0 for all profiles).
+ * Kill switch: <PREFIX>_LIVE_STOCK=0 (SEI_LIVE_STOCK=0 for all profiles).
  */
 import { getMarketAvailability, mpnKey } from "../../../server/marketPricingProviders.js";
-import { aeDocumentsForModel, resolveThreadModel } from "../intent/seiConversation.js";
+import { seiDocumentsForModel, resolveThreadModel } from "../intent/seiConversation.js";
 import { currentRagProfile, profileEnv } from "../config/ragProfile.js";
 
 const COMMERCE_RE =
@@ -86,7 +86,7 @@ function onOrderCell(l) {
 
 function productPageFor(partNumber) {
   try {
-    const { docs } = aeDocumentsForModel(partNumber);
+    const { docs } = seiDocumentsForModel(partNumber);
     return docs.find((d) => d.productUrl)?.productUrl || "";
   } catch {
     return "";
@@ -341,7 +341,7 @@ function quantityCostLines(question = "", rows = [], qty) {
 function buildStockAnswer(partNumber, result, profile = currentRagProfile(), { productUrl = "", question = "" } = {}) {
   const exact = exactListings(result, partNumber, profile);
   const checked = fmtCheckedAt(result?.checkedAt);
-  const providers = (result?.enabledProviders || []).filter((p) => p !== "Advanced Energy stock");
+  const providers = (result?.enabledProviders || []).filter((p) => p !== "Stackpole stock");
   const brandPage = productUrl || profile.siteUrl;
   const out = [];
   const variants = exact.length ? [] : variantListings(result, partNumber, profile);
@@ -405,7 +405,7 @@ function buildStockAnswer(partNumber, result, profile = currentRagProfile(), { p
 }
 
 // Full orderable part numbers: "ADH1100-380S50B-4LI", "CSV2000BP-3", "LCM300Q".
-// aeModelMentions() caps dash segments at 6 chars (enough for series-level
+// seiModelMentions() caps dash segments at 6 chars (enough for series-level
 // RAG) and would cut ADH1100-380S50B-4LI to the series "ADH1100".
 const MPN_TOKEN_RE = /[A-Za-z0-9][A-Za-z0-9./-]*[A-Za-z0-9]/g;
 
@@ -449,7 +449,7 @@ export function resolveStockPartNumber(userQuery = "", messages = []) {
  * Returns { reply, partNumber } for a stock / price turn, or null when the turn
  * is not a commerce question (caller continues with RAG).
  */
-export async function answerAeStockTurn(userQuery = "", messages = [], { env = process.env, lookup = getMarketAvailability } = {}) {
+export async function answerSeiStockTurn(userQuery = "", messages = [], { env = process.env, lookup = getMarketAvailability } = {}) {
   const profile = currentRagProfile();
   if (!liveStockEnabled(profile, env)) return null;
   // "and for 5000 pcs?" right after a stock answer is a quantity follow-up.
@@ -458,7 +458,7 @@ export async function answerAeStockTurn(userQuery = "", messages = [], { env = p
     parseOrderQuantity(userQuery) != null && /Live distributor stock|## Cost for [\d,]+ units/.test(messageText(prevAssistant));
   if (!isStockOrPriceQuestion(userQuery) && !quantityFollowUp) return null;
   const partNumber = resolveStockPartNumber(userQuery, messages);
-  // "Can I buy AE products directly online?", "how do I get a quote / find a distributor?"
+  // "Can I buy SEI products directly online?", "how do I get a quote / find a distributor?"
   // are purchasing-policy questions (site pages), not a stock check missing its part number.
   if (!partNumber && !quantityFollowUp && !/\b(?:stock|in[- ]?stock|inventory|lead[- ]?times?|prices?|pricing|costs?|availability|moq|on[- ]order|daam|kitna|kitne|mehng\w*|sast\w*)\b/i.test(userQuery)) return null;
   if (!partNumber) {

@@ -1,12 +1,12 @@
-import { isWeakAeUrl } from "../prompts/lfSearchConfig.js";
+import { isWeakLfUrl } from "../prompts/lfSearchConfig.js";
 import { splitEmbeddedRelatedQuestions } from "./answerRelatedQuestions.js";
 import { extractPartCandidates, normalizePartKey, partPrefixKey } from "./partNumbers.js";
 import { naturalizeAssistantVoice } from "./assistantVoice.js";
 import { pruneHollowDatasheetSections } from "./answerHelpers.js";
-import { flattenRochesterResearchHeadings } from "./answerSanitizer.js";
+import { flattenLfResearchHeadings } from "./answerSanitizer.js";
 import {
   isDirectDatasheetPdfUrl,
-  isRochesterProductPageUrl,
+  isLfProductPageUrl,
   sanitizeCitationUrl,
   datasheetUrlMatchesPart,
   catalogDatasheetUrlFromSnippet,
@@ -17,7 +17,7 @@ import {
   applyVerifiedDatasheetsMarkdown,
   consolidateDatasheetMarkdown,
   datasheetPartsForTurn,
-  shouldAttachRochesterDatasheet,
+  shouldAttachLfDatasheet,
   stripDatasheetSections,
 } from "./answerHelpers.js";
 import { buildParametricDatasheetSourcesMarkdown } from "./parametricPresentation.js";
@@ -67,7 +67,7 @@ export function extractProductHintsFromQuery(query = "") {
 }
 
 /**
- * AE series shapes plus generic catalogue part numbers, so distributor queries
+ * LF series shapes plus generic catalogue part numbers, so distributor queries
  * such as "NB6L295MMNTXG package" rank their own documents first.
  */
 function extractSearchHints(query = "") {
@@ -132,7 +132,7 @@ function scoreSearchResult(item = {}, hints = []) {
     const spaced = hint.replace(/(\d+)/, " $1");
     if (blob.includes(hint)) score += 12;
     else if (blob.includes(spaced.trim())) score += 8;
-    // Rochester names RE_DSHEET_MC14007UBFELG-ROC.pdf for the MC14007UBDG page,
+    // Littelfuse names RE_DSHEET_MC14007UBFELG-ROC.pdf for the MC14007UBDG page,
     // so an exact token match would miss the part's own datasheet.
     else if (hint.length >= 6 && compactBlob.includes(partPrefixKey(hint))) score += 7;
   }
@@ -141,7 +141,7 @@ function scoreSearchResult(item = {}, hints = []) {
   if (isDatasheetResult(item)) score += 10;
   if (/\.pdf(\?|$)/i.test(url)) score += 4;
   if (/\/products?\//i.test(url)) score += 3;
-  if (isWeakAeUrl(url)) score -= 20;
+  if (isWeakLfUrl(url)) score -= 20;
 
   if (hints.some((h) => /lcm300/.test(h))) {
     if (/lcm600|lcm1000|lcm1500|lcm3000/.test(blob) && !/lcm300/.test(blob)) score -= 15;
@@ -202,15 +202,15 @@ export function isUnusableSourceUrl(url = "") {
   return false;
 }
 
-function isGenericRochesterSourceUrl(url = "", title = "") {
+function isGenericLfSourceUrl(url = "", title = "") {
   const path = String(url).toLowerCase();
   const t = String(title).toLowerCase();
-  if (/^https?:\/\/(?:www\.)?rocelec\.com\/?$/i.test(String(url).trim())) return true;
+  if (/^https?:\/\/(?:www\.)?littelfuse\.com\/?$/i.test(String(url).trim())) return true;
   if (/\/knowledge-base\/?$/i.test(path)) return true;
-  if (/knowledge\.rocelec\.com/i.test(path) && !/\/part\//i.test(path)) return true;
+  if (/knowledge\.littelfuse\.com/i.test(path) && !/\/part\//i.test(path)) return true;
   if (/featured[-_ ]?products/i.test(t) || /featured[-_ ]?products/i.test(path)) return true;
   if (/\/products\/discrete\/?$/i.test(path)) return true;
-  if (/^home\s*-\s*rochester/i.test(t)) return true;
+  if (/^home\s*-\s*littelfuse/i.test(t)) return true;
   if (/maxlinear partners/i.test(t)) return true;
   if (/managing your online account/i.test(t)) return true;
   return false;
@@ -218,7 +218,7 @@ function isGenericRochesterSourceUrl(url = "", title = "") {
 
 const CATALOG_SNIPPET_FIELDS = [
   "Manufacturer OPN",
-  "Rochester SKU",
+  "Littelfuse SKU",
   "Description",
   "Manufacturer",
   "Category",
@@ -239,7 +239,7 @@ const CATALOG_SNIPPET_FIELDS = [
 /** Turn catalogue one-liners into a readable table (and drop broken datasheet URLs). */
 function formatCatalogKvSnippet(snippet = "") {
   const text = String(snippet).replace(/\s+/g, " ").trim();
-  if (!/Manufacturer OPN:/i.test(text) && !/Rochester SKU:/i.test(text)) return text;
+  if (!/Manufacturer OPN:/i.test(text) && !/Littelfuse SKU:/i.test(text)) return text;
 
   const labelPattern = CATALOG_SNIPPET_FIELDS.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(
     "|"
@@ -366,14 +366,14 @@ function datasheetTitleFromUrl(url = "") {
   return part ? `${part} datasheet (PDF)` : "";
 }
 
-function humanizeSourceTitle(item = {}, url = "", companyName = "Advanced Energy") {
+function humanizeSourceTitle(item = {}, url = "", companyName = "Littelfuse") {
   let title = String(item.title || item.name || "").replace(/\s+/g, " ").trim();
   const urlLower = url.toLowerCase();
 
   const datasheetTitle = datasheetTitleFromUrl(url);
   if (datasheetTitle) return datasheetTitle;
 
-  if (!title || /^artesyn\s+lcm\d*$/i.test(title) || title.length < 6) {
+  if (!title || /^Littelfuse\s+lcm\d*$/i.test(title) || title.length < 6) {
     if (/lpp300/.test(urlLower)) title = "LPP300 series product page";
     else if (/lcm300/.test(urlLower)) title = "LCM300 series product page";
     else if (/\.pdf/.test(urlLower)) title = "Product datasheet (PDF)";
@@ -425,16 +425,16 @@ function buildOfficialSourcesMarkdown(results = [], options = {}) {
 
   const usable = (item) => {
     let url = sanitizeCitationUrl(String(item.url || item.link || "").trim());
-    if (!url || isWeakAeUrl(url) || isGenericApplicationUrl(url) || isUnusableSourceUrl(url)) {
+    if (!url || isWeakLfUrl(url) || isGenericApplicationUrl(url) || isUnusableSourceUrl(url)) {
       return null;
     }
-    if (isRochesterProductPageUrl(url)) return null;
+    if (isLfProductPageUrl(url)) return null;
     if (listProductMode || item.listProductMpn) {
       url = datasheetUrlFromResult(item) || (item.listProductMpn ? "" : url);
       if (!url || !isDirectDatasheetPdfUrl(url)) return null;
     }
     const title = humanizeSourceTitle(item, url, options.companyName);
-    if (isLowValueSourceUrl(url, title) || isGenericRochesterSourceUrl(url, title)) return null;
+    if (isLowValueSourceUrl(url, title) || isGenericLfSourceUrl(url, title)) return null;
     // Datasheet chunk rows open on the page the evidence came from.
     if (item.sourceType === "datasheet" && Number(item.pdfPage) > 1 && isDirectDatasheetPdfUrl(url)) {
       url = `${url}#page=${Number(item.pdfPage)}`;
@@ -599,7 +599,7 @@ function injectVerifiedDatasheetLinks(body = "", searchResults = [], options = {
   let out = String(body || "");
   const userQuery = options.query || options.userQuery || "";
   if (
-    !shouldAttachRochesterDatasheet(userQuery, {
+    !shouldAttachLfDatasheet(userQuery, {
       messages: options.messages || [],
       topicHint: options.topicHint || "",
       conversationState: options.conversationState || null,
@@ -658,8 +658,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     : null;
   const toBrowser = (text) =>
     rewriteMarkdownDatasheetLinksForBrowser(
-      verifiedPdfUrls ? enforceVerifiedDatasheetLinks(text, verifiedPdfUrls) : text,
-      "rochester-electronics"
+      verifiedPdfUrls ? enforceVerifiedDatasheetLinks(text, verifiedPdfUrls) : text
     );
 
   if (narrowFollowUp && !options.commerceProseTurn) {
@@ -741,7 +740,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
 
   if (options.pruneHollowDatasheet) {
     body = pruneHollowDatasheetSections(body);
-    body = flattenRochesterResearchHeadings(body);
+    body = flattenLfResearchHeadings(body);
   }
 
   let official = buildOfficialSourcesMarkdown(searchResults, {

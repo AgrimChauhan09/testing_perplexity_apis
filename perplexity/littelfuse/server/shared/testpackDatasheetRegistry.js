@@ -12,10 +12,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const DISCOVERY_MAPPING = path.resolve(
   __dirname,
-  "..", "..", "..", "rochester", "pipeline", "output", "testpack-manufacturer", "testpack_datasheet_mapping.json");
+  "..", "..", "..", "littelfuse", "pipeline", "output", "testpack-manufacturer", "testpack_datasheet_mapping.json");
 
 /** Shipped with the server so Render/deploy has MPN→PDF URLs without discovery output/. */
-const BUNDLED_MAPPING = path.resolve(__dirname, "..", "..", "..", "rochester", "data", "rochester_datasheet_mapping.json");
+const BUNDLED_MAPPING = path.resolve(__dirname, "..", "..", "..", "littelfuse", "data", "littelfuse_datasheet_mapping.json");
 
 let cache = null;
 

@@ -68,6 +68,47 @@ function isRochesterUnmatchedPartLookup(results = [], part = "") {
   return true;
 }
 
+// "I'm talking about this part X" / "I mean X": the user names the part for the
+// question they just asked. Without this the turn became a bare part lookup and
+// got the stock / price answer. Re-ask the previous question for that part.
+const PART_POINTER_RE =
+  /^\s*(?:no[,.]?\s*)?(?:i(?:'|’)?m\s+talking\s+about|i\s+am\s+talking\s+about|i\s+(?:mean|meant)|i\s+was\s+asking\s+about|i\s+asked\s+about|talking\s+about|asking\s+about)\s+(?:the\s+|this\s+|that\s+)?(?:part|device|component|chip|ic)?\s*(?:number\s*)?[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-\/.#+]{3,})\s*[.!?]*\s*$/i;
+
+function restatePartPointerTurn(requestPayload = {}) {
+  const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
+  let last = -1;
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i]?.role === "user") { last = i; break; }
+  if (last < 0) return requestPayload;
+  const m = String(messages[last].content || "").match(PART_POINTER_RE);
+  if (!m || !/\d/.test(m[1])) return requestPayload;
+  let prev = "";
+  for (let i = last - 1; i >= 0; i--) if (messages[i]?.role === "user") { prev = String(messages[i].content || "").trim(); break; }
+  if (!prev || PART_POINTER_RE.test(prev)) return requestPayload;
+  const part = m[1].toUpperCase();
+  const question = prev.toUpperCase().includes(part) ? prev : prev + " (part " + part + ")";
+  const next = messages.slice();
+  next[last] = { ...messages[last], content: question };
+  console.info("[Rochester pipeline] PART_POINTER_RESTATED " + JSON.stringify({ from: messages[last].content, to: question }));
+  return { ...requestPayload, messages: next };
+}
+
+// Pin / rating questions only make sense for one device. With no part in the
+// question or anywhere in the thread, ask for it (the writer invented VCC2
+// limits for "some" device).
+const PIN_OR_RATING_RE =
+  /\b(?:v(?:cc|dd|ee|ss|in|out|ref|bat|bus|io)\d*|pin\s*\d+|pins?|pinout|pin[- ]?count|package|absolute\s+maximum|operating\s+(?:voltage|current|temperature)|supply\s+voltage)\b/i;
+const PART_DISCOVERY_RE =
+  /\b(?:need|looking\s+for|recommend|suggest|find|search|options?|alternatives?|equivalents?|replacements?|list|show\s+me|which\s+(?:parts?|devices?|ics?|regulators?|components?))\b/i;
+
+function needsRochesterPartNumber(userQuery = "", messages = [], topicHint = "") {
+  if (topicHint) return "";
+  const q = String(userQuery || "");
+  if (!PIN_OR_RATING_RE.test(q) || PART_DISCOVERY_RE.test(q)) return "";
+  if (extractRequestedCatalogPart(q)) return "";
+  for (const m of messages) if (extractRequestedCatalogPart(String(m?.content || ""))) return "";
+  return "Which part is this about? Please share the part number (MPN), for example **1EBN1001AEXUMA1**, and I'll look up that device's datasheet values.";
+}
+
 function buildRochesterPartNotFoundAnswer(part = "", userQuery = "", messages = []) {
   const again = /\b(?:sure|again|really|double[-\s]?check|recheck)\b/i.test(String(userQuery || ""));
   const replacementAsk = /\b(?:closest|replacement|alternative|substitute|equivalent|similar)\b/i.test(String(userQuery || ""));
@@ -419,6 +460,35 @@ export function appendRochesterSiteSources(answer = "", results = [], question =
 }
 
 /** One short non-streaming call to the synthesis model; resolves to the reply text. */
+// Memory recall ("remind me my project name", "which parts did we discuss"): the
+// answer is in the conversation, not in the documents. Retrieval answered
+// "the documentation does not state your project name".
+const CONVERSATION_RECALL_RE =
+  /\b(?:remind\s+me|what(?:'s|\s+is|\s+was)\s+my\s+(?:project|name|application|use\s*case|requirements?|design|target|budget)\b|what\s+did\s+i\s+(?:say|ask|mention|tell|call)|which\s+(?:two\s+|three\s+)?(?:parts?|products?|series|models?|devices?)\s+(?:did|have)\s+(?:we|i)\s+(?:discuss|talk|ask|look|cover|mention)|what\s+(?:have|did)\s+we\s+(?:discuss|talk|cover)|summari[sz]e\s+(?:our|this|the)\s+(?:conversation|chat|discussion))/i;
+
+async function answerFromConversation({ messages = [], userQuery = "", call }) {
+  const transcript = messages
+    .slice(0, -1)
+    .filter((m) => m && (m.role === "user" || m.role === "assistant"))
+    .slice(-16)
+    .map((m) => (m.role === "user" ? "User: " : "Assistant: ") + String(m.content || "").replace(/\s+/g, " ").slice(0, 700))
+    .join("\n");
+  if (!transcript) return "";
+  const text = await call({
+    messages: [
+      {
+        role: "system",
+        content:
+          "You answer questions about THIS conversation only, using only the transcript. Recall exactly what the user told you (names, project, requirements) and every part / product / series number that was discussed, in the order they came up. If something was never said, say so plainly. Add no specifications or new information. Answer in 1-4 sentences or a short list.",
+      },
+      { role: "user", content: "Transcript:\n" + transcript + "\n\nQuestion: " + userQuery },
+    ],
+    temperature: 0,
+    max_tokens: 300,
+  });
+  return String(text || "").trim();
+}
+
 async function callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs = 4_000 }) {
   if (!synthesisUrl || !synthesisApiKey) throw new Error("synthesis model not configured");
   const body = normalizeOpenAiChatCompletionsPayload(
@@ -647,11 +717,19 @@ export async function fetchRochesterRagPerplexityFallback({
     effectiveRoute.kind === "product_documentation" ||
     effectiveRoute.kind === "sourcing_documentation" ||
     effectiveRoute.kind === "service_policy";
+  // Datasheet gap: the asked part is not in our datasheet index. rocelec.com pages carry no
+  // specs, so search the open web (manufacturer datasheets, distributors) for that part.
+  const gapPart = useInformationalQuery
+    ? ""
+    : String(topicHint || extractPartCandidates(userQuery, { max: 1 })[0] || "").trim();
+  const datasheetGap = Boolean(gapPart) && isUsablePerplexitySearchApiKey(perplexityApiKey);
   const searchQ = useInformationalQuery
     ? buildRochesterInformationalSearchQuery(userQuery, effectiveRoute, topicHint)
-    : buildRochesterRagPerplexityFallbackQuery(userQuery, messages, topicHint);
+    : datasheetGap
+      ? `${userQuery.toLowerCase().includes(gapPart.toLowerCase()) ? "" : gapPart + " "}${userQuery} datasheet specifications`.replace(/\s+/g, " ").trim().slice(0, 600)
+      : buildRochesterRagPerplexityFallbackQuery(userQuery, messages, topicHint);
   // Our rocelec.com index replaces the web search API (ROCHESTER_SITE_WEB_SEARCH=1 re-enables it).
-  if (isRochesterSiteIndexEnabled() && !rochesterSiteWebSearchAllowed()) {
+  if (!datasheetGap && isRochesterSiteIndexEnabled() && !rochesterSiteWebSearchAllowed()) {
     const siteQ = useInformationalQuery ? searchQ : [topicHint, userQuery].filter(Boolean).join(" ");
     const rows = (await rochesterSiteIndexRows(siteQ, { topK: 5 }))
       // Datasheet-gap turns: only clearly related pages (news items share generic words).
@@ -661,8 +739,9 @@ export async function fetchRochesterRagPerplexityFallback({
     return rows;
   }
   if (!isUsablePerplexitySearchApiKey(perplexityApiKey)) return [];
-  const domainFilter = perplexityDomainFilterForQueryRoute(effectiveRoute, clientConfig);
+  const domainFilter = datasheetGap ? null : perplexityDomainFilterForQueryRoute(effectiveRoute, clientConfig);
   try {
+    if (datasheetGap) console.info("[Rochester retrieval] " + JSON.stringify({ strategy: "datasheet_gap_web_search", part: gapPart }));
     const hits = await searchFn({
       query: searchQ,
       apiKey: perplexityApiKey,
@@ -691,9 +770,9 @@ function clientName(clientConfig) {
 }
 
 /**
- * Advanced Energy keeps its tuned prompt. Every other company keeps its own
+ * Rochester keeps its tuned prompt. Every other company keeps its own
  * curated prompt and receives the same grounding discipline through
- * company-neutral rules, rather than AE's power-supply text rewritten by regex.
+ * company-neutral rules, rather than ROCHESTER's power-supply text rewritten by regex.
  */
 export function groundedPromptForClient(clientConfig, { agent = false } = {}) {
   if (!clientConfig) clientConfig = getClientConfig("rochester-electronics");
@@ -1000,6 +1079,13 @@ export function buildProSynthesisPayload(
       "End with ## Related questions (4–6 bullets). No --- horizontal rules. No bare URLs in the body.\n";
   }
 
+  // Numeric grounding: web snippets often describe a sibling part / series, and the
+  // writer filled gaps from memory (SEI RMCF0603 50 V vs 75 V, MM3014 18 dB vs 15 dB,
+  // SMBJ "AEC-Q101 versions" that the datasheet does not list).
+  bodyInstructions +=
+    "\nNUMBERS AND CLAIMS: every value, rating, range, qualification or certification you state must appear in the numbered results below for the asked part. A datasheet table for its family / ordering-code variant counts as that part (e.g. LD1117#33 or LD1117 3.3 V for LD1117S33CTR; the RMCF datasheet row for RMCF0603) - use it and pick the matching variant row. " +
+    "Do not take it from an unrelated part or a different series, earlier conversation turns, or your own knowledge. " +
+    "If the results do not give it, say in one sentence that the sources found do not state it (and offer to check the datasheet), instead of estimating. USER FORMAT: when the question itself asks for a format (a table with named columns, a row limit, a citation for each row), follow it exactly - those columns, at most that many rows, and the [n] source number inside each row; this overrides the default layout. Only list items the results describe as what was asked (a privacy policy is not a service). PIN NUMBERS: state a pin number only when the excerpt prints that number with that pin name (a pin table or numbered list). A pinout drawing extracted as a list of names without numbers does not give pin numbers - then say the excerpts do not show the pin numbers and point to the datasheet pin-configuration page; never infer numbers from the order of names. MERGED TABLE CELLS: a value that repeats down one column for unrelated rows with different units is an extraction artifact - report that cell as not specified.\n";
   const enrichedUser = {
     role: "user",
     content: `${bodyInstructions}\n${searchBlock}\n\nQuestion: ${question}`,
@@ -1150,20 +1236,20 @@ export function formatProSearchAnswerMarkdown(query, results = [], options = {})
   const maxSnippet = options.maxSnippetChars ?? 900;
   if (!results.length) {
     return (
-      `We could not find official Advanced Energy pages for **${query}** on advancedenergy.com.\n\n` +
+      `We could not find official Rochester pages for **${query}** on rocelec.com.\n\n` +
       "Try a specific model number (for example LCM300, LPP300) or add “datasheet” to your query."
     );
   }
 
   const lines = [
-    `Here are the top official Advanced Energy pages for **${query}** (live web search on advancedenergy.com).`,
+    `Here are the top official Rochester pages for **${query}** (live web search on rocelec.com).`,
     "",
     "Review the excerpts below, then open the source links for full specifications and PDF datasheets.",
     "",
   ];
 
   results.forEach((item, idx) => {
-    const title = item.title || item.name || "Advanced Energy page";
+    const title = item.title || item.name || "Rochester page";
     const url = item.url || item.link || "";
     const snippet = truncateText(
       item.snippet || item.content || item.text || item.description || "",
@@ -1179,7 +1265,7 @@ export function formatProSearchAnswerMarkdown(query, results = [], options = {})
 
   lines.push("## Official sources");
   results.forEach((item) => {
-    const title = item.title || item.name || "Advanced Energy page";
+    const title = item.title || item.name || "Rochester page";
     const url = item.url || item.link || "";
     if (url) lines.push(`- [${title}](${url})`);
   });
@@ -1316,6 +1402,7 @@ export async function streamProTierAnswer({
    */
   keywordSearch = null,
 }) {
+  requestPayload = restatePartPointerTurn(requestPayload);
   const useGroqSynthesis = synthesisKind !== "perplexity";
   synthesisUrl = normalizeOpenAiChatCompletionsUrl(synthesisUrl);
   const bypassSearchCache =
@@ -1345,7 +1432,34 @@ export async function streamProTierAnswer({
       sessionId: requestPayload.session_id,
     });
     const convEarly = classifyRochesterUserTurn(userQuery, messages);
-    if (convEarly.skipRetrieval) {
+    const partClarification = !convEarly.skipRetrieval && needsRochesterPartNumber(userQuery, messages, topicHint);
+    if (!partClarification && !convEarly.skipRetrieval && CONVERSATION_RECALL_RE.test(userQuery) && messages.length > 1) {
+      const recall = await answerFromConversation({
+        messages,
+        userQuery,
+        call: (payload) => callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs: 15_000 }),
+      }).catch((err) => {
+        console.warn("[recall] conversation answer failed:", err?.message || err);
+        return "";
+      });
+      if (recall) {
+        rochesterConversationalAnswer = recall;
+        topicHint = "";
+        isFollowUp = false;
+        isNarrowFollowUp = false;
+        searchQuery = userQuery;
+      }
+    }
+
+    if (partClarification) {
+      // A pin / rating question about no particular part: ask for it instead of
+      // letting the writer invent values for some device.
+      rochesterConversationalAnswer = partClarification;
+      topicHint = "";
+      isFollowUp = false;
+      isNarrowFollowUp = false;
+      searchQuery = userQuery;
+    } else if (convEarly.skipRetrieval) {
       rochesterConversationalAnswer = convEarly.reply;
       topicHint = "";
       isFollowUp = false;
@@ -1734,7 +1848,8 @@ export async function streamProTierAnswer({
       userQuery,
       messages,
       callChat: (payload) =>
-        callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs: 4_000 }),
+        // The resolution JSON runs to ~760 tokens: 4 s timed out on cross references (intent null → no part finder).
+        callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs: Number(process.env.ROCHESTER_INTENT_TIMEOUT_MS || 10_000) }),
     });
     console.info(
       "[Rochester intent] " +
@@ -2711,7 +2826,14 @@ export async function streamProTierAnswer({
       if (keywordOnTopic.matched) onTopic = keywordOnTopic;
     }
     if (onTopic.matched) {
-      searchResults = onTopic.results;
+      // Datasheet RAG rows were retrieved with the part's MPN filter, but their
+      // text names the family ("LD1117#33"), not the orderable MPN: the part filter
+      // kept only the catalogue row and the writer answered specs from memory.
+      const kept = new Set(onTopic.results);
+      const ragRows = rochesterDatasheetRagMode
+        ? searchResults.filter((r) => r?.sourceType === "datasheet" && !kept.has(r))
+        : [];
+      searchResults = [...onTopic.results, ...ragRows];
     } else if (catalogResults.length) {
       const isRochester = clientConfig.clientId === "rochester-electronics";
       const datasheetRows = searchResults.filter(
@@ -3129,6 +3251,13 @@ export async function streamProTierAnswer({
   // Datasheets are appended after the search hits, so without ranking they are
   // the first thing the input-size trim throws away.
   let evidence = (rankSearchResultsForQuery(searchResults, searchQuery || userQuery));
+  // The ranker drops rows that do not print the orderable MPN; datasheet RAG
+  // chunks name the family ("LD1117#33") and were already MPN-filtered in
+  // Milvus. Dropping them left the writer with the catalogue row only.
+  if (rochesterDatasheetRagMode) {
+    const kept = new Set(evidence);
+    evidence = [...evidence, ...(searchResults || []).filter((r) => r?.sourceType === "datasheet" && !kept.has(r))];
+  }
   // The ranker drops rows that do not mention the active part; Rochester
   // policy / process pages never do, but they are this turn's answer.
   {

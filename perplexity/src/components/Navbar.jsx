@@ -43,6 +43,20 @@ export default function Navbar({
   const [searchVal, setSearchVal] = useState(query);
   const [featureMenuOpen, setFeatureMenuOpen] = useState(false);
   const featureMenuRef = useRef(null);
+  const headerRef = useRef(null);
+
+  // The search layout sits under an absolutely positioned header, so it needs
+  // the header's real height at every zoom level and window size.
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const root = document.documentElement;
+    const sync = () => root.style.setProperty("--ae-header-h", `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     setSearchVal(query);
@@ -87,7 +101,7 @@ export default function Navbar({
   };
 
   return (
-    <header className={`ae-header ${hasSearched ? "ae-header-searching" : ""}`}>
+    <header ref={headerRef} className={`ae-header ${hasSearched ? "ae-header-searching" : ""}`}>
       <div className="ae-utility-bar">
         <div className="ae-header-inner ae-utility-inner">
           <nav className="ae-utility-links">

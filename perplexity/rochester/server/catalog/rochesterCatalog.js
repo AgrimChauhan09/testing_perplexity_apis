@@ -1,7 +1,7 @@
 /**
  * Rochester's storefront is a Salesforce LWR shell, so Google/Serper never
  * sees the datasheet URL. The guest Commerce API does: search the OPN, then
- * read DataSheetURL__c off the product record. That is the AE equivalent of
+ * read DataSheetURL__c off the product record. That is the ROCHESTER equivalent of
  * finding the official datasheet on the product page.
  */
 import {

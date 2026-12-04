@@ -693,7 +693,7 @@ export function isTypoClarificationFollowUp(text = "") {
 }
 
 /**
- * Rochester catalogue MPN for follow-ups after a suffix / typo correction.
+ * Advanced Energy catalogue MPN for follow-ups after a suffix / typo correction.
  * Prefer the assistant's listed line over the user's mistyped OPN (e.g. …MMNTXG not …MMNTX).
  */
 export function resolveAuthoritativeListedMpnFromThread(messages = [], userQuery = "") {

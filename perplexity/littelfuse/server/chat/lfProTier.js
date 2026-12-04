@@ -1,8 +1,8 @@
 import {
-  AE_DOMAINS,
-  resolveAeSystemPrompt,
-  resolveAeSystemPromptForAgent,
-  resolveAeSystemPromptForGroundedGroq,
+  LF_DOMAINS,
+  resolveLfSystemPrompt,
+  resolveLfSystemPromptForAgent,
+  resolveLfSystemPromptForGroundedGroq,
 } from "../prompts/lfSearchConfig.js";
 import { filterOfficialCitations, getClientConfig, resolveSystemPrompt } from "../../../server/clientConfig.js";
 import { currentRagProfile } from "../config/ragProfile.js";
@@ -11,35 +11,35 @@ import {
   buildGroundedSynthesisRules,
 } from "../prompts/lfPromptRules.js";
 import {
-  isRochesterParametricEngineeringQuery,
-  rochesterQueryRequestsCommerce,
+  isLfParametricEngineeringQuery,
+  lfQueryRequestsCommerce,
 } from "../shared/answerHelpers.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "../shared/datasheetDiscovery.js";
 import { rewriteMarkdownDatasheetLinksForBrowser } from "../../../server/datasheetViewRoute.js";
-import { buildAeOfficialSources, officialSourceUrls, partPageLinks, replaceAeOfficialSources } from "../rag/lfSources.js";
+import { buildLfOfficialSources, officialSourceUrls, partPageLinks, replaceLfOfficialSources } from "../rag/lfSources.js";
 
 import {
   appendRagNumericHint,
   ragSnippetChars,
   } from "../shared/answerHelpers.js";
-import { aeRequestedSeries, resolveAeRetrievalMode, searchAeComparisonMilvus, searchAeDatasheetsMilvus } from "../rag/lfMilvusRag.js";
-import { aeGroundingEnabled, aeSpecRowsMissing, formatAeSpecRowsBlock, loadAeSpecRows, verifyAeAnswerGrounding } from "../rag/lfSpecGrounding.js";
-import { buildAeNoEvidenceReply, classifyAeUserTurn, questionConfirmedByAffirmation, routeAeIntent } from "../intent/lfConversation.js";
+import { lfRequestedSeries, resolveLfRetrievalMode, searchLfComparisonMilvus, searchLfDatasheetsMilvus } from "../rag/lfMilvusRag.js";
+import { lfGroundingEnabled, lfSpecRowsMissing, formatLfSpecRowsBlock, loadLfSpecRows, verifyLfAnswerGrounding } from "../rag/lfSpecGrounding.js";
+import { buildLfNoEvidenceReply, classifyLfUserTurn, questionConfirmedByAffirmation, routeLfIntent } from "../intent/lfConversation.js";
 import { answerLittelfuseDocumentTurn, answerLittelfuseUnknownSeries } from "../rag/lfDocumentTurns.js";
 import { applyLittelfuseRequirementCheck, dropFailedSelectionRows, isSelfContainedLfQuestion, reviseLittelfuseSelection, verifyLittelfuseSelectionRows } from "../rag/lfRequirementCheck.js";
 import { addLittelfusePartNumberLine, addLittelfusePartNumbers } from "../rag/lfPartNumbers.js";
 import { liveLittelfuseUrl, rewriteLittelfuseLinks } from "../rag/lfUrls.js";
-import { answerAeStockTurn, resolveStockPartNumber } from "../commerce/lfStockLookup.js";
-import { answerAeEolTurn } from "../rag/lfEolLookup.js";
+import { answerLfStockTurn, resolveStockPartNumber } from "../commerce/lfStockLookup.js";
+import { answerLfEolTurn } from "../rag/lfEolLookup.js";
 import {
   competitorEvidenceText,
   shortlistAsFinderResult,
 } from "../rag/lfCompetitorXref.js";
-import { aeSiteQuestionKind } from "../rag/lfMilvusRag.js";
-import { aeFinderEvidence } from "../rag/lfProductFinder.js";
+import { lfSiteQuestionKind } from "../rag/lfMilvusRag.js";
+import { lfFinderEvidence } from "../rag/lfProductFinder.js";
 import { productPageRow } from "../rag/lfProductPages.js";
 
-import { aeIntentClassifierEnabled, aeTurnStyleInstructions, classifyAeTurnWithLlm, LF_RESOURCE_QUESTION_RE } from "../intent/lfIntentClassifier.js";
+import { lfIntentClassifierEnabled, lfTurnStyleInstructions, classifyLfTurnWithLlm, LF_RESOURCE_QUESTION_RE } from "../intent/lfIntentClassifier.js";
 import { buildCatalogFacts } from "../rag/lfCatalogFacts.js";
 import { polishRagAnswer } from "../shared/answerPolish.js";
 import { fetchSerperSearchResults } from "../shared/serperSearch.js";
@@ -61,11 +61,11 @@ import {
   datasheetUrlFromResult,
   } from "../shared/groundedAnswerFinalize.js";
 import {
-  isRochesterPriorAnswerRecallTurn,
-  isRochesterCompliancePolicyQuery,
+  isLfPriorAnswerRecallTurn,
+  isLfCompliancePolicyQuery,
   isBarePartNumberTurn,
   isPartIdentificationQuery,
-  rochesterUserRequestedOfficialSources,
+  lfUserRequestedOfficialSources,
   isNearMissPartEvidenceTurn,
 } from "../shared/answerHelpers.js";
 import {
@@ -110,6 +110,35 @@ import {
 } from "../shared/conversationContext.js";
 
 /** One short non-streaming call to the synthesis model; resolves to the reply text. */
+// Memory recall ("remind me my project name", "which parts did we discuss"): the
+// answer is in the conversation, not in the documents. Retrieval answered
+// "the documentation does not state your project name".
+const CONVERSATION_RECALL_RE =
+  /\b(?:remind\s+me|what(?:'s|\s+is|\s+was)\s+my\s+(?:project|name|application|use\s*case|requirements?|design|target|budget)\b|what\s+did\s+i\s+(?:say|ask|mention|tell|call)|which\s+(?:two\s+|three\s+)?(?:parts?|products?|series|models?|devices?)\s+(?:did|have)\s+(?:we|i)\s+(?:discuss|talk|ask|look|cover|mention)|what\s+(?:have|did)\s+we\s+(?:discuss|talk|cover)|summari[sz]e\s+(?:our|this|the)\s+(?:conversation|chat|discussion))/i;
+
+async function answerFromConversation({ messages = [], userQuery = "", call }) {
+  const transcript = messages
+    .slice(0, -1)
+    .filter((m) => m && (m.role === "user" || m.role === "assistant"))
+    .slice(-16)
+    .map((m) => (m.role === "user" ? "User: " : "Assistant: ") + String(m.content || "").replace(/\s+/g, " ").slice(0, 700))
+    .join("\n");
+  if (!transcript) return "";
+  const text = await call({
+    messages: [
+      {
+        role: "system",
+        content:
+          "You answer questions about THIS conversation only, using only the transcript. Recall exactly what the user told you (names, project, requirements) and every part / product / series number that was discussed, in the order they came up. If something was never said, say so plainly. Add no specifications or new information. Answer in 1-4 sentences or a short list.",
+      },
+      { role: "user", content: "Transcript:\n" + transcript + "\n\nQuestion: " + userQuery },
+    ],
+    temperature: 0,
+    max_tokens: 300,
+  });
+  return String(text || "").trim();
+}
+
 async function callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs = 4_000 }) {
   if (!synthesisUrl || !synthesisApiKey) throw new Error("synthesis model not configured");
   const body = normalizeOpenAiChatCompletionsPayload(
@@ -190,7 +219,7 @@ export async function fetchPerplexitySearchResults({
   query,
   apiKey,
   searchUrl = "https://api.perplexity.ai/search",
-  domains = AE_DOMAINS,
+  domains = LF_DOMAINS,
   maxResults = 10,
   useDomainFilter = true,
 }) {
@@ -224,15 +253,15 @@ export async function fetchPerplexitySearchResults({
   return results;
 }
 
-/** Placeholder when Rochester runs commerce-only without a real Search API key. */
+/** Placeholder when Littelfuse runs commerce-only without a real Search API key. */
 function isUsablePerplexitySearchApiKey(apiKey = "") {
   const k = String(apiKey || "").trim();
-  return Boolean(k && k !== "rochester-commerce");
+  return Boolean(k && k !== "no-search-key");
 }
 
 /**
  * Standard tier = Serper + LLM only. Same call shape as fetchPerplexitySearchResults
- * so the Rochester site-search / RAG-fallback helpers can run on Serper instead.
+ * so the Littelfuse site-search / RAG-fallback helpers can run on Serper instead.
  */
 function serperSearchAsSiteSearch({ query, apiKey, searchUrl, domains, maxResults = 10, useDomainFilter = true }) {
   return fetchSerperSearchResults({
@@ -249,13 +278,13 @@ function clientName(clientConfig) {
 }
 
 /**
- * Advanced Energy keeps its tuned prompt. Every other company keeps its own
+ * Littelfuse keeps its tuned prompt. Every other company keeps its own
  * curated prompt and receives the same grounding discipline through
- * company-neutral rules, rather than AE's power-supply text rewritten by regex.
+ * company-neutral rules, rather than LF's power-supply text rewritten by regex.
  */
 export function groundedPromptForClient(clientConfig, { agent = false } = {}) {
   if (!clientConfig || true) {
-    return agent ? resolveAeSystemPromptForAgent() : resolveAeSystemPromptForGroundedGroq();
+    return agent ? resolveLfSystemPromptForAgent() : resolveLfSystemPromptForGroundedGroq();
   }
   const companyName = clientName(clientConfig);
   const domain = clientConfig.domains?.[0] || "the official website";
@@ -304,7 +333,7 @@ function formatSearchResultsBlock(results = [], options = {}) {
           : item.officialTechnicalPdf || item.sourceType === "datasheet"
             ? `[${idx + 1}] (OFFICIAL DATASHEET PDF) ${title}`
             : item.sourceType === "catalog"
-              ? `[${idx + 1}] (ROCHESTER CATALOGUE) ${title}`
+              ? `[${idx + 1}] (LITTELFUSE CATALOGUE) ${title}`
               : `[${idx + 1}] ${title}`;
       return `${label}\nURL: ${url}\n${String(snippet).trim()}`;
     })
@@ -380,8 +409,8 @@ function buildProSynthesisPayload(
   const incoming = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
   const nonSystem = incoming.filter((m) => m && m.role !== "system");
   const system = (synthesizer === "perplexity"
-      ? resolveAeSystemPrompt()
-      : resolveAeSystemPromptForGroundedGroq());
+      ? resolveLfSystemPrompt()
+      : resolveLfSystemPromptForGroundedGroq());
   const lastUser = nonSystem[nonSystem.length - 1];
   const history = trimHistoryForGroq(nonSystem.slice(0, -1), budget || {});
   const question = lastUser ? String(lastUser.content || "").trim() : "";
@@ -418,11 +447,18 @@ function buildProSynthesisPayload(
       "End with ## Related questions (4–6 bullets). No --- horizontal rules. No bare URLs in the body.\n";
   }
 
-  if ((options.aeTurnInstructions)) {
+  if ((options.lfTurnInstructions)) {
     // Turn-specific style (comparison table, troubleshooting steps, short answer)
     // placed last so it overrides the generic length guidance above.
-    bodyInstructions = `${bodyInstructions}\n${options.aeTurnInstructions}\n`;
+    bodyInstructions = `${bodyInstructions}\n${options.lfTurnInstructions}\n`;
   }
+  // Numeric grounding: web snippets often describe a sibling part / series, and the
+  // writer filled gaps from memory (SEI RMCF0603 50 V vs 75 V, MM3014 18 dB vs 15 dB,
+  // SMBJ "AEC-Q101 versions" that the datasheet does not list).
+  bodyInstructions +=
+    "\nNUMBERS AND CLAIMS: every value, rating, range, qualification or certification you state must appear in the numbered results below for the asked part. A datasheet table for its family / ordering-code variant counts as that part (e.g. LD1117#33 or LD1117 3.3 V for LD1117S33CTR; the RMCF datasheet row for RMCF0603) - use it and pick the matching variant row. " +
+    "Do not take it from an unrelated part, a different series, or your own knowledge. A value an earlier answer in this conversation gave for the same part from its datasheet still holds: never call it unspecified or contradict it just because these results omit it - only change it if these results state a different value. Requirements the user stated earlier in this conversation (system / pack voltage, load current, application) still apply on follow-up turns: never suggest a part rated below them (e.g. a 32 V DC fuse for a 48 V pack) - say it does not fit and why. " +
+    "If the results do not give it, say in one sentence that the sources found do not state it (and offer to check the datasheet), instead of estimating.\n";
   const enrichedUser = {
     role: "user",
     content: `${bodyInstructions}\n${searchBlock}\n\nQuestion: ${question}`,
@@ -608,40 +644,40 @@ export async function streamProTierAnswer({
     resolveGroundedSearchQuery(messages, {
       advancedEnergy: true,
     });
-  let rochesterConversationalAnswer = null;
-  let aeTurnKind = null;
-  let aeDirect = false; // AE turn answered without retrieval / synthesis
-  let aeIntent = null; // LLM turn understanding (aeIntentClassifier.js)
-  let millerCandidateParts = []; // Miller: catalogue-matched parts for a selection question
+  let lfConversationalAnswer = null;
+  let lfTurnKind = null;
+  let lfDirect = false; // LF turn answered without retrieval / synthesis
+  let lfIntent = null; // LLM turn understanding (lfIntentClassifier.js)
+  let lfCandidateParts = []; // Littelfuse: catalogue-matched parts for a selection question
   let lfNewTopicTurn = false; // Littelfuse: self-contained new question → writer sees no earlier turns
-  let aeTurnInstructions = "";
-  let aeProductPageHits = []; // AE product pages of the named products (official evidence)
-  let aeCatalogFactsBlock = ""; // aeCatalogFacts.js block (also grounding evidence)
-  // AE_CONVERSATION_RULES=0 disables the zero-LLM greeting / goodbye / document rules.
-  if ((!/^(0|false|off|no)$/i.test(String(process.env.AE_CONVERSATION_RULES ?? "1").trim()))) {
+  let lfTurnInstructions = "";
+  let lfProductPageHits = []; // LF product pages of the named products (official evidence)
+  let lfCatalogFactsBlock = ""; // lfCatalogFacts.js block (also grounding evidence)
+  // LF_CONVERSATION_RULES=0 disables the zero-LLM greeting / goodbye / document rules.
+  if ((!/^(0|false|off|no)$/i.test(String(process.env.LITTELFUSE_CONVERSATION_RULES ?? "1").trim()))) {
     // "yes" / "ok" answering the assistant's clarifying question → answer the user's
     // original question in full (it was answered with "You're welcome!").
     const confirmedQuestion = questionConfirmedByAffirmation(userQuery, messages);
     if (confirmedQuestion) {
-      console.info("[AE turn] affirmation after clarification → " + JSON.stringify(confirmedQuestion.slice(0, 160)));
+      console.info("[LF turn] affirmation after clarification → " + JSON.stringify(confirmedQuestion.slice(0, 160)));
       userQuery = `${confirmedQuestion} (answer every part of this question)`;
       searchQuery = confirmedQuestion;
       isNarrowFollowUp = false;
     }
     // Greetings / thanks / document-link requests: answered without retrieval
     // or synthesis (no 25 s RAG round trip, no unrelated "Official sources").
-    let aeTurn = classifyAeUserTurn(userQuery, messages);
-    if ((aeTurn.kind === "document_request" || aeTurn.kind === "none")) {
+    let lfTurn = classifyLfUserTurn(userQuery, messages);
+    if ((lfTurn.kind === "document_request" || lfTurn.kind === "none")) {
       const lfDoc = await answerLittelfuseDocumentTurn({ userQuery, messages }).catch((err) => {
         console.warn("[Littelfuse docs] document turn failed:", err?.message || err);
         return null;
       });
-      if (lfDoc?.reply) aeTurn = { kind: lfDoc.kind, reply: lfDoc.reply, skipRetrieval: true };
+      if (lfDoc?.reply) lfTurn = { kind: lfDoc.kind, reply: lfDoc.reply, skipRetrieval: true };
     }
-    aeTurnKind = aeTurn.kind;
-    if (aeTurn.skipRetrieval) {
-      aeDirect = true;
-      rochesterConversationalAnswer = aeTurn.reply;
+    lfTurnKind = lfTurn.kind;
+    if (lfTurn.skipRetrieval) {
+      lfDirect = true;
+      lfConversationalAnswer = lfTurn.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
@@ -649,48 +685,67 @@ export async function streamProTierAnswer({
     }
   }
   // Stock / price / lead time: datasheets have no inventory, so answer from the
-  // live distributor APIs (aeStockLookup.js) instead of Milvus RAG.
-  if ((!rochesterConversationalAnswer)) {
-    const stockTurn = await answerAeStockTurn(userQuery, messages);
+  // live distributor APIs (lfStockLookup.js) instead of Milvus RAG.
+  if ((!lfConversationalAnswer)) {
+    const stockTurn = await answerLfStockTurn(userQuery, messages);
     if (stockTurn?.reply) {
-      aeDirect = true;
-      aeTurnKind = "live_stock";
-      rochesterConversationalAnswer = stockTurn.reply;
+      lfDirect = true;
+      lfTurnKind = "live_stock";
+      lfConversationalAnswer = stockTurn.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
       searchQuery = userQuery;
-      console.info("[AE stock] " + JSON.stringify({ query: String(userQuery).slice(0, 120), part: stockTurn.partNumber }));
+      console.info("[LF stock] " + JSON.stringify({ query: String(userQuery).slice(0, 120), part: stockTurn.partNumber }));
     }
   }
-  // Replacement / EOL / cross-reference turn naming a model of AE's End-of-Life
-  // Product Support database: answered from that table (aeEolLookup.js), no LLM —
-  // "Cross reference: F1109" said "replacement not named" although AE lists 2505A.
-  if ((!rochesterConversationalAnswer)) {
+  // Replacement / EOL / cross-reference turn naming a model of LF's End-of-Life
+  // Product Support database: answered from that table (lfEolLookup.js), no LLM —
+  // "Cross reference: F1109" said "replacement not named" although LF lists 2505A.
+  if ((!lfConversationalAnswer)) {
     // Competitor turn: userQuery is the server's rewritten request with the competitor's specs
     // ("… power convection w: 120 …") — "120" matched an EOL model and replaced the cross
     // reference (TDK-Lambda CUS150M-12). Look up only the part the user named.
-    const competitorPart = requestPayload?.ae_competitor?.part || "";
-    const eolTurn = answerAeEolTurn(competitorPart ? `Cross reference: ${competitorPart}` : userQuery, { toolMode: requestPayload?.tool_mode || "" });
+    const competitorPart = requestPayload?.lf_competitor?.part || "";
+    const eolTurn = answerLfEolTurn(competitorPart ? `Cross reference: ${competitorPart}` : userQuery, { toolMode: requestPayload?.tool_mode || "" });
     if (eolTurn?.reply) {
-      aeDirect = true;
-      aeTurnKind = "eol_cross_reference";
-      rochesterConversationalAnswer = eolTurn.reply;
+      lfDirect = true;
+      lfTurnKind = "eol_cross_reference";
+      lfConversationalAnswer = eolTurn.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
       searchQuery = userQuery;
-      console.info("[AE EOL] " + JSON.stringify({ query: String(userQuery).slice(0, 120), models: eolTurn.records.map((r) => `${r.model}→${r.replacement || "none"}`), class: eolTurn.classification }));
+      console.info("[LF EOL] " + JSON.stringify({ query: String(userQuery).slice(0, 120), models: eolTurn.records.map((r) => `${r.model}→${r.replacement || "none"}`), class: eolTurn.classification }));
     }
   }
   const pendingQtyForNamedMpn = pendingCommerceQuantityAwaitingMpn(messages, userQuery);
   const threadUserParts = ([]);
-  // AE stage 2: one LLM call resolves intent, products and the standalone
-  // query (it replaces the follow-up contextualizer below for AE turns).
+  if (!lfConversationalAnswer && CONVERSATION_RECALL_RE.test(userQuery) && messages.length > 1) {
+    const recall = await answerFromConversation({
+      messages,
+      userQuery,
+      call: (payload) => callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs: 15_000 }),
+    }).catch((err) => {
+      console.warn("[recall] conversation answer failed:", err?.message || err);
+      return "";
+    });
+    if (recall) {
+      lfDirect = true;
+      lfConversationalAnswer = recall;
+      topicHint = "";
+      isFollowUp = false;
+      isNarrowFollowUp = false;
+      searchQuery = userQuery;
+    }
+  }
+
+  // LF stage 2: one LLM call resolves intent, products and the standalone
+  // query (it replaces the follow-up contextualizer below for LF turns).
   // Competitor cross reference: the shortlist, the evidence and the writer structure are
   // already fixed — the classifier's ~3 s call changed nothing in that answer.
-  if ((!rochesterConversationalAnswer) && aeIntentClassifierEnabled()) {
-    aeIntent = await classifyAeTurnWithLlm({
+  if ((!lfConversationalAnswer) && lfIntentClassifierEnabled()) {
+    lfIntent = await classifyLfTurnWithLlm({
       userQuery,
       messages,
       callChat: (payload) =>
@@ -699,18 +754,18 @@ export async function streamProTierAnswer({
           synthesisApiKey,
           synthesisModel,
           payload,
-          timeoutMs: Number(process.env.AE_INTENT_TIMEOUT_MS || 8_000),
+          timeoutMs: Number(process.env.LITTELFUSE_INTENT_TIMEOUT_MS || 8_000),
         }),
     });
     // Littelfuse: a product category ("automotive fuse", "PTC resettable fuse") is not
     // a product — as one it scoped retrieval to a few documents and switched off the
     // datasheet-worded search. Keep only code-like names (EV1K, TMOV, HV PDU, SMBJ24A).
-    if ((aeIntent) && Array.isArray(aeIntent.products)) {
+    if ((lfIntent) && Array.isArray(lfIntent.products)) {
       const isCodeLike = (p) => {
         const tokens = String(p || "").trim().split(/\s+/).filter(Boolean);
         return tokens.length > 0 && tokens.every((t) => /\d/.test(t) || /^[A-Z][A-Z0-9\-/#.+®™]*$/.test(t));
       };
-      let kept = aeIntent.products.filter(isCodeLike);
+      let kept = lfIntent.products.filter(isCodeLike);
       // Topic change in the same session: "I need a high-voltage fuse for a 400 V EV
       // battery disconnect" kept JLLS / JLLN from the previous topic and searched only
       // the JLLS datasheet (300 V DC). Earlier products stay only when the latest
@@ -726,89 +781,89 @@ export async function streamProTierAnswer({
           /\b(?:it|its|it's|this|that|these|those|they|them|their|above|same|mentioned|recommended|suggested|listed|previous|earlier|former|latter|either|both|one|ones)\b|\byou\s+(?:said|gave|named|mentioned|suggested|recommended|listed)\b/i.test(latest);
         if (!named.length && !pointsBack) kept = [];
       }
-      if (kept.length !== aeIntent.products.length) aeIntent = { ...aeIntent, products: kept };
+      if (kept.length !== lfIntent.products.length) lfIntent = { ...lfIntent, products: kept };
     }
     // Category search only for open category / application questions ("which product
     // categories should I prioritize", "how do I protect a 48 V pack") — "suggest a
     // 600 W TVS diode for 24 V lines" is one product type and keeps the selection table.
-    if (aeIntent?.searchFacets?.length) {
-      const q = String(aeIntent.standaloneQuery || userQuery);
+    if (lfIntent?.searchFacets?.length) {
+      const q = String(lfIntent.standaloneQuery || userQuery);
       const categoryAsk =
         /\b(?:product\s+)?categor(?:y|ies)\b|\b(?:types?|kinds?|families)\s+of\b|\bprioriti[sz]e\b|\bhow\s+(?:do|should|can|would)\s+(?:i|we)\s+protect\b|\bwhat\s+(?:circuit[-\s]+)?protection\b|\bwhich\s+(?:littelfuse\s+)?(?:products|components|devices|solutions)\b|\bwhat\s+(?:littelfuse\s+)?(?:products|components|devices|solutions)\b|\bprotection\s+(?:strategy|scheme|approach|architecture|layers?)\b|\b(?:components?|products?|devices?|solutions?)\b[^?]{0,40}\b(?:recommended|suitable|relevant|used|needed|required)\s+(?:for|in|at)\b|\b(?:list|identify|map)\b[^?]{0,40}\b(?:families|products|categories|components|technologies)\b|\b(?:product\s+)?families\b|\btechnologies\b[^?]{0,30}\b(?:relevant|used|suitable)\b/i.test(q);
-      if (!categoryAsk) aeIntent = { ...aeIntent, searchFacets: [] };
+      if (!categoryAsk) lfIntent = { ...lfIntent, searchFacets: [] };
     }
-    console.info("[AE intent] " + JSON.stringify({ query: String(userQuery).slice(0, 120), intent: aeIntent }));
+    console.info("[LF intent] " + JSON.stringify({ query: String(userQuery).slice(0, 120), intent: lfIntent }));
     // Littelfuse: datasheet / "is this correct?" turns resolve every part by its exact
     // part number in the datasheet text (prefix matching sent V271BA60 to the V2 switch).
     let lfDocTurn = null;
-    lfDocTurn = await answerLittelfuseDocumentTurn({ userQuery, messages, intent: aeIntent }).catch((err) => {
+    lfDocTurn = await answerLittelfuseDocumentTurn({ userQuery, messages, intent: lfIntent }).catch((err) => {
       console.warn("[Littelfuse docs] document turn failed:", err?.message || err);
       return null;
     });
     // Every series the user names is missing from the index → say so (no invented specs).
     // Only on the Milvus tiers: Standard answers from web search (Serper), so
     // "not in the indexed datasheets" is no reason to stop it there.
-    if (!lfDocTurn && aeIntent?.intent !== "conversational" && resolveAeRetrievalMode(requestPayload) === "milvus_rag") {
-      lfDocTurn = await answerLittelfuseUnknownSeries({ userQuery, intent: aeIntent, messages }).catch((err) => {
+    if (!lfDocTurn && lfIntent?.intent !== "conversational" && resolveLfRetrievalMode(requestPayload) === "milvus_rag") {
+      lfDocTurn = await answerLittelfuseUnknownSeries({ userQuery, intent: lfIntent, messages }).catch((err) => {
         console.warn("[Littelfuse docs] unknown-series check failed:", err?.message || err);
         return null;
       });
     }
     // Support / policy / overview questions are answered, never bounced back with a
     // clarifying question ("What hours does support run (24x5)?" → "Are you asking …?").
-    if (aeIntent?.intent === "clarification_needed" && false && aeSiteQuestionKind(userQuery, { ...aeIntent, intent: "other" })) {
-      aeIntent = { ...aeIntent, intent: "other", clarificationQuestion: "" };
+    if (lfIntent?.intent === "clarification_needed" && false && lfSiteQuestionKind(userQuery, { ...lfIntent, intent: "other" })) {
+      lfIntent = { ...lfIntent, intent: "other", clarificationQuestion: "" };
     }
-    const routed = lfDocTurn || routeAeIntent(aeIntent, userQuery, messages);
+    const routed = lfDocTurn || routeLfIntent(lfIntent, userQuery, messages);
     if (routed?.reply) {
-      aeDirect = true;
-      aeTurnKind = routed.kind;
-      rochesterConversationalAnswer = routed.reply;
+      lfDirect = true;
+      lfTurnKind = routed.kind;
+      lfConversationalAnswer = routed.reply;
       topicHint = "";
       isFollowUp = false;
       isNarrowFollowUp = false;
       searchQuery = userQuery;
-    } else if (aeIntent) {
+    } else if (lfIntent) {
       // Littelfuse: a new self-contained selection question ("okay now suggest a
       // capacitor with 3–6 %, 10–20 µF, 440 V") is a NEW topic even after related
       // turns — the writer framed it with the previous exact-match answer.
-      if ((isSelfContainedLfQuestion(userQuery, aeIntent))) {
-        aeIntent.isFollowUp = false;
+      if ((isSelfContainedLfQuestion(userQuery, lfIntent))) {
+        lfIntent.isFollowUp = false;
         isFollowUp = false;
         lfNewTopicTurn = true;
       }
-      aeTurnKind = aeIntent.isFollowUp ? `follow_up:${aeIntent.intent}` : aeIntent.intent;
-      if (aeIntent.standaloneQuery) searchQuery = aeIntent.standaloneQuery;
-      if (!topicHint && aeIntent.products[0]) topicHint = aeIntent.products[0];
-      if (aeIntent.isFollowUp) isFollowUp = true;
-      aeTurnInstructions = aeTurnStyleInstructions(aeIntent);
+      lfTurnKind = lfIntent.isFollowUp ? `follow_up:${lfIntent.intent}` : lfIntent.intent;
+      if (lfIntent.standaloneQuery) searchQuery = lfIntent.standaloneQuery;
+      if (!topicHint && lfIntent.products[0]) topicHint = lfIntent.products[0];
+      if (lfIntent.isFollowUp) isFollowUp = true;
+      lfTurnInstructions = lfTurnStyleInstructions(lfIntent);
       isNarrowFollowUp = false;
     }
   }
   // Catalogue facts (series identity, unknown series, catalogue overview, contact details).
-  if ((!rochesterConversationalAnswer) && process.env.AE_CATALOG_FACTS !== "0") {
+  if ((!lfConversationalAnswer) && process.env.LITTELFUSE_CATALOG_FACTS !== "0") {
     try {
-      const facts = buildCatalogFacts({ question: searchQuery || userQuery, intent: aeIntent });
+      const facts = buildCatalogFacts({ question: searchQuery || userQuery, intent: lfIntent });
       if (facts.unknownReply) {
-        aeDirect = true;
-        aeTurnKind = "unknown_series";
-        rochesterConversationalAnswer = facts.unknownReply;
+        lfDirect = true;
+        lfTurnKind = "unknown_series";
+        lfConversationalAnswer = facts.unknownReply;
         topicHint = "";
         searchQuery = userQuery;
       } else if (facts.block) {
-        aeCatalogFactsBlock = facts.block;
-        aeTurnInstructions =`${aeTurnInstructions || ""}\n${facts.block}\n`.trim();
+        lfCatalogFactsBlock = facts.block;
+        lfTurnInstructions =`${lfTurnInstructions || ""}\n${facts.block}\n`.trim();
       }
       if (facts.known.length || facts.unknown.length) {
-        console.info("[AE catalog facts] " + JSON.stringify({ known: facts.known, unknown: facts.unknown, direct: Boolean(facts.unknownReply) }));
+        console.info("[LF catalog facts] " + JSON.stringify({ known: facts.known, unknown: facts.unknown, direct: Boolean(facts.unknownReply) }));
       }
     } catch (err) {
-      console.warn("[AE catalog facts] skipped:", err?.message || err);
+      console.warn("[LF catalog facts] skipped:", err?.message || err);
     }
   }
   if (
-    !rochesterConversationalAnswer &&
-    !((aeIntent)) &&
+    !lfConversationalAnswer &&
+    !((lfIntent)) &&
     shouldContextualizeSearchQuery(userQuery, {
       isFollowUp,
       isNarrowFollowUp,
@@ -832,9 +887,9 @@ export async function streamProTierAnswer({
         resolveAuthoritativeListedMpnFromThread(messages, userQuery) || threadUserParts.at(-1);
       if (anchor) searchQuery = buildPartSearchQuery(userQuery, anchor);
     }
-    if (contextualPart && !isRochesterPriorAnswerRecallTurn(userQuery)) {
+    if (contextualPart && !isLfPriorAnswerRecallTurn(userQuery)) {
       const commerceFollowUp =
-        rochesterQueryRequestsCommerce(userQuery) ||
+        lfQueryRequestsCommerce(userQuery) ||
         isStockOrPriceFollowUp(userQuery) ||
         isProcurementQuantityFollowUp(userQuery);
       if (commerceFollowUp && ((topicHint))) {
@@ -851,7 +906,7 @@ export async function streamProTierAnswer({
     if (!isFollowUp && topicHint) isFollowUp = true;
   }
 
-  // Rochester-site search (rocelec.com domains) for policy / delivery /
+  // Littelfuse-site search (littelfuse.com domains) for policy / delivery /
   // sourcing turns and the RAG web fallback. Pro uses the Perplexity Search
   // API; Standard is Serper + LLM only, so it never calls Perplexity.
   const standardTierSearch = searchMode === "standard" && !/perplexity/i.test(String(searchUrl || ""));
@@ -861,27 +916,27 @@ export async function streamProTierAnswer({
   ).trim();
   const tierKeyIsPerplexity =
     isUsablePerplexitySearchApiKey(perplexityApiKey) && /perplexity/i.test(String(searchUrl || ""));
-  const rochesterSiteSearchKey = standardTierSearch
+  const lfSiteSearchKey = standardTierSearch
     ? isUsablePerplexitySearchApiKey(perplexityApiKey)
       ? perplexityApiKey
       : "" // no SERPER_API_KEY: skip the site search instead of a 403 call
     : tierKeyIsPerplexity
       ? perplexityApiKey
       : envPerplexityKey;
-  const rochesterSiteSearchUrl = standardTierSearch
+  const lfSiteSearchUrl = standardTierSearch
     ? searchUrl
     : tierKeyIsPerplexity
       ? searchUrl
       : "https://api.perplexity.ai/search";
 
-  // Rochester-site rows fetched this turn (kept for the Sources block even if
+  // Littelfuse-site rows fetched this turn (kept for the Sources block even if
   // later evidence selection replaces searchResults).
-  let rochesterSiteRowsForSources = [];
+  let lfSiteRowsForSources = [];
 
-  /* Tavily product discovery is retired. Rochester product, price, and stock
-     evidence now comes exclusively from the Rochester commerce crawler. */
+  /* Tavily product discovery is retired. Littelfuse product, price, and stock
+     evidence now comes exclusively from the Littelfuse commerce crawler. */
   /*
-  const tavilyApiKey = isRochesterClient
+  const tavilyApiKey = isLittelfuseClient
     ? String(resolveTavilyApiKey(readEnvVar || (() => ""), initialEnv || {}) || "").trim()
     : "";
   const tavilySearchUrl =
@@ -890,16 +945,16 @@ export async function streamProTierAnswer({
     DEFAULT_TAVILY_SEARCH_URL;
 
   if (
-    isRochesterClient &&
+    isLittelfuseClient &&
     !tavilyApiKey &&
-    !rochesterDatasheetRagMode &&
+    !littelfuseDatasheetRagMode &&
     !String(perplexityApiKey || "").trim()
   ) {
     stopHeartbeat();
     res.write(
       `data: ${JSON.stringify({
         error:
-          "Rochester requires PERPLEXITY_API_KEY (Search API) and/or TAVILY_API_KEY in .env for site search. Groq synthesis is unchanged.",
+          "Littelfuse requires PERPLEXITY_API_KEY (Search API) and/or TAVILY_API_KEY in .env for site search. Groq synthesis is unchanged.",
       })}\n\n`
     );
     res.write("data: [DONE]\n\n");
@@ -907,7 +962,7 @@ export async function streamProTierAnswer({
     return;
   }
 
-  const rochesterTavilyFetch = async (opts) => {
+  const littelfuseTavilyFetch = async (opts) => {
     const queries = buildParametricSearchQueries(opts.query || userQuery);
     const seen = new Set();
     const merged = [];
@@ -919,13 +974,13 @@ export async function streamProTierAnswer({
           searchUrl: tavilySearchUrl,
           maxResults: opts.maxResults,
         }).then((urls) => urls.map((url) => ({
-          title: "Rochester product candidate",
+          title: "Littelfuse product candidate",
           url,
           // Do not propagate Tavily page text into product synthesis.
           snippet: "",
           sourceType: "discovery",
         }))).catch((err) => {
-          console.warn("[Rochester search] Tavily query failed:", query, err.message);
+          console.warn("[Littelfuse search] Tavily query failed:", query, err.message);
           return [];
         })
       )
@@ -940,7 +995,7 @@ export async function streamProTierAnswer({
     }
     const filtered = applySearchResultHardFilters(merged, userQuery);
     console.info(
-      "[Rochester search] " +
+      "[Littelfuse search] " +
         JSON.stringify({
           provider: "tavily",
           queries,
@@ -953,13 +1008,13 @@ export async function streamProTierAnswer({
   */
 
   let siteSearchFetch = fetchSearchResults;
-  if ((resolveAeRetrievalMode(requestPayload) === "milvus_rag")) {
-    // AE "RAG Milvus" (like Rochester): answers come only from the AE datasheet
+  if ((resolveLfRetrievalMode(requestPayload) === "milvus_rag")) {
+    // LF "RAG Milvus" (like Littelfuse): answers come only from the LF datasheet
     // RAG in Milvus — no web search provider / API key involved.
     siteSearchFetch = async () => [];
   }
 
-  const rochesterThreadFollowUp = Boolean(isFollowUp || isNarrowFollowUp);
+  const lfThreadFollowUp = Boolean(isFollowUp || isNarrowFollowUp);
   const narrowFollowUp = isNarrowFollowUp;
   if (!userQuery) {
     stopHeartbeat();
@@ -985,35 +1040,35 @@ export async function streamProTierAnswer({
     );
   };
 
-  // Advanced Energy: datasheet chunks from the AE Milvus collection, fetched in
+  // Littelfuse: datasheet chunks from the LF Milvus collection, fetched in
   // parallel with the web search and placed FIRST in the evidence list.
-  const aeRetrievalMode = (resolveAeRetrievalMode(requestPayload));
+  const lfRetrievalMode = (resolveLfRetrievalMode(requestPayload));
   // Selection turn without a part ("need an LNA for a 60 GHz link that covers 45-90 GHz,
   // which product fits?"): the raw question's filler words pulled attenuator / plot
   // chunks; the classifier's datasheet-worded query ("Low Noise Amplifier LNA 45 - 90 GHz")
-  // ranks the matching part's Features page first. Profiles: AE_RETRIEVAL_REWRITE_PROFILES.
-  const rewriteProfiles = String(process.env.AE_RETRIEVAL_REWRITE_PROFILES ?? "miller").split(/[\s,]+/).filter(Boolean);
-  const aeMilvusQuery =
-    (aeIntent?.retrievalQuery) && !(aeIntent.products || []).length && rewriteProfiles.includes(currentRagProfile().id)
-      ? aeIntent.retrievalQuery
-      : ((aeIntent?.standaloneQuery && aeIntent.isFollowUp ? aeIntent.standaloneQuery : userQuery) || searchQuery);
-  if (aeMilvusQuery !== (searchQuery || userQuery)) console.info("[AE retrieval query] " + JSON.stringify({ query: String(userQuery).slice(0, 120), retrieval: aeMilvusQuery }));
+  // ranks the matching part's Features page first. Profiles: LF_RETRIEVAL_REWRITE_PROFILES.
+  const rewriteProfiles = String(process.env.LITTELFUSE_RETRIEVAL_REWRITE_PROFILES ?? "littelfuse").split(/[\s,]+/).filter(Boolean);
+  const lfMilvusQuery =
+    (lfIntent?.retrievalQuery) && !(lfIntent.products || []).length && rewriteProfiles.includes(currentRagProfile().id)
+      ? lfIntent.retrievalQuery
+      : ((lfIntent?.standaloneQuery && lfIntent.isFollowUp ? lfIntent.standaloneQuery : userQuery) || searchQuery);
+  if (lfMilvusQuery !== (searchQuery || userQuery)) console.info("[LF retrieval query] " + JSON.stringify({ query: String(userQuery).slice(0, 120), retrieval: lfMilvusQuery }));
   // Littelfuse Pro, resource questions (application notes, white papers, guides,
   // fundamentals, TechPoint, support): the Milvus index holds product datasheets
   // only, so a littelfuse.com-only Perplexity search runs next to it (stop-gap until
   // those documents are ingested; LF_RESOURCE_WEB_SEARCH=0 turns it off).
-  const lfResourceQuery = String(aeIntent?.standaloneQuery || userQuery || "");
+  const lfResourceQuery = String(lfIntent?.standaloneQuery || userQuery || "");
   const lfResourceTurn =
     (searchMode === "pro") &&
-    aeRetrievalMode === "milvus_rag" &&
-    !rochesterConversationalAnswer &&
+    lfRetrievalMode === "milvus_rag" &&
+    !lfConversationalAnswer &&
     !/^(0|false|off|no)$/i.test(String(process.env.LF_RESOURCE_WEB_SEARCH ?? "").trim()) &&
-    isUsablePerplexitySearchApiKey(rochesterSiteSearchKey) &&
+    isUsablePerplexitySearchApiKey(lfSiteSearchKey) &&
     LF_RESOURCE_QUESTION_RE.test(lfResourceQuery);
   const lfResourceLookup = lfResourceTurn
     ? fetchPerplexitySearchResults({
         query: `Littelfuse ${lfResourceQuery.replace(/\bLittelfuse('s)?\b/gi, "").replace(/\s+/g, " ").trim()}`.slice(0, 300),
-        apiKey: rochesterSiteSearchKey,
+        apiKey: lfSiteSearchKey,
         searchUrl: "https://api.perplexity.ai/search",
         domains: ["littelfuse.com"],
         maxResults: 8,
@@ -1048,52 +1103,52 @@ export async function streamProTierAnswer({
         })
     : Promise.resolve([]);
   let lfResourceRows = [];
-  const aeMilvusLookup =
-    aeRetrievalMode === "milvus_rag" && !rochesterConversationalAnswer
+  const lfMilvusLookup =
+    lfRetrievalMode === "milvus_rag" && !lfConversationalAnswer
       ? (shortlistAsFinderResult(null)
-        ? // competitor cross reference: the shortlisted AE series' own datasheets are the evidence
-          aeFinderEvidence(shortlistAsFinderResult(null), searchQuery || userQuery, { perProduct: 4, products: 4 })
-        : aeIntent?.intent === "comparison" && aeIntent.products.length >= 2
-        ? searchAeComparisonMilvus(aeIntent.products, searchQuery || userQuery)
-        : millerCandidateParts.length && !(aeIntent?.products || []).length
-          ? // Miller selection turn: the catalogue-matched parts' own datasheets are the evidence
-            searchAeComparisonMilvus(millerCandidateParts.slice(0, 4), searchQuery || userQuery)
-        : searchAeDatasheetsMilvus(aeMilvusQuery, {
-            series: aeIntent?.products?.[0] || "",
+        ? // competitor cross reference: the shortlisted LF series' own datasheets are the evidence
+          lfFinderEvidence(shortlistAsFinderResult(null), searchQuery || userQuery, { perProduct: 4, products: 4 })
+        : lfIntent?.intent === "comparison" && lfIntent.products.length >= 2
+        ? searchLfComparisonMilvus(lfIntent.products, searchQuery || userQuery)
+        : lfCandidateParts.length && !(lfIntent?.products || []).length
+          ? // Littelfuse selection turn: the catalogue-matched parts' own datasheets are the evidence
+            searchLfComparisonMilvus(lfCandidateParts.slice(0, 4), searchQuery || userQuery)
+        : searchLfDatasheetsMilvus(lfMilvusQuery, {
+            series: lfIntent?.products?.[0] || "",
             // Littelfuse selection turns: also search the classifier's datasheet-worded query.
             altQuery:
-              (!(aeIntent?.products || []).length) ? aeIntent?.retrievalQuery || "" : "",
+              (!(lfIntent?.products || []).length) ? lfIntent?.retrievalQuery || "" : "",
             // Littelfuse category / application questions: one search per product category.
             facetQueries:
-              (!(aeIntent?.products || []).length) ? aeIntent?.searchFacets || [] : [],
+              (!(lfIntent?.products || []).length) ? lfIntent?.searchFacets || [] : [],
             // Littelfuse resource questions: search the ingested application notes / white papers / guides first.
             resourceQuestion: (LF_RESOURCE_QUESTION_RE.test(lfResourceQuery)),
-            // AE support / policy / company questions: the crawled advancedenergy.com pages
+            // LF support / policy / company questions: the crawled littelfuse.com pages
             // + policy PDFs (warranty, T&C, RMA, quality, ISO …) are searched first.
             policyQuestion: false,
-            // AE overview / theory questions: category, application and series pages first.
+            // LF overview / theory questions: category, application and series pages first.
             overviewQuestion: false,
           }))
       : Promise.resolve(null);
-  let aeMilvusOut = null;
-  // Structured spec rows from each product's own datasheet / TRN (aeSpecGrounding.js),
+  let lfMilvusOut = null;
+  // Structured spec rows from each product's own datasheet / TRN (lfSpecGrounding.js),
   // in parallel with the semantic search. Products: classifier first, regex fallback.
-  // Competitor cross reference: the shortlisted AE series (their whole datasheets, not
+  // Competitor cross reference: the shortlisted LF series (their whole datasheets, not
   // just the top chunks — temperature / dimensions / approvals rows were missing).
-  const aeSpecProducts = ((aeIntent?.products?.length ? aeIntent.products : [aeRequestedSeries(searchQuery || userQuery)]).filter(Boolean));
-  const aeSpecTurn =
-    aeMilvusLookup &&
-    aeRetrievalMode === "milvus_rag" &&
-    !rochesterConversationalAnswer &&
-    aeGroundingEnabled() &&
-    aeSpecProducts.length > 0 &&
-    ((!["pinout", "datasheet", "troubleshooting", "out_of_scope", "conversational", "clarification_needed"].includes(aeIntent?.intent)));
-  const aeSpecLookup = aeSpecTurn
-    ? loadAeSpecRows(aeSpecProducts, (searchQuery || userQuery), {
-        comparison: aeIntent?.intent === "comparison" || aeSpecProducts.length > 1,
+  const lfSpecProducts = ((lfIntent?.products?.length ? lfIntent.products : [lfRequestedSeries(searchQuery || userQuery)]).filter(Boolean));
+  const lfSpecTurn =
+    lfMilvusLookup &&
+    lfRetrievalMode === "milvus_rag" &&
+    !lfConversationalAnswer &&
+    lfGroundingEnabled() &&
+    lfSpecProducts.length > 0 &&
+    ((!["pinout", "datasheet", "troubleshooting", "out_of_scope", "conversational", "clarification_needed"].includes(lfIntent?.intent)));
+  const lfSpecLookup = lfSpecTurn
+    ? loadLfSpecRows(lfSpecProducts, (searchQuery || userQuery), {
+        comparison: lfIntent?.intent === "comparison" || lfSpecProducts.length > 1,
       }).catch(() => null)
     : Promise.resolve(null);
-  let aeSpecOut = null;
+  let lfSpecOut = null;
 
   const documentSearch = keywordSearch || {
     fetchSearchResults: siteSearchFetch,
@@ -1105,7 +1160,7 @@ export async function streamProTierAnswer({
     (Promise.resolve([]));
 
   // Widen Google search is a fallback only. The catalogue already has the PDF
-  // URL, and a 20s empty site:rocelec.widen.net lookup is what made answers slow.
+  // URL, and a 20s empty site:littelfuse.widen.net lookup is what made answers slow.
   const datasheetLookup = catalogLookup.then((rows) => {
     const hasUsablePdf = rows.some((item) => datasheetUrlFromResult(item));
     if (hasUsablePdf) return [];
@@ -1129,7 +1184,7 @@ export async function streamProTierAnswer({
   let searchResults;
   let catalogResults = [];
   const requestedComparison = ({ pair: [], needsClarification: false });
-  if (!rochesterConversationalAnswer) {
+  if (!lfConversationalAnswer) {
   try {
     {
 
@@ -1159,23 +1214,23 @@ export async function streamProTierAnswer({
     catalogResults = [];
   }
 
-  // Rochester-site policy / process pages never mention the part number, so
+  // Littelfuse-site policy / process pages never mention the part number, so
   // the part-scoping below would drop them; they are re-added afterwards.
   const preservedSiteRows = Array.isArray(searchResults)
-    ? searchResults.filter((r) => r?.rochesterSiteEvidence)
+    ? searchResults.filter((r) => r?.lfSiteEvidence)
     : [];
 
   searchResults = [...catalogResults, ...searchResults];
   {
-    aeMilvusOut = await aeMilvusLookup;
-    // Named products' AE product pages first (product-level claims: GaN, PD3.0, MOPP, Level VII, lifecycle).
-    if (aeProductPageHits.length && aeRetrievalMode === "milvus_rag") {
-      const pageRows = aeProductPageHits.map((h) => productPageRow(h.page));
+    lfMilvusOut = await lfMilvusLookup;
+    // Named products' LF product pages first (product-level claims: GaN, PD3.0, MOPP, Level VII, lifecycle).
+    if (lfProductPageHits.length && lfRetrievalMode === "milvus_rag") {
+      const pageRows = lfProductPageHits.map((h) => productPageRow(h.page));
       const have = new Set(pageRows.map((r) => r.url));
-      aeMilvusOut = { ...(aeMilvusOut || {}), rows: [...pageRows, ...((aeMilvusOut?.rows || []).filter((r) => !have.has(r.url)))] };
+      lfMilvusOut = { ...(lfMilvusOut || {}), rows: [...pageRows, ...((lfMilvusOut?.rows || []).filter((r) => !have.has(r.url)))] };
     }
-    aeSpecOut = await aeSpecLookup;
-    if (aeMilvusOut?.rows?.length) searchResults = [...aeMilvusOut.rows, ...(searchResults || [])];
+    lfSpecOut = await lfSpecLookup;
+    if (lfMilvusOut?.rows?.length) searchResults = [...lfMilvusOut.rows, ...(searchResults || [])];
     // Littelfuse resource question: littelfuse.com pages first, then the datasheets.
     lfResourceRows = await lfResourceLookup;
     if (lfResourceRows.length) {
@@ -1183,21 +1238,21 @@ export async function streamProTierAnswer({
       console.info("[Littelfuse resource search] " + JSON.stringify({ query: String(userQuery).slice(0, 120), pages: lfResourceRows.map((r) => r.url) }));
     }
     // Pro fallback: no datasheet evidence in Milvus (timeout / not indexed) →
-    // official advancedenergy.com pages via the Perplexity search API.
-    // AE Pro is RAG-only: the search API is a fallback for cross-reference turns
-    // only (policy / support pages are in Milvus now). AE_WEB_FALLBACK=all restores
-    // the fallback for every AE Pro turn; other profiles keep it.
-    const aeWebFallbackScope = String(process.env.AE_WEB_FALLBACK ?? "cross_reference").trim().toLowerCase();
-    const aeCrossRefTurn =
+    // official littelfuse.com pages via the Perplexity search API.
+    // LF Pro is RAG-only: the search API is a fallback for cross-reference turns
+    // only (policy / support pages are in Milvus now). LF_WEB_FALLBACK=all restores
+    // the fallback for every LF Pro turn; other profiles keep it.
+    const lfWebFallbackScope = String(process.env.LITTELFUSE_WEB_FALLBACK ?? "cross_reference").trim().toLowerCase();
+    const lfCrossRefTurn =
       requestPayload?.tool_mode === "cross_reference" || /\bcross[-\s]?ref\w*|\b(?:equivalent|alternative|replacement|substitute)\s+(?:for|to|of)\b/i.test(String(userQuery || ""));
     if (
-      (aeRetrievalMode === "milvus_rag") &&
-      aeMilvusLookup &&
-      !aeMilvusOut?.rows?.length &&
-      !rochesterConversationalAnswer &&
+      (lfRetrievalMode === "milvus_rag") &&
+      lfMilvusLookup &&
+      !lfMilvusOut?.rows?.length &&
+      !lfConversationalAnswer &&
       perplexityApiKey &&
-      !/^(x|none|rochester-commerce)$/i.test(String(perplexityApiKey)) &&
-      !/^(0|false|off|no)$/i.test(String(process.env.AE_WEB_FALLBACK ?? "1").trim())
+      !/^(x|none|littelfuse-commerce)$/i.test(String(perplexityApiKey)) &&
+      !/^(0|false|off|no)$/i.test(String(process.env.LITTELFUSE_WEB_FALLBACK ?? "1").trim())
     ) {
       try {
         const fallbackRows = await fetchSearchResults({
@@ -1209,11 +1264,11 @@ export async function streamProTierAnswer({
         });
         if (fallbackRows?.length) {
           searchResults = [...fallbackRows, ...(searchResults || [])];
-          aeMilvusOut = { ...(aeMilvusOut || {}), webFallback: fallbackRows.length };
+          lfMilvusOut = { ...(lfMilvusOut || {}), webFallback: fallbackRows.length };
         }
-        console.info("[AE RAG] web fallback " + JSON.stringify({ query: String(searchQuery || userQuery).slice(0, 120), hits: fallbackRows?.length || 0 }));
+        console.info("[LF RAG] web fallback " + JSON.stringify({ query: String(searchQuery || userQuery).slice(0, 120), hits: fallbackRows?.length || 0 }));
       } catch (err) {
-        console.warn("[AE RAG] web fallback failed:", err?.message || err);
+        console.warn("[LF RAG] web fallback failed:", err?.message || err);
       }
     }
   }
@@ -1223,41 +1278,41 @@ export async function streamProTierAnswer({
   }
 
   {
-    // AE Milvus chunks bypass enrichment: it de-duplicates by URL, and every
+    // LF Milvus chunks bypass enrichment: it de-duplicates by URL, and every
     // chunk of one datasheet shares the PDF URL — 6 retrieved chunks reached
     // the writer as 1 (MINT1500 pinout answered from one chunk).
-    const aeChunkRows = ((searchResults || []).filter((r) => r?.aeMilvus));
+    const lfChunkRows = ((searchResults || []).filter((r) => r?.lfMilvus));
     const enriched = await enrichWithDatasheets({
-      results: aeChunkRows.length ? (searchResults || []).filter((r) => !r?.aeMilvus) : searchResults,
+      results: lfChunkRows.length ? (searchResults || []).filter((r) => !r?.lfMilvus) : searchResults,
       domains: clientConfig.domains,
       documentDomains: clientConfig.documentDomains || [],
       documentDatasheets: await datasheetLookup,
       crawlLinkedPdfs: clientConfig.crawlLinkedPdfs !== false,
     });
-    searchResults = aeChunkRows.length ? [...aeChunkRows, ...(enriched || [])] : enriched;
+    searchResults = lfChunkRows.length ? [...lfChunkRows, ...(enriched || [])] : enriched;
   }
 
   const catalogUserPart =
     extractRequestedCatalogPart(userQuery) || extractPartCandidates(userQuery, { max: 1 })[0];
-  let rochesterDeterministicAnswer = "";
-  if (rochesterConversationalAnswer) {
-    rochesterDeterministicAnswer = rochesterConversationalAnswer;
+  let lfDeterministicAnswer = "";
+  if (lfConversationalAnswer) {
+    lfDeterministicAnswer = lfConversationalAnswer;
   }
-  // AE evidence guard: a technical turn with zero retrieved chunks must not be
+  // LF evidence guard: a technical turn with zero retrieved chunks must not be
   // answered from model memory (the "3.3 V from the -3 suffix" answer).
   if (
-    (!rochesterDeterministicAnswer) &&
-    aeRetrievalMode === "milvus_rag" &&
-    !aeDirect &&
-    !(aeMilvusOut?.rows?.length) &&
-    !aeMilvusOut?.webFallback
+    (!lfDeterministicAnswer) &&
+    lfRetrievalMode === "milvus_rag" &&
+    !lfDirect &&
+    !(lfMilvusOut?.rows?.length) &&
+    !lfMilvusOut?.webFallback
   ) {
-    const aeProduct = aeIntent?.products?.[0] || topicHint || "";
-    const technical = !aeIntent || !["other", "conversational", "out_of_scope"].includes(aeIntent.intent) || Boolean(aeProduct);
+    const lfProduct = lfIntent?.products?.[0] || topicHint || "";
+    const technical = !lfIntent || !["other", "conversational", "out_of_scope"].includes(lfIntent.intent) || Boolean(lfProduct);
     if (technical) {
-      rochesterDeterministicAnswer = buildAeNoEvidenceReply(aeProduct, { timedOut: /timeout/i.test(String(aeMilvusOut?.error || "")) });
-      aeDirect = true;
-      aeTurnKind = "no_evidence";
+      lfDeterministicAnswer = buildLfNoEvidenceReply(lfProduct, { timedOut: /timeout/i.test(String(lfMilvusOut?.error || "")) });
+      lfDirect = true;
+      lfTurnKind = "no_evidence";
     }
   }
 
@@ -1269,18 +1324,18 @@ export async function streamProTierAnswer({
   const configuredBudget = parseBudgetFromEnv(readEnvVar || (() => ""), initialEnv || {});
   let budget =
     (configuredBudget);
-  if (aeMilvusOut?.rows?.length) {
+  if (lfMilvusOut?.rows?.length) {
     // Datasheet chunks are ~1.5-2k chars each; the default 5.5k search block
     // would keep only the first two or three.
     budget = {
       ...budget,
       maxInputChars: Math.max(budget.maxInputChars ?? 26_000, 44_000),
-      maxSearchBlockChars: Math.max(budget.maxSearchBlockChars ?? 5_500, Number(process.env.AE_SEARCH_BLOCK_CHARS || 24_000)),
+      maxSearchBlockChars: Math.max(budget.maxSearchBlockChars ?? 5_500, Number(process.env.LITTELFUSE_SEARCH_BLOCK_CHARS || 24_000)),
     };
   }
   const snippetCap =
-    ((aeMilvusOut?.rows?.length))
-      ? // AE datasheet chunks are 1.5-2.5k chars: a 640-char cap cut pin / spec
+    ((lfMilvusOut?.rows?.length))
+      ? // LF datasheet chunks are 1.5-2.5k chars: a 640-char cap cut pin / spec
         // tables after their first rows (MINT1500 J2 answered with one pin).
         Math.max(ragSnippetChars(), snippetLimitFromBudget(budget))
       : searchMode === "pro" || searchMode === "standard"
@@ -1289,26 +1344,26 @@ export async function streamProTierAnswer({
   // Datasheets are appended after the search hits, so without ranking they are
   // the first thing the input-size trim throws away.
   let evidence = (searchResults);
-  // The ranker drops rows that do not mention the active part; Rochester
+  // The ranker drops rows that do not mention the active part; Littelfuse
   // policy / process pages never do, but they are this turn's answer.
   {
-    const siteRows = (searchResults || []).filter((r) => r?.rochesterSiteEvidence);
+    const siteRows = (searchResults || []).filter((r) => r?.lfSiteEvidence);
     if (siteRows.length) {
       const kept = new Set(evidence);
       evidence = [...evidence, ...siteRows.filter((r) => !kept.has(r))];
     }
   }
-  // AE: structured spec rows per product go BEFORE the numbered chunks; the
+  // LF: structured spec rows per product go BEFORE the numbered chunks; the
   // block budget grows by their size so no retrieved chunk is trimmed for them.
-  const aeSpecBlock = (aeMilvusOut?.rows?.length) ? formatAeSpecRowsBlock(aeSpecOut) : ""; // per-product budget inside (AE_SPEC_BLOCK_CHARS, default 20k)
-  if (aeSpecBlock) {
+  const lfSpecBlock = (lfMilvusOut?.rows?.length) ? formatLfSpecRowsBlock(lfSpecOut) : ""; // per-product budget inside (LF_SPEC_BLOCK_CHARS, default 20k)
+  if (lfSpecBlock) {
     budget = {
       ...budget,
-      maxInputChars: (budget.maxInputChars ?? 44_000) + aeSpecBlock.length,
-      maxSearchBlockChars: (budget.maxSearchBlockChars ?? 24_000) + aeSpecBlock.length,
+      maxInputChars: (budget.maxInputChars ?? 44_000) + lfSpecBlock.length,
+      maxSearchBlockChars: (budget.maxSearchBlockChars ?? 24_000) + lfSpecBlock.length,
     };
   }
-  const searchBlock = ["", aeSpecBlock, appendRagNumericHint(
+  const searchBlock = ["", lfSpecBlock, appendRagNumericHint(
     formatSearchResultsBlock(evidence, {
       maxSnippetChars: snippetCap,
       clientConfig,
@@ -1316,9 +1371,9 @@ export async function streamProTierAnswer({
     }),
     null
   )].filter(Boolean).join("\n\n");
-  if ((/^(1|true|on|yes)$/i.test(String(process.env.AE_DEBUG || "")))) {
+  if ((/^(1|true|on|yes)$/i.test(String(process.env.LITTELFUSE_DEBUG || "")))) {
     console.info(
-      "[AE evidence] " +
+      "[LF evidence] " +
         JSON.stringify({
           searchResults: (searchResults || []).length,
           evidence: evidence.length,
@@ -1332,20 +1387,20 @@ export async function streamProTierAnswer({
   let lastParsedPayload = null;
   let relatedQuestionsFromStream = [];
   let isStream = false;
-  // Rochester answers are always rewritten after synthesis (validation, near-miss
+  // Littelfuse answers are always rewritten after synthesis (validation, near-miss
   // handling, verified datasheet links, sanitizing). Streaming the raw draft and
   // then swapping in display_text made every answer visibly "jump". Hold the
   // draft and replay the FINAL text progressively instead (see below).
-  // AE grounded turns are checked number-by-number after synthesis (values not
-  // in the evidence are removed) — same hold + progressive replay as Rochester.
+  // LF grounded turns are checked number-by-number after synthesis (values not
+  // in the evidence are removed) — same hold + progressive replay as Littelfuse.
   // (Only on the OpenAI-compatible writer path: it ends with display_text.)
-  const aeGroundingCheck = (useGroqSynthesis) && !aeDirect && aeGroundingEnabled() && Boolean(aeMilvusOut?.rows?.length);
+  const lfGroundingCheck = (useGroqSynthesis) && !lfDirect && lfGroundingEnabled() && Boolean(lfMilvusOut?.rows?.length);
   // A recommendation turn gets the server verdict prepended after synthesis: hold it too.
-  const holdClientStreamUntilFinalize = (aeGroundingCheck) || false || false || false;
+  const holdClientStreamUntilFinalize = (lfGroundingCheck);
 
-  if (rochesterDeterministicAnswer) {
+  if (lfDeterministicAnswer) {
     stopHeartbeat();
-    accumulatedText = rochesterDeterministicAnswer;
+    accumulatedText = lfDeterministicAnswer;
     if (!holdClientStreamUntilFinalize) {
       res.write(`data: ${JSON.stringify(toSonarDeltaFrame(accumulatedText))}\n\n`);
       // Already sent in full: the end-of-turn "!isStream" replay would send it twice.
@@ -1365,7 +1420,7 @@ export async function streamProTierAnswer({
     (isFollowUp);
   let synthPayload = buildProSynthesisPayload(synthesisRequest, searchBlock, synthesisModel, {
     budget,
-    aeTurnInstructions,
+    lfTurnInstructions,
     synthesizer: "groq",
     topicHint:
       ((topicHint)),
@@ -1587,10 +1642,10 @@ export async function streamProTierAnswer({
     related = sanitizeRelatedQuestions(split.questions);
   }
 
-  // AE greeting / thanks / document-link replies are final as written: no
+  // LF greeting / thanks / document-link replies are final as written: no
   // grounded finalize (it appended a second "## Datasheet" block and proxy links).
-  const aeDirectReply = (aeDirect);
-  if (useGroqSynthesis && !aeDirectReply && true && !isRochesterCompliancePolicyQuery(userQuery)) {
+  const lfDirectReply = (lfDirect);
+  if (useGroqSynthesis && !lfDirectReply && true && !isLfCompliancePolicyQuery(userQuery)) {
     const typoSuffixTurn = isTypoClarificationFollowUp(userQuery);
     const partIdentityConfirmTurn = isPartIdentityConfirmationFollowUp(userQuery, messages);
     const barePartNarrativeTurn =
@@ -1601,14 +1656,14 @@ export async function streamProTierAnswer({
       topicHint;
     const nearMissTurn =
       (isNearMissPartEvidenceTurn(searchResults, reqPartNearMiss));
-    const wantOfficialSources = rochesterUserRequestedOfficialSources(userQuery, topicHint);
+    const wantOfficialSources = lfUserRequestedOfficialSources(userQuery, topicHint);
     accumulatedText = finalizeGroundedSearchAnswer(accumulatedText, searchResults, {
       relatedQuestions: related,
       query: searchQuery || userQuery,
-      // AE Milvus rows are already MPN-filtered by retrieval; re-filtering them by
+      // LF Milvus rows are already MPN-filtered by retrieval; re-filtering them by
       // the exact model string ("CSV2000BP-3" vs chunk title "CSV datasheet")
       // emptied Official sources on follow-ups.
-      topicHint: ((aeMilvusOut?.rows?.length)) ? "" : topicHint,
+      topicHint: ((lfMilvusOut?.rows?.length)) ? "" : topicHint,
       // Part finder answers ARE a table of several parts: never trim them as a narrow follow-up.
       // Policy / sourcing follow-ups ("Would the replacement work without redesigning our
       // board?") were condensed to 520 characters: the caveat paragraph was cut mid-word
@@ -1619,50 +1674,50 @@ export async function streamProTierAnswer({
         false &&
         true &&
         true &&
-        !(rochesterSiteRowsForSources || []).length,
+        !(lfSiteRowsForSources || []).length,
       commerceProseTurn: false,
       datasheetOnly: false,
-      priorAnswerRecall: isRochesterPriorAnswerRecallTurn(userQuery),
+      priorAnswerRecall: isLfPriorAnswerRecallTurn(userQuery),
       typoSuffixTurn,
       nearMissTurn,
       barePartNarrativeTurn,
       policyInformationalTurn: false,
       pruneHollowDatasheet: false,
-      skipDatasheetInject: Boolean(rochesterConversationalAnswer),
-      conversationalTurn: Boolean(rochesterConversationalAnswer),
+      skipDatasheetInject: Boolean(lfConversationalAnswer),
+      conversationalTurn: Boolean(lfConversationalAnswer),
       messages,
       companyName: clientName(clientConfig),
-      parametricResearch: isRochesterParametricEngineeringQuery(userQuery),
+      parametricResearch: isLfParametricEngineeringQuery(userQuery),
       omitOfficialSources: false,
       partIdentityConfirmTurn,
       enforceVerifiedPdfLinks: false,
     });
   }
 
-  // AE numeric grounding: every spec value must be in the evidence the writer
+  // LF numeric grounding: every spec value must be in the evidence the writer
   // saw; comparison-table cells must be in THAT product's evidence.
-  if (aeGroundingCheck && String(accumulatedText || "").trim()) {
-    // Miller discovery turns name no product up front; check each candidate
+  if (lfGroundingCheck && String(accumulatedText || "").trim()) {
+    // Littelfuse discovery turns name no product up front; check each candidate
     // part's table row against THAT part's own datasheet chunks.
     const groundingProducts =
-      (aeSpecProducts);
-    const grounded = verifyAeAnswerGrounding(accumulatedText, {
+      (lfSpecProducts);
+    const grounded = verifyLfAnswerGrounding(accumulatedText, {
       // Catalogue facts (contact details, series identity) are evidence too.
-      evidenceText: [searchBlock, aeCatalogFactsBlock, competitorEvidenceText(null)].filter(Boolean).join("\n"),
+      evidenceText: [searchBlock, lfCatalogFactsBlock, competitorEvidenceText(null)].filter(Boolean).join("\n"),
       trustedText: competitorEvidenceText(null),
-      rows: aeMilvusOut?.rows || [],
+      rows: lfMilvusOut?.rows || [],
       products: groundingProducts,
-      specByProduct: aeSpecOut?.products || null,
+      specByProduct: lfSpecOut?.products || null,
       question: (userQuery), // competitor turns: the rewritten query lists the COMPETITOR specs, not asked conditions
-      undocumentedFeature: aeSpecRowsMissing(aeSpecOut),
+      undocumentedFeature: lfSpecRowsMissing(lfSpecOut),
     });
     if (grounded.text !== accumulatedText) {
-      console.info("[AE grounding] " + JSON.stringify({ query: String(userQuery).slice(0, 120), removed: grounded.removed.slice(0, 12) }));
+      console.info("[LF grounding] " + JSON.stringify({ query: String(userQuery).slice(0, 120), removed: grounded.removed.slice(0, 12) }));
       accumulatedText = grounded.text;
     }
   }
   // Littelfuse selection tables: a row marked "Yes" must show every asked value.
-  if ((!aeDirect) && String(accumulatedText || "").trim()) {
+  if ((!lfDirect) && String(accumulatedText || "").trim()) {
     try {
       const checked = applyLittelfuseRequirementCheck(accumulatedText, userQuery);
       if (checked.changed.length) {
@@ -1700,15 +1755,15 @@ export async function streamProTierAnswer({
         if (revised) {
           const again = await checkAgain(revised);
           accumulatedText = again.changed.length ? dropFailedSelectionRows(again.text, again.changed) : again.text;
-          if (aeGroundingCheck) {
-            const regrounded = verifyAeAnswerGrounding(accumulatedText, {
-              evidenceText: [searchBlock, aeCatalogFactsBlock, competitorEvidenceText(null)].filter(Boolean).join("\n"),
+          if (lfGroundingCheck) {
+            const regrounded = verifyLfAnswerGrounding(accumulatedText, {
+              evidenceText: [searchBlock, lfCatalogFactsBlock, competitorEvidenceText(null)].filter(Boolean).join("\n"),
               trustedText: competitorEvidenceText(null),
-              rows: aeMilvusOut?.rows || [],
-              products: aeSpecProducts,
-              specByProduct: aeSpecOut?.products || null,
+              rows: lfMilvusOut?.rows || [],
+              products: lfSpecProducts,
+              specByProduct: lfSpecOut?.products || null,
               question: (userQuery),
-              undocumentedFeature: aeSpecRowsMissing(aeSpecOut),
+              undocumentedFeature: lfSpecRowsMissing(lfSpecOut),
             });
             accumulatedText = regrounded.text;
           }
@@ -1729,10 +1784,10 @@ export async function streamProTierAnswer({
     }
   }
 
-  // AE evidence block: every document used, with all cited sections / pages.
-  let aeSourceUrls = [];
-  if ((!aeDirect) && aeMilvusOut?.rows?.length && String(accumulatedText || "").trim()) {
-    // The asked part's own website page (SEI seielect.com/?stockcheck=PART) is evidence too.
+  // LF evidence block: every document used, with all cited sections / pages.
+  let lfSourceUrls = [];
+  if ((!lfDirect) && lfMilvusOut?.rows?.length && String(accumulatedText || "").trim()) {
+    // The asked part's own website page (LITTELFUSE littelfuse.com/?stockcheck=PART) is evidence too.
     let websiteLinks = [];
     try {
       websiteLinks = partPageLinks(resolveStockPartNumber(userQuery, messages));
@@ -1741,22 +1796,22 @@ export async function streamProTierAnswer({
     }
     // Littelfuse resource pages are listed outside the datasheet cap (they are the answer).
     for (const r of lfResourceRows.slice(0, 4)) websiteLinks.push({ label: r.title.replace(/\s*\(littelfuse\.com\)$/i, ""), url: r.url });
-    // Competitor cross reference with no AE candidate: the retrieved pages are unrelated
+    // Competitor cross reference with no LF candidate: the retrieved pages are unrelated
     // products (CSU2000ADC, SIL60C2 … for a CompactPCI part) — no "Official sources" list.
     // Only documents the answer actually uses (named product / site pages on a site turn).
     const sourceRows =
       (searchResults || []);
-    let aeBlock = (buildAeOfficialSources(sourceRows, { extraLinks: websiteLinks }));
+    let lfBlock = (buildLfOfficialSources(sourceRows, { extraLinks: websiteLinks }));
     // Resource question: the littelfuse.com resources answer it — list them first.
-    if (aeBlock && lfResourceRows.length) {
+    if (lfBlock && lfResourceRows.length) {
       const resourceUrls = new Set(lfResourceRows.map((r) => r.url));
-      const [head, ...items] = aeBlock.split("\n");
+      const [head, ...items] = lfBlock.split("\n");
       const isResource = (l) => [...resourceUrls].some((u) => l.includes(u));
-      aeBlock = [head, ...items.filter(isResource), ...items.filter((l) => !isResource(l))]
+      lfBlock = [head, ...items.filter(isResource), ...items.filter((l) => !isResource(l))]
         .join("\n")
         .replace(/\s*\(littelfuse\.com\)\]/g, "]");
     }
-    aeSourceUrls = officialSourceUrls(aeBlock);
+    lfSourceUrls = officialSourceUrls(lfBlock);
     // An unmatched "[" (copied from PDF text, e.g. "®/[EC/UL/EN60601-1") opens a link in
     // the UI's streaming markdown parser that never closes: every following line
     // collapsed into one paragraph. Drop "[" that has no "]" after it on the same line.
@@ -1771,39 +1826,39 @@ export async function streamProTierAnswer({
         return out;
       })
       .join("\n");
-    if (aeBlock) {
+    if (lfBlock) {
       accumulatedText = rewriteMarkdownDatasheetLinksForBrowser(
-        replaceAeOfficialSources(accumulatedText, aeBlock),
+        replaceLfOfficialSources(accumulatedText, lfBlock),
         clientConfig.clientId
       );
     }
   }
   const responseTimeMs = Math.max(100, Date.now() - queryStartTime);
-  // AE is a research engine: every grounded technical answer carries its
-  // evidence in the Sources panel (citations were always empty for AE before).
+  // LF is a research engine: every grounded technical answer carries its
+  // evidence in the Sources panel (citations were always empty for LF before).
   const wantOfficialSources =
-    ((!aeDirect));
-  const rochesterCitePart =
-    (((aeMilvusOut?.rows?.length))
-        ? "" // AE Milvus rows are already MPN-filtered by retrieval
+    ((!lfDirect));
+  const lfCitePart =
+    (((lfMilvusOut?.rows?.length))
+        ? "" // LF Milvus rows are already MPN-filtered by retrieval
         : String(topicHint || "").trim());
   let cites =
     (!wantOfficialSources)
       ? []
-      : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, rochesterCitePart, {
+      : citationsFromSearchResults(searchResults, searchQuery || userQuery, clientConfig, lfCitePart, {
           parametricResearch: false,
         });
   if (!useGroqSynthesis && Array.isArray(lastParsedPayload?.citations) && lastParsedPayload.citations.length) {
     cites = filterOfficialCitations(lastParsedPayload.citations, clientConfig).map((source) => source.url);
   }
-  // AE: the product page of every series the evidence came from sits next to
+  // LF: the product page of every series the evidence came from sits next to
   // its PDFs in the Sources panel (users open the website, not only the file).
-  if ((!aeDirect) && aeMilvusOut?.rows?.length) {
-    const productPages = [...new Set((searchResults || []).filter((r) => r?.aeMilvus && r.productUrl).map((r) => r.productUrl))];
+  if ((!lfDirect) && lfMilvusOut?.rows?.length) {
+    const productPages = [...new Set((searchResults || []).filter((r) => r?.lfMilvus && r.productUrl).map((r) => r.productUrl))];
     // Sources panel = the same documents (and pages) as the "Official sources" block, then the rest.
     // One entry per document: "x.pdf#page=4" from the block wins over a plain "x.pdf".
     const seenDoc = new Set();
-    cites = [...aeSourceUrls, ...(cites || []), ...productPages]
+    cites = [...lfSourceUrls, ...(cites || []), ...productPages]
       .filter((u) => {
         const k = String(u || "").split("#")[0].toLowerCase();
         if (!k || seenDoc.has(k)) return false;
@@ -1812,13 +1867,13 @@ export async function streamProTierAnswer({
       })
       .slice(0, 12);
   }
-  // Datasheet-RAG answers (Miller, SEI, Littelfuse, AE): flat lists, tables without
+  // Datasheet-RAG answers (Littelfuse, LITTELFUSE, Littelfuse, LF): flat lists, tables without
   // all-"not stated" columns, no stray blank lines.
   if ((String(accumulatedText || "").trim())) {
     try {
       accumulatedText = polishRagAnswer(accumulatedText, {
-        part: String((aeSpecProducts || [])[0] || aeIntent?.products?.[0] || topicHint || "").trim(),
-        lead: !aeDirect, // direct replies (document lists, verdicts) have their own first line
+        part: String((lfSpecProducts || [])[0] || lfIntent?.products?.[0] || topicHint || "").trim(),
+        lead: !lfDirect, // direct replies (document lists, verdicts) have their own first line
         // competitor turns: userQuery is the server's rewritten request listing every spec
         // name — not a parameter the user asked for
         question: (userQuery),
@@ -1846,13 +1901,13 @@ export async function streamProTierAnswer({
     search_mode: searchMode,
     citations: cites.length ? cites : undefined,
   };
-  if ((aeRetrievalMode)) {
+  if ((lfRetrievalMode)) {
     metaPayload.retrieval = {
-      backend: aeRetrievalMode === "milvus_rag" ? "milvus" : "web",
-      datasheet_chunks: aeMilvusOut?.rows?.length || 0,
-      turn: aeTurnKind || "none",
-      ...(aeMilvusOut?.webFallback ? { web_fallback: aeMilvusOut.webFallback } : {}),
-      ...(aeMilvusOut?.error ? { error: aeMilvusOut.error } : {}),
+      backend: lfRetrievalMode === "milvus_rag" ? "milvus" : "web",
+      datasheet_chunks: lfMilvusOut?.rows?.length || 0,
+      turn: lfTurnKind || "none",
+      ...(lfMilvusOut?.webFallback ? { web_fallback: lfMilvusOut.webFallback } : {}),
+      ...(lfMilvusOut?.error ? { error: lfMilvusOut.error } : {}),
     };
   }
   if (related.length && !narrowFollowUp && true && true) {

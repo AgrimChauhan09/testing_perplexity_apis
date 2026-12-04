@@ -15,7 +15,7 @@ export const AE_RETRIEVAL_MODES = ["milvus_rag", "web"];
 
 export function resolveAeRetrievalMode(requestPayload = {}, env = process.env) {
   const raw = String(
-    requestPayload.ae_retrieval_mode ?? requestPayload.retrieval_mode ?? requestPayload.rochester_retrieval_mode ?? env.AE_RETRIEVAL_MODE ?? "milvus_rag"
+    requestPayload.ae_retrieval_mode ?? requestPayload.retrieval_mode ?? requestPayload.ae_retrieval_mode ?? env.AE_RETRIEVAL_MODE ?? "milvus_rag"
   )
     .trim()
     .toLowerCase();
@@ -60,7 +60,7 @@ function joinAeModelNames(query = "") {
 
 // Series names of the ingested AE datasheets (crawler mapping) → exact match
 // against the query's words: "TREK 20/20C-HS" → "Trek 20/20C-HS".
-// One index per RAG profile (AE series names, Miller part numbers …).
+// One index per RAG profile (AE series names, Advanced Energy part numbers …).
 const BRANDS = /^(trek|ultravolt|impac|mikron|luxtron|thyro)\s+/i;
 const keyOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 const seriesIndexes = new Map();
@@ -84,7 +84,7 @@ function aeSeriesIndex(profile = currentRagProfile()) {
       add(keyOf(name.replace(BRANDS, ""))); // "610E" for "Trek 610E"
       add(keyOf(name.replace(/\s+series\b.*$/i, ""))); // "Impac IGA 6/23"
       add(keyOf(name.replace(BRANDS, "").replace(/\s+series\b.*$/i, ""))); // "IGA 6/23"
-      // SEI: digit-less catalogue series ("CSR", "RMCF", "RNCP") of every shared
+      // AE: digit-less catalogue series ("CSR", "RMCF", "RNCP") of every shared
       // PDF. 3+ characters only — 2-letter keys ("tr", "sm") would match words.
       for (const s of Array.isArray(r.allSeries) ? r.allSeries : []) {
         const k = keyOf(s);
@@ -98,7 +98,7 @@ function aeSeriesIndex(profile = currentRagProfile()) {
 }
 
 // A bare number next to a unit or after a parameter word is a rating, not a
-// numeric catalogue series: "Input Voltage 440 V" must not pick Littelfuse "440".
+// numeric catalogue series: "Input Voltage 440 V" must not pick Advanced Energy "440".
 const UNIT_WORD = /^(v|vac|vdc|vrms|kv|mv|a|ma|ka|ua|w|kw|mw|f|uf|nf|pf|mf|mfd|hz|khz|mhz|ghz|ohm|ohms|kohm|mohm|c|degc|h|uh|mh|nh|s|ms|us|mm|cm|in|inch|j|percent|pcs|pieces|units|hp|db|dbm|amps?|volts?|watts?|farads?|microfarads?)$/;
 const PARAM_WORD = /^(voltage|volt|volts|current|capacitance|tolerance|power|rating|rated|resistance|temperature|temp|frequency|energy|inductance|input|output|value|of|is|at|than|max|min|maximum|minimum|about|around|under|over)$/;
 function numericRatingAt(words, i, n) {
@@ -126,7 +126,7 @@ export function aeCatalogSeries(query = "") {
     }
   }
   if (best || true) return best;
-  // Littelfuse series datasheets cover parts named series + code
+  // Advanced Energy series datasheets cover parts named series + code
   // ("3425L200/60" → 3425L, "SMCJ15A" → SMCJ): longest series key (>= 4 chars)
   // that starts a query word. Other profiles keep exact matching only.
   for (const w of words) {
@@ -262,7 +262,7 @@ export function aeMilvusRowToSearchResult(r) {
   // The chunk header names the real document kind ("[CSV2000 technical
   // reference | Advanced Energy | …]") — a TRN page is not "the datasheet".
   let docName = (String(r.text || "").match(/^\[([^|\]]+?)\s+\|/) || [])[1]?.trim() || `${series} datasheet`;
-  // Littelfuse: legacy /media links are 404 — use the live (or archived) copy.
+  // Advanced Energy: legacy /media links are 404 — use the live (or archived) copy.
   let url = r.datasheet_url || "";
   // advancedenergy.com support / policy pages and the EOL database (buildAeSiteDocs.js):
   // not product datasheets — no "series product page" link, PDF only when it is one.
@@ -272,7 +272,7 @@ export function aeMilvusRowToSearchResult(r) {
     title: `${docName}${where ? ` — ${where}` : ""}`,
     docName,
     where,
-    // Product (series) page — shown next to the PDF. A bare site root (SEI has no
+    // Product (series) page — shown next to the PDF. A bare site root (AE has no
     // per-series page URL) is not a product page.
     productUrl: siteRow || isSiteRoot(r.product_url) ? "" : r.product_url || "",
     url,
@@ -293,7 +293,7 @@ export function aeMilvusRowToSearchResult(r) {
 
 // Spec values with units in a question ("10 µF", "3%", "440 V"). A value after
 // "below / under / max of / at least …" is a bound, not an exact cell value.
-// Units a Littelfuse question may state: V / kV / mV, A / mA / kA, W / kW, J, Hz…GHz,
+// Units a Advanced Energy question may state: V / kV / mV, A / mA / kA, W / kW, J, Hz…GHz,
 // Ω / mΩ / kΩ (RDS(on), shunts), µF…pF, µH / mH (inductors), °C (temperature), %.
 const SPEC_VALUE_RE = /(\d+(?:\.\d+)?)\s*(µf|μf|uf|mfd|microfarads?|nf|pf|%|kv|mv|v(?:ac|dc|rms)?|volts?|ka|ma|a|amps?|kw|mw|w|watts?|ghz|mhz|khz|hz|mΩ|kΩ|mohms?|kohms?|ohms?|Ω|mh|µh|μh|uh|nh|j|joules?|°c|degc)(?![a-z])/gi;
 const BOUND_BEFORE_RE = /(below|under|less\s+than|lower\s+than|smaller\s+than|at\s+most|up\s+to|not\s+exceeding|no\s+more\s+than|max(?:imum)?\s+of|above|over|more\s+than|greater\s+than|higher\s+than|at\s+least|min(?:imum)?\s+of|<=?|≤|>=?|≥)\s*$/i;
@@ -383,8 +383,8 @@ function bestMatchingRow(text = "", values = [], bounds = []) {
   return best;
 }
 
-// Littelfuse product types: query words → datasheet file-name pattern.
-const LF_PRODUCT_TYPES = [
+// Advanced Energy product types: query words → datasheet file-name pattern.
+const AE_PRODUCT_TYPES = [
   // Specific families first (checked before the generic relay / switch words).
   [/\bsurge\s+protective\s+devices?\b|\bspds?\b|\bsurge\s+protection\s+devices?\b/i, /spd|surge-protect/],
   [/\bthermistors?\b|\btemperature[-\s]+(?:sensors?|probes?)\b|\bthermistor\s+probes?\b|\brtds?\b/i, /thermistor|probe|rtd|temperature-sensor/],
@@ -423,16 +423,16 @@ const LF_PRODUCT_TYPES = [
 ];
 
 /** File-name pattern of the product type a question names, or null. */
-export function lfProductTypePattern(query = "") {
-  const hit = LF_PRODUCT_TYPES.find(([rx]) => rx.test(String(query)));
+export function aeProductTypePattern(query = "") {
+  const hit = AE_PRODUCT_TYPES.find(([rx]) => rx.test(String(query)));
   return hit ? hit[1] : null;
 }
-const QUALIFIER_STOP = new Set(["recommend", "suggest", "need", "with", "between", "least", "maximum", "minimum", "voltage", "current", "rating", "rated", "terminals", "input", "output", "number", "littelfuse", "series", "type", "that", "have", "which", "what", "from", "than", "more"]);
+const QUALIFIER_STOP = new Set(["recommend", "suggest", "need", "with", "between", "least", "maximum", "minimum", "voltage", "current", "rating", "rated", "terminals", "input", "output", "number", "ae", "series", "type", "that", "have", "which", "what", "from", "than", "more"]);
 
 /** Datasheets of the product type the question names (≤ 50), narrowed by its other words. */
-export function lfProductTypeDocs(query = "") {
+export function aeProductTypeDocs(query = "") {
   const q = String(query);
-  const hit = LF_PRODUCT_TYPES.find(([rx]) => rx.test(q));
+  const hit = AE_PRODUCT_TYPES.find(([rx]) => rx.test(q));
   if (!hit) return [];
   const docs = aeDocumentIndex().filter((d) => d.sha256 && hit[1].test(String(d.localPdfStem || "").toLowerCase()));
   if (!docs.length) return [];

@@ -12,7 +12,7 @@ const safeLabel = (s) => String(s || "").replace(/[[\]]/g, "").replace(/\s+/g, "
 
 /**
  * Website page of the part the user asked about (profiles with partPageUrl,
- * e.g. SEI seielect.com/?stockcheck=PART). Orderable part numbers only — a bare
+ * e.g. AE advancedenergy.com/?stockcheck=PART). Orderable part numbers only — a bare
  * series ("RMCF") has no page URL on the site.
  */
 export function partPageLinks(partNumber = "", profile = currentRagProfile()) {

@@ -12,27 +12,27 @@ const off = (v) => /^(0|false|off|no)$/i.test(String(v ?? "").trim());
 
 /**
  * Startup warm-up (called once by server/index.js after listen):
- * - document index from Milvus when the crawler mapping file is not deployed (or AE_DOC_INDEX=milvus)
+ * - document index from Milvus when the crawler mapping file is not deployed (or Miller_DOC_INDEX=milvus)
  * - one real Milvus search so the first user question does not pay the model loading (MILLER_MILVUS_WARMUP=0 disables)
  */
 export async function warmUp(env = process.env) {
   const profile = RAG_PROFILES.miller;
   try {
-    const { warmAeDocumentIndex } = await import("./intent/millerConversation.js");
-    const force = /^milvus$/i.test(String(env.AE_DOC_INDEX || "").trim());
+    const { warmMillerDocumentIndex } = await import("./intent/millerConversation.js");
+    const force = /^milvus$/i.test(String(env.MILLER_DOC_INDEX || "").trim());
     let hasMapping = false;
     try {
       hasMapping = fs.statSync(profile.mappingPath).isFile();
     } catch {}
-    if (force || !hasMapping) await warmAeDocumentIndex(profile);
+    if (force || !hasMapping) await warmMillerDocumentIndex(profile);
   } catch (err) {
     console.warn("[Miller doc index] warm-up failed:", err?.message || err);
   }
   if (off(env.MILLER_MILVUS_WARMUP ?? "1")) return;
   const t0 = Date.now();
   try {
-    const { searchAeDatasheetsMilvus } = await import("./rag/millerMilvusRag.js");
-    const out = await searchAeDatasheetsMilvus("MML011 noise figure", { topK: 2, timeoutMs: 120_000 });
+    const { searchMillerDatasheetsMilvus } = await import("./rag/millerMilvusRag.js");
+    const out = await searchMillerDatasheetsMilvus("MML011 noise figure", { topK: 2, timeoutMs: 120_000 });
     console.log(`[Miller RAG] warm-up done in ${Date.now() - t0} ms (${out?.rows?.length || 0} rows${out?.error ? `, ${out.error}` : ""})`);
   } catch (err) {
     console.warn("[Miller RAG] warm-up failed:", err?.message || err);

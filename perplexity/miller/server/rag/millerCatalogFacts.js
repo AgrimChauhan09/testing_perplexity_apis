@@ -1,7 +1,7 @@
 /**
- * Catalogue facts for datasheet-RAG turns (SEI first; generic over the RAG profile).
+ * Catalogue facts for datasheet-RAG turns (MILLER first; generic over the RAG profile).
  *
- * Test failures this fixes (SEI eval, 2026-11-25):
+ * Test failures this fixes (MILLER eval, 2026-11-25):
  *  - "What is the FB series?" → "a resistor network" and "MPC = 1 nH–10 µH": FB (ferrite
  *    beads) and MPC (power inductors) are NOT in the indexed documents (134 resistor /
  *    varistor / MLCC specification sheets), so retrieval returned unrelated resistor
@@ -14,14 +14,14 @@
  *  - "What product categories …": the indexed catalogue (families → technologies →
  *    series), instead of a list the writer padded with "not explicitly listed" rows.
  */
-import { aeDocumentIndex, aeDocumentsForModel, aeModelMentions } from "../intent/millerConversation.js";
+import { millerDocumentIndex, millerDocumentsForModel, millerModelMentions } from "../intent/millerConversation.js";
 import { currentRagProfile } from "../config/ragProfile.js";
 
 const keyOf = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 // Words that look like codes but are not product names.
 const NOT_A_SERIES = new Set(
-  "sei smd smt tht rohs reach aec q200 pcb esd emi dc ac ic usa iso jis iec mil the and for rf led tcr pdf faq ppm".split(" ")
+  "miller smd smt tht rohs reach aec q200 pcb esd emi dc ac ic usa iso jis iec mil the and for rf led tcr pdf faq ppm".split(" ")
 );
 
 /** Series / part names the question is about: classifier products, "XX series", model tokens. */
@@ -33,7 +33,7 @@ function namedProducts(question = "", intent = null) {
   };
   for (const p of intent?.products || []) add(p);
   for (const m of String(question).matchAll(/\b([A-Z][A-Z0-9/-]{1,11})\s+(?:series|family|product line|ferrite|inductors?|resistors?|varistors?|capacitors?)\b/g)) add(m[1]);
-  for (const m of aeModelMentions(question)) add(m);
+  for (const m of millerModelMentions(question)) add(m);
   return out.filter((p) => !NOT_A_SERIES.has(keyOf(p)) && !PACKAGE_RE.test(p) && keyOf(p).length >= 2);
 }
 
@@ -53,9 +53,9 @@ function identityLine(name, doc) {
 }
 
 const OVERVIEW_RE =
-  /\b(product (?:categor\w*|types?|range|portfolio|lines?|families|search page)|what (?:types?|kinds?) of (?:products?|components?|parts?)|what (?:does|do) (?:stackpole|sei|you|they) (?:make|manufacture|offer|sell|produce)|which (?:components?|products?) (?:does|do) (?:stackpole|sei))\b/i;
+  /\b(product (?:categor\w*|types?|range|portfolio|lines?|families|search page)|what (?:types?|kinds?) of (?:products?|components?|parts?)|what (?:does|do) (?:miller|miller|you|they) (?:make|manufacture|offer|sell|produce)|which (?:components?|products?) (?:does|do) (?:miller|miller))\b/i;
 const CONTACT_RE =
-  /\b(contact|phone|telephone|call|e-?mail|address|headquarter\w*|office|reach (?:out|you|them|sei|stackpole)|samples?|customer service|sales (?:team|rep\w*)|support team)\b/i;
+  /\b(contact|phone|telephone|call|e-?mail|address|headquarter\w*|office|reach (?:out|you|them|miller|miller)|samples?|customer service|sales (?:team|rep\w*)|support team)\b/i;
 
 /** Indexed catalogue grouped by family / technology, with series names. */
 function catalogueOverview(docs) {
@@ -85,16 +85,16 @@ function catalogueOverview(docs) {
  */
 export function buildCatalogFacts({ question = "", intent = null, profile = currentRagProfile() } = {}) {
   const out = { block: "", unknownReply: "", unknown: [], known: [] };
-  // Opt-in per profile (SEI): its 134 documents are the whole indexed catalogue.
+  // Opt-in per profile (MILLER): its 134 documents are the whole indexed catalogue.
   if (!profile.unknownSeriesGuard && !profile.companyFacts) return out;
-  const docs = aeDocumentIndex(profile);
+  const docs = millerDocumentIndex(profile);
   if (!docs.length) return out;
   const lines = [];
 
   // 1) identity of every named series / part (or that it is not indexed)
   const identities = [];
   for (const name of namedProducts(question, intent)) {
-    const found = aeDocumentsForModel(name).docs;
+    const found = millerDocumentsForModel(name).docs;
     if (found.length) {
       out.known.push(name);
       identities.push(identityLine(name, found[0]));

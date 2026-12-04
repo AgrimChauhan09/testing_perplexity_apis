@@ -1,5 +1,5 @@
 /**
- * Advanced Energy chat turns that must NOT go through retrieval + LLM synthesis:
+ * Miller MMIC chat turns that must NOT go through retrieval + LLM synthesis:
  *
  *   - greetings / thanks / small talk → short reply, no search, no sources
  *   - document requests ("give me the datasheet for this as evidence",
@@ -40,7 +40,7 @@ const TYPE_ORDER = Object.keys(TYPE_LABEL);
 const mdUrl = (u) => String(u || "").replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/ /g, "%20");
 const typeKey = (t) => keyOf(t || "DataSheet") || "datasheet";
 
-// Per RAG profile (AE, Miller …): { docs, mtime }.
+// Per RAG profile (Miller, Miller …): { docs, mtime }.
 const docIndexes = new Map();
 
 /** Crawler-mapping-shaped rows → indexed documents (model keys, series keys, file-stem keys). */
@@ -62,13 +62,13 @@ function indexMappingRows(rows = []) {
         // ("MM5002-R", "MML011Q3B"), and it may be letters-only after the digits.
         if (r.partNumber) keys.add(keyOf(r.partNumber));
         const seriesKey = keyOf(r.series);
-        // SEI: digit-less catalogue series ("RMCF", "CSR", "RV") and every series a
+        // MILLER: digit-less catalogue series ("RMCF", "CSR", "RV") and every series a
         // shared PDF covers; a part number is the series + size code (RMCF0603).
         const seriesKeys = Array.isArray(r.allSeries) ? [...new Set(r.allSeries.map(keyOf).filter((k) => k.length >= 2))] : [];
-        // Series named in the PDF file itself ("SEI-RMCF_RMCP" → rmcf, rmcp) win ties
+        // Series named in the PDF file itself ("MILLER-RMCF_RMCP" → rmcf, rmcp) win ties
         // over documents merely listed under the series (engineering kits).
         const stemKeys = new Set(String(r.localPdfStem || "").split(/[-_\s]+/).map(keyOf).filter(Boolean));
-        // A bare site root (SEI mapping has no per-series page) is not a product page.
+        // A bare site root (MILLER mapping has no per-series page) is not a product page.
         let productUrl = r.productUrl;
         try {
           if (productUrl && /^\/?$/.test(new URL(productUrl).pathname)) productUrl = "";
@@ -100,7 +100,7 @@ function milvusRowsToMappingRows(list = []) {
 }
 
 /** Load (or refresh) the Milvus-built document index for a profile; resolves to its docs. */
-export function warmAeDocumentIndex(profile = currentRagProfile()) {
+export function warmMillerDocumentIndex(profile = currentRagProfile()) {
   const cur = milvusDocIndexes.get(profile.id) || { docs: null, loading: null, at: 0 };
   if (cur.loading) return cur.loading;
   if (cur.docs && Date.now() - cur.at < MILVUS_DOC_INDEX_TTL_MS) return Promise.resolve(cur.docs);
@@ -121,21 +121,21 @@ export function warmAeDocumentIndex(profile = currentRagProfile()) {
   return loading;
 }
 
-// AE_DOC_INDEX=milvus: use the Milvus-built index even when the mapping file exists
+// Miller_DOC_INDEX=milvus: use the Milvus-built index even when the mapping file exists
 // (run locally exactly like the deploy).
-const forceMilvusIndex = () => /^milvus$/i.test(String(process.env.AE_DOC_INDEX || "").trim());
+const forceMilvusIndex = () => /^milvus$/i.test(String(process.env.MILLER_DOC_INDEX || "").trim());
 
 function milvusDocIndex(profile) {
   const cur = milvusDocIndexes.get(profile.id);
-  if (!cur?.docs || Date.now() - (cur.at || 0) >= MILVUS_DOC_INDEX_TTL_MS) warmAeDocumentIndex(profile);
+  if (!cur?.docs || Date.now() - (cur.at || 0) >= MILVUS_DOC_INDEX_TTL_MS) warmMillerDocumentIndex(profile);
   return cur?.docs || [];
 }
 
 /**
  * Documents with the model keys each one covers: from the crawler mapping file when
- * it exists (reloaded when it changes), else from Milvus (warmAeDocumentIndex at start-up).
+ * it exists (reloaded when it changes), else from Milvus (warmMillerDocumentIndex at start-up).
  */
-export function aeDocumentIndex(profile = currentRagProfile()) {
+export function millerDocumentIndex(profile = currentRagProfile()) {
   if (forceMilvusIndex()) return milvusDocIndex(profile);
   const cached = docIndexes.get(profile.id) || { docs: null, mtime: 0 };
   let mtime = 0;
@@ -164,7 +164,7 @@ const NOT_MODEL = /^(iec|en|ul|csa|mil|vita|iso|cispr|fcc|rs|usb|pmbus|awg|ip|cl
 const NOT_MODEL_WORD = /^(of|is|for|the|and|to|in|on|at|with|vs|or|from|than|about|under|over|between|by|per|its|it|a|an|has|have|are|was|be|up|max|min|typ|voltage|volts?|current|capacitance|tolerance|power|rating|rated|resistance|temperature|temp|frequency|energy|inductance|input|output|value|quantity|qty)\s+\d/i;
 
 /** Model / series tokens in a text: "CSV2000BP-3", "LCM 300", "MINT1275". */
-export function aeModelMentions(text = "", { strictSpaced = false } = {}) {
+export function millerModelMentions(text = "", { strictSpaced = false } = {}) {
   const out = [];
   const at = new Map();
   for (const m of String(text).matchAll(MODEL_RE)) {
@@ -172,7 +172,7 @@ export function aeModelMentions(text = "", { strictSpaced = false } = {}) {
     if (NOT_MODEL.test(raw) || NOT_MODEL_WORD.test(raw)) continue;
     // Assistant prose: "fits 12-24 V", "uses 6" are words + values. A spaced model
     // name there is written with a capital ("LCM 300", "Trek 20/20C").
-    // Non-AE catalogues have no spaced model names: "covers 45", "link 60" are prose.
+    // Non-Miller catalogues have no spaced model names: "covers 45", "link 60" are prose.
     if ((strictSpaced || true) && /^[a-z]+\s/.test(raw)) continue;
     if (!out.includes(raw)) {
       out.push(raw);
@@ -180,11 +180,11 @@ export function aeModelMentions(text = "", { strictSpaced = false } = {}) {
     }
   }
   // Digit-less catalogue series written in capitals ("CSR", "RMCF", "RV") —
-  // only for profiles whose mapping lists them (SEI); AE / Miller unchanged.
+  // only for profiles whose mapping lists them (MILLER); Miller / Miller unchanged.
   const series = catalogueSeriesKeys();
   if (series.size) {
-    // Littelfuse product names without digits are often long and hyphenated
-    // ("HD-BATTERY-COMBINER", "hd-battery-combiner"); SEI keeps short capitals.
+    // Miller MMIC product names without digits are often long and hyphenated
+    // ("HD-BATTERY-COMBINER", "hd-battery-combiner"); MILLER keeps short capitals.
     const SERIES_RE = (/\b[A-Z][A-Z-]{1,9}\b/g);
     for (const m of String(text).matchAll(SERIES_RE)) {
       const raw = m[0];
@@ -199,7 +199,7 @@ export function aeModelMentions(text = "", { strictSpaced = false } = {}) {
 
 const seriesKeyCache = new Map();
 function catalogueSeriesKeys(profile = currentRagProfile()) {
-  const docs = aeDocumentIndex(profile);
+  const docs = millerDocumentIndex(profile);
   const hit = seriesKeyCache.get(profile.id);
   if (hit && hit.docs === docs) return hit.keys;
   const keys = new Set(docs.flatMap((d) => d.seriesKeys || []));
@@ -212,13 +212,13 @@ function catalogueSeriesKeys(profile = currentRagProfile()) {
  * of the asked model (CSV2000BP-3 → "csv2000", not "csv1300"), or that start
  * with the asked series ("LCM300" → "lcm300"). Exact series names match too.
  */
-export function aeDocumentsForModel(model = "") {
+export function millerDocumentsForModel(model = "") {
   const want = keyOf(model);
   // 2 characters only for an exact catalogue series ("RV", "TR"); scored below.
   if (want.length < 2) return { match: "", docs: [] };
   let best = 0;
   const scored = [];
-  for (const d of aeDocumentIndex()) {
+  for (const d of millerDocumentIndex()) {
     let score = 0;
     for (const k of d.keys) {
       if (want === k) score = Math.max(score, k.length + 100);
@@ -242,7 +242,7 @@ export function aeDocumentsForModel(model = "") {
   // series name or document title text; a title match brings the whole series' documents.
   if (!scored.length && want.length >= 5) {
     const strip = (s) => keyOf(String(s || "").replace(/\b(?:series|pyrometers?|products?|family|data\s*sheet|datasheet)\b/gi, ""));
-    const docs = aeDocumentIndex();
+    const docs = millerDocumentIndex();
     let top = 0;
     const named = [];
     for (const d of docs) {
@@ -284,15 +284,15 @@ const SPEC_RE =
 // about …") need the documents' content — RAG, not the bare link reply.
 const DOC_CONTENT_RE =
   /\bwhat\s+(?:kind\s+of\s+|type\s+of\s+)?(?:documentation|documents?|information|info|manuals?|resources?|literature)\b|\bwhat\s+(?:does|do|did)\b[^?]{0,80}\b(?:cover|say|contain|include|describe|explain|state|tell)\b|\bwhat(?:'s|\s+is|\s+are)\s+in\b|\b(?:summari[sz]e|overview\s+of|contents?\s+of|table\s+of\s+contents)\b|\b(?:documentation|documents?|manuals?)\s+(?:is|are)?\s*(?:available|exist)|\bwhich\s+(?:documents?|sections?|manuals?)\b/i;
-function isAeDocumentContentQuestion(text = "") {
+function isMillerDocumentContentQuestion(text = "") {
   return DOC_CONTENT_RE.test(String(text || ""));
 }
 
-function isAeDocumentRequest(text = "") {
+function isMillerDocumentRequest(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 220) return false;
   if (!DOC_WORD_RE.test(q)) return false;
-  if (isAeDocumentContentQuestion(q)) return false;
+  if (isMillerDocumentContentQuestion(q)) return false;
   if (SPEC_RE.test(q)) return false;
   return ASK_RE.test(q) || q.split(/\s+/).length <= 6;
 }
@@ -307,14 +307,14 @@ const messageText = (m) =>
  * mention wins, else the first mention found.
  */
 export function resolveThreadModel(userQuery = "", messages = [], { accept = null } = {}) {
-  const candidates = [...aeModelMentions(userQuery)];
+  const candidates = [...millerModelMentions(userQuery)];
   if (candidates.length && !accept) return candidates[0];
   const prior = Array.isArray(messages) ? messages.slice(0, -1) : [];
   for (const role of ["user", "assistant"]) {
     for (let i = prior.length - 1; i >= 0; i--) {
       const m = prior[i];
       if (m?.role !== role) continue;
-      const found = aeModelMentions(messageText(m).replace(/\n(?:#{1,3}\s*)?(?:Official sources|Related questions|Sources)\s*\n[\s\S]*$/i, ""), {
+      const found = millerModelMentions(messageText(m).replace(/\n(?:#{1,3}\s*)?(?:Official sources|Related questions|Sources)\s*\n[\s\S]*$/i, ""), {
         strictSpaced: role === "assistant",
       });
       if (!accept && found.length) return found[0];
@@ -336,9 +336,9 @@ function wantedTypes(q) {
   return t;
 }
 
-function buildAeDocumentAnswer(userQuery = "", messages = [], modelOverride = "") {
+function buildMillerDocumentAnswer(userQuery = "", messages = [], modelOverride = "") {
   const P = currentRagProfile();
-  // Littelfuse: skip thread mentions without an indexed document ("SAE J560" in prose)
+  // Miller MMIC: skip thread mentions without an indexed document ("SAE J560" in prose)
   // and, for "this part", fall back to the previous answer's cited datasheets.
   const model =
     String(modelOverride || "").trim() ||
@@ -349,7 +349,7 @@ function buildAeDocumentAnswer(userQuery = "", messages = [], modelOverride = ""
       `Send the model or series name (for example ${P.exampleModelsLong}) and I will share the official datasheet and related documents.`
     );
   }
-  const { docs: found } = aeDocumentsForModel(model);
+  const { docs: found } = millerDocumentsForModel(model);
   if (!found.length) {
     return (
       `I could not find an official ${P.brand} document for **${model}** in the indexed library. ` +
@@ -401,28 +401,28 @@ const DISMISS_RE =
 const TECH_WORD_RE =
   /\b(voltage|current|power|watt|efficien|ripple|spec|datasheet|pin|connector|fault|error|alarm|led|temperature|isolation|output|input|compare|series|model|supply|module|gain|noise|frequency|ghz|mhz|amplifier|mmic|lna|switch|attenuator|mixer|filter|phase)\b/i;
 
-function isAeFarewellOrDismissal(text = "") {
+function isMillerFarewellOrDismissal(text = "") {
   const q = String(text || "").trim();
   if (!q || q.length > 90) return false;
-  if (aeModelMentions(q).length || TECH_WORD_RE.test(q)) return false;
+  if (millerModelMentions(q).length || TECH_WORD_RE.test(q)) return false;
   return FAREWELL_RE.test(q) || DISMISS_RE.test(q);
 }
 
-// Obvious non-AE requests (the LLM classifier catches the rest).
+// Obvious non-Miller requests (the LLM classifier catches the rest).
 const OUT_OF_SCOPE_RE =
   /\b(weather|cricket|football|movie|song|lyrics|joke|poem|recipe|horoscope|stock market|bitcoin|crypto|girlfriend|boyfriend|homework|write (?:me )?(?:a|an) (?:essay|story|poem)|who (?:is|was) the (?:president|prime minister))\b/i;
 function isObviousOutOfScope(text = "") {
   const q = String(text || "").trim();
-  return Boolean(q) && !aeModelMentions(q).length && !TECH_WORD_RE.test(q) && OUT_OF_SCOPE_RE.test(q);
+  return Boolean(q) && !millerModelMentions(q).length && !TECH_WORD_RE.test(q) && OUT_OF_SCOPE_RE.test(q);
 }
 
 // Reply texts per RAG profile (brand, product scope, example models).
 const farewellReply = (P = currentRagProfile()) => `No problem! If you need anything about ${P.brand} products later, just ask.`;
 const outOfScopeReply = (P = currentRagProfile()) =>
   `I can only help with ${P.brand} products and technical support: specifications, datasheets, pinouts, comparisons and troubleshooting for ${P.shortBrand} ${P.productScope}. What would you like to know about them?`;
-const AE_FAREWELL_REPLY = farewellReply();
-const AE_OUT_OF_SCOPE_REPLY = outOfScopeReply();
-function aeClarificationReply(question = "") {
+const MILLER_FAREWELL_REPLY = farewellReply();
+const MILLER_OUT_OF_SCOPE_REPLY = outOfScopeReply();
+function millerClarificationReply(question = "") {
   const q = String(question || "").trim();
   const P = currentRagProfile();
   return q || `Which ${P.brand} model or series is this about? Please share the model name (for example ${P.exampleModels}).`;
@@ -434,7 +434,7 @@ const greetingReply = (P = currentRagProfile()) =>
 const thanksReply = (P = currentRagProfile()) => `You're welcome! Let me know if you need anything else about ${P.brand} products.`;
 const smallTalkReply = (P = currentRagProfile()) => `I'm here to help with ${P.brand} products: ${P.productScope}. What would you like to know?`;
 
-function isLfResourceQuestion(q = "") {
+function isMillerResourceQuestion(q = "") {
   return false;
 }
 
@@ -445,7 +445,7 @@ const AFFIRMATION_RE =
 /**
  * "yes" / "ok" right after the assistant asked a clarifying question is the answer to
  * that question, not a thank-you: "What hours does support run (24x5)?" → "Are you
- * asking about AE's hours or what 24x5 means?" → "yes" got "You're welcome!".
+ * asking about Miller's hours or what 24x5 means?" → "yes" got "You're welcome!".
  * Returns the question the user originally asked (to answer in full), else "".
  */
 export function questionConfirmedByAffirmation(userQuery = "", messages = []) {
@@ -468,22 +468,22 @@ export function questionConfirmedByAffirmation(userQuery = "", messages = []) {
   return "";
 }
 
-export function classifyAeUserTurn(userQuery = "", messages = []) {
+export function classifyMillerUserTurn(userQuery = "", messages = []) {
   const q = String(userQuery || "").trim();
   if (isConversationalGreeting(q)) return { kind: "greeting", reply: greetingReply(), skipRetrieval: true };
-  if (isAeFarewellOrDismissal(q)) return { kind: "farewell", reply: farewellReply(), skipRetrieval: true };
+  if (isMillerFarewellOrDismissal(q)) return { kind: "farewell", reply: farewellReply(), skipRetrieval: true };
   if (isPureConversationalAcknowledgement(q)) return { kind: "acknowledgement", reply: thanksReply(), skipRetrieval: true };
   if (isObviousOutOfScope(q)) return { kind: "out_of_scope", reply: outOfScopeReply(), skipRetrieval: true };
-  if (isAeDocumentRequest(q) && !isLfResourceQuestion(q)) return { kind: "document_request", reply: buildAeDocumentAnswer(q, messages), skipRetrieval: true };
+  if (isMillerDocumentRequest(q) && !isMillerResourceQuestion(q)) return { kind: "document_request", reply: buildMillerDocumentAnswer(q, messages), skipRetrieval: true };
   if (isConversationalSmallTalk(q)) return { kind: "small_talk", reply: smallTalkReply(), skipRetrieval: true };
   return { kind: "none", skipRetrieval: false };
 }
 
 /**
- * Stage-3 routing for an LLM-classified turn (aeIntentClassifier.js). Returns a
+ * Stage-3 routing for an LLM-classified turn (millerIntentClassifier.js). Returns a
  * direct reply for turns that must not run retrieval, else null (→ RAG).
  */
-export function routeAeIntent(intent, userQuery = "", messages = []) {
+export function routeMillerIntent(intent, userQuery = "", messages = []) {
   if (!intent) return null;
   switch (intent.intent) {
     case "conversational":
@@ -504,14 +504,14 @@ export function routeAeIntent(intent, userQuery = "", messages = []) {
         const lastText = messageText(lastBot).trim();
         if (lastText && lastText.length < 400 && /\?\s*$/.test(lastText)) return null;
       }
-      return { kind: "clarification", reply: aeClarificationReply(intent.clarificationQuestion) };
+      return { kind: "clarification", reply: millerClarificationReply(intent.clarificationQuestion) };
     case "datasheet":
       // Only an actual document request ("datasheet / PDF / manual …") gets the link reply;
       // "which LNA covers 45–90 GHz" classified as datasheet goes to RAG instead.
       if (!DOC_WORD_RE.test(String(userQuery || ""))) return null;
-      if (isLfResourceQuestion(userQuery)) return null;
-      if (isAeDocumentContentQuestion(userQuery)) return null;
-      return { kind: "document_request", reply: buildAeDocumentAnswer(userQuery, messages, intent.products?.[0] || "") };
+      if (isMillerResourceQuestion(userQuery)) return null;
+      if (isMillerDocumentContentQuestion(userQuery)) return null;
+      return { kind: "document_request", reply: buildMillerDocumentAnswer(userQuery, messages, intent.products?.[0] || "") };
     default:
       return null;
   }
@@ -522,7 +522,7 @@ export function routeAeIntent(intent, userQuery = "", messages = []) {
  * chunk). The writer must not answer from memory — "3.3 V because the suffix
  * is -3" was exactly that. Say so, and hand over the official documents.
  */
-export function buildAeNoEvidenceReply(model = "", { timedOut = false } = {}) {
+export function buildMillerNoEvidenceReply(model = "", { timedOut = false } = {}) {
   const name = String(model || "").trim();
   const P = currentRagProfile();
   const why = timedOut
@@ -532,7 +532,7 @@ export function buildAeNoEvidenceReply(model = "", { timedOut = false } = {}) {
     `${why}${name ? ` for **${name}**` : ""}, so I will not quote a specification without evidence.` +
       (timedOut ? " Please ask again in a moment." : " Please check the model name or rephrase the question."),
   ];
-  const { docs: found } = name ? aeDocumentsForModel(name) : { docs: [] };
+  const { docs: found } = name ? millerDocumentsForModel(name) : { docs: [] };
   if (found.length) {
     out.push("", "Official documents for this product:");
     for (const d of found.slice(0, 4)) {
