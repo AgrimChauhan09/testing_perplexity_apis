@@ -5,7 +5,7 @@ import {
   normalizeRochesterPriceTiers,
 } from "../catalog/rochesterCatalogFilters.js";
 import { fetchRochesterCatalogProducts } from "../catalog/rochesterCatalog.js";
-import { normalizePartKey } from "../../../server/partNumbers.js";
+import { normalizePartKey } from "../shared/partNumbers.js";
 
 /** Guest API tierUnitPrice matches the rocelec.com pricing table; prefer over scraped live tiers. */
 export function pickAuthoritativePriceTiers(product = {}) {

@@ -98,7 +98,7 @@ function bm25Scores(s, query) {
 async function vectorScores(s, query) {
   if (!s.vectors) return null;
   try {
-    const { getEmbedding } = await import("../../../server/index.js");
+    const { getEmbedding } = await import("./rochesterEmbedding.js");
     const qv = await getEmbedding(query);
     const N = s.chunks.length;
     const out = new Float64Array(N);

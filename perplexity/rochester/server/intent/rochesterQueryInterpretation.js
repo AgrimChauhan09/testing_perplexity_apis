@@ -11,7 +11,7 @@
  * Perplexity Search replaces Tavily for informational turns in both modes.
  */
 import { classifyRetrievalQuery } from "../../pipeline/src/rag/retrieval/queryRouter.js";
-import { extractPartCandidates, extractRequestedCatalogPart, normalizePartKey } from "../../../server/partNumbers.js";
+import { extractPartCandidates, extractRequestedCatalogPart, normalizePartKey } from "../shared/partNumbers.js";
 import {
   isPriorProductListFollowUp,
   isProcurementQuantityFollowUp,
@@ -21,13 +21,13 @@ import {
 import { isRochesterCatalogLookupQuery } from "../answer/rochesterDeterministicAnswers.js";
 import { isRochesterParametricEngineeringQuery } from "../prompts/rochesterPrompt.js";
 import { buildMergedParametricUserQuery } from "./rochesterQueryConstraints.js";
-import { sliceMessagesForActiveTopicWindow } from "../../../server/conversationContext.js";
-import { pendingCommerceQuantityAwaitingMpn } from "../../../server/conversationEntities.js";
+import { sliceMessagesForActiveTopicWindow } from "../shared/conversationContext.js";
+import { pendingCommerceQuantityAwaitingMpn } from "../shared/conversationEntities.js";
 import { getRochesterLlmIntent } from "./rochesterIntentClassifier.js";
 import {
   collectRecommendedMpnsFromThread,
   isCompareClosestMatchesQuery,
-} from "../../../server/conversationEntities.js";
+} from "../shared/conversationEntities.js";
 import { isRochesterPolicyOnlyTurn } from "../rag/rochesterPolicyEvidence.js";
 import { productListCountFromQuery } from "../commerce/rochesterCommerceIntent.js";
 import { isSourcingDocumentationFollowUp } from "./rochesterClaimContext.js";

@@ -2,13 +2,13 @@ import {
   buildSynthesisRequestHeaders,
   normalizeOpenAiChatCompletionsPayload,
   resolveRochesterSynthesisConfig,
-} from "../../../server/llmProviderConfig.js";
+} from "../shared/llmProviderConfig.js";
 import {
   sliceMessagesForActiveTopicWindow,
   resolveActiveTopicPart,
-} from "../../../server/conversationContext.js";
-import { extractRequestedCatalogPart } from "../../../server/partNumbers.js";
-import { resolveActivePartForFollowUp } from "../../../server/conversationEntityResolve.js";
+} from "../shared/conversationContext.js";
+import { extractRequestedCatalogPart } from "../shared/partNumbers.js";
+import { resolveActivePartForFollowUp } from "../shared/conversationEntityResolve.js";
 import { formatProductMemoryForSynthesis, buildRochesterProductMemory } from "../intent/rochesterProductMemory.js";
 import { rochesterQueryRequestsCommerce, isRochesterParametricEngineeringQuery } from "../prompts/rochesterPrompt.js";
 import {

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   resolveActiveTopicPart,
   sliceMessagesForActiveTopic,
-} from "../../server/conversationContext.js";
+} from "../server/shared/conversationContext.js";
 import { resolveCommerceToolPartNumber } from "../server/commerce/rochesterCommerceTools.js";
 
 const threadAfterTopicSwitch = [

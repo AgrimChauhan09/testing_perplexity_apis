@@ -3,7 +3,7 @@
  * for greetings, acknowledgements, small talk, and explicit topic switches.
  */
 
-import { extractPartCandidates } from "../../../server/partNumbers.js";
+import { extractPartCandidates } from "../shared/partNumbers.js";
 import {
   buildUnderspecifiedComparisonReply,
   collectRecommendedMpnsFromThread,
@@ -12,8 +12,8 @@ import {
   isComparisonSummaryRequest,
   parseRequestedUnitCount,
   resolveComparisonPairFromThread,
-} from "../../../server/conversationEntities.js";
-import { normalizePartKey } from "../../../server/partNumbers.js";
+} from "../shared/conversationEntities.js";
+import { normalizePartKey } from "../shared/partNumbers.js";
 
 function stripRelatedQuestionsSection(content = "") {
   return String(content).replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();

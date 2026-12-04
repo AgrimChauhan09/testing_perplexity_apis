@@ -12,11 +12,11 @@ import {
   buildRochesterProductMemory,
 } from "../server/intent/rochesterProductMemory.js";
 import { buildRochesterPartAvailabilityAnswer } from "../server/answer/rochesterDeterministicAnswers.js";
-import { normalizePartKey } from "../../server/partNumbers.js";
-import { sanitizeDisplayMpn } from "../../server/partNumbers.js";
+import { normalizePartKey } from "../server/shared/partNumbers.js";
+import { sanitizeDisplayMpn } from "../server/shared/partNumbers.js";
 import { interpretRochesterRetrievalStrategy, interpretRochesterQueryRoute, ROCHESTER_QUERY_ROUTE } from "../server/intent/rochesterQueryInterpretation.js";
 import { buildRochesterConversationState } from "../server/intent/rochesterConversationState.js";
-import { resolveAuthoritativeListedMpnFromThread, isStandaloneTopicAnchor } from "../../server/conversationContext.js";
+import { resolveAuthoritativeListedMpnFromThread, isStandaloneTopicAnchor } from "../server/shared/conversationContext.js";
 import { parseOperatingTempMinCFromQuery } from "../server/intent/rochesterQueryConstraints.js";
 import {
   tryAnswerEngineeringConstraintFollowUp,
@@ -27,11 +27,11 @@ import {
 } from "../server/answer/rochesterDeterministicAnswers.js";
 import { buildRochesterTurnInstructions } from "../server/prompts/rochesterPrompt.js";
 import { buildPartIdentityConfirmationAnswer } from "../server/answer/rochesterDeterministicAnswers.js";
-import { isPartIdentityConfirmationFollowUp } from "../../server/conversationContext.js";
+import { isPartIdentityConfirmationFollowUp } from "../server/shared/conversationContext.js";
 import {
   pendingCommerceQuantityAwaitingMpn,
   resolveComparisonPairFromThread,
-} from "../../server/conversationEntities.js";
+} from "../server/shared/conversationEntities.js";
 import { repairRochesterPartAnswerProse } from "../server/answer/rochesterPartPresentation.js";
 
 function productMemory(part, { stock, price }) {
@@ -388,7 +388,7 @@ test("STM32L151 beats P1010 for low-power MCU parametric scoring", async () => {
 });
 
 test("STM32L151VCT6TR registry document is the STM32L15xxC datasheet (not DM00284211 = STM32L496)", async () => {
-  const { lookupTestpackPartByDocumentId } = await import("../../server/testpackDatasheetRegistry.js");
+  const { lookupTestpackPartByDocumentId } = await import("../server/shared/testpackDatasheetRegistry.js");
   assert.equal(lookupTestpackPartByDocumentId("20a905d0e6b26a8ed013906e707a8dc222f29cab0ae6ea2d3b71b17b9d4cd54b"), "STM32L151VCT6TR");
   assert.equal(lookupTestpackPartByDocumentId("en.DM00284211"), "");
 });
@@ -507,7 +507,7 @@ test("parametric MCU query seeds STM32L151VCT6TR for validation", async () => {
   assert.equal(structured.product_category, "microcontroller");
   const seen = new Set();
   const candidateParts = [];
-  const { lookupTestpackPartByDocumentId } = await import("../../server/testpackDatasheetRegistry.js");
+  const { lookupTestpackPartByDocumentId } = await import("../server/shared/testpackDatasheetRegistry.js");
   const promote = (discovered, st, s, c) => {
     if (st.product_category !== "microcontroller") return;
     const mpn = lookupTestpackPartByDocumentId("20a905d0e6b26a8ed013906e707a8dc222f29cab0ae6ea2d3b71b17b9d4cd54b") || "STM32L151VCT6TR";

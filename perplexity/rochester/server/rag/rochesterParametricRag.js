@@ -5,7 +5,7 @@
 import { categoryEvidence, evidenceIsOtherCategory, identityIsOtherCategory as identityTextIsOtherCategory, identityIsInconclusive as identityTextIsInconclusive, isMeasurementOrDocToken } from "../../pipeline/src/rag/retrieval/categoryEvidence.js";
 import { fetchRochesterCommerceSearchResults } from "../catalog/rochesterCatalog.js";
 import { parseQueryConstraints } from "../catalog/rochesterCatalogFilters.js";
-import { extractPartCandidates, isPartLikeToken, sanitizeDisplayMpn } from "../../../server/partNumbers.js";
+import { extractPartCandidates, isPartLikeToken, sanitizeDisplayMpn } from "../shared/partNumbers.js";
 import { buildSpecRichSnippet } from "../../pipeline/src/rag/retrieval/specEnrichment.js";
 import { planRochesterCommerceSearch, extractManufacturerHint } from "../commerce/rochesterCommerceIntent.js";
 import { ragSnippetChars } from "./rochesterRagSynthesis.js";
@@ -18,7 +18,7 @@ import { buildMergedParametricUserQuery, mergeConversationConstraints } from "..
 import {
   lookupTestpackPartByDocumentId,
   lookupTestpackDatasheetUrl,
-} from "../../../server/testpackDatasheetRegistry.js";
+} from "../shared/testpackDatasheetRegistry.js";
 import {
   formatValidationForSnippet,
   qualificationTier,
@@ -172,7 +172,7 @@ function identityIsOtherCategory(entry = {}, identityByDoc = new Map(), structur
 const CATALOG_TIMEOUT_MS =Number(process.env.RAG_PARAMETRIC_CATALOG_MS || 8000);
 
 async function createPerplexityRagEmbedder() {
-  const { getEmbedding } = await import("../../../server/index.js");
+  const { getEmbedding } = await import("./rochesterEmbedding.js");
   const model = process.env.RAG_EMBEDDING_MODEL || "Xenova/all-MiniLM-L6-v2";
   const queryVectors = new Map();
   const embedQuery = (text) => {

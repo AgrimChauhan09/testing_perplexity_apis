@@ -8,7 +8,7 @@ import {
   extractPartCandidates,
   extractRequestedCatalogPart,
   normalizePartKey,
-} from "../../../server/partNumbers.js";
+} from "../shared/partNumbers.js";
 import { findIndexedProductByMpn, searchIndexedKeywords } from "../catalog/rochesterCrawlIndex.js";
 
 const SPEC_RE =

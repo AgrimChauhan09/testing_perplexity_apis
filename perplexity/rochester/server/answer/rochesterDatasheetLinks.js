@@ -13,7 +13,7 @@ import {
   refineDatasheetUrlForPart,
   sanitizeCitationUrl,
 } from "./rochesterDatasheetUrl.js";
-import { lookupTestpackDatasheetUrl } from "../../../server/testpackDatasheetRegistry.js";
+import { lookupTestpackDatasheetUrl } from "../shared/testpackDatasheetRegistry.js";
 
 /** Split `…pdf#page=12` into the fetchable document URL and the viewer fragment. */
 export function splitPdfFragment(url = "") {

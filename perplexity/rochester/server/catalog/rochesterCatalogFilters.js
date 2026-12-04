@@ -8,7 +8,7 @@ import {
   diversifyCatalogByFamily,
   readCatalogField,
 } from "./rochesterCatalogExtract.js";
-import { extractPartCandidates } from "../../../server/partNumbers.js";
+import { extractPartCandidates } from "../shared/partNumbers.js";
 import { isLdoTechnologyGroup, productMatchesTaxonomy } from "./rochesterTaxonomy.js";
 export { readCatalogField };
 

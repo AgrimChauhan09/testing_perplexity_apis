@@ -15,7 +15,7 @@ import {
   normalizeOpenAiChatCompletionsPayload,
   resolveLlmApiKey,
   resolveRochesterSynthesisConfig,
-} from "../../../server/llmProviderConfig.js";
+} from "../shared/llmProviderConfig.js";
 
 const CACHE_MS = 24 * 3600 * 1000;
 const cache = new Map();

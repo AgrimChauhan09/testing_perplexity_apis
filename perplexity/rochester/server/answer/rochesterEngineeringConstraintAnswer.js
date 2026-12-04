@@ -2,10 +2,10 @@
  * Deterministic answers for engineering constraint follow-ups (e.g. "must operate at −40°C")
  * on the active recommended part — uses merged conversation constraints + RAG/catalog text.
  */
-import { sliceMessagesForActiveTopicWindow, stripRelatedQuestionsSection } from "../../../server/conversationContext.js";
+import { sliceMessagesForActiveTopicWindow, stripRelatedQuestionsSection } from "../shared/conversationContext.js";
 import { mergeConversationConstraints, parseOperatingTempMinCFromQuery } from "../intent/rochesterQueryConstraints.js";
 import { isEngineeringSpecNumericTurn } from "../intent/rochesterProductMemory.js";
-import { textMentionsPart, sanitizeDisplayMpn } from "../../../server/partNumbers.js";
+import { textMentionsPart, sanitizeDisplayMpn } from "../shared/partNumbers.js";
 import { validateRequirementsAgainstEvidence } from "../../pipeline/src/rag/retrieval/parametricValidation.js";
 
 function normalizeMinus(text = "") {

@@ -3,9 +3,9 @@
  * Re-applied on every synthesis turn so follow-ups do not drop filters.
  */
 
-import { collectUserIntroducedParts, parseOrderedProductsFromAssistantBody } from "../../../server/conversationEntities.js";
-import { pickMessageScopeForSearch, sliceMessagesForActiveTopic, isStandaloneTopicAnchor } from "../../../server/conversationContext.js";
-import { extractPartCandidates } from "../../../server/partNumbers.js";
+import { collectUserIntroducedParts, parseOrderedProductsFromAssistantBody } from "../shared/conversationEntities.js";
+import { pickMessageScopeForSearch, sliceMessagesForActiveTopic, isStandaloneTopicAnchor } from "../shared/conversationContext.js";
+import { extractPartCandidates } from "../shared/partNumbers.js";
 import { classifyRochesterIntent } from "./rochesterIntent.js";
 import { extractLastRochesterClaim } from "./rochesterClaimContext.js";
 

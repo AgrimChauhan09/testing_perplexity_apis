@@ -8,7 +8,7 @@ import {
   ensureReachableDatasheetUrls,
 } from "../server/answer/rochesterDatasheetLinks.js";
 import { toBrowserViewDatasheetUrl, rewriteMarkdownDatasheetLinksForBrowser } from "../../server/datasheetViewRoute.js";
-import { finalizeGroundedSearchAnswer } from "../../server/groundedAnswerFinalize.js";
+import { finalizeGroundedSearchAnswer } from "../server/shared/groundedAnswerFinalize.js";
 
 const PART = "STM32L151VCT6TR";
 const PDF = "https://www.st.com/resource/en/datasheet/stm32l151vc.pdf";

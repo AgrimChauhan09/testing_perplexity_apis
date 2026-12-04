@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { getClientConfig } from "../../server/clientConfig.js";
 import { runRochesterOrchestrator } from "../server/core/rochesterOrchestrator.js";
-import { resolveRochesterSynthesisConfig } from "../../server/llmProviderConfig.js";
+import { resolveRochesterSynthesisConfig } from "../server/shared/llmProviderConfig.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, "..", ".env") });

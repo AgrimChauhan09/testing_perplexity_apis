@@ -1,7 +1,7 @@
 /**
  * Post-process Rochester Groq answers: datasheet links, section structure (no template intros).
  */
-import { extractPartCandidates, extractRequestedCatalogPart } from "../../../server/partNumbers.js";
+import { extractPartCandidates, extractRequestedCatalogPart } from "../shared/partNumbers.js";
 import {
   isRochesterCatalogLookupQuery,
   pickBestDatasheetUrl,
@@ -13,9 +13,9 @@ import {
   shouldAttachRochesterDatasheet,
   stripDatasheetSections,
 } from "./rochesterDatasheetLinkInject.js";
-import { lookupTestpackDatasheetUrl } from "../../../server/testpackDatasheetRegistry.js";
-import { isManufacturerBrandConfirmFollowUp, isTypoClarificationFollowUp } from "../../../server/conversationContext.js";
-import { isComparisonOrPluralReferenceQuery } from "../../../server/conversationEntities.js";
+import { lookupTestpackDatasheetUrl } from "../shared/testpackDatasheetRegistry.js";
+import { isManufacturerBrandConfirmFollowUp, isTypoClarificationFollowUp } from "../shared/conversationContext.js";
+import { isComparisonOrPluralReferenceQuery } from "../shared/conversationEntities.js";
 
 const VERDICT_RE = /^\*\*Verdict:\*\*[^\n]*\n+/im;
 const ASK_AVAIL_CLOSING_RE =

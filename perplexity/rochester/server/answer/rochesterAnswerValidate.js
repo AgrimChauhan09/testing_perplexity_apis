@@ -2,9 +2,9 @@
  * Rochester customer-facing answer validation and safe fallbacks.
  */
 
-import { naturalizeAssistantVoice } from "../../../server/assistantVoice.js";
+import { naturalizeAssistantVoice } from "../shared/assistantVoice.js";
 import { applyRochesterEvidenceSafeguards } from "./rochesterEvidenceValidation.js";
-import { extractPartCandidates } from "../../../server/partNumbers.js";
+import { extractPartCandidates } from "../shared/partNumbers.js";
 import {
   extractOutputVoltageHint,
   productOutputVoltageVolts,
@@ -15,7 +15,7 @@ import {
   voltageMatches,
 } from "../catalog/rochesterCatalogFilters.js";
 import { ROCHESTER_REFUSAL_LINE } from "../prompts/rochesterPrompt.js";
-import { repairParametricAnswerProse, presentableParametricHits } from "../../../server/parametricPresentation.js";
+import { repairParametricAnswerProse, presentableParametricHits } from "../shared/parametricPresentation.js";
 import { repairRochesterPartAnswerProse } from "./rochesterPartPresentation.js";
 import {
   answerDeniesCatalogListing,

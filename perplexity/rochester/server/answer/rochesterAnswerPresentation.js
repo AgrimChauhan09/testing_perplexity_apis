@@ -9,10 +9,10 @@
  *  3. Light emphasis so answers are scannable: bold bullet labels, the part
  *     numbers the answer is about, and a few key spec values in prose.
  */
-import { datasheetUrlFromResult, isPartClarificationReply } from "../../../server/groundedAnswerFinalize.js";
+import { datasheetUrlFromResult, isPartClarificationReply } from "../shared/groundedAnswerFinalize.js";
 import { appendDatasheetSectionLinks, buildDatasheetSectionLinks } from "./rochesterDatasheetLinks.js";
 import { rewriteMarkdownDatasheetLinksForBrowser } from "../../../server/datasheetViewRoute.js";
-import { extractPartCandidates, normalizePartKey } from "../../../server/partNumbers.js";
+import { extractPartCandidates, normalizePartKey } from "../shared/partNumbers.js";
 
 // ---------------------------------------------------------------------------
 // 1. Unverified fields

@@ -13,14 +13,14 @@ import {
   pendingCommerceQuantityAwaitingMpn,
   resolveComparisonPairFromThread,
   resolveOrdinalProductIndex,
-} from "../../../server/conversationEntities.js";
+} from "../shared/conversationEntities.js";
 import {
   isAttributeFacetQuestion,
   collectCanonicalAssistantProductOrder,
   isDenialReassuranceFollowUp,
   isPartIdentityConfirmationFollowUp,
-} from "../../../server/conversationContext.js";
-import { resolveActivePartForFollowUp } from "../../../server/conversationEntityResolve.js";
+} from "../shared/conversationContext.js";
+import { resolveActivePartForFollowUp } from "../shared/conversationEntityResolve.js";
 import {
   parsePublishedPriceTiers,
   tierRangeLabel,
@@ -28,7 +28,7 @@ import {
   formatUsdAmount,
   formatPriceTiersMarkdownTable,
 } from "../commerce/rochesterPricingPresentation.js";
-import { extractPartCandidates, normalizePartKey } from "../../../server/partNumbers.js";
+import { extractPartCandidates, normalizePartKey } from "../shared/partNumbers.js";
 import {
   isBetterCatalogRowForOpn,
   partFromCatalogRow,

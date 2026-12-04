@@ -1,5 +1,5 @@
-import { normalizePartKey, partPrefixKey } from "../../../server/partNumbers.js";
-import { lookupTestpackDatasheetUrl } from "../../../server/testpackDatasheetRegistry.js";
+import { normalizePartKey, partPrefixKey } from "../shared/partNumbers.js";
+import { lookupTestpackDatasheetUrl } from "../shared/testpackDatasheetRegistry.js";
 
 /**
  * Commerce stores Widen *viewer* URLs (/view/pdf/…) that return HTML 200.

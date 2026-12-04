@@ -14,7 +14,7 @@
  *      relevant datasheet sections are retrieved instead of a fixed profile.
  */
 
-import { extractPartCandidates } from "../../../server/partNumbers.js";
+import { extractPartCandidates } from "../shared/partNumbers.js";
 
 const DOCUMENT_RE = /\b(?:datasheets?|data\s*sheets?|pdfs?|documentation|docs?)\b/gi;
 const HAS_DOCUMENT_RE = /\b(?:datasheets?|data\s*sheets?|pdfs?)\b/i;

@@ -1,7 +1,7 @@
 /**
  * Structured validation: sources, cross-part integrity, comparisons, and phrasing.
  */
-import { extractPartCandidates, normalizePartKey, partPrefixKey } from "../../../server/partNumbers.js";
+import { extractPartCandidates, normalizePartKey, partPrefixKey } from "../shared/partNumbers.js";
 import {
   datasheetUrlMatchesPart,
   isDirectDatasheetPdfUrl,

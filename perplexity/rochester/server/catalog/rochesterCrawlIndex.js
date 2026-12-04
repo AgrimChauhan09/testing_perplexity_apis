@@ -7,7 +7,7 @@ import crypto from "crypto";
 import fs from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
-import { normalizePartKey } from "../../../server/partNumbers.js";
+import { normalizePartKey } from "../shared/partNumbers.js";
 import { classifyProductRefreshClass, REFRESH_CLASS } from "./rochesterCrawlPolicy.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

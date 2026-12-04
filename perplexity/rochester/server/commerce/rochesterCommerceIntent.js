@@ -6,7 +6,7 @@ import {
   extractRequestedCatalogPart,
   normalizePartKey,
   sanitizePartTypography,
-} from "../../../server/partNumbers.js";
+} from "../shared/partNumbers.js";
 import {
   applyTaxonomyToCommercePlan,
   buildTaxonomyCommerceSearchTerms,

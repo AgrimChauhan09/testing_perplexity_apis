@@ -1,7 +1,7 @@
 /**
  * Multi-turn product-list pagination ("5 more") — keep taxonomy/package filters and skip prior rows.
  */
-import { sliceMessagesForActiveTopic } from "../../../server/conversationContext.js";
+import { sliceMessagesForActiveTopic } from "../shared/conversationContext.js";
 
 function messagesForContinuationLookup(messages = []) {
   const list = Array.isArray(messages) ? messages : [];
@@ -9,7 +9,7 @@ function messagesForContinuationLookup(messages = []) {
   if (lastUser && isCatalogListMoreRequest(lastUser.content)) return list;
   return sliceMessagesForActiveTopic(list);
 }
-import { normalizePartKey } from "../../../server/partNumbers.js";
+import { normalizePartKey } from "../shared/partNumbers.js";
 import { buildRochesterConversationState } from "../intent/rochesterConversationState.js";
 import {
   isRochesterBrowseQuery,

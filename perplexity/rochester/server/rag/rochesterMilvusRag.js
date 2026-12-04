@@ -7,7 +7,7 @@
  * ragHitsToSearchResults, the validator, MPN relationship / PIN LOOKUP notes,
  * datasheet links — works unchanged.
  */
-import { extractPartCandidates } from "../../../server/partNumbers.js";
+import { extractPartCandidates } from "../shared/partNumbers.js";
 
 const RAG_MILVUS_URL = new URL("../../pipeline/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 

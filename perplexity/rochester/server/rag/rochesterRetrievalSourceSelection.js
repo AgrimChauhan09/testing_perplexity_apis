@@ -2,7 +2,7 @@
  * Conversation-intelligence layer: which evidence backend should answer this turn,
  * and whether retrieved rows actually satisfy that need before synthesis.
  */
-import { extractPartCandidates, extractRequestedCatalogPart } from "../../../server/partNumbers.js";
+import { extractPartCandidates, extractRequestedCatalogPart } from "../shared/partNumbers.js";
 import { isRochesterPolicyOnlyTurn } from "./rochesterPolicyEvidence.js";
 import { isSourcingDocumentationFollowUp } from "../intent/rochesterClaimContext.js";
 import { buildMergedParametricUserQuery } from "../intent/rochesterQueryConstraints.js";

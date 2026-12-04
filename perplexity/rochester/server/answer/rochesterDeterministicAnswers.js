@@ -8,15 +8,15 @@ import {
   isPartLikeToken,
   normalizePartKey,
   partPrefixKey,
-} from "../../../server/partNumbers.js";
+} from "../shared/partNumbers.js";
 import { hasSpecificInformationNeed, isDocumentCitedAsEvidence } from "../intent/rochesterInformationNeed.js";
-import { lookupTestpackDatasheetUrl } from "../../../server/testpackDatasheetRegistry.js";
+import { lookupTestpackDatasheetUrl } from "../shared/testpackDatasheetRegistry.js";
 import { catalogDatasheetUrlFromSnippet, datasheetUrlMatchesPart } from "./rochesterDatasheetUrl.js";
 import {
   datasheetUrlFromResult,
   formatDatasheetMarkdownSection,
   selectResultsForOfficialSources,
-} from "../../../server/groundedAnswerFinalize.js";
+} from "../shared/groundedAnswerFinalize.js";
 import { fetchRochesterCatalogEvidence } from "../catalog/rochesterCatalog.js";
 import { rochesterNoMatchGuidance } from "./rochesterAnswerValidate.js";
 import { consolidateDatasheetMarkdown } from "./rochesterDatasheetLinkInject.js";
@@ -34,7 +34,7 @@ import {
   resolvePartFromLastAssistant,
   pickMessageScopeForSearch,
   isTypoClarificationFollowUp,
-} from "../../../server/conversationContext.js";
+} from "../shared/conversationContext.js";
 import {
   formatCommerceNumberRuns,
   formatPriceTiersInline,

@@ -1,8 +1,8 @@
 /**
  * Testable Rochester follow-up planner (entity → memory vs search).
  */
-import { buildPartSearchQuery } from "../../../server/conversationContext.js";
-import { resolveActivePartForFollowUp } from "../../../server/conversationEntityResolve.js";
+import { buildPartSearchQuery } from "../shared/conversationContext.js";
+import { resolveActivePartForFollowUp } from "../shared/conversationEntityResolve.js";
 import {
   buildRochesterProductMemory,
   requiresFreshCatalogSearch,

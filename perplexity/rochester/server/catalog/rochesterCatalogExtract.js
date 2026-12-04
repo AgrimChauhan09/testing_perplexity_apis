@@ -1,4 +1,4 @@
-import { normalizePartKey } from "../../../server/partNumbers.js";
+import { normalizePartKey } from "../shared/partNumbers.js";
 
 export function partFromCatalogRow(row = {}) {
   const sn = row.snippet || "";

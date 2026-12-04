@@ -2,18 +2,18 @@
  * Turn hollow "Datasheet – PART" lines into verified markdown PDF links (testpack + REI widen).
  */
 import { sanitizeCitationUrl } from "./rochesterDatasheetUrl.js";
-import { lookupTestpackDatasheetUrl, resolveTestpackDatasheetForPart } from "../../../server/testpackDatasheetRegistry.js";
+import { lookupTestpackDatasheetUrl, resolveTestpackDatasheetForPart } from "../shared/testpackDatasheetRegistry.js";
 import {
   extractPartCandidates,
   extractRequestedCatalogPart,
   isPartLikeToken,
   normalizePartKey,
-} from "../../../server/partNumbers.js";
+} from "../shared/partNumbers.js";
 import {
   isComparisonOrPluralReferenceQuery,
   isComparisonSummaryRequest,
   resolveComparisonPairFromThread,
-} from "../../../server/conversationEntities.js";
+} from "../shared/conversationEntities.js";
 import {
   classifyRochesterUserTurn,
   isExplicitTopicSwitchRequest,

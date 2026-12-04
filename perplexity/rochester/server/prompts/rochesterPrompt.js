@@ -3,13 +3,13 @@ import {
   isPriorAnswerRecallFollowUp,
   isAttributeFacetQuestion,
   isPartIdentityConfirmationFollowUp,
-} from "../../../server/conversationContext.js";
+} from "../shared/conversationContext.js";
 import {
   isSamePartEquivalenceQuestion,
   isComparisonSummaryRequest,
   pendingCommerceQuantityAwaitingMpn,
   resolveComparisonPairFromThread,
-} from "../../../server/conversationEntities.js";
+} from "../shared/conversationEntities.js";
 import { productListCountFromQuery } from "../commerce/rochesterCommerceIntent.js";
 import { classifyRochesterIntent } from "../intent/rochesterIntent.js";
 import {
@@ -19,8 +19,8 @@ import {
   isEngineeringHowManyQuestion,
   hasLooseProcurementKeyword,
 } from "../intent/rochesterProductMemory.js";
-import { resolveOrdinalProductIndex } from "../../../server/conversationEntities.js";
-import { extractPartCandidates } from "../../../server/partNumbers.js";
+import { resolveOrdinalProductIndex } from "../shared/conversationEntities.js";
+import { extractPartCandidates } from "../shared/partNumbers.js";
 import {
   isRochesterCatalogLookupQuery,
   isBarePartNumberTurn,

@@ -9,8 +9,8 @@ import {
   buildRochesterTurnInstructions,
   classifyCommercePhrasingSituation,
 } from "../server/prompts/rochesterPrompt.js";
-import { sliceMessagesForActiveTopicWindow, TOPIC_USER_TURN_WINDOW } from "../../server/conversationContext.js";
-import { trimHistoryForGroq } from "../../server/groqContextBudget.js";
+import { sliceMessagesForActiveTopicWindow, TOPIC_USER_TURN_WINDOW } from "../server/shared/conversationContext.js";
+import { trimHistoryForGroq } from "../server/shared/groqContextBudget.js";
 const MPN = "GENERICMCU123456";
 
 test("1 technical specifications turn is not strict commerce", () => {

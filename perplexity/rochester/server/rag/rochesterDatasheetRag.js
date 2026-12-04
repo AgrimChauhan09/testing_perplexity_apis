@@ -10,11 +10,11 @@ import {
   interpretRochesterQueryRoute,
   isWeakRochesterDatasheetRagEvidence,
 } from "../intent/rochesterQueryInterpretation.js";
-import { extractPartCandidates, normalizePartKey } from "../../../server/partNumbers.js";
+import { extractPartCandidates, normalizePartKey } from "../shared/partNumbers.js";
 import { buildRochesterConversationState } from "../intent/rochesterConversationState.js";
 import { validateRochesterAnswer } from "../answer/rochesterAnswerValidate.js";
-import { buildProSynthesisPayload, formatSearchResultsBlock, fetchRochesterRagPerplexityFallback } from "../../../server/proSearchTier.js";
-import { parseBudgetFromEnv, fitGroqSynthesisPayload } from "../../../server/groqContextBudget.js";
+import { buildProSynthesisPayload, formatSearchResultsBlock, fetchRochesterRagPerplexityFallback } from "../chat/rochesterProTier.js";
+import { parseBudgetFromEnv, fitGroqSynthesisPayload } from "../shared/groqContextBudget.js";
 import {
   buildSynthesisRequestHeaders,
   formatSynthesisHttpError,
@@ -22,10 +22,10 @@ import {
   resolveRochesterSynthesisConfig,
   resolveSynthesisFallback,
   normalizeOpenAiChatCompletionsPayload,
-} from "../../../server/llmProviderConfig.js";
-import { sliceMessagesForActiveTopicWindow } from "../../../server/conversationContext.js";
-import { sanitizeGroundedAnswerText } from "../../../server/answerSanitizer.js";
-import { finalizeGroundedSearchAnswer } from "../../../server/groundedAnswerFinalize.js";
+} from "../shared/llmProviderConfig.js";
+import { sliceMessagesForActiveTopicWindow } from "../shared/conversationContext.js";
+import { sanitizeGroundedAnswerText } from "../shared/answerSanitizer.js";
+import { finalizeGroundedSearchAnswer } from "../shared/groundedAnswerFinalize.js";
 import {
   buildRochesterNearMissEvidenceAnswer,
   resolveEvidencePartMatch,
@@ -42,7 +42,7 @@ import {
   refineDatasheetUrlForPart,
 } from "../answer/rochesterDatasheetUrl.js";
 import { loadRochesterCommerceRecord } from "../commerce/rochesterCommerceRecord.js";
-import { lookupTestpackDatasheetUrl } from "../../../server/testpackDatasheetRegistry.js";
+import { lookupTestpackDatasheetUrl } from "../shared/testpackDatasheetRegistry.js";
 import { filterResultsForProductScope } from "../../pipeline/src/rag/retrieval/productContextFilter.js";
 import {
   appendRagNumericHint,
@@ -53,7 +53,7 @@ import {
 import { buildSpecRichSnippet } from "../../pipeline/src/rag/retrieval/specEnrichment.js";
 import { extractManufacturerHint } from "../commerce/rochesterCommerceIntent.js";
 import { mergeConversationConstraints } from "../intent/rochesterQueryConstraints.js";
-import { resolveComparisonPairFromThread } from "../../../server/conversationEntities.js";
+import { resolveComparisonPairFromThread } from "../shared/conversationEntities.js";
 
 const RAG_ORCHESTRATOR_URL = new URL(
   "../../pipeline/src/rag/ragOrchestrator.js",
@@ -153,7 +153,7 @@ async function withPartDocumentEvidence(out, query, topK, options = {}) {
 
 /** Reuse the server Transformers.js pipeline (Xenova/all-MiniLM-L6-v2) — same runtime as BGE reranker. */
 async function createPerplexityRagEmbedder() {
-  const { getEmbedding } = await import("../../../server/index.js");
+  const { getEmbedding } = await import("./rochesterEmbedding.js");
   const model = process.env.RAG_EMBEDDING_MODEL || "Xenova/all-MiniLM-L6-v2";
   // One top-level RAG turn can invoke discovery, targeted evidence retrieval,
   // and comparison retrieval. Reuse identical query vectors within that turn
@@ -188,7 +188,7 @@ let ragClient = null;
 /** Chroma v3 needs an embeddingFunction; queries still use queryEmbeddings + getEmbedding. */
 const rochesterDatasheetRagEmbeddingFunction = {
   generate: async (texts) => {
-    const { getEmbedding } = await import("../../../server/index.js");
+    const { getEmbedding } = await import("./rochesterEmbedding.js");
     const results = [];
     for (const txt of texts) {
       results.push(await getEmbedding(txt));

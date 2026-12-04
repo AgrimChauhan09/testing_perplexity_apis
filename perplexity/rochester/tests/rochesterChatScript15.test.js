@@ -5,11 +5,11 @@ import {
   classifyRochesterUserTurn,
   ROCHESTER_CONVERSATIONAL_INTENT,
 } from "../server/intent/rochesterConversationalIntent.js";
-import { isStandaloneTopicAnchor, isAttributeFacetQuestion } from "../../server/conversationContext.js";
+import { isStandaloneTopicAnchor, isAttributeFacetQuestion } from "../server/shared/conversationContext.js";
 import {
   pendingCommerceQuantityAwaitingMpn,
   resolveComparisonPairFromThread,
-} from "../../server/conversationEntities.js";
+} from "../server/shared/conversationEntities.js";
 import { buildRochesterTurnInstructions } from "../server/prompts/rochesterPrompt.js";
 import { tryBuildComparisonAnswerFromMemory } from "../server/intent/rochesterProductMemory.js";
 import { repairRochesterPartAnswerProse } from "../server/answer/rochesterPartPresentation.js";

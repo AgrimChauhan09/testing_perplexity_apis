@@ -1,4 +1,4 @@
-import { createTtlCache } from "../../../server/ttlCache.js";
+import { createTtlCache } from "../shared/ttlCache.js";
 import { loadRochesterCommerceRecord } from "./rochesterCommerceRecord.js";
 import {
   dedupeVolumePricingMarkdown,
@@ -7,7 +7,7 @@ import {
   tierRangeLabel,
 } from "./rochesterPricingPresentation.js";
 import { tierForQuantity } from "../intent/rochesterProductMemory.js";
-import { extractRequestedCatalogPart, normalizePartKey } from "../../../server/partNumbers.js";
+import { extractRequestedCatalogPart, normalizePartKey } from "../shared/partNumbers.js";
 
 const structuredToolCache = createTtlCache({
   ttlMs: Number(process.env.ROCHESTER_TOOL_CACHE_MS) || 90_000,

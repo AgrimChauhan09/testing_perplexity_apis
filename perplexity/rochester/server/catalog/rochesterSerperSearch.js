@@ -4,8 +4,8 @@
  * Search still finds /part/ URLs. We run a small set of Google-shaped queries
  * (family OPNs, /part/ scoped phrases) and merge them — same Groq pipeline as Pro.
  */
-import { siteScopedQuery } from "../../../server/serperSearch.js";
-import { fetchSerperSearchResults } from "../../../server/serperSearch.js";
+import { siteScopedQuery } from "../shared/serperSearch.js";
+import { fetchSerperSearchResults } from "../shared/serperSearch.js";
 import {
   buildParametricCatalogSearchTerms,
   catalogPartFromQuery,

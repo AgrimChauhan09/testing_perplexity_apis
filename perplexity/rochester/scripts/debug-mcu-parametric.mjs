@@ -25,7 +25,7 @@ const { extractStructuredRequirements } = await import(
 const { listParametricDiscoveryProfiles } = await import(
   "../pipeline/src/rag/manufacturerProfiles.js"
 );
-const { lookupTestpackPartByDocumentId } = await import("../../server/testpackDatasheetRegistry.js");
+const { lookupTestpackPartByDocumentId } = await import("../server/shared/testpackDatasheetRegistry.js");
 const { getClientConfig } = await import("../../server/clientConfig.js");
 
 console.log("=== ENV ===");
@@ -43,7 +43,7 @@ console.log(
   profiles.map((p) => `${p.id}:${p.chromaCollection}`)
 );
 
-const { getEmbedding } = await import("../../server/index.js");
+const { getEmbedding } = await import("../server/rag/rochesterEmbedding.js");
 const embedder = {
   embedQuery: (t) => getEmbedding(t),
 };

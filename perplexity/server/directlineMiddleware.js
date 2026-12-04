@@ -73,6 +73,7 @@ import {
   getClientConfig,
   sourceSnippet,
 } from "./clientConfig.js";
+import { handleRochesterChat, isRochesterClient } from "../rochester/server/chat/rochesterChatHandler.js";
 export const CACHE_ENABLED = false;
 
 function withClientPrompt(payload, clientConfig, options = {}) {
@@ -349,6 +350,22 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           requestPayload = JSON.parse(bodyBuffer.toString("utf-8"));
         } catch (e) { }
         const clientConfig = getClientConfig(requestPayload.client_id || requestPayload.clientId);
+        // Rochester Electronics has its own chat pipeline (perplexity/rochester/server).
+        if (isRochesterClient(clientConfig)) {
+          const usageCtx = getUsageContext();
+          if (usageCtx) {
+            usageCtx.clientId = clientConfig.clientId;
+            usageCtx.app = appForClient(clientConfig.clientId);
+            if (requestPayload.session_id) usageCtx.sessionId = String(requestPayload.session_id).slice(0, 120);
+            const uid = requestPayload.user_id ? String(requestPayload.user_id).slice(0, 200) : "";
+            if ((!usageCtx.userId || usageCtx.userId === "guest") && uid) {
+              usageCtx.userId = uid;
+              if (uid.includes("@")) usageCtx.userEmail = uid.toLowerCase();
+            }
+          }
+          await handleRochesterChat({ req, res, requestPayload, clientConfig, initialEnv, apiKey, usageCtx });
+          return;
+        }
         const isAdvancedEnergy = clientConfig.clientId === "advanced-energy";
         // Datasheet-RAG clients (Advanced Energy, Miller MMIC …): brand, Milvus
         // target and crawler mapping for the rest of this request (ragProfile.js).

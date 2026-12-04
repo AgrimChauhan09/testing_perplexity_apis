@@ -3,8 +3,8 @@
  * Follow-ups merge new limits onto prior turns; they do not discard earlier filters
  * unless the user explicitly replaces them.
  */
-import { sliceMessagesForActiveTopicWindow } from "../../../server/conversationContext.js";
-import { extractPartCandidates, extractRequestedCatalogPart, isPartLikeToken } from "../../../server/partNumbers.js";
+import { sliceMessagesForActiveTopicWindow } from "../shared/conversationContext.js";
+import { extractPartCandidates, extractRequestedCatalogPart, isPartLikeToken } from "../shared/partNumbers.js";
 import { extractOutputVoltageHint } from "../catalog/rochesterCatalogFilters.js";
 import { productListCountFromQuery } from "../commerce/rochesterCommerceIntent.js";
 

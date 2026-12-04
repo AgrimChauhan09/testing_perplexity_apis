@@ -1,9 +1,9 @@
 /**
  * Per-turn Rochester chat intent (pricing, totals, new part, datasheet) — not catalogue search planning.
  */
-import { extractRequestedCatalogPart, extractPartCandidates, normalizePartKey } from "../../../server/partNumbers.js";
-import { resolveActiveTopicPart } from "../../../server/conversationContext.js";
-import { parseRequestedUnitCount } from "../../../server/conversationEntities.js";
+import { extractRequestedCatalogPart, extractPartCandidates, normalizePartKey } from "../shared/partNumbers.js";
+import { resolveActiveTopicPart } from "../shared/conversationContext.js";
+import { parseRequestedUnitCount } from "../shared/conversationEntities.js";
 import { isNewPartRequest } from "../intent/rochesterConversationalIntent.js";
 import {
   isCommerceConfirmationFollowUp,
