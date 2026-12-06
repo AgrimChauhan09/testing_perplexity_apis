@@ -7,6 +7,8 @@ import path from "node:path";
 import { createCanvas } from "@napi-rs/canvas";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createWorker } from "tesseract.js";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { logInfo, logWarn } from "../logger.js";
@@ -76,7 +78,7 @@ export function filterOcrText(raw = "") {
   return out.join("\n").trim();
 }
 
-function wordsToLines(data) {
+export function wordsToLines(data) {
   const minConf = minWordConfidence();
   const words = (data.words || []).filter((w) => (w.confidence ?? 0) >= minConf);
   if (!words.length) {
@@ -101,6 +103,62 @@ function wordsToLines(data) {
   }
   if (current.length) lines.push(current.join(" "));
   return filterOcrText(lines.join("\n"));
+}
+
+/**
+ * RAG_OCR_ENGINE=native → the installed Tesseract binary (TESSERACT_PATH, default
+ * C:/Program Files/Tesseract-OCR/tesseract.exe on Windows, else "tesseract" on PATH),
+ * ~2-3x faster than tesseract.js. Same page images, same word-confidence filter and
+ * line building (TSV words → wordsToLines). Default stays tesseract.js.
+ */
+function ocrEngine() {
+  return String(process.env.RAG_OCR_ENGINE || "js").trim().toLowerCase() === "native" ? "native" : "js";
+}
+
+function tesseractBinary() {
+  if (process.env.TESSERACT_PATH) return process.env.TESSERACT_PATH;
+  const win = "C:/Program Files/Tesseract-OCR/tesseract.exe";
+  return process.platform === "win32" && existsSync(win) ? win : "tesseract";
+}
+
+/** Parse `tesseract ... tsv` output into the tesseract.js shape used by wordsToLines. */
+export function tsvToWords(tsv = "") {
+  const words = [];
+  for (const line of String(tsv).split(/\r?\n/)) {
+    const c = line.split("\t");
+    if (c.length < 12 || c[0] !== "5") continue; // level 5 = word
+    const text = c.slice(11).join("\t").trim();
+    if (!text) continue;
+    const left = Number(c[6]);
+    const top = Number(c[7]);
+    words.push({
+      text,
+      confidence: Number(c[10]),
+      bbox: { x0: left, y0: top, x1: left + Number(c[8]), y1: top + Number(c[9]) },
+    });
+  }
+  return { words, text: words.map((w) => w.text).join(" ") };
+}
+
+export function recognizeNative(png) {
+  return new Promise((resolve, reject) => {
+    // One OpenMP thread per call: the pipeline already runs one document per worker.
+    const child = spawn(tesseractBinary(), ["stdin", "stdout", "-l", "eng", "--oem", "1", "--psm", "3", "tsv"], {
+      env: { ...process.env, OMP_THREAD_LIMIT: process.env.OMP_THREAD_LIMIT || "1" },
+      windowsHide: true,
+    });
+    const out = [];
+    const err = [];
+    child.stdout.on("data", (d) => out.push(d));
+    child.stderr.on("data", (d) => err.push(d));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code !== 0) return reject(new Error(`tesseract exit ${code}: ${Buffer.concat(err).toString().slice(0, 200)}`));
+      resolve(tsvToWords(Buffer.concat(out).toString("utf8")));
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(png);
+  });
 }
 
 async function renderPageToPngBuffer(page, scale) {
@@ -141,14 +199,17 @@ export async function ensureAutoOcrSidecar(pdfPath, pdfDir, documentId, options 
 
     const scale = ocrScale();
     const pageLimit = Math.min(doc.numPages, maxPagesPerDoc());
-    worker = await createWorker("eng", 1, {
-      logger: () => {},
-    });
+    const native = ocrEngine() === "native";
+    if (!native) {
+      worker = await createWorker("eng", 1, {
+        logger: () => {},
+      });
+    }
 
     for (let p = 1; p <= pageLimit; p++) {
       const page = await doc.getPage(p);
       const png = await renderPageToPngBuffer(page, scale);
-      const { data } = await worker.recognize(png);
+      const data = native ? await recognizeNative(png) : (await worker.recognize(png)).data;
       const text = wordsToLines(data);
       pageTexts.push({ page: p, text });
       if (p % 5 === 0) {

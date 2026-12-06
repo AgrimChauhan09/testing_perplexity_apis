@@ -17,3 +17,9 @@ docs/
 src/rag/milvus/goldenQueries_ae.json
 src/rag/v2/goldenChecks_ae.json
 src/advancedEnergy/verifyAeExtraction.js
+
+# Local-only datasheets + REI ingest/recrawl tools
+datasheets_rei_new/
+datasheets_single/
+tools/rei_new/
+tools/recrawlRochesterDatasheets.mjs

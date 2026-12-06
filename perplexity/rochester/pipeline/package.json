@@ -100,7 +100,13 @@
     "rest:docling": "node src/rag/v2/runDocling.js --profile rest --out output/rag_v2_rest",
     "rest:prepare": "node src/rag/v2/runPipelineV2.js --profiles rest --out output/rag_v2_rest --docling output/rag_v2_rest/docling",
     "rest:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_rest --golden src/rag/v2/goldenChecks_none.json",
-    "rest:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_rest --collection rochester_datasheet_chunks_extra_v2 --target rochester_extra --workers 3"
+    "rest:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_rest --collection rochester_datasheet_chunks_extra_v2 --target rochester_extra --workers 3",
+    "reinew:download": "node tools/downloadMissingDatasheets.mjs --urls docs/rei_new_datasheet_urls.json --out datasheets_rei_new --concurrency 8",
+    "reinew:check": "node tools/rei_new/checkExisting.mjs --dir datasheets_rei_new",
+    "reinew:mapping": "node tools/buildRestMapping.mjs --dir datasheets_rei_new",
+    "reinew:prepare": "node src/rag/v2/runPipelineV2.js --profiles reinew --out output/rag_v2_rei_new --boilerplate-keep-data --boilerplate-min-docs 20",
+    "reinew:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_rei_new --golden src/rag/v2/goldenChecks_none.json",
+    "reinew:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_rei_new --collection rochester_datasheet_chunks_extra_v2 --target rochester_extra --workers 4"
   },
   "dependencies": {
     "@chroma-core/default-embed": "^0.1.9",

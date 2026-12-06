@@ -57,3 +57,27 @@ perplexity/rochester/pipeline/src/rag/v2/v2.test.js
 **/Screenshot *.png
 desktop.ini
 **/desktop.ini
+
+# Rochester part-profile crawl output (raw 282 MB / compact 184 MB); deploy uses rochester_part_profiles.jsonl.gz
+perplexity/server/data/rochester_part_profiles.jsonl
+perplexity/server/data/rochester_part_profiles.compact.jsonl
+
+# Rochester part-index build tools (local only; server does not use them at runtime)
+perplexity/scripts/rochesterAllCatalogIds.mjs
+perplexity/scripts/rochesterPartIds.mjs
+perplexity/scripts/rochesterPartProfiles.mjs
+perplexity/scripts/rochesterPartMeta.mjs
+perplexity/scripts/rochesterPartsToMongo.mjs
+# Crawl intermediates (parts are in MongoDB; runtime needs only rochester_part_meta.json.gz)
+perplexity/server/data/rochester_part_ids.json
+perplexity/server/data/rochester_part_ids.milvus-only.json
+perplexity/server/data/rochester_part_profiles.jsonl.gz
+
+# Unrelated local files (GCP Conductor → BigQuery function)
+/main.py
+/req.txt
+
+# Individually added Rochester datasheets (PDFs stay local; mapping json is tracked)
+perplexity/rochester/pipeline/datasheets_extra/*.pdf
+datasheets_extra/
+datasheets_rest/
