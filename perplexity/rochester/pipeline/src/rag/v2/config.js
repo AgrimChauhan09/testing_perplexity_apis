@@ -75,7 +75,7 @@ export function resolveV2Profiles(ids = []) {
     const id = String(raw || "").trim().toLowerCase();
     const p = MANUFACTURER_PROFILES[id];
     if (!p) throw new Error(`Unknown profile "${raw}". Use: ${Object.keys(MANUFACTURER_PROFILES).join(", ")}`);
-    const wrongDocExclusions = id === "testpack" ? p.excludedDocumentIds : new Set();
+    const wrongDocExclusions = id === "testpack" || id === "reinew" ? p.excludedDocumentIds : new Set();
     return {
       id,
       label: p.label,

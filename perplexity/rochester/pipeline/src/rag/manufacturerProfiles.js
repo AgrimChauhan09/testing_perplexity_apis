@@ -2,6 +2,16 @@ import path from "node:path";
 
 import { RAG_ROOT } from "./config.js";
 import { EXCLUDED_DOCUMENT_IDS } from "./ocrSidecars.js";
+import fs from "node:fs";
+
+/** { stems: [...] } JSON → Set of file stems (missing file → empty). */
+function readStemList(file) {
+  try {
+    return new Set(JSON.parse(fs.readFileSync(file, "utf8")).stems || []);
+  } catch {
+    return new Set();
+  }
+}
 
 /**
  * PDF → extract → (OCR if scanned) → chunk → embed → Chroma → retrieve → Groq
@@ -120,6 +130,23 @@ export const MANUFACTURER_PROFILES = {
     chromaCollection: "all_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
+  },
+  // Rochester-manufactured (REI) datasheets found by the 2026-12-04 full re-crawl
+  // (docs/rei_new_datasheet_urls.json, 12,931 URLs) → datasheets_rei_new/. Same AE-cluster
+  // collection as "rest" (rochester_datasheet_chunks_extra_v2); own out dir output/rag_v2_rei_new.
+  // PDFs already in Milvus are dropped from the mapping (tools/rei_new/checkExisting.mjs). npm run reinew:*
+  reinew: {
+    id: "reinew",
+    label: "Rochester-manufactured datasheets from the full re-crawl (AE cluster collection)",
+    // REINEW_PDF_DIR: process only a subset folder (same stems → same mapping / document ids).
+    pdfDir: process.env.REINEW_PDF_DIR ? path.resolve(process.env.REINEW_PDF_DIR) : path.join(RAG_ROOT, "datasheets_rei_new"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "reinew"),
+    mappingPath: path.join(RAG_ROOT, "datasheets_rei_new", "datasheet_mapping.json"),
+    defaultManufacturer: "REI",
+    chromaCollection: "all_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    // File stems already in Milvus (tools/rei_new/checkExisting.mjs) — never prepared / ingested again.
+    excludedDocumentIds: readStemList(path.join(RAG_ROOT, "datasheets_rei_new", "already_in_milvus.json")),
   },
   // Advanced Energy (advancedenergy.com) — crawled by
   // perplexity/advanced-energy/pipeline/crawlAeDatasheets.js into perplexity/advanced-energy/datasheets
