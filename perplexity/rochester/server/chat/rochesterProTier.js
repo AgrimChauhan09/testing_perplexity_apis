@@ -719,23 +719,28 @@ export async function fetchRochesterRagPerplexityFallback({
     effectiveRoute.kind === "service_policy";
   // Datasheet gap: the asked part is not in our datasheet index. rocelec.com pages carry no
   // specs, so search the open web (manufacturer datasheets, distributors) for that part.
+  // Pro (Perplexity Search API): the RAG fallback never calls the web search API —
+  // only our own rocelec.com site index. Standard (Serper) keeps its web fallback.
+  const perplexityWebFallback =
+    searchFn === fetchPerplexitySearchResults || /perplexity/i.test(String(searchUrl || ""));
   const gapPart = useInformationalQuery
     ? ""
     : String(topicHint || extractPartCandidates(userQuery, { max: 1 })[0] || "").trim();
-  const datasheetGap = Boolean(gapPart) && isUsablePerplexitySearchApiKey(perplexityApiKey);
+  const datasheetGap =
+    !perplexityWebFallback && Boolean(gapPart) && isUsablePerplexitySearchApiKey(perplexityApiKey);
   const searchQ = useInformationalQuery
     ? buildRochesterInformationalSearchQuery(userQuery, effectiveRoute, topicHint)
     : datasheetGap
       ? `${userQuery.toLowerCase().includes(gapPart.toLowerCase()) ? "" : gapPart + " "}${userQuery} datasheet specifications`.replace(/\s+/g, " ").trim().slice(0, 600)
       : buildRochesterRagPerplexityFallbackQuery(userQuery, messages, topicHint);
   // Our rocelec.com index replaces the web search API (ROCHESTER_SITE_WEB_SEARCH=1 re-enables it).
-  if (!datasheetGap && isRochesterSiteIndexEnabled() && !rochesterSiteWebSearchAllowed()) {
+  if (perplexityWebFallback || (!datasheetGap && isRochesterSiteIndexEnabled() && !rochesterSiteWebSearchAllowed())) {
     const siteQ = useInformationalQuery ? searchQ : [topicHint, userQuery].filter(Boolean).join(" ");
     const rows = (await rochesterSiteIndexRows(siteQ, { topK: 5 }))
       // Datasheet-gap turns: only clearly related pages (news items share generic words).
       .filter((r) => useInformationalQuery || r.siteIndexCosine == null || r.siteIndexCosine >= 0.35)
       .map((r) => ({ ...r, ragPerplexityFallback: true }));
-    console.info("[Rochester retrieval] " + JSON.stringify({ strategy: "site_index_fallback", kind: effectiveRoute.kind, hits: rows.length }));
+    console.info("[Rochester retrieval] " + JSON.stringify({ strategy: "site_index_fallback", kind: effectiveRoute.kind, hits: rows.length, webSearch: false }));
     return rows;
   }
   if (!isUsablePerplexitySearchApiKey(perplexityApiKey)) return [];
