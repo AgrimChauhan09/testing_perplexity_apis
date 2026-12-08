@@ -25,6 +25,10 @@ const FOLLOW_UP_QUESTION_REGEX =
 const TIP_BLOCK_REGEX =
   /^\s*(?:>\s*)?(?:💡\s*)?\*?Tip:\*?\s*[^\n]+(?:\n\s*[^\n]+)*/gim;
 
+export function hasSpecComparisonTable(text) {
+  return /^\| Parameter \| Test conditions \| Temperature \| MIN \| TYP \| MAX \| Unit \|$/m.test(text);
+}
+
 /** Strip ** / escaping from markdown link labels so the UI does not show stars. */
 export function sanitizeMarkdownLinkLabels(text = "") {
   return String(text || "").replace(

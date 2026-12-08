@@ -6,6 +6,54 @@ const COLUMN_NAMES = {
   temp: /^(?:t\s*a|temp(?:erature)?)(?:\s*[†‡*])?$/i,
 };
 
+function displayCondition(condition, supply) {
+  const clean = condition
+    .replace(/\bV(VDD)\s*=\s*(\d+(?:\.\d+)?\s*V),\s*DD\s*=\s*\2\b/g, "$1 = $2")
+    .replace(/\bRRS\s*=\s*(\d+(?:\.\d+)?)\s*=\s*\1(?=\s*Ω)/g, "RS = $1")
+    .replace(/(\bVO\s*=\s*\d+(?:\.\d+)?\s*V),O(?=\s+RS\b)/g, "$1,");
+  const repeatedSupply = /^VDD\s*=\s*(\d+(?:\.\d+)?)\s*V,\s*/i.exec(clean);
+  return (repeatedSupply?.[1] === supply ? clean.slice(repeatedSupply[0].length) : clean)
+    .replace(/,\s*$/, "");
+}
+
+function matchingVariant(row, part) {
+  const variant = /\b([A-Z]+\d+)x([A-Z])\b/i.exec(row.condition);
+  return variant && part.toUpperCase().startsWith(variant[1].toUpperCase()) &&
+    part.toUpperCase().endsWith(variant[2].toUpperCase());
+}
+
+function tableRow(cells) {
+  return `| ${cells.map((cell) => String(cell ?? "").replace(/\|/g, "&#124;")).join(" | ")} |`;
+}
+
+function renderSupplyTable(supply, records) {
+  const pages = [...new Set(records.map(({ page }) => page).filter(Number.isFinite))].sort((a, b) => a - b);
+  const sourcePages = pages.length ? ` (PDF ${pages.length === 1 ? "p." : "pp."} ${pages.join(", ")})` : "";
+  const heading = supply ? `VDD = ${supply} V` : "Electrical characteristics";
+  const seen = new Set();
+  let previous;
+  const rows = [];
+  for (const record of records) {
+    const condition = displayCondition(record.condition, supply);
+    const cells = [record.symbol, condition, record.temp || "—", ...record.limits.map((value) => value || "—"), record.unit];
+    const key = JSON.stringify(cells);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const sameParameter = previous?.symbol === record.symbol;
+    cells[0] = sameParameter ? "" : `**${record.symbol}**`;
+    cells[1] = sameParameter && previous.condition === condition ? "" : condition || "—";
+    rows.push(tableRow(cells));
+    previous = { symbol: record.symbol, condition };
+  }
+  return [
+    `### ${heading}${sourcePages}`,
+    "",
+    "| Parameter | Test conditions | Temperature | MIN | TYP | MAX | Unit |",
+    "| --- | --- | --- | ---: | ---: | ---: | --- |",
+    ...rows,
+  ].join("\n");
+}
+
 /** Format symbol-by-symbol comparisons directly from rows with explicit headers. */
 export function formatRochesterSpecComparison(query, part, evidence) {
   if (!/\b(?:compare|comparison)\b/i.test(query)) return "";
@@ -44,40 +92,46 @@ export function formatRochesterSpecComparison(query, part, evidence) {
   if ([...matched.values()].some((rows) => !rows.length)) return "";
   const footnotes = [...new Set(evidence.flatMap((hit) => hit.text.split("\n")).filter((line) =>
     /^[†‡*]?\s*full range is\b/i.test(line)))];
-  const bullets = [...matched].map(([symbol, rows]) => {
-    const isVariant = (row) => {
-      const variant = /\b([A-Z]+\d+)x([A-Z])\b/i.exec(row.condition);
-      return variant && part.toUpperCase().startsWith(variant[1].toUpperCase()) &&
-        part.toUpperCase().endsWith(variant[2].toUpperCase());
-    };
-    const specific = rows.filter(isVariant);
-    const effective = specific.length ? rows.filter((row) =>
-      isVariant(row) || !specific.some((variant) => variant.supply === row.supply && variant.temp === row.temp)) : rows;
+  const groups = new Map();
+  const classifications = { both: [], typical: [], limits: [] };
+  for (const [symbol, rows] of matched) {
+    const specific = rows.filter((row) => matchingVariant(row, part));
+    const effective = rows.filter((row) => matchingVariant(row, part) ||
+      !specific.some((variant) => variant.supply === row.supply && variant.temp === row.temp));
     const typical = effective.some((row) => row.limits[1]);
     const bounded = effective.some((row) => row.limits[0] || row.limits[2]);
-    const type = typical && bounded ? "typical and specified limits" : typical ? "typical only" : "specified limits only";
-    const groups = groupBySupply(effective);
-    const entries = [...groups].sort(([a], [b]) => Number(a) - Number(b)).map(([supply, records]) => {
-      const readings = [...new Set(records.map((row) => {
-        const values = row.limits.map((value, i) => value && `${value} ${row.unit} ${["min", "typ", "max"][i]}`)
-          .filter(Boolean).join(", ");
-        return `[${[row.temp, row.condition].filter(Boolean).join(", ")}] ${values}`;
-      }))];
-      return `${supply ? `${supply} V (` : "("}p. ${[...new Set(records.map(({ page }) => page))].join(", ")}) — ${readings.join(" · ")}`;
-    });
-    return `- **${symbol}** — ${type}. ${entries.join("  \n  ")}.`;
-  });
-  return `**${part} specification comparison**\n\n${bullets.join("\n")}\n\n` +
-    "Use each limit at the supply voltage, load, and temperature listed on its row. Typical values describe nominal behavior. " +
-    "Use the applicable MIN or MAX for a worst-case comparison. " +
-    footnotes.map((line) => line.replace(/^[†‡*]\s*/, "")).join(" ");
-}
-
-function groupBySupply(rows) {
-  const groups = new Map();
-  for (const row of rows) {
-    if (!groups.has(row.supply)) groups.set(row.supply, []);
-    groups.get(row.supply).push(row);
+    classifications[typical && bounded ? "both" : typical ? "typical" : "limits"].push(symbol);
+    // Group repeated test conditions together and show 25°C before full range,
+    // regardless of the order in which the individual chunks were retrieved.
+    const byCondition = new Map();
+    for (const row of effective) {
+      const key = JSON.stringify([row.supply, displayCondition(row.condition, row.supply)]);
+      if (!byCondition.has(key)) byCondition.set(key, []);
+      byCondition.get(key).push(row);
+    }
+    for (const rowsWithCondition of byCondition.values()) {
+      rowsWithCondition.sort((a, b) => Number(/^full range$/i.test(a.temp)) - Number(/^full range$/i.test(b.temp)));
+      for (const row of rowsWithCondition) {
+        if (!groups.has(row.supply)) groups.set(row.supply, []);
+        groups.get(row.supply).push({ ...row, symbol });
+      }
+    }
   }
-  return groups;
+  const summaries = [
+    ["Both typical and specified limits", classifications.both],
+    ["Typical only", classifications.typical],
+    ["Specified limits only", classifications.limits],
+  ].filter(([, names]) => names.length)
+    .map(([label, names]) => `- **${label}** — ${names.join(", ")}.`);
+  const tables = [...groups].sort(([a], [b]) => Number(a) - Number(b))
+    .map(([supply, records]) => renderSupplyTable(supply, records));
+  const notes = [
+    "1. **Limits and typical values.** Use MIN or MAX for worst-case calculations. TYP is the nominal value. A dash means the datasheet leaves that cell unspecified.",
+    "2. **Test conditions.** Apply each row at its stated supply, load or current, and bias conditions. A blank condition carries down from the preceding row for the same parameter.",
+    `3. **Temperature.** A 25°C entry applies at 25°C. ${footnotes.length
+      ? footnotes.map((line) => line.replace(/^[†‡*]\s*/, "")).join(" ")
+      : "A full-range limit applies across the specified temperature range for the applicable part grade."}`,
+  ];
+  return [`**${part} specification comparison**\n\n${summaries.join("\n")}`, ...tables,
+    `### How to read the limits\n\n${notes.join("\n")}`].join("\n\n");
 }

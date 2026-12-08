@@ -71,8 +71,11 @@ test("compares only the limits present in the corresponding specification column
       "AVD Differential gain | 10 kΩ | Full range | 89 | | | dB",
     ].join("\n"),
   }]);
-  assert.match(answer, /\*\*IO\*\* — typical only\./);
-  assert.match(answer, /90 dB min, 105 dB typ/);
-  assert.match(answer, /89 dB min/);
-  assert.doesNotMatch(answer, /20 mA/);
+  assert.match(answer, /\*\*Typical only\*\* — IO\./);
+  assert.match(answer, /### VDD = 3 V \(PDF p\. 7\)/);
+  assert.match(answer, /\| \*\*IO\*\* \| 1 V from rail \| 25°C \| — \| ±40 \| — \| mA \|/);
+  assert.match(answer, /\| \*\*AVD\*\* \| 10 kΩ \| 25°C \| 90 \| 105 \| — \| dB \|/);
+  assert.match(answer, /\|  \|  \| Full range \| 89 \| — \| — \| dB \|/);
+  assert.match(answer, /3\. \*\*Temperature\.\*\*/);
+  assert.doesNotMatch(answer, /\bIOS\b/);
 });
