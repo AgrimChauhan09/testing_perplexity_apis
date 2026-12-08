@@ -55,6 +55,7 @@ import { extractManufacturerHint } from "../commerce/rochesterCommerceIntent.js"
 import { mergeConversationConstraints } from "../intent/rochesterQueryConstraints.js";
 import { resolveComparisonPairFromThread } from "../shared/conversationEntities.js";
 import { rochesterPdfScope, rochesterSpecTablePart } from "./rochesterPdfScope.js";
+import { formatRochesterSpecComparison } from "./rochesterSpecComparison.js";
 
 const RAG_ORCHESTRATOR_URL = new URL(
   "../../pipeline/src/rag/ragOrchestrator.js",
@@ -676,6 +677,10 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
     return { ...retrieval, searchResults, answer: names
       ? `I couldn't find indexed evidence for ${names} at the requested scope.`
       : "Provide the selected datasheet as a PDF filename or a PDF URL." };
+  }
+  if (specTables) {
+    const answer = formatRochesterSpecComparison(userQuery, retrieval.requestedPart, retrieval.results);
+    if (answer) return { ...retrieval, searchResults, answer };
   }
   let ragPerplexityFallbackTurn = false;
   const rawMessages = Array.isArray(options.messages) ? options.messages : [];

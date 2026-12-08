@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { searchLiveRochesterSpecTables } from "../server/rag/rochesterLiveSpecTables.js";
+import { formatRochesterSpecComparison } from "../server/rag/rochesterSpecComparison.js";
 
 function makeSpecPdf() {
   const lines = [
@@ -56,4 +57,22 @@ test("does not follow a PDF redirect outside the configured source domains", asy
   }));
   assert.deepEqual(await searchLiveRochesterSpecTables("typical values", { pdf: { url }, config }), []);
   assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test("compares only the limits present in the corresponding specification columns", () => {
+  const answer = formatRochesterSpecComparison("Compare IO and AVD for OPA333", "OPA333", [{
+    page: 7,
+    section: "electrical characteristics VDD = 3 V",
+    text: [
+      "PARAMETER | TEST CONDITIONS | TA | MIN | TYP | MAX | UNIT",
+      "IOS Short-circuit current | Sourcing | Full range | 20 | | | mA",
+      "IO Output current | 1 V from rail | 25°C | | ±40 | | mA",
+      "AVD Differential gain | 10 kΩ | 25°C | 90 | 105 | | dB",
+      "AVD Differential gain | 10 kΩ | Full range | 89 | | | dB",
+    ].join("\n"),
+  }]);
+  assert.match(answer, /\*\*IO\*\* — typical only\./);
+  assert.match(answer, /90 dB min, 105 dB typ/);
+  assert.match(answer, /89 dB min/);
+  assert.doesNotMatch(answer, /20 mA/);
 });

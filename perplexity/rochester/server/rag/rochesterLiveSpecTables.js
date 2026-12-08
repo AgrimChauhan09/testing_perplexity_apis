@@ -124,10 +124,15 @@ export async function searchLiveRochesterSpecTables(query, { part, pdf, topK = 8
     const tableRows = chunks.filter(({ text, metadata }) => metadata.isTable &&
       /\b(?:min(?:imum)?|typ(?:ical)?|max(?:imum)?)\.?\s*(?:\||$)/im.test(text) &&
       (!pdf?.page || metadata.page <= pdf.page && (metadata.pageEnd ?? metadata.page) >= pdf.page));
+    const footnotes = [...new Set(document.pages.flatMap(({ text }) =>
+      text.split("\n").filter((line) => /^[†‡*]?\s*full range is\b/i.test(line))))];
     return lightweightRerank(query, tableRows.map(({ text, metadata }) => ({
       text, is_table: true, section_path: metadata.sectionPath || metadata.section,
       page: metadata.page, datasheet_url: document.url,
-    })), topK).map((row) => ({ text: row.text, page: row.page, section: row.section_path, datasheet: document.url }));
+    })), topK).map((row, index) => ({
+      text: index === 0 && footnotes.length === 1 ? `${row.text}\n\n${footnotes[0]}` : row.text,
+      page: row.page, section: row.section_path, datasheet: document.url,
+    }));
   }));
   // Keep a single verified PDF for a named-part answer so revisions and
   // supply-condition tables are never mixed across candidate sources.
