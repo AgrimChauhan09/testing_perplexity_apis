@@ -6,6 +6,8 @@
  * equals the document name in the URL ("DS12C887", "AD524S").
  *
  *   node tools/buildRestMapping.mjs  → datasheets_rest/datasheet_mapping.json
+ *   node tools/buildRestMapping.mjs --dir datasheets_rei_new  (profile reinew)
+ * Files listed in <dir>/already_in_milvus.json (tools/rei_new/checkExisting.mjs) are left out.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -14,7 +16,10 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DIR = path.join(ROOT, "datasheets_rest");
+const dirArg = process.argv.indexOf("--dir");
+const DIR = path.resolve(ROOT, dirArg >= 0 ? process.argv[dirArg + 1] : "datasheets_rest");
+const skipFile = path.join(DIR, "already_in_milvus.json");
+const skipStems = new Set(fs.existsSync(skipFile) ? JSON.parse(fs.readFileSync(skipFile, "utf8")).stems || [] : []);
 const report = JSON.parse(fs.readFileSync(path.join(DIR, "download_report.json"), "utf8"));
 const widenId = (u) => (String(u).match(/(?:widen\.net|widencdn\.net)\/(?:view|download|content|pdf\/plus)\/(?:pdf\/)?(?:rocelec\/)?([a-z0-9]{10})\//i) || [])[1]?.toLowerCase() || null;
 const norm = (u) => String(u).trim().replace(/^http:/i, "https:").replace(/[?#].*$/, "").toLowerCase();
@@ -53,11 +58,15 @@ for (const line of zlib.gunzipSync(fs.readFileSync(gz)).toString("utf8").split("
 }
 
 const mapping = [];
-const stats = { files: 0, byUrl: 0, byDownloadUrl: 0, byName: 0, noProducts: 0 };
+const stats = { files: 0, byUrl: 0, byDownloadUrl: 0, byName: 0, noProducts: 0, skippedAlreadyInMilvus: 0 };
 for (const [listUrl, r] of Object.entries(report)) {
   if (!r.ok) continue;
   const stem = sha(listUrl);
   if (!fs.existsSync(path.join(DIR, `${stem}.pdf`))) continue;
+  if (skipStems.has(stem)) {
+    stats.skippedAlreadyInMilvus++;
+    continue;
+  }
   stats.files++;
   let rows = keysOf(listUrl).flatMap((k) => byUrl.get(k) || []);
   let how = "byUrl";

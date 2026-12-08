@@ -12,6 +12,7 @@ import {
   rochesterQueryRequestsCommerce,
 } from "../prompts/rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "../shared/datasheetDiscovery.js";
+import { guardUngroundedSpecValues } from "../answer/rochesterSpecGrounding.js";
 import { mapCitationUrlsForBrowser } from "../../../server/datasheetViewRoute.js";
 import {
   fetchRochesterCatalogEvidence,
@@ -92,6 +93,9 @@ function restatePartPointerTurn(requestPayload = {}) {
   return { ...requestPayload, messages: next };
 }
 
+// Catalogue listing fields the inventory / price tools do not return.
+const ROCHESTER_LISTING_FIELD_RE =
+  /\b(?:package|packaging|tray|reel|tube|pack\s+(?:size|quantity)|life\s?cycle|eccn|rohs|lead[-\s]?free|moisture|msl|hts|tls360)\b/i;
 // Pin / rating questions only make sense for one device. With no part in the
 // question or anywhere in the thread, ask for it (the writer invented VCC2
 // limits for "some" device).
@@ -2761,7 +2765,8 @@ export async function streamProTierAnswer({
       }
     } else {
       stopHeartbeat();
-      res.write(`data: ${JSON.stringify({ error: err.message })}\n\n`);
+      const networkErr = /fetch failed|ECONNRESET|UND_ERR/i.test(String(err?.message));
+      res.write(`data: ${JSON.stringify({ error: networkErr ? "The datasheet search could not be reached (network error). Please try again." : err.message })}\n\n`);
       res.write("data: [DONE]\n\n");
       res.end();
       return;
@@ -2947,6 +2952,10 @@ export async function streamProTierAnswer({
     // orchestrator only sees its inventory tool and guessed "Rochester does not
     // manufacture MC68040FE40A" — let the writer answer from the evidence.
     !(searchResults || []).some((r) => r?.productOrigin) &&
+    // Listing fields beyond stock / price (package, packaging quantity, lifecycle, ECCN …)
+    // are in the catalogue record, not in the orchestrator's inventory / price tools: it
+    // answered "Package: not explicitly provided" for PEF24628EV1X (324-BGA, tray of 420).
+    !(ROCHESTER_LISTING_FIELD_RE.test(userQuery) && (searchResults || []).some((r) => r?.officialCatalogRecord)) &&
     !isRochesterCompliancePolicyQuery(userQuery) &&
     !isRochesterFulfillmentGuaranteeQuery(userQuery) &&
     !isRochesterPriorAnswerRecallTurn(userQuery) &&
@@ -3376,6 +3385,7 @@ export async function streamProTierAnswer({
             coverage: ragEvidenceCoverage,
             userQuery,
             searchResults,
+            part: extractRequestedCatalogPart(userQuery) || extractPartCandidates(userQuery, { max: 1 })[0] || topicHint,
           })
         : "",
     ]
@@ -3406,15 +3416,31 @@ export async function streamProTierAnswer({
 
   let pRes;
   const synthesisFallback = resolveSynthesisFallback(readEnvVar, initialEnv);
-  const postSynthesis = (url, apiKey, payload) =>
-    fetch(url, {
-      method: "POST",
-      headers: buildSynthesisRequestHeaders(apiKey, url),
-      body: JSON.stringify(
-        normalizeOpenAiChatCompletionsPayload(payload, { chatUrl: url, model: payload?.model })
-      ),
-      signal: AbortSignal.timeout(120_000),
-    });
+  // A dropped connection ("fetch failed": ECONNRESET / connect timeout) is retried
+  // twice before the turn fails — it reached the user as a bare "fetch failed".
+  const postSynthesis = async (url, apiKey, payload) => {
+    const body = JSON.stringify(
+      normalizeOpenAiChatCompletionsPayload(payload, { chatUrl: url, model: payload?.model })
+    );
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await fetch(url, {
+          method: "POST",
+          headers: buildSynthesisRequestHeaders(apiKey, url),
+          body,
+          signal: AbortSignal.timeout(120_000),
+        });
+      } catch (err) {
+        const network = err?.name === "TypeError" || /fetch failed|ECONNRESET|UND_ERR|socket/i.test(`${err?.message} ${err?.cause?.code || ""}`);
+        if (!network || attempt >= 3) {
+          if (network) err.message = "The answer service could not be reached (network error). Please try again.";
+          throw err;
+        }
+        console.warn(`[Rochester synthesis] network error (${err?.cause?.code || err?.message}); retry ${attempt}/2`);
+        await new Promise((resolve) => setTimeout(resolve, 800 * attempt));
+      }
+    }
+  };
 
   try {
     pRes = await postSynthesis(synthesisUrl, synthesisApiKey, synthPayload);
@@ -3650,6 +3676,22 @@ export async function streamProTierAnswer({
       policyInformationalTurn: ragPolicyTurn,
     });
     accumulatedText = validated.text;
+    if (rochesterDatasheetRagMode && !partFinderTurn && !rochesterDeterministicAnswer) {
+      // Values the writer could not have read (scanned table, OCR lost the numbers).
+      const grounded = guardUngroundedSpecValues(accumulatedText, {
+        searchResults,
+        messages,
+        userQuery,
+        part: topicHint,
+      });
+      if (grounded.replaced) {
+        accumulatedText = grounded.text;
+        validated.issues = [...(validated.issues || []), "ungrounded_spec_values"];
+      }
+      if (grounded.ungrounded.length) {
+        console.info("[Rochester spec grounding] " + JSON.stringify({ replaced: grounded.replaced, ungrounded: grounded.ungrounded.slice(0, 12) }));
+      }
+    }
     accumulatedText = enforceRochesterProductOrigin(accumulatedText, searchResults);
     // Policy / delivery / sourcing answers grounded on Rochester's site: show
     // which pages they came from (the model does not reliably link them).

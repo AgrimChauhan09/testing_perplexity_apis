@@ -200,6 +200,7 @@ export function detectTableGrids(rules) {
   const union = (a, b) => {
     parent[find(a)] = find(b);
   };
+  const ruledHorizontals = new Set();
   for (let i = 0; i < h.length; i++) {
     for (let k = 0; k < v.length; k++) {
       const hr = h[i];
@@ -210,13 +211,16 @@ export function detectTableGrids(rules) {
         hr.y >= vr.y1 - TOUCH_TOL &&
         hr.y <= vr.y2 + TOUCH_TOL
       ) {
+        ruledHorizontals.add(i);
         union(i, h.length + k);
       }
     }
   }
   // Borderless tables: stack equal-width horizontal rules that sit close together.
   for (let i = 0; i < h.length; i++) {
+    if (ruledHorizontals.has(i)) continue;
     for (let k = i + 1; k < h.length; k++) {
+      if (ruledHorizontals.has(k)) continue;
       const a = h[i];
       const b = h[k];
       if (
@@ -238,12 +242,20 @@ export function detectTableGrids(rules) {
   }
   const grids = [];
   for (const g of groups.values()) {
-    const ys = uniqueSorted(g.h.map((r) => r.y)).reverse(); // top → bottom
-    if (ys.length < 3) continue;
     const x1 = Math.min(...g.h.map((r) => r.x1), ...g.v.map((r) => r.x));
     const x2 = Math.max(...g.h.map((r) => r.x2), ...g.v.map((r) => r.x));
     if (x2 - x1 < 40) continue;
-    grids.push({ x1, x2, yTop: ys[0], yBottom: ys[ys.length - 1], rowYs: ys, h: g.h, v: g.v });
+    const edges = g.v.filter((r) => r.y2 - r.y1 >= 16);
+    const supported = (x, y) => edges.some((r) =>
+      Math.abs(r.x - x) <= TOUCH_TOL && y >= r.y1 - TOUCH_TOL && y <= r.y2 + TOUCH_TOL);
+    const horizontal = g.h.filter((r) =>
+      r.x2 - r.x1 >= (x2 - x1) * 0.15 || (supported(r.x1, r.y) && supported(r.x2, r.y)));
+    const ys = uniqueSorted(horizontal.map((r) => r.y)).reverse(); // top → bottom
+    if (ys.length < 3) continue;
+    const vertical = g.v.filter((r) =>
+      horizontal.filter((line) => line.y >= r.y1 - TOUCH_TOL && line.y <= r.y2 + TOUCH_TOL &&
+        r.x >= line.x1 - TOUCH_TOL && r.x <= line.x2 + TOUCH_TOL).length >= 2);
+    grids.push({ x1, x2, yTop: ys[0], yBottom: ys[ys.length - 1], rowYs: ys, h: horizontal, v: vertical });
   }
   return grids.sort((a, b) => b.yTop - a.yTop);
 }
@@ -292,6 +304,13 @@ function itemsToLine(items) {
   let prev = null;
   for (const it of sorted) {
     const s = String(it.item.str || "").replace(CONTROL_CHARS, "");
+    const exponent = prev && /[-+−]?\d+(?:\.\d+)?$/.test(text) && /^[-+−]?\d{1,3}(?=\D|$)/.test(s) &&
+      it.g.x >= endX - 0.5 && it.g.x <= endX + 1 &&
+      it.g.y - prev.y >= prev.h * 0.2 && it.g.y - prev.y <= prev.h * 0.65;
+    if (exponent) {
+      text += "^";
+      endX = it.g.x;
+    }
     if (endX != null) {
       const gap = it.g.x - endX;
       // Footnote marks ("(1)", "*") are set off by a space so the MPN token
@@ -304,13 +323,39 @@ function itemsToLine(items) {
         /[A-Za-z)]$/.test(text) ||
         (prev && (it.g.h < prev.h * 0.85 || it.g.y - prev.y > prev.h * 0.2));
       const footnote = /^\(?\d{1,2}\)?$|^[*†‡]+$/.test(s.trim()) && /[A-Za-z0-9)]$/.test(text) && looksLikeMark;
-      if ((footnote || gap > Math.max(0.6, it.g.h * 0.12)) && !/\s$/.test(text) && !/^\s/.test(s)) text += " ";
+      if (!exponent && (footnote || gap > Math.max(0.6, it.g.h * 0.12)) && !/\s$/.test(text) && !/^\s/.test(s)) text += " ";
     }
     text += s;
     endX = Math.max(endX ?? -Infinity, it.g.x + it.g.w);
     if (s.trim()) prev = it.g;
   }
   return text.replace(/\s+/g, " ").trim();
+}
+
+// Some PDFs repaint the same text (occasionally with trailing punctuation).
+// Match the geometry as well as the text so identical values in distinct cells survive.
+function distinctItems(items) {
+  const distinct = [];
+  for (const it of items.sort((a, b) => a.g.x - b.g.x)) {
+    const text = it.item.str.trim();
+    let index = distinct.length - 1;
+    for (; index >= 0; index--) {
+      const other = distinct[index];
+      if (it.g.x - other.g.x > 0.25) {
+        index = -1;
+        break;
+      }
+      if (Math.abs(other.g.y - it.g.y) > 0.25) continue;
+      const otherText = other.item.str.trim();
+      if (text === otherText || text === otherText.replace(/[,;:]$/, "") ||
+        otherText === text.replace(/[,;:]$/, "")) break;
+    }
+    if (index === -1) distinct.push(it);
+    else if (text.length > distinct[index].item.str.trim().length) {
+      distinct[index] = { ...it, g: { ...it.g, x: distinct[index].g.x } };
+    }
+  }
+  return distinct;
 }
 
 /**
@@ -373,6 +418,8 @@ function xClusters(items) {
  * otherwise the gaps between the header row's cells (borderless tables).
  * @returns {number[]} interior boundaries, ascending
  */
+const LIMIT_LABEL = /^(min(?:imum)?|typ(?:ical)?|max(?:imum)?|nom(?:inal)?)\.?$/i;
+
 function gridColumnBounds(grid, bands) {
   const fromRules = uniqueSorted(grid.v.map((r) => r.x)).filter((x) => x > grid.x1 + 2 && x < grid.x2 - 2);
   if (fromRules.length) {
@@ -383,11 +430,15 @@ function gridColumnBounds(grid, bands) {
     for (const b of bands.slice(0, 3)) {
       for (let i = 0; i + 1 < edges.length; i++) {
         const inside = b.items.filter((it) => it.g.x >= edges[i] - 1 && it.g.x + it.g.w <= edges[i + 1] + 1);
-        const cl = xClusters(inside);
-        if (cl.length < 2) continue;
-        const labels = cl.map((c) => itemsToLine(c.items));
-        if (!labels.every((t) => t.length <= 12)) continue;
-        for (let k = 1; k < cl.length; k++) extra.push((cl[k - 1].x2 + cl[k].x1) / 2);
+        // MIN can be close enough to touch the next label's gap threshold.
+        const labels = inside.filter((it) => LIMIT_LABEL.test(it.item.str.trim())).sort((a, b) => a.g.x - b.g.x);
+        for (let k = 1; k < labels.length; k++) {
+          const left = labels[k - 1].g;
+          const right = labels[k].g;
+          if (Math.abs(left.y - right.y) <= 2 && right.x > left.x + left.w) {
+            extra.push((left.x + left.w + right.x) / 2);
+          }
+        }
       }
     }
     return uniqueSorted([...fromRules, ...extra]);
@@ -436,6 +487,15 @@ function bandCells(items, grid, band, bounds, limitSlots = new Map()) {
       // spanning it made "MIN 2.5 | TYP 2.5 | MAX 2.5". A cell between RULED
       // columns with the rule missing in this row is a real merged cell.
       const labelOnly = sub.length > 0 && sub.every((x) => !ruledX.some((r) => Math.abs(r - x) <= MERGE_TOL));
+      if (labelOnly) {
+        const slots = Array.from({ length: sub.length + 1 }, () => []);
+        for (const it of b.items) slots[slotOf(it.g.x + Math.min(it.g.w, 6) / 2, sub)].push(it);
+        slots.forEach((members, slot) => {
+          if (!members.length) return;
+          groups.push({ items: members, x1: (sub[slot - 1] ?? b.x1) + 2, x2: (sub[slot] ?? b.x2) - 2 });
+        });
+        continue;
+      }
       // MIN / TYP / MAX cells merged in this row (TI draws no rule between
       // empty limit cells): one value is ONE limit, aligned under its column
       // (right = MAX, centre = TYP) — never all three. Device / variant
@@ -449,7 +509,8 @@ function bandCells(items, grid, band, bounds, limitSlots = new Map()) {
         limits += 1;
         if (limitSlots.get(s) === "typ") typSlot = s;
       }
-      if (cl.length === 1 && limits >= 2 && !labelOnly && typSlot >= 0) {
+      const limitValue = cl.length === 1 && /^[-−+±<>≤≥\s]*\d+(?:[.\s]\d+)*$/.test(itemsToLine(cl[0].items));
+      if (limitValue && limits >= 2 && typSlot >= 0) {
         // A value CENTRED in a merged cell spanning the limit columns is the
         // typical value (TI "Resolution 16 Bits" centred over COND..MAX);
         // off-centre it is the limit it is aligned under (right = MAX).
@@ -462,7 +523,7 @@ function bandCells(items, grid, band, bounds, limitSlots = new Map()) {
           continue;
         }
       }
-      if (cl.length >= 2 || (cl.length === 1 && (labelOnly || limits >= 2))) groups.push(...cl);
+      if (cl.length >= 2 || (limitValue && limits >= 2)) groups.push(...cl);
       else groups.push(b);
     }
   } else {
@@ -484,9 +545,10 @@ function bandCells(items, grid, band, bounds, limitSlots = new Map()) {
  * wraps (long description, "(VR = 80 Vdc)" under a parameter name) is not a
  * sub-row and stays joined.
  */
-function bandRows(cells, nSlots) {
+function bandRows(cells, nSlots, limitSlots) {
   if (!cells.length) return [];
-  const multi = cells.filter((c) => c.lines.length >= 2);
+  const spansRows = (cell) => cell.items.every((item) => item.verticalSpan);
+  const multi = cells.filter((c) => c.lines.length >= 2 && !spansRows(c));
   // Stacked sub-rows have at least one column of short per-line values
   // ("3.5 / -3.5", "1 / 14", "STM32L151VC"); a wrapped description
   // ("drain-source on-state / resistance") with wrapped conditions does not.
@@ -514,13 +576,19 @@ function bandRows(cells, nSlots) {
     const nearest = (y) => anchors.reduce((best, a, i) => (Math.abs(a.y - y) < Math.abs(anchors[best].y - y) ? i : best), 0);
     const rows = anchors.map(() => Array(nSlots).fill(""));
     for (const cell of cells) {
-      if (cell.lines.length >= 2) {
+      if (spansRows(cell)) {
+        rows.forEach((row) => place(row, cell, joinCellLines(cell.lines)));
+      } else if (cell.lines.length >= 2) {
         const per = anchors.map(() => []);
         for (const l of cell.lines) per[nearest(l.y)].push(l);
         per.forEach((ls, i) => place(rows[i], cell, joinCellLines(ls)));
       } else {
         const t = joinCellLines(cell.lines);
-        rows.forEach((r) => place(r, cell, t));
+        const line = cell.lines[0];
+        const row = nearest(line.y);
+        const aligned = Math.abs(anchors[row].y - line.y) <= Math.max(2, line.h * 0.35);
+        if (limitSlots.has(cell.s0) || aligned) place(rows[row], cell, t);
+        else rows.forEach((r) => place(r, cell, t));
       }
     }
     return rows;
@@ -586,18 +654,29 @@ function rowToText(row, owners) {
  * @returns {null | { text: string, header: string, slots: number }}
  */
 export function renderTableGrid(items, grid) {
-  const geo = items
+  const geo = distinctItems(items
     .filter((item) => String(item.str || "").trim())
     .map((item) => ({ item, g: itemGeom(item) }))
-    .filter((it) => !it.g.rotated);
+    .filter((it) => !it.g.rotated));
   const ys = grid.rowYs;
+  const rowRules = ys.map((y) => grid.h.filter((r) => Math.abs(r.y - y) <= MERGE_TOL));
   const bands = [];
   for (let i = 0; i + 1 < ys.length; i++) bands.push({ hi: ys[i], lo: ys[i + 1], items: [] });
   for (const it of geo) {
     const cy = it.g.y + it.g.h * 0.3;
-    let band = bands.find((b) => cy <= b.hi + 1 && cy >= b.lo - 1);
-    if (!band) band = bands[cy > ys[0] ? 0 : bands.length - 1];
-    band?.items.push(it);
+    let row = bands.findIndex((b) => cy <= b.hi + 1 && cy >= b.lo - 1);
+    if (row < 0) row = cy > ys[0] ? 0 : bands.length - 1;
+    if (!bands[row]) continue;
+    // A partial horizontal rule divides only the cells it crosses. Text in a
+    // vertically merged cell belongs to every row spanned by that cell.
+    const cx = it.g.x + it.g.w / 2;
+    const hasRule = (index) => rowRules[index].some((r) => cx >= r.x1 && cx <= r.x2);
+    let first = row;
+    let last = row;
+    while (first > 0 && !hasRule(first)) first--;
+    while (last + 1 < bands.length && !hasRule(last + 1)) last++;
+    const member = first === last ? it : { ...it, verticalSpan: true };
+    for (let i = first; i <= last; i++) bands[i].items.push(member);
   }
   const filled = bands.filter((b) => b.items.length);
   const bounds = gridColumnBounds(grid, filled);
@@ -606,18 +685,31 @@ export function renderTableGrid(items, grid) {
   const limitSlots = new Map();
   for (const b of filled.slice(0, 3)) {
     for (const it of b.items) {
-      const m = /^(min|typ|max|nom)(?:imum|ical|inal)?\.?$/i.exec(String(it.item.str || "").trim());
-      if (m) limitSlots.set(slotOf(it.g.x + it.g.w / 2, bounds), m[1].toLowerCase());
+      const m = LIMIT_LABEL.exec(String(it.item.str || "").trim());
+      if (m) limitSlots.set(slotOf(it.g.x + it.g.w / 2, bounds), m[1].toLowerCase().slice(0, 3));
     }
   }
   const rows = [];
   let multiCellRows = 0;
   const slotRows = [];
   for (const b of filled) {
-    for (const r of bandRows(bandCells(b.items, grid, b, bounds, limitSlots), nSlots)) {
+    for (const r of bandRows(bandCells(b.items, grid, b, bounds, limitSlots), nSlots, limitSlots)) {
       if (r.filter((c) => cellText(c)).length >= 2) multiCellRows += 1;
       slotRows.push(r);
     }
+  }
+  // A device heading can span its limit columns on the line above MIN/TYP/MAX.
+  // Keep the group and its labels in one header so chunking can repeat them.
+  const [parent, child] = slotRows;
+  if (parent && child && !parent.some((c) => LIMIT_LABEL.test(cellText(c))) &&
+    child.filter((c) => LIMIT_LABEL.test(cellText(c))).length >= 2) {
+    const header = child.map((cell, slot) => {
+      const label = cellText(cell);
+      const owner = parent[slot];
+      const group = cellText(isSpan(owner) ? parent[owner[SPAN]] : owner);
+      return LIMIT_LABEL.test(label) && group ? `${group} ${label}` : cell || owner;
+    });
+    slotRows.splice(0, 2, header);
   }
   const owners = slotRows.length ? headerOwners(slotRows[0]) : null;
   for (const r of slotRows) {

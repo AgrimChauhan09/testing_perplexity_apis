@@ -148,6 +148,33 @@ export const MANUFACTURER_PROFILES = {
     // File stems already in Milvus (tools/rei_new/checkExisting.mjs) — never prepared / ingested again.
     excludedDocumentIds: readStemList(path.join(RAG_ROOT, "datasheets_rei_new", "already_in_milvus.json")),
   },
+  // Small manufacturers (rank 41–115 of docs/rochester_datasheets_per_manufacturer.md) from the
+  // 2026-12-04 re-crawl (docs/mfr_new_datasheet_urls.json, tools/mfr_new/buildUrlList.mjs) → datasheets_mfr_new/.
+  // Same AE-cluster collection as rest / reinew; own out dir output/rag_v2_mfr_new. npm run mfrnew:*
+  mfrnew: {
+    id: "mfrnew",
+    label: "Small-manufacturer datasheets from the full re-crawl (AE cluster collection)",
+    pdfDir: process.env.MFRNEW_PDF_DIR ? path.resolve(process.env.MFRNEW_PDF_DIR) : path.join(RAG_ROOT, "datasheets_mfr_new"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "mfrnew"),
+    mappingPath: path.join(RAG_ROOT, "datasheets_mfr_new", "datasheet_mapping.json"),
+    defaultManufacturer: "MIXED",
+    chromaCollection: "all_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: readStemList(path.join(RAG_ROOT, "datasheets_mfr_new", "already_in_milvus.json")),
+  },
+  // Batch 2 (rank 20–39 + blank manufacturer + batch-1 combined-code misses; tools/mfr_new/buildUrlList.mjs --batch 2)
+  // → datasheets_mfr_new2/, output/rag_v2_mfr_new2, same AE-cluster collection. npm run mfrnew2:*
+  mfrnew2: {
+    id: "mfrnew2",
+    label: "Manufacturer datasheets batch 2 from the full re-crawl (AE cluster collection)",
+    pdfDir: process.env.MFRNEW2_PDF_DIR ? path.resolve(process.env.MFRNEW2_PDF_DIR) : path.join(RAG_ROOT, "datasheets_mfr_new2"),
+    outputDir: path.join(RAG_ROOT, "output", "rag", "mfrnew2"),
+    mappingPath: path.join(RAG_ROOT, "datasheets_mfr_new2", "datasheet_mapping.json"),
+    defaultManufacturer: "MIXED",
+    chromaCollection: "all_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: readStemList(path.join(RAG_ROOT, "datasheets_mfr_new2", "already_in_milvus.json")),
+  },
   // Advanced Energy (advancedenergy.com) — crawled by
   // perplexity/advanced-energy/pipeline/crawlAeDatasheets.js into perplexity/advanced-energy/datasheets
   // (pdfs/<category>/AE_<SERIES>_datasheet_<guid8>.pdf). Kept apart from every

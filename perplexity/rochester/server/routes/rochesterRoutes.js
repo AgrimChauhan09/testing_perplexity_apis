@@ -58,7 +58,7 @@ export function registerRochesterRoutes(app, { adminAuthMiddleware, usageTurnMid
       const topK = Number(req.body?.topK || req.body?.top_k || process.env.RAG_TOP_K || 8);
       if (!query) return res.status(400).json({ error: "query is required" });
       const { searchDatasheetRag } = await import("../rag/rochesterDatasheetRag.js");
-      return res.json(await searchDatasheetRag(query, topK));
+      return res.json(await searchDatasheetRag(query, topK, { datasheet: req.body?.datasheet ?? req.body?.datasheetUrl }));
     } catch (err) {
       console.error("[rochester/datasheet-rag/search]", err);
       return res.status(500).json({ error: err.message || "Search failed" });
@@ -74,6 +74,7 @@ export function registerRochesterRoutes(app, { adminAuthMiddleware, usageTurnMid
       const messages = Array.isArray(req.body?.messages) ? req.body.messages : [];
       return res.json(
         await answerDatasheetRagWithGroq(query, topK, {
+          datasheet: req.body?.datasheet ?? req.body?.datasheetUrl,
           messages,
           isFollowUp: Boolean(req.body?.isFollowUp),
           isNarrowFollowUp: Boolean(req.body?.isNarrowFollowUp),

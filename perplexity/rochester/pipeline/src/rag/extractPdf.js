@@ -313,6 +313,10 @@ function applyTableReplacements(items, replacements, stats) {
 }
 
 export async function extractPdfPages(pdfPath, options = {}) {
+  return extractPdfBytes(await fs.readFile(pdfPath), { ...options, fileName: path.basename(pdfPath) });
+}
+
+export async function extractPdfBytes(buffer, options = {}) {
   // options.tableReplacements: Map(page → [{x1,y1,x2,y2,text}]) — Docling tables
   // (coordinates relative to the page's origin), options.replacementStats: {used, rejected}
   const tableReplacements = options.tableReplacements instanceof Map ? options.tableReplacements : null;
@@ -321,30 +325,35 @@ export async function extractPdfPages(pdfPath, options = {}) {
   // (template leftovers), dropped before layout; options.hiddenStats: {removed, chars}
   const hiddenSpans = options.hiddenSpans instanceof Map ? options.hiddenSpans : null;
   const hiddenStats = options.hiddenStats || {};
-  const buffer = await fs.readFile(pdfPath);
   const data = new Uint8Array(buffer);
   const doc = await getDocument({
     data,
     useSystemFonts: true,
     disableFontFace: true,
+    isEvalSupported: false,
     standardFontDataUrl: STANDARD_FONT_DATA_URL,
   }).promise;
 
   try {
+    if (options.maxPages && doc.numPages > options.maxPages) {
+      throw new Error(`PDF exceeds the ${options.maxPages}-page extraction limit.`);
+    }
     const pages = [];
     const tableContext = { lastHeader: "", lastSlots: 0 };
     for (let p = 1; p <= doc.numPages; p++) {
       try {
         const page = await doc.getPage(p);
         const content = await page.getTextContent();
-        const grids = tableLayoutEnabled() ? await pageTableGrids(page) : [];
+        const operators = tableLayoutEnabled() ? await page.getOperatorList().catch(() => null) : null;
+        const grids = operators ? await pageTableGrids(page, operators) : [];
         let replacements = null;
         const pageReps = tableReplacements?.get(p);
         if (pageReps?.length && !(page.rotate % 360)) {
           const [vx, vy] = page.view || [0, 0];
           replacements = pageReps.map((r) => ({ ...r, x1: r.x1 + vx, x2: r.x2 + vx, y1: r.y1 + vy, y2: r.y2 + vy }));
         }
-        const items = hiddenSpans?.get(p)?.length ? dropHiddenItems(content.items, hiddenSpans.get(p), hiddenStats) : content.items;
+        const visible = hiddenSpans?.get(p)?.length ? dropHiddenItems(content.items, hiddenSpans.get(p), hiddenStats) : content.items;
+        const items = grids.length ? restoreSuperscripts(visible, operators, grids) : visible;
         const text = pdfjsItemsToText(items, { grids, tableContext, replacements, replacementStats });
         page.cleanup();
         pages.push({ page: p, text, charCount: text.length });
@@ -364,7 +373,7 @@ export async function extractPdfPages(pdfPath, options = {}) {
         const fb = summarizePages(fallbackPages);
         if (fb.totalChars > summary.totalChars * 1.15 || fb.avgCharsPerPage > summary.avgCharsPerPage + 15) {
           return {
-            fileName: path.basename(pdfPath),
+            fileName: options.fileName || "",
             pageCount: doc.numPages,
             pages: alignPageCount(fallbackPages, doc.numPages),
             totalChars: fb.totalChars,
@@ -380,7 +389,7 @@ export async function extractPdfPages(pdfPath, options = {}) {
     }
 
     return {
-      fileName: path.basename(pdfPath),
+      fileName: options.fileName || "",
       pageCount: doc.numPages,
       pages,
       totalChars: summary.totalChars,
@@ -426,9 +435,36 @@ export async function readOutline(doc, maxItems = 2000) {
 }
 
 /** Ruled table grids of one page; any failure falls back to stream order. */
-export async function pageTableGrids(page) {
+// pdf.js can combine two adjacent draw calls into a single item even when the
+// second call moves up to draw an exponent. Recover that placement from the
+// drawing operations when both the original text and its location match.
+function restoreSuperscripts(items, { fnArray, argsArray }, grids) {
+  const glyphs = (args) => (args?.[0] || []).map((glyph) => glyph?.unicode || "").join("");
+  const raised = new Map();
+  const key = (x, y, text) => `${x.toFixed(2)}|${y.toFixed(2)}|${text}`;
+  for (let i = 0; i + 3 < fnArray.length; i++) {
+    if (fnArray[i] !== OPS.setTextMatrix || fnArray[i + 1] !== OPS.showText ||
+      fnArray[i + 2] !== OPS.moveText || fnArray[i + 3] !== OPS.showText) continue;
+    const [sx, skewY, skewX, sy, x, y] = argsArray[i];
+    const [dx, dy] = argsArray[i + 2];
+    if (skewX || skewY || sx <= 0 || sy <= 0 || dx <= 0 || dy < 0.2 || dy > 0.65) continue;
+    const base = glyphs(argsArray[i + 1]);
+    const exponent = glyphs(argsArray[i + 3]);
+    if (/^[-+−]?\d+(?:\.\d+)?$/.test(base) && /^[-+−]?\d{1,3}$/.test(exponent)) {
+      raised.set(key(x, y, base + exponent), `${base}^${exponent}`);
+    }
+  }
+  if (!raised.size) return items;
+  return items.map((item) => {
+    if (!item.transform || gridIndexForItem(item, grids) < 0) return item;
+    const str = raised.get(key(item.transform[4], item.transform[5], item.str));
+    return str ? { ...item, str } : item;
+  });
+}
+
+export async function pageTableGrids(page, operators) {
   try {
-    const ops = await page.getOperatorList();
+    const ops = operators || await page.getOperatorList();
     const [x1, y1, x2, y2] = page.view || [0, 0, 612, 792];
     return detectTableGrids(extractRulingLines(ops, OPS, { width: x2 - x1, height: y2 - y1 }));
   } catch {

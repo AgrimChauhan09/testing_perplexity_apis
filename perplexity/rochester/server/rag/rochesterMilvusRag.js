@@ -7,7 +7,7 @@
  * ragHitsToSearchResults, the validator, MPN relationship / PIN LOOKUP notes,
  * datasheet links — works unchanged.
  */
-import { extractPartCandidates } from "../shared/partNumbers.js";
+import { extractPartCandidates, normalizePartKey } from "../shared/partNumbers.js";
 
 const RAG_MILVUS_URL = new URL("../../pipeline/src/rag/milvus/searchMilvus.js", import.meta.url).href;
 
@@ -45,11 +45,48 @@ export function milvusRowToHit(r) {
       chunkIndex: r.chunk_index ?? null,
       isTable: Boolean(r.is_table),
       contentType: r.content_type || null,
+      pipelineVersion: r.pipeline_version || null,
       datasheetUrl: r.datasheet_url || null,
       documentParts: r.document_parts || null,
       retrievalBackend: "milvus",
     },
   };
+}
+
+/**
+ * The exact orderable part is not in any chunk's MPN list (CA3130T: the index maps
+ * the datasheet to CA3130 / CA3130E / CA3130AT), so the unfiltered fallback returned
+ * other products' chunks and the answer said "not found". Scope through the part's
+ * catalogue record instead: its Milvus documents, then its generic part, then the
+ * catalogue datasheet PDF. Documents of a different part are never used.
+ */
+async function catalogueScopedChunks(query, part, topK) {
+  const { getPartProfile } = await import("./rochesterPartSource.js");
+  const profile = await getPartProfile(part);
+  const key = normalizePartKey(part);
+  if (!profile || ![profile.mpn, profile.sku].some((v) => v && normalizePartKey(v) === key)) return null;
+  const { searchDatasheetChunks } = await milvusModule();
+  const k = Math.min(Math.max(1, topK), 20);
+  if (profile.documentIds?.length) {
+    const out = await searchDatasheetChunks({ query, documentIds: profile.documentIds, mpn: null, topK: k });
+    if (out.mpnFiltered) return { results: out.results, scopedBy: "catalogue_documents" };
+  }
+  const generic = String(profile.generic || "").trim();
+  if (generic && normalizePartKey(generic) !== key && normalizePartKey(generic).length >= 4) {
+    const out = await searchDatasheetChunks({ query, mpn: generic, topK: k });
+    if (out.mpnFiltered) return { results: out.results, scopedBy: `generic:${generic}` };
+  }
+  let filename = "";
+  try {
+    filename = decodeURIComponent(new URL(profile.datasheetUrl).pathname.split("/").at(-1));
+  } catch {
+    /* no catalogue datasheet */
+  }
+  if (/\.pdf$/i.test(filename)) {
+    const out = await searchDatasheetChunks({ query, pdf: { filename, url: "" }, topK: k });
+    if (out.results.length) return { results: out.results, scopedBy: "catalogue_pdf" };
+  }
+  return null;
 }
 
 export async function searchDatasheetRagMilvus(query, topK = 5, options = {}) {
@@ -59,14 +96,27 @@ export async function searchDatasheetRagMilvus(query, topK = 5, options = {}) {
     String(options.requestedPart || "").trim() || extractPartCandidates(q, { max: 1 })[0] || "";
   const { searchDatasheetChunks } = await milvusModule();
   const t0 = Date.now();
-  const { results, mpnKey, mpnFiltered } = await searchDatasheetChunks({
+  let { results, mpnKey, mpnFiltered } = await searchDatasheetChunks({
     query: q,
     mpn: requestedPart || undefined,
     topK: Math.min(Math.max(1, topK), 20),
   });
+  let scopedBy = "";
+  if (requestedPart && !mpnFiltered) {
+    const scoped = await catalogueScopedChunks(q, requestedPart, topK).catch(() => null);
+    if (scoped) {
+      scopedBy = scoped.scopedBy;
+      // The catalogue record links the part to this datasheet: record it as a documented
+      // member so the answer is not replaced by a "did you mean CA3130AMZ" near-miss.
+      results = scoped.results.map((r) => {
+        const parts = [r.document_parts].flat().join(",").split(",").map((s) => s.trim()).filter(Boolean);
+        return { ...r, document_parts: [...new Set([...parts, requestedPart])].join(", ") };
+      });
+    }
+  }
   console.info(
     "[Rochester RAG] milvus retrieve",
-    JSON.stringify({ query: q.slice(0, 160), topK, mpn: mpnKey, mpnFiltered, hits: results.length, ms: Date.now() - t0 })
+    JSON.stringify({ query: q.slice(0, 160), topK, mpn: mpnKey, mpnFiltered, scopedBy, hits: results.length, ms: Date.now() - t0 })
   );
   return {
     query: q,
@@ -82,6 +132,32 @@ export async function searchDatasheetRagMilvus(query, topK = 5, options = {}) {
     retrievalBackend: "milvus",
     results: results.map(milvusRowToHit),
   };
+}
+
+export async function searchSelectedRochesterPdfs(query, documents, topK) {
+  const { searchDatasheetChunks } = await milvusModule();
+  const packs = await Promise.all(documents.map((pdf) => searchDatasheetChunks({
+    query,
+    pdf,
+    topK: Math.min(12, Math.max(1, Number(topK) || 5)),
+  })));
+  return {
+    // Interleave evidence so each selected document appears early in the prompt.
+    results: Array.from({ length: Math.max(0, ...packs.map(({ results }) => results.length)) }, (_, i) =>
+      packs.flatMap(({ results }) => results[i] ? [milvusRowToHit(results[i])] : [])).flat(),
+    missing: documents.filter((_, i) => !packs[i].results.length).map((pdf) => pdf.filename),
+  };
+}
+
+export async function searchRochesterSpecTables(query, part, topK) {
+  const { searchDatasheetChunks } = await milvusModule();
+  const { results } = await searchDatasheetChunks({
+    query,
+    mpn: part,
+    specTableOnly: true,
+    topK: Math.min(16, Math.max(8, Number(topK) || 8)),
+  });
+  return results.map(milvusRowToHit);
 }
 
 /**

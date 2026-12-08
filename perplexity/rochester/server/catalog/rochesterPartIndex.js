@@ -258,6 +258,10 @@ const COMPANIES = [
   { fam: "ABRACON", codes: ["ABR"], names: /\babracon\b/i },
   { fam: "DIODES", codes: ["PER", "DIO"], names: /\b(diodes\s*inc\w*|pericom)\b/i },
   { fam: "GSI", codes: ["GSI", "GAL"], names: /\b(gsi\s*tech\w*|galvantech)\b/i },
+  // Rochester-built parts (catalogue manufacturer "Rochester Electronics", code REI).
+  // Never read from free text: "Rochester" names the site in most questions —
+  // applyTurnOverrides decides when the user asked for Rochester as the maker.
+  { fam: "REI", codes: ["REI"], names: /^(?:rochester(?:\s*electronics)?|rei)$/i, noTextScan: true },
 ];
 const MANUFACTURER_FAMILY = Object.fromEntries(COMPANIES.flatMap((c) => c.codes.map((code) => [code, c.fam])));
 export function manufacturerFamilies(code = "") {
@@ -301,6 +305,7 @@ function manufacturersNamedInText(text = "") {
   const s = String(text || "");
   const out = [];
   for (const c of COMPANIES) {
+    if (c.noTextScan) continue;
     const re = new RegExp(c.names.source, c.names.flags.includes("g") ? c.names.flags : `${c.names.flags}g`);
     for (const m of s.matchAll(re)) {
       const name = m[0].trim();

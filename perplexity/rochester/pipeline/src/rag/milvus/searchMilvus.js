@@ -35,6 +35,7 @@ const OUTPUT_FIELDS = [
   "chunk_mpns",
   "document_parts",
   "manufacturer_key",
+  "pipeline_version",
   "content_hash",
   "section",
   "text",
@@ -269,6 +270,36 @@ function pickQueryPart(query) {
   return cands.find(partLike) || cands[0];
 }
 
+function selectedPdfFilter(pdf) {
+  const name = pdf.filename;
+  const names = [...new Set([name, name.toLowerCase(), name.toUpperCase(),
+    name.toUpperCase().replace(/\.PDF$/, ".pdf")])];
+  const paths = pdf.url ? [pdf.url] : names.map((variant) => `%/${encodeURIComponent(variant)}`);
+  const matches = paths.flatMap((p) => [
+    pdf.url ? `datasheet_url == ${exprString(p)}` : `datasheet_url like ${exprString(p)}`,
+    ...["?", "#"].map((suffix) => `datasheet_url like ${exprString(`${p}${suffix}%`)}`),
+  ]);
+  const page = Number(pdf.page);
+  const pageFilter = Number.isSafeInteger(page) && page > 0
+    ? `page <= ${page} and (page_end >= ${page} or page == ${page})`
+    : "";
+  return [`(${matches.join(" or ")})`, pageFilter].filter(Boolean).join(" and ");
+}
+
+function matchesSelectedPdf(row, pdf) {
+  try {
+    const page = Number(pdf.page);
+    if (Number.isSafeInteger(page) && page > 0 &&
+      (Number(row.page) > page || Math.max(Number(row.page) || 0, Number(row.page_end) || 0) < page)) return false;
+    const url = new URL(row.datasheet_url);
+    return pdf.url
+      ? url.origin + url.pathname === pdf.url
+      : decodeURIComponent(url.pathname.split("/").at(-1)).toLowerCase() === pdf.filename.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 export async function searchDatasheetChunks(args) {
   const { client, embedder, cfg } = deps(args.target);
   const collections = targetCollections(args.collection, cfg);
@@ -279,7 +310,8 @@ export async function searchDatasheetChunks(args) {
   const poolSize = doRerank ? Math.max(16, topK * 2) : topK;
   // mpn: null = caller decided there is no part in the query (Advanced Energy
   // standards questions like "MIL-STD-461") — do not guess one from the text.
-  const requested = args.mpn === null ? "" : args.mpn || pickQueryPart(args.query || "");
+  const pdf = args.pdf;
+  const requested = pdf || args.mpn === null ? "" : args.mpn || pickQueryPart(args.query || "");
   const mpnKey = requested ? normalizePartKey(requested) : null;
   const dense = await embedder.embedQuery(args.query);
   const runOne = (collection, filter) =>
@@ -326,10 +358,17 @@ export async function searchDatasheetChunks(args) {
     const lists = await Promise.all(
       collections.map(async (c) => {
         const filter = await filterFor(c);
-        return filter === null ? [] : runOne(c, filter);
+        if (filter === null) return [];
+        const scoped = args.specTableOnly ? [filter, "is_table == true"].filter(Boolean).join(" and ") : filter;
+        return runOne(c, scoped);
       })
     );
-    const merged = lists.flat().sort((a, b) => (Number(b.distance) || 0) - (Number(a.distance) || 0));
+    const rows = lists.flat();
+    const evidence = args.specTableOnly
+      ? rows.filter((r) => r.is_table && /^https?:\/\//i.test(r.datasheet_url || "") &&
+        /\b(?:min(?:imum)?|typ(?:ical)?|max(?:imum)?)\.?\s*(?:\||$)/im.test(r.text || ""))
+      : rows;
+    const merged = evidence.sort((a, b) => (Number(b.distance) || 0) - (Number(a.distance) || 0));
     return collapseIdenticalText(merged);
   };
 
@@ -339,7 +378,12 @@ export async function searchDatasheetChunks(args) {
   // product (Advanced Energy model → its datasheet / TRN via the crawler
   // mapping). Scope the search to them instead of guessing from the MPN.
   const scopedIds = Array.isArray(args.documentIds) ? [...new Set(args.documentIds.filter(Boolean).map(String))].slice(0, 50) : [];
-  if (scopedIds.length) {
+  if (pdf) {
+    const base = buildFilter({ ...args, mpnKey: null });
+    const scope = selectedPdfFilter(pdf);
+    results = await run(async () => [base, scope].filter(Boolean).join(" and "));
+    results = results.filter((row) => matchesSelectedPdf(row, pdf));
+  } else if (scopedIds.length) {
     const base = buildFilter({ ...args, mpnKey: null });
     const scope = `document_id in [${scopedIds.map(exprString).join(", ")}]`;
     results = await run(async () => (base ? `${base} and ${scope}` : scope));
@@ -364,7 +408,7 @@ export async function searchDatasheetChunks(args) {
       mpnFiltered = results.length > 0;
     }
   }
-  if (results.length < Math.min(3, topK)) {
+  if (!pdf && !args.specTableOnly && results.length < Math.min(3, topK)) {
     // Unknown / mistyped MPN or no MPN: fall back to unfiltered hybrid search.
     const extra = await run(async () => buildFilter({ ...args, mpnKey: null }));
     const seen = new Set(results.map((r) => r.chunk_id));

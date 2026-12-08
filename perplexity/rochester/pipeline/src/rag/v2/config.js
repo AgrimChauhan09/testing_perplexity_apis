@@ -1,4 +1,4 @@
-/**
+  /**
  * Datasheet RAG v2 (Milvus) — shared configuration.
  *
  * Bump PIPELINE_VERSION whenever extraction / cleaning / chunking / metadata
@@ -10,9 +10,7 @@ import path from "node:path";
 import { RAG_ROOT } from "../config.js";
 import { MANUFACTURER_PROFILES } from "../manufacturerProfiles.js";
 
-// v2.0.2: label-only MIN/TYP/MAX sub-columns no longer repeat a lone value
-// across all of them (pdfTableLayout.bandCells).
-export const PIPELINE_VERSION = "v2.0.2";
+export const PIPELINE_VERSION = "v2.0.4";
 
 export const DEFAULT_V2_OUTPUT_DIR = path.join(RAG_ROOT, "output", "rag_v2");
 
@@ -75,7 +73,7 @@ export function resolveV2Profiles(ids = []) {
     const id = String(raw || "").trim().toLowerCase();
     const p = MANUFACTURER_PROFILES[id];
     if (!p) throw new Error(`Unknown profile "${raw}". Use: ${Object.keys(MANUFACTURER_PROFILES).join(", ")}`);
-    const wrongDocExclusions = id === "testpack" || id === "reinew" ? p.excludedDocumentIds : new Set();
+    const wrongDocExclusions = id === "testpack" || id === "reinew" || id === "mfrnew" || id === "mfrnew2" ? p.excludedDocumentIds : new Set();
     return {
       id,
       label: p.label,

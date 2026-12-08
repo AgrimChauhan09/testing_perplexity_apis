@@ -106,7 +106,21 @@
     "reinew:mapping": "node tools/buildRestMapping.mjs --dir datasheets_rei_new",
     "reinew:prepare": "node src/rag/v2/runPipelineV2.js --profiles reinew --out output/rag_v2_rei_new --boilerplate-keep-data --boilerplate-min-docs 20",
     "reinew:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_rei_new --golden src/rag/v2/goldenChecks_none.json",
-    "reinew:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_rei_new --collection rochester_datasheet_chunks_extra_v2 --target rochester_extra --workers 4"
+    "reinew:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_rei_new --collection rochester_datasheet_chunks_extra_v2 --target rochester_extra --workers 4",
+    "mfrnew:urls": "node tools/mfr_new/buildUrlList.mjs",
+    "mfrnew:download": "node tools/downloadMissingDatasheets.mjs --urls docs/mfr_new_datasheet_urls.json --out datasheets_mfr_new --concurrency 8",
+    "mfrnew:check": "node tools/rei_new/checkExisting.mjs --dir datasheets_mfr_new",
+    "mfrnew:mapping": "node tools/buildRestMapping.mjs --dir datasheets_mfr_new",
+    "mfrnew:prepare": "node src/rag/v2/runPipelineV2.js --profiles mfrnew --out output/rag_v2_mfr_new --boilerplate-keep-data --boilerplate-min-docs 20",
+    "mfrnew:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_mfr_new --golden src/rag/v2/goldenChecks_none.json",
+    "mfrnew:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_mfr_new --collection rochester_datasheet_chunks_extra_v2 --target rochester_extra --workers 4",
+    "mfrnew2:urls": "node tools/mfr_new/buildUrlList.mjs --batch 2",
+    "mfrnew2:download": "node tools/downloadMissingDatasheets.mjs --urls docs/mfr_new2_datasheet_urls.json --out datasheets_mfr_new2 --concurrency 8",
+    "mfrnew2:check": "node tools/rei_new/checkExisting.mjs --dir datasheets_mfr_new2",
+    "mfrnew2:mapping": "node tools/buildRestMapping.mjs --dir datasheets_mfr_new2",
+    "mfrnew2:prepare": "node src/rag/v2/runPipelineV2.js --profiles mfrnew2 --out output/rag_v2_mfr_new2 --boilerplate-keep-data --boilerplate-min-docs 20",
+    "mfrnew2:audit": "node src/rag/v2/auditV2.js --out output/rag_v2_mfr_new2 --golden src/rag/v2/goldenChecks_none.json",
+    "mfrnew2:ingest": "node src/rag/milvus/ingestMilvus.js --out output/rag_v2_mfr_new2 --collection rochester_datasheet_chunks_extra_v2 --target rochester_extra --workers 4"
   },
   "dependencies": {
     "@chroma-core/default-embed": "^0.1.9",

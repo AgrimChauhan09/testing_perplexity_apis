@@ -4249,6 +4249,40 @@ main { overflow: visible; }
   background: #fafafa;
 }
 
+.ae-spec-comparison .smd-table-wrapper {
+  margin: 10px 0 24px;
+}
+
+.ae-spec-comparison table {
+  display: table;
+  width: 100%;
+  min-width: 620px;
+  margin: 0;
+}
+
+.ae-spec-comparison th,
+.ae-spec-comparison td {
+  min-width: 0;
+  padding: 7px 10px;
+}
+
+.ae-spec-comparison :is(th, td):first-child {
+  min-width: 88px;
+}
+
+.ae-spec-comparison :is(th, td):nth-child(2) {
+  min-width: 180px;
+}
+
+.ae-spec-comparison :is(th, td):nth-child(n + 3) {
+  white-space: nowrap;
+}
+
+.ae-spec-comparison :is(th, td):nth-child(n + 4):nth-child(-n + 6) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Code & Pre Blocks inside AI Answers */
 .ae-turn-ai-body code,
 .ae-stream-md code {

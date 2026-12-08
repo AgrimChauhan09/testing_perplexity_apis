@@ -7,6 +7,7 @@ import { RAG_PROFILES } from "./config/ragProfile.js";
 
 export const CLIENT_ID = "advanced-energy";
 export { handleAdvancedEnergyChat as handleChat } from "./chat/aeChatHandler.js";
+export { registerAeConversationHistoryRoutes as registerRoutes } from "./routes/aeConversationHistoryRoutes.js";
 
 const off = (v) => /^(0|false|off|no)$/i.test(String(v ?? "").trim());
 

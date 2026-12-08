@@ -2,6 +2,7 @@ import { useState, memo } from "react";
 import { parseMessageSources } from "../utils/parseMessageSources";
 import { parseMessageSections, shouldUseSectionedLayout } from "../utils/parseMessageSections";
 import { StreamingMarkdown } from "./StreamingMarkdown";
+import { hasSpecComparisonTable } from "../utils/cleanAiResponseText";
 
 function StreamStatus({ label }) {
   return (
@@ -135,7 +136,7 @@ export const BotMessageContent = memo(function BotMessageContent({ msg }) {
     return <StreamStatus label={msg.statusLabel || "Searching knowledge sources…"} />;
   }
 
-  const sections = msg.streaming ? [] : parseMessageSections(displayText);
+  const sections = msg.streaming || hasSpecComparisonTable(displayText) ? [] : parseMessageSections(displayText);
   const useSections = !msg.streaming && shouldUseSectionedLayout(sections);
 
   return (

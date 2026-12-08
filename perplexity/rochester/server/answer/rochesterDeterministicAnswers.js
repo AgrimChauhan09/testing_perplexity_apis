@@ -817,6 +817,10 @@ export function resolveDocumentedFamilyMatch(results = [], requestedPart = "") {
   const reqKey = normalizePartKey(req);
   if (!reqKey || reqKey.length < 4) return null;
   const rows = Array.isArray(results) ? results : [];
+  // The requested OPN has its own Rochester listing (CY7C199-35PC, TN80C31BH-24): the
+  // datasheet's product name (CY7C199-20ZXC, BE80C31BH1) is just another line sharing
+  // that PDF, not "the catalogue line" the part is sold under — no relationship note.
+  if (requestedPartHasOwnListing(rows, reqKey)) return null;
   for (const row of rows) {
     const listed = String(row.listProductMpn || row.metadata?.productName || "").trim();
     const listedKey = normalizePartKey(listed);
@@ -881,6 +885,19 @@ export function resolveDocumentedFamilyMatch(results = [], requestedPart = "") {
 }
 
 const DOCUMENTED_PART_MIN_CHUNKS = 2;
+
+/** A catalogue row (rocelec.com listing) for exactly this part key is in the evidence. */
+function requestedPartHasOwnListing(rows = [], reqKey = "") {
+  return rows.some((r) => {
+    if (!(r?.sourceType === "catalog" || r?.officialCatalogRecord)) return false;
+    const keys = [
+      r.listProductMpn,
+      String(r.title || "").split(/\s+[|–-]\s+|\s+/)[0],
+      (String(r.url || r.productPageUrl || "").match(/\/part\/[A-Za-z0-9]+-([A-Za-z0-9]+)/) || [])[1],
+    ].map((k) => normalizePartKey(String(k || "")));
+    return keys.includes(reqKey);
+  });
+}
 
 /** Some retrieved chunk of the same datasheet as `row` prints `reqKey` as a token. */
 function rowsPrintPartForDocument(rows = [], row = {}, reqKey = "") {
