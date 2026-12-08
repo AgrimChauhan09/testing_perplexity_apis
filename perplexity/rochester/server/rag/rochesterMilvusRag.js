@@ -100,6 +100,17 @@ export async function searchSelectedRochesterPdfs(query, documents, topK) {
   };
 }
 
+export async function searchRochesterSpecTables(query, part, topK) {
+  const { searchDatasheetChunks } = await milvusModule();
+  const { results } = await searchDatasheetChunks({
+    query,
+    mpn: part,
+    specTableOnly: true,
+    topK: Math.min(16, Math.max(8, Number(topK) || 8)),
+  });
+  return results.map(milvusRowToHit);
+}
+
 /**
  * Drop-in for the v1 `multiManufacturerRetrieveFormatted(query, options)` used
  * by parametric discovery / per-part evidence gathering: same `{ results }`

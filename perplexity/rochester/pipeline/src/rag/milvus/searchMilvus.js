@@ -358,10 +358,17 @@ export async function searchDatasheetChunks(args) {
     const lists = await Promise.all(
       collections.map(async (c) => {
         const filter = await filterFor(c);
-        return filter === null ? [] : runOne(c, filter);
+        if (filter === null) return [];
+        const scoped = args.specTableOnly ? [filter, "is_table == true"].filter(Boolean).join(" and ") : filter;
+        return runOne(c, scoped);
       })
     );
-    const merged = lists.flat().sort((a, b) => (Number(b.distance) || 0) - (Number(a.distance) || 0));
+    const rows = lists.flat();
+    const evidence = args.specTableOnly
+      ? rows.filter((r) => r.is_table && /^https?:\/\//i.test(r.datasheet_url || "") &&
+        /\b(?:min(?:imum)?|typ(?:ical)?|max(?:imum)?)\.?\s*(?:\||$)/im.test(r.text || ""))
+      : rows;
+    const merged = evidence.sort((a, b) => (Number(b.distance) || 0) - (Number(a.distance) || 0));
     return collapseIdenticalText(merged);
   };
 
@@ -401,7 +408,7 @@ export async function searchDatasheetChunks(args) {
       mpnFiltered = results.length > 0;
     }
   }
-  if (!pdf && results.length < Math.min(3, topK)) {
+  if (!pdf && !args.specTableOnly && results.length < Math.min(3, topK)) {
     // Unknown / mistyped MPN or no MPN: fall back to unfiltered hybrid search.
     const extra = await run(async () => buildFilter({ ...args, mpnKey: null }));
     const seen = new Set(results.map((r) => r.chunk_id));

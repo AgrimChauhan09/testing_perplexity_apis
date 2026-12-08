@@ -547,7 +547,8 @@ function bandCells(items, grid, band, bounds, limitSlots = new Map()) {
  */
 function bandRows(cells, nSlots, limitSlots) {
   if (!cells.length) return [];
-  const multi = cells.filter((c) => c.lines.length >= 2);
+  const spansRows = (cell) => cell.items.every((item) => item.verticalSpan);
+  const multi = cells.filter((c) => c.lines.length >= 2 && !spansRows(c));
   // Stacked sub-rows have at least one column of short per-line values
   // ("3.5 / -3.5", "1 / 14", "STM32L151VC"); a wrapped description
   // ("drain-source on-state / resistance") with wrapped conditions does not.
@@ -575,7 +576,9 @@ function bandRows(cells, nSlots, limitSlots) {
     const nearest = (y) => anchors.reduce((best, a, i) => (Math.abs(a.y - y) < Math.abs(anchors[best].y - y) ? i : best), 0);
     const rows = anchors.map(() => Array(nSlots).fill(""));
     for (const cell of cells) {
-      if (cell.lines.length >= 2) {
+      if (spansRows(cell)) {
+        rows.forEach((row) => place(row, cell, joinCellLines(cell.lines)));
+      } else if (cell.lines.length >= 2) {
         const per = anchors.map(() => []);
         for (const l of cell.lines) per[nearest(l.y)].push(l);
         per.forEach((ls, i) => place(rows[i], cell, joinCellLines(ls)));
@@ -664,13 +667,16 @@ export function renderTableGrid(items, grid) {
     let row = bands.findIndex((b) => cy <= b.hi + 1 && cy >= b.lo - 1);
     if (row < 0) row = cy > ys[0] ? 0 : bands.length - 1;
     if (!bands[row]) continue;
-    bands[row].items.push(it);
     // A partial horizontal rule divides only the cells it crosses. Text in a
     // vertically merged cell belongs to every row spanned by that cell.
     const cx = it.g.x + it.g.w / 2;
     const hasRule = (index) => rowRules[index].some((r) => cx >= r.x1 && cx <= r.x2);
-    for (let above = row - 1; above >= 0 && !hasRule(above + 1); above--) bands[above].items.push(it);
-    for (let below = row + 1; below < bands.length && !hasRule(below); below++) bands[below].items.push(it);
+    let first = row;
+    let last = row;
+    while (first > 0 && !hasRule(first)) first--;
+    while (last + 1 < bands.length && !hasRule(last + 1)) last++;
+    const member = first === last ? it : { ...it, verticalSpan: true };
+    for (let i = first; i <= last; i++) bands[i].items.push(member);
   }
   const filled = bands.filter((b) => b.items.length);
   const bounds = gridColumnBounds(grid, filled);

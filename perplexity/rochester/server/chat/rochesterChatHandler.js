@@ -38,7 +38,7 @@ import { fetchTavilySearchResults } from "../shared/tavilySearch.js";
 import { sanitizeRelatedQuestions, splitEmbeddedRelatedQuestions } from "../shared/answerRelatedQuestions.js";
 import { createAgentStreamState, parseAgentSseChunk, toSonarDeltaFrame } from "../shared/agentStream.js";
 import { TOOL_MODES, companyToolQuery } from "./rochesterTools.js";
-import { rochesterPdfScope } from "../rag/rochesterPdfScope.js";
+import { rochesterPdfScope, rochesterSpecTablePart } from "../rag/rochesterPdfScope.js";
 import { buildAgentPayload, filterOfficialCitations, sourceSnippet } from "../../../server/clientConfig.js";
 import { getUserById } from "../../../server/userStore.js";
 import { agentAccessError, proAccessError, resolveRequestUserPlanForRequest } from "../../../server/planAccess.js";
@@ -191,7 +191,7 @@ export async function handleRochesterChat({ req, res, requestPayload, clientConf
   }
 
   const selectedPdf = requestPayload.datasheet ?? requestPayload.datasheetUrl;
-  if (rochesterPdfScope(userQuery, selectedPdf)) {
+  if (rochesterPdfScope(userQuery, selectedPdf) || rochesterSpecTablePart(userQuery)) {
     try {
       const { answerDatasheetRagWithGroq } = await import("../rag/rochesterDatasheetRag.js");
       const result = await answerDatasheetRagWithGroq(userQuery, 8, { datasheet: selectedPdf });
@@ -203,8 +203,8 @@ export async function handleRochesterChat({ req, res, requestPayload, clientConf
       stopHeartbeat();
       res.end();
     } catch (err) {
-      console.error("[Rochester selected PDF]", err?.message || err);
-      return writeError(res, stopHeartbeat, { error: "Could not read evidence from the selected PDF." });
+      console.error("[Rochester datasheet table]", err?.message || err);
+      return writeError(res, stopHeartbeat, { error: "Could not retrieve the requested datasheet evidence." });
     }
     return;
   }

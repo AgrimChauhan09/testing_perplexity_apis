@@ -10,7 +10,7 @@ import path from "node:path";
 import { RAG_ROOT } from "../config.js";
 import { MANUFACTURER_PROFILES } from "../manufacturerProfiles.js";
 
-export const PIPELINE_VERSION = "v2.0.3";
+export const PIPELINE_VERSION = "v2.0.4";
 
 export const DEFAULT_V2_OUTPUT_DIR = path.join(RAG_ROOT, "output", "rag_v2");
 
