@@ -34,6 +34,7 @@ import {
   upsertSessionDocuments,
   SESSION_PART_TYPE,
 } from "./sessionDocCodec.js";
+import { bindAeSessionsCollection } from "../advanced-energy/server/history/aeConversationStore.js";
 import {
   companyChromaUsersCollectionName,
   dedupeSessionTurns as dedupeCompanySessionTurns,
@@ -283,6 +284,7 @@ async function initChroma() {
       name: "ae_sessions",
       embeddingFunction: miniLMEmbeddingFunction,
     });
+    bindAeSessionsCollection(sessionsCollection);
     queryLogsCollection = await chromaClient.getOrCreateCollection({
       name: "ae_query_logs",
       embeddingFunction: miniLMEmbeddingFunction,
@@ -301,6 +303,7 @@ async function initChroma() {
     logProcessMemory("after Chroma AE init");
   } catch (err) {
     console.error("[Backend] Error initializing ChromaDB client (using memory fallback):", err.message);
+    bindAeSessionsCollection(null);
     initUserStore(null);
     initProjectStore(null);
     // vectorStore stays in no-collection mode; memory fallback will handle searches.
