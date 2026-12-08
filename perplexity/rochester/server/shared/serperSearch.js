@@ -39,6 +39,7 @@ export async function serperOrganicSearch({
   searchUrl = DEFAULT_SERPER_SEARCH_URL,
   domains = ROCHESTER_DOMAINS,
   maxResults = 10,
+  timeoutMs = 20_000,
 }) {
   const res = await fetch(searchUrl, {
     method: "POST",
@@ -50,7 +51,7 @@ export async function serperOrganicSearch({
       q: String(q || "").trim(),
       num: Math.min(20, Math.max(1, maxResults)),
     }),
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await res.text();
   if (!res.ok) {

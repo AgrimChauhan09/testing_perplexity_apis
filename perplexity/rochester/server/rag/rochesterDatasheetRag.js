@@ -520,13 +520,29 @@ export async function searchDatasheetRag(query, topK = 5, options = {}) {
   const pdfs = rochesterPdfScope(query, options.datasheet);
   if (pdfs) {
     const { searchSelectedRochesterPdfs } = await import("./rochesterMilvusRag.js");
-    const { results, missing } = await searchSelectedRochesterPdfs(query, pdfs, topK);
+    let { results, missing } = await searchSelectedRochesterPdfs(query, pdfs, topK).catch(() => ({
+      results: [], missing: pdfs.map((pdf) => pdf.filename),
+    }));
+    if (!results.length && pdfs.length === 1 && pdfs[0].url) {
+      const { searchLiveRochesterSpecTables } = await import("./rochesterLiveSpecTables.js");
+      results = await searchLiveRochesterSpecTables(query, {
+        pdf: pdfs[0], topK, config: getClientConfig("rochester-electronics"),
+      });
+      if (results.length) missing = [];
+    }
     return { query, route: "selected_pdf", topK: results.length, results, missing };
   }
   const tablePart = rochesterSpecTablePart(query);
   if (tablePart) {
     const { searchRochesterSpecTables } = await import("./rochesterMilvusRag.js");
-    const results = await searchRochesterSpecTables(query, tablePart, topK);
+    let results = await searchRochesterSpecTables(query, tablePart, topK).catch(() => []);
+    if (!results.length) {
+      const { searchLiveRochesterSpecTables } = await import("./rochesterLiveSpecTables.js");
+      results = await searchLiveRochesterSpecTables(query, {
+        part: tablePart, topK: Math.min(16, Math.max(8, Number(topK) || 8)),
+        config: getClientConfig("rochester-electronics"),
+      });
+    }
     return { query, route: "spec_tables", requestedPart: tablePart, topK: results.length, results };
   }
   // A family designation ("STM32L152xC") is not part metadata, so the exact-MPN
@@ -654,7 +670,7 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
     : ragHitsToSearchResults(retrieval.results);
   if (scoped && !searchResults.length) {
     if (specTables) {
-      return { ...retrieval, searchResults, answer: `I couldn't verify the requested limits in an indexed specification table for ${retrieval.requestedPart}. If you have the PDF, give me its filename or URL so I can check that source.` };
+      return { ...retrieval, searchResults, answer: `I couldn't verify the requested limits in a specification table for ${retrieval.requestedPart}. If you have the manufacturer's PDF URL, I can check that document directly.` };
     }
     const names = retrieval.missing.join(", ");
     return { ...retrieval, searchResults, answer: names
@@ -792,6 +808,8 @@ export async function answerDatasheetRagWithGroq(query, topK = 5, options = {}) 
         "Keep each table row, condition, unit, and MIN/TYP/MAX column associated with its source.",
         "An empty cell is unspecified. Preserve powers of ten and distinguish temperature ranges.",
         "Keep supply voltages, variants, and part grades separate. Only claim a limit is absent if the relevant table and row are present. Keep the response about the requested specifications.",
+        "Lead with the requested comparison in one compact table or list, one row or bullet per parameter. Then explain conditions and caveats briefly. Complete the requested parameters before giving interpretation.",
+        "Use the most specific applicable variant and grade rows. Apply unqualified family rows to documented members unless the table states a restriction. Omit values for unrequested variants.",
         "Give the source filename and PDF page for each result. The application supplies links.",
         "If evidence is absent or ambiguous, state which requested value could not be verified.",
       ].join(" ") },

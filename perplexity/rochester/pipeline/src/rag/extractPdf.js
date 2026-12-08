@@ -313,6 +313,10 @@ function applyTableReplacements(items, replacements, stats) {
 }
 
 export async function extractPdfPages(pdfPath, options = {}) {
+  return extractPdfBytes(await fs.readFile(pdfPath), { ...options, fileName: path.basename(pdfPath) });
+}
+
+export async function extractPdfBytes(buffer, options = {}) {
   // options.tableReplacements: Map(page → [{x1,y1,x2,y2,text}]) — Docling tables
   // (coordinates relative to the page's origin), options.replacementStats: {used, rejected}
   const tableReplacements = options.tableReplacements instanceof Map ? options.tableReplacements : null;
@@ -321,16 +325,19 @@ export async function extractPdfPages(pdfPath, options = {}) {
   // (template leftovers), dropped before layout; options.hiddenStats: {removed, chars}
   const hiddenSpans = options.hiddenSpans instanceof Map ? options.hiddenSpans : null;
   const hiddenStats = options.hiddenStats || {};
-  const buffer = await fs.readFile(pdfPath);
   const data = new Uint8Array(buffer);
   const doc = await getDocument({
     data,
     useSystemFonts: true,
     disableFontFace: true,
+    isEvalSupported: false,
     standardFontDataUrl: STANDARD_FONT_DATA_URL,
   }).promise;
 
   try {
+    if (options.maxPages && doc.numPages > options.maxPages) {
+      throw new Error(`PDF exceeds the ${options.maxPages}-page extraction limit.`);
+    }
     const pages = [];
     const tableContext = { lastHeader: "", lastSlots: 0 };
     for (let p = 1; p <= doc.numPages; p++) {
@@ -366,7 +373,7 @@ export async function extractPdfPages(pdfPath, options = {}) {
         const fb = summarizePages(fallbackPages);
         if (fb.totalChars > summary.totalChars * 1.15 || fb.avgCharsPerPage > summary.avgCharsPerPage + 15) {
           return {
-            fileName: path.basename(pdfPath),
+            fileName: options.fileName || "",
             pageCount: doc.numPages,
             pages: alignPageCount(fallbackPages, doc.numPages),
             totalChars: fb.totalChars,
@@ -382,7 +389,7 @@ export async function extractPdfPages(pdfPath, options = {}) {
     }
 
     return {
-      fileName: path.basename(pdfPath),
+      fileName: options.fileName || "",
       pageCount: doc.numPages,
       pages,
       totalChars: summary.totalChars,
