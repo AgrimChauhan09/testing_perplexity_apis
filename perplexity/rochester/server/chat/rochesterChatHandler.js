@@ -38,6 +38,7 @@ import { fetchTavilySearchResults } from "../shared/tavilySearch.js";
 import { sanitizeRelatedQuestions, splitEmbeddedRelatedQuestions } from "../shared/answerRelatedQuestions.js";
 import { createAgentStreamState, parseAgentSseChunk, toSonarDeltaFrame } from "../shared/agentStream.js";
 import { TOOL_MODES, companyToolQuery } from "./rochesterTools.js";
+import { rochesterPdfScope } from "../rag/rochesterPdfScope.js";
 import { buildAgentPayload, filterOfficialCitations, sourceSnippet } from "../../../server/clientConfig.js";
 import { getUserById } from "../../../server/userStore.js";
 import { agentAccessError, proAccessError, resolveRequestUserPlanForRequest } from "../../../server/planAccess.js";
@@ -187,6 +188,25 @@ export async function handleRochesterChat({ req, res, requestPayload, clientConf
     const accessError =
       searchMode === "pro" ? proAccessError(userPlan) : searchMode === "agent" ? agentAccessError(userPlan) : null;
     if (accessError) return writeError(res, stopHeartbeat, { error: accessError.message, code: accessError.code });
+  }
+
+  const selectedPdf = requestPayload.datasheet ?? requestPayload.datasheetUrl;
+  if (rochesterPdfScope(userQuery, selectedPdf)) {
+    try {
+      const { answerDatasheetRagWithGroq } = await import("../rag/rochesterDatasheetRag.js");
+      const result = await answerDatasheetRagWithGroq(userQuery, 8, { datasheet: selectedPdf });
+      if (result.synthesisError) return writeError(res, stopHeartbeat, { error: result.synthesisError });
+      const cites = [...new Set(result.searchResults.map((source) => source.url).filter(Boolean))];
+      res.write(`data: ${JSON.stringify(toSonarDeltaFrame(result.answer))}\n\n`);
+      res.write(`data: ${JSON.stringify({ response_time_ms: Date.now() - queryStartTime, search_mode: searchMode, citations: cites })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      stopHeartbeat();
+      res.end();
+    } catch (err) {
+      console.error("[Rochester selected PDF]", err?.message || err);
+      return writeError(res, stopHeartbeat, { error: "Could not read evidence from the selected PDF." });
+    }
+    return;
   }
 
   const synthesis = resolveRochesterSynthesisConfig(readEnvVar, initialEnv);

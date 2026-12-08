@@ -10,9 +10,7 @@ import path from "node:path";
 import { RAG_ROOT } from "../config.js";
 import { MANUFACTURER_PROFILES } from "../manufacturerProfiles.js";
 
-// v2.0.2: label-only MIN/TYP/MAX sub-columns no longer repeat a lone value
-// across all of them (pdfTableLayout.bandCells).
-export const PIPELINE_VERSION = "v2.0.2";
+export const PIPELINE_VERSION = "v2.0.3";
 
 export const DEFAULT_V2_OUTPUT_DIR = path.join(RAG_ROOT, "output", "rag_v2");
 

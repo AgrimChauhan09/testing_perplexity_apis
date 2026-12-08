@@ -45,6 +45,7 @@ export function milvusRowToHit(r) {
       chunkIndex: r.chunk_index ?? null,
       isTable: Boolean(r.is_table),
       contentType: r.content_type || null,
+      pipelineVersion: r.pipeline_version || null,
       datasheetUrl: r.datasheet_url || null,
       documentParts: r.document_parts || null,
       retrievalBackend: "milvus",
@@ -81,6 +82,21 @@ export async function searchDatasheetRagMilvus(query, topK = 5, options = {}) {
     ragProfiles: ["milvus"],
     retrievalBackend: "milvus",
     results: results.map(milvusRowToHit),
+  };
+}
+
+export async function searchSelectedRochesterPdfs(query, documents, topK) {
+  const { searchDatasheetChunks } = await milvusModule();
+  const packs = await Promise.all(documents.map((pdf) => searchDatasheetChunks({
+    query,
+    pdf,
+    topK: Math.min(12, Math.max(1, Number(topK) || 5)),
+  })));
+  return {
+    // Interleave evidence so each selected document appears early in the prompt.
+    results: Array.from({ length: Math.max(0, ...packs.map(({ results }) => results.length)) }, (_, i) =>
+      packs.flatMap(({ results }) => results[i] ? [milvusRowToHit(results[i])] : [])).flat(),
+    missing: documents.filter((_, i) => !packs[i].results.length).map((pdf) => pdf.filename),
   };
 }
 
