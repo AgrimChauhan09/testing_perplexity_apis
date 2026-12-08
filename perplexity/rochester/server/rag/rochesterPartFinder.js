@@ -22,6 +22,7 @@ import {
   technologyGroupNames,
 } from "./rochesterPartSource.js";
 import { lookupSourcePartSpecs } from "./rochesterSourcePartSpecs.js";
+import { extractPartCandidates } from "../shared/partNumbers.js";
 import {
   datasheetFeature,
   rankAttributeForQuery,
@@ -403,14 +404,76 @@ export function descriptionSpecCheck(reqs = []) {
  * dropped the NEW one ("It needs to operate at −40°C." → no temperature spec), and read
  * "Now include other manufacturers" as "exclude the shown manufacturer".
  */
+/**
+ * The resolver's device type carries a qualifier the user never said ("Serial EEPROMs"
+ * for "5 V parallel EEPROM"): its group held no parallel parts and X28C512 (filed under
+ * "OTP/EPROMs/UVPROMs") never reached the pool. Search the head noun the user did say.
+ */
+export function deviceHeadNoun(deviceType = "", userQuery = "") {
+  const words = String(deviceType || "").trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return [];
+  const head = words.at(-1).replace(/(?<=[a-z0-9])s$/i, "");
+  const said = (w) => new RegExp(`(?<![A-Za-z0-9])${w.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}`, "i").test(String(userQuery || ""));
+  if (head.length < 3 || !said(head)) return [];
+  return words.slice(0, -1).some((w) => !said(w)) ? [head] : [];
+}
+
+const REPLACEMENT_CUE_RE = /\b(?:replac\w*|alternat\w*|substitut\w*|equivalents?|cross[-\s]?ref\w*|second[-\s]?sources?|drop[-\s]?in|pin[-\s]?compatible|instead\s+of|swap)\b/i;
+
+// "Rochester-manufactured", "Rochester Electronics–manufactured", "Manufacturer = Rochester
+// Electronics", "made by Rochester", "licensed" / "replicated" parts.
+const ROCHESTER_AS_MAKER_RE = new RegExp(
+  [
+    String.raw`rochester(?:\s+electronics)?(?:'s)?\s*[-–—\s]\s*(?:manufactured|built|made|branded)`,
+    String.raw`manufacturer\s*(?:=|:|is|of|as)\s*["']?rochester`,
+    String.raw`(?:manufactured|built|made|produced)\s+by\s+rochester`,
+    String.raw`licensed|replicat`,
+  ].join("|"),
+  "i"
+);
+
 export function applyTurnOverrides(res = {}, userQuery = "") {
   const r = { ...res, specRequirements: [...(res.specRequirements || [])] };
   const q = String(userQuery || "");
   // "Recommend Rochester optocouplers …": Rochester is the distributor, not the maker — as a
   // manufacturer filter it emptied the pool ("no optocouplers match"). Rochester-built parts
   // are asked for explicitly ("Rochester-manufactured", "licensed").
-  if (/^rochester(?:\s+electronics)?$/i.test(String(r.manufacturer || "").trim()) && !/rochester[-\s](?:manufactured|built|made)|licensed|replicat/i.test(q)) {
+  if (/^rochester(?:\s+electronics)?$/i.test(String(r.manufacturer || "").trim()) && !ROCHESTER_AS_MAKER_RE.test(q)) {
     r.manufacturer = "";
+  }
+  // "Find a Rochester Electronics-manufactured 80C186XL … Evaluate A80C186XL-20" came back
+  // as a replacement FOR the family name: the by-specs search then said "Rochester does
+  // not carry 80C186XL". Without replacement wording it is a search within that family.
+  const replFor = String(r.replacementFor || "").trim();
+  if (r.task === "replacement" && replFor && q.toLowerCase().includes(replFor.toLowerCase()) && !REPLACEMENT_CUE_RE.test(q)) {
+    r.task = "find_parts";
+    r.replacementFor = "";
+    if (!(r.mustTerms || []).some((t) => partKey(t) === partKey(replFor))) r.mustTerms = [...(r.mustTerms || []), replFor];
+  }
+  // Package / organisation / access-time must-terms ("PLCC32", "PLCC", "64K x 8", "120 ns")
+  // are checked by catalogueConstraints; as phrase must-terms they missed "64KX8, 120ns".
+  if (Array.isArray(r.mustTerms)) {
+    r.mustTerms = r.mustTerms.filter((t) => {
+      const s = String(t || "").trim();
+      return !(requestedPackage(s) && s.split(/\s+/).length <= 3) &&
+        !/^\d+\s?[km]\s?[x×]\s?\d+$/i.test(s) && !/^\d{2,3}\s?ns$/i.test(s);
+    });
+  }
+  // "4 KB OTP": the memory type belongs to the program-memory constraint (which keeps
+  // parts whose description does not state it). As a must-term / datasheet feature it
+  // dropped P87LPC764FD ("80C51, 8-Bit Microcontroller") from the pool.
+  const memType = q.match(/\b\d+\s?(?:KB|kB|K\s?bytes?|kilobytes?)\s+(otp|eprom|flash|rom)\b/i)?.[1];
+  if (memType) {
+    const isMemTerm = (t) => new RegExp(`^${memType}(?:\\s+(?:memory|program\\s+memory))?$`, "i").test(String(t || "").trim());
+    if (Array.isArray(r.mustTerms)) r.mustTerms = r.mustTerms.filter((t) => !isMemTerm(t));
+    if (Array.isArray(r.datasheetFeatures)) {
+      r.datasheetFeatures = r.datasheetFeatures.filter((f) => !isMemTerm(typeof f === "string" ? f : f?.feature));
+    }
+  }
+  // "Give the current stock status" asks to SHOW stock; only an explicit in-stock /
+  // availability requirement filters on it.
+  if (r.inStockRequired && !/\bin[-\s]?stock\b|\bfrom\s+stock\b|\bstocked\b|\bon\s+hand\b|\bavailable\b|\bavailability\b|\bready\s+to\s+ship\b/i.test(q)) {
+    r.inStockRequired = false;
   }
   // A package named as a "datasheet feature" ("DIP-6 package") is a catalogue package constraint.
   if (Array.isArray(r.datasheetFeatures)) {
@@ -448,6 +511,9 @@ export function applyTurnOverrides(res = {}, userQuery = "") {
       r.manufacturer = named;
       r.differentManufacturer = false;
     }
+  } else if (!r.manufacturer && !r.differentManufacturer && ROCHESTER_AS_MAKER_RE.test(q) && !/licensed|replicat/i.test(q)) {
+    // "Rochester Electronics–manufactured EEPROM": the resolver left the maker empty.
+    r.manufacturer = "Rochester Electronics";
   }
   if (/\b(?:include|add|also|any|all)\s+(?:other\s+|the\s+other\s+|all\s+)?manufacturers?\b|\bany\s+manufacturer\b|\bother\s+manufacturers?\s+too\b/i.test(q)) {
     r.manufacturer = "";
@@ -495,7 +561,9 @@ export function extractDatasheetFeatures(r = {}, userQuery = "") {
  */
 export function liveManufacturerMatches(liveName = "", wanted = "") {
   const want = familiesForManufacturerName(wanted);
-  if (!want.size || !String(liveName || "").trim()) return true;
+  // Rochester-built rows show the original maker live (NXP for P87LPC764FD); the pool
+  // was already filtered on the catalogue code REI.
+  if (!want.size || want.has("REI") || !String(liveName || "").trim()) return true;
   const got = familiesForManufacturerName(/^analog$/i.test(String(liveName).trim()) ? "Analog Devices" : liveName);
   return !got.size || [...got].some((f) => want.has(f));
 }
@@ -584,7 +652,7 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
       avoidTerms: avoidTermsFor(r, userQuery),
       groups: r.technologyGroups,
       // The resolver sometimes repeats the group name as device type: add the group's own description phrase.
-      deviceTerms: [...new Set([...(r.deviceType ? [r.deviceType] : []), ...deviceGroupPhrases(r.technologyGroups)])],
+      deviceTerms: [...new Set([...(r.deviceType ? [r.deviceType] : []), ...deviceGroupPhrases(r.technologyGroups), ...deviceHeadNoun(r.deviceType, userQuery)])],
       mustTerms,
       packageHint: r.packageHint,
       manufacturer: r.manufacturer,
@@ -628,7 +696,7 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
       // not confirmed (the writer must say so) instead of a bare "none found".
       if (!pool.length) {
         const note = `${features.map((f) => f.key).join(", ")}: not verified (not found in the indexed datasheet)`;
-        pool = unchecked.slice(0, 16).map((p) => ({ ...p, _spec: [...(p._spec || []), { requirement: null, found: note, evidence: "", page: null }] }));
+        pool = byCatalogueFit(unchecked, catalogueConstraints(userQuery, r)).slice(0, 16).map((p) => ({ ...p, _spec: [...(p._spec || []), { requirement: null, found: note, evidence: "", page: null }] }));
         specChecked.unconfirmedFallback = pool.length;
       }
     }
@@ -637,7 +705,13 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
       const confirmed = pool.filter((p) => p._desc === "confirmed");
       // 3+ description-confirmed parts are a full answer; "unknown" ones (3 V flash with no
       // voltage in its description, listed for a 5 V request) only fill a short list.
-      pool = confirmed.length >= 3 ? confirmed : [...confirmed, ...pool.filter((p) => p._desc !== "confirmed")];
+      const rest = pool.filter((p) => p._desc !== "confirmed");
+      // …unless only description-silent parts meet the stated package / speed
+      // (P87LPC764FD, SOIC20, for "4 KB OTP, 20-pin SO": the 8 KB OTP parts are DIP-40).
+      const fit = catalogueFitScorer(catalogueConstraints(userQuery, r));
+      const bestConfirmed = Math.max(-1, ...confirmed.map(fit));
+      const betterFit = rest.filter((p) => fit(p) > bestConfirmed);
+      pool = confirmed.length >= 3 ? [...betterFit, ...confirmed] : [...confirmed, ...rest];
       for (const p of pool) {
         const d = descCheck.describe(p);
         p._spec = d ? [{ requirement: null, found: `${d} (catalogue description)`, evidence: p.description, page: null }] : [];
@@ -697,8 +771,40 @@ export async function runRochesterPartFinder({ intent, userQuery = "", clientCon
   // 150 ns as the best fit without saying it breaks two requirements).
   let relaxed = [];
   if (r.task !== "replacement" && pool.length) {
-    const out = applyCatalogueConstraints(pool, catalogueConstraints(userQuery, r));
-    pool = out.pool;
+    const constraints = catalogueConstraints(userQuery, r);
+    const out = applyCatalogueConstraints(pool, constraints);
+    // "Evaluate A80C186XL-20 and EN80C186XL-12 individually": a part the user named stays
+    // in the table with the constraint it breaks, instead of silently disappearing.
+    const named = new Set(extractPartCandidates(userQuery, { max: 8 }).map(partKey).filter(Boolean));
+    const kept = new Set(out.pool.map((x) => partKey(x.mpn)));
+    // Named parts outside the (capped) pool are read from the catalogue directly.
+    const inPool = new Set(pool.map((x) => partKey(x.mpn)));
+    const fetched = (
+      await Promise.all(
+        [...named]
+          .filter((k) => !inPool.has(k))
+          .slice(0, 4)
+          .map((k) => getPartProfile(k, { clientConfig }).catch(() => null))
+      )
+    ).filter((x) => x && named.has(partKey(x.mpn)));
+    const failedNamed = [...pool, ...fetched]
+      .filter((x) => named.has(partKey(x.mpn)) && !kept.has(partKey(x.mpn)))
+      .map((x) => {
+        const failed = constraints.filter((c) => !c.test(x)).map((c) => c.label);
+        return {
+          ...x,
+          _spec: [
+            ...(x._spec || []),
+            {
+              requirement: null,
+              found: failed.length ? `fails: ${failed.join(", ")} (catalogue record)` : "named part; meets the catalogue constraints",
+              evidence: "",
+              page: null,
+            },
+          ],
+        };
+      });
+    pool = [...out.pool, ...failedNamed];
     relaxed = out.relaxed;
     r.catalogueConstraints = out.applied;
   }
@@ -890,17 +996,32 @@ function noMatchAddendum(r, original) {
 
 const PACKAGE_FAMILIES = [
   ["DIP", /\b(?:\d+[-\s]?pin\s+)?(?:p|c|cer|s|sk|plastic\s+)?dip\b|\bdil\b|\bcerdip\b/i, /\b(?:[pcs]?dip|cerdip|dil)\d*\b|\bdip[-\s]?\d+|\d+[-\s]?dip\b|\bdip\b/i],
-  ["PLCC", /\bplcc\b|\bj[-\s]?lead\b/i, /\bplcc|\blcc\b.*j[-\s]?lead|j[-\s]?lead|\bldcc/i],
-  ["LCC", /\b(?:c|ce)?lcc\b(?!.*j[-\s]?lead)/i, /\b(?:c)?lcc\d*\b|\bclcc/i],
-  ["SOIC", /\bsoic\b|\bso[-\s]?\d+\b/i, /\bsoic|\bsop\d|\bso\d+\b|\bso-\d/i],
-  ["TSSOP", /\btssop\b/i, /\btssop/i],
-  ["SSOP", /\b(?<!t)ssop\b/i, /(?<!t)ssop/i],
-  ["QFP", /\b(?:l|t|m)?qfp\b/i, /\b[ltm]?qfp/i],
-  ["QFN", /\b[vwu]?qfn\b|\bdfn\b/i, /qfn|dfn|\bson\b/i],
+  ["PLCC", /\bplcc\d*\b|\bj[-\s]?lead\b/i, /\bplcc|\blcc\b.*j[-\s]?lead|j[-\s]?lead|\bldcc/i],
+  ["LCC", /\b(?:c|ce)?lcc\d*\b(?!.*j[-\s]?lead)/i, /\b(?:c)?lcc\d*\b|\bclcc/i],
+  ["SOIC", /\bsoic\d*\b|\bso[-\s]?\d+\b|\b\d+[-\s]?(?:pin|lead)s?\s+so\b/i, /\bsoic|\bsop\d|\bso\d+\b|\bso-\d/i],
+  ["TSSOP", /\btssop\d*\b/i, /\btssop/i],
+  ["SSOP", /\b(?<!t)ssop\d*\b/i, /(?<!t)ssop/i],
+  ["QFP", /\b(?:l|t|m)?qfp\d*\b/i, /\b[ltm]?qfp/i],
+  ["QFN", /\b[vwu]?qfn\d*\b|\bdfn\d*\b/i, /qfn|dfn|\bson\b/i],
   ["BGA", /\b(?:f|p|l|v)?bga\b/i, /bga/i],
   ["TO-92", /\bto[-\s]?92\b/i, /to[-\s]?92|to-226/i],
   ["SOT-23", /\bsot[-\s]?23\b/i, /sot[-\s]?23|sc-74/i],
 ];
+
+/**
+ * How well a part meets the stated catalogue constraints (package, organisation, speed):
+ * 1 per constraint met, ½ where its record is silent, 0 where it contradicts.
+ */
+function catalogueFitScorer(constraints = []) {
+  return (p) => constraints.reduce((n, c) => n + (c.test(p) ? 1 : c.unknown?.(p) ? 0.5 : 0), 0);
+}
+
+/** Stable order: parts meeting more stated catalogue constraints first. */
+function byCatalogueFit(pool = [], constraints = []) {
+  if (!constraints.length) return pool;
+  const fit = catalogueFitScorer(constraints);
+  return pool.map((p, i) => ({ p, i, n: fit(p) })).sort((a, b) => b.n - a.n || a.i - b.i).map(({ p }) => p);
+}
 
 /** Requested package { family, pins } from the message / resolver package ("44-PLCC", "28-pin DIP"). */
 export function requestedPackage(text = "") {
@@ -925,6 +1046,7 @@ export function catalogueConstraints(userQuery = "", r = {}) {
         const n = Number(p.pins) || Number((String(p.package || "").match(/(\d{1,3})(?!.*\d)/) || [])[1]);
         return n === pkg.pins;
       },
+      unknown: (p) => !String(p.package || "").trim() && !pkg.test.test(String(p.description || "")),
     });
   }
   // "8-bit MCU": a description that states another width ("Cortex-M0 32Bit" filed under
@@ -940,13 +1062,14 @@ export function catalogueConstraints(userQuery = "", r = {}) {
     });
   }
   const q = String(userQuery || "");
-  const isMcuQuery = MCU_DEVICE_RE.test(q);
+  // "an 80C51-compatible core, 4 KB OTP" names no MCU word; the resolver's device type does.
+  const isMcuQuery = MCU_DEVICE_RE.test(q) || MCU_DEVICE_RE.test(String(r.deviceType || ""));
   const unitMult = (u) => (/^g/i.test(u) ? 2 ** 30 : /^m/i.test(u) ? 2 ** 20 : 2 ** 10);
   if (!isMcuQuery) {
     // Memory organisation / density ("32K x 8 UV EPROM" listed 8K x 8 parts; "1 Mbit flash"
     // listed 8 / 4 / 2 Mbit parts and the answer called them 1 Mbit). Plain "1 Mbit" is that
     // size; only "at least 1 Mbit" accepts bigger.
-    const org = q.match(/\b(\d+)\s?(k|m)\s?x\s?(\d+)\b/i);
+    const org = q.match(/\b(\d+)\s?(k|m)\s?[x×]\s?(\d+)\b/i);
     const cap = org ? null : q.match(/\b(\d+(?:\.\d+)?)\s?-?\s?(k|m|g)\s?-?\s?bits?\b/i);
     if (org || cap) {
       const total = org ? Number(org[1]) * unitMult(org[2]) * Number(org[3]) : Number(cap[1]) * unitMult(cap[2]);
@@ -966,6 +1089,7 @@ export function catalogueConstraints(userQuery = "", r = {}) {
           if (width && stated && Number(stated[1]) !== width) return false;
           return atLeast ? Math.max(...bitsList) >= total : bitsList.includes(total);
         },
+        unknown: (p) => !descriptionBits(String(p.description || "")).length,
       });
     }
   } else {
@@ -983,8 +1107,25 @@ export function catalogueConstraints(userQuery = "", r = {}) {
           const sizes = [...d.matchAll(/\b(\d+)\s?(?:kB|KB|K\s?bytes?)\b/g)].map((m) => Number(m[1]));
           return sizes.length ? Math.max(...sizes) >= kb : false;
         },
+        // "P87LPC764 - 80C51, 8-Bit Microcontroller": no size, no memory type stated.
+        unknown: (p) => {
+          const d = String(p.description || "");
+          return !/\brom\s?-?less\b/i.test(d) && !/\b\d+\s?(?:kB|KB|K\s?bytes?)\b/.test(d) &&
+            !(wantOtp && /\b(?:flash|rom|ram)\b/i.test(d) && !/\b(?:otp|eprom|uv)\b/i.test(d));
+        },
       });
     }
+  }
+  // MCU / CPU clock: the orderable speed grade is the MPN suffix (EN80C186XL-12 = 12 MHz).
+  const mhz = isMcuQuery ? q.match(/\b(\d{1,3})\s?MHz\b/i) : null;
+  if (mhz) {
+    const want = Number(mhz[1]);
+    const grade = (p) => Number((String(p.mpn || "").match(/-(\d{1,3})[A-Z]{0,3}(?:\/[A-Z0-9]+)?$/i) || [])[1]) || 0;
+    out.push({
+      label: `clock ≥ ${want} MHz (MPN speed grade)`,
+      test: (p) => grade(p) >= want,
+      unknown: (p) => !grade(p),
+    });
   }
   const ns = q.match(/\b(\d{2,3})\s?ns\b/i);
   if (ns) {
@@ -998,6 +1139,7 @@ export function catalogueConstraints(userQuery = "", r = {}) {
         const m = String(p.mpn || "").match(/-(\d{2,3})(?=[A-Z/]|$)/i);
         return m ? Number(m[1]) <= max : false;
       },
+      unknown: (p) => !/\b\d{2,3}\s?ns\b/i.test(String(p.description || "")) && !/-(\d{2,3})(?=[A-Z/]|$)/i.test(String(p.mpn || "")),
     });
   }
   // Device identity first (organisation, width, memory, speed), package LAST: as the first
@@ -1005,8 +1147,37 @@ export function catalogueConstraints(userQuery = "", r = {}) {
   return [...out.filter((c) => !c.label.startsWith("package ")), ...out.filter((c) => c.label.startsWith("package "))];
 }
 
-/** Apply each constraint while it leaves candidates; the ones that would empty the list are relaxed. */
+/**
+ * Parts meeting every constraint win. Next come parts that meet the constraints their
+ * catalogue record states and are silent on the rest (marked not verified): applied one
+ * by one, "4 KB OTP, 20-pin SO" dropped P87LPC764FD (description "80C51, 8-Bit
+ * Microcontroller", SOIC20) on the memory size it does not state, then relaxed the
+ * package and listed DIP-40 parts. Otherwise each constraint is applied while it leaves
+ * candidates; the ones that would empty the list are relaxed.
+ */
 export function applyCatalogueConstraints(pool = [], constraints = []) {
+  const labels = constraints.map((c) => c.label);
+  if (constraints.length > 1) {
+    const all = pool.filter((p) => constraints.every((c) => c.test(p)));
+    if (all.length) return { pool: all, relaxed: [], applied: labels };
+    const met = (p) => constraints.filter((c) => c.test(p)).length;
+    const open = pool.filter((p) => met(p) && constraints.every((c) => c.test(p) || c.unknown?.(p)));
+    if (open.length) {
+      const ranked = open
+        .map((p, i) => ({ p, i, n: met(p) }))
+        .sort((a, b) => b.n - a.n || a.i - b.i)
+        .map(({ p }) => ({
+          ...p,
+          _spec: [
+            ...(p._spec || []),
+            ...constraints
+              .filter((c) => !c.test(p))
+              .map((c) => ({ requirement: null, found: `${c.label}: not stated in the catalogue record (not verified)`, evidence: "", page: null })),
+          ],
+        }));
+      return { pool: ranked, relaxed: [], applied: labels };
+    }
+  }
   let cur = pool;
   const relaxed = [];
   const applied = [];

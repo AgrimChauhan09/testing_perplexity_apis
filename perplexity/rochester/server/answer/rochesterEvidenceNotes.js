@@ -64,13 +64,52 @@ export function buildEvidenceCoverageNote(coverage = null) {
   return base.join("\n");
 }
 
-export function composeEvidenceNotes({ familyMatch = null, coverage = null, userQuery = "", searchResults = [] } = {}) {
+export function composeEvidenceNotes({ familyMatch = null, coverage = null, userQuery = "", searchResults = [], part = "" } = {}) {
   return [
     buildMpnRelationshipNote(familyMatch),
+    buildOtherGradeNote(part, userQuery),
     // Pin-number turns: the exact pin-table row(s), never a neighbouring row.
     buildPinLookupNote(userQuery, searchResults),
     buildEvidenceCoverageNote(coverage),
+    buildCalculationNote(userQuery),
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+/**
+ * The user asks for another speed grade's column of the same datasheet ("Then what are
+ * the -20 values?" about CY7C199-35PC). The writer said the -35PC "corresponds to the
+ * -20 grade" — the numbers belong to the -20 grade only.
+ */
+export function buildOtherGradeNote(part = "", userQuery = "") {
+  const own = String(part || "").trim().match(/-(\d{1,3})(?=[A-Z/]*$)/i);
+  if (!own) return "";
+  const asked = [...String(userQuery || "").matchAll(/(?:^|[\s(,])-(\d{1,3})\b/g)].map((m) => m[1]);
+  const other = [...new Set(asked.filter((g) => g !== own[1]))];
+  if (!other.length) return "";
+  const grades = other.map((g) => `-${g}`).join(", ");
+  return [
+    "SPEED-GRADE CHECK:",
+    `- **${part}** is the -${own[1]} grade. The user asked for the ${grades} column(s): quote them as the ${grades} grade's values.`,
+    `- Say plainly that these values do NOT apply to **${part}**. Never write that ${part} corresponds to, matches or has the ${grades} values, and do not use them as its design limits.`,
+  ].join("\n");
+}
+
+const CALC_RE =
+  /\b(?:calculat\w*|compute|how\s+(?:long|much|many|fast)|minimum\s+time|maximum\s+time|worst[-\s]?case|what(?:'s|\s+is)\s+the\s+(?:total|time))\b/i;
+
+/**
+ * Derived-value turns: the writer picked the wrong governing parameter (74HC595:
+ * time to shift 24 bits = 24 x 35 ns propagation delay instead of 24 / fmax).
+ */
+export function buildCalculationNote(userQuery = "") {
+  if (!CALC_RE.test(String(userQuery || ""))) return "";
+  return [
+    "CALCULATION CHECK:",
+    "- First name the datasheet parameter that physically limits the asked quantity, then compute. Show the formula and the table row / condition each input comes from.",
+    "- Repeated clocked operations (shifting N bits, N bus cycles, N conversions): time = N x clock period = N / fmax (or N x the minimum cycle time). A propagation delay is a one-time latency added once at the end, never multiplied per bit or cycle.",
+    "- Use the limit at the user's stated conditions (supply voltage, temperature column, speed grade); worst case uses MIN for frequencies and MAX for delays / offsets / currents.",
+    "- If a needed value is not in the excerpts, say so instead of substituting a different parameter.",
+  ].join("\n");
 }

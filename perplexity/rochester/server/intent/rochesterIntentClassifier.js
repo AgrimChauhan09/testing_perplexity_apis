@@ -271,6 +271,12 @@ export async function classifyRochesterTurnWithLlm({ userQuery, messages = [], c
         messages: [
           { role: "system", content: SYSTEM_PROMPT + resolutionPrompt(groups) },
           { role: "user", content: JSON.stringify({ conversation: [], latest_message: q }) },
+          // gpt-4.1-mini sometimes returns only the intent keys, twice in a row
+          // ("Rochester Electronics–manufactured … EEPROM, PLCC32" → no finder run).
+          {
+            role: "system",
+            content: 'Return ONE JSON object with the intent keys AND "task" plus every catalogue-query key listed above (task, device_type, technology_groups, must_terms, spec_requirements, datasheet_features, package, manufacturer, in_stock_required, quantity, replacement_for, exclude_shown_parts, different_manufacturer).',
+          },
         ],
       }).catch(() => "");
       const retry = retryText ? parseIntentJson(retryText, groups) : null;
