@@ -300,8 +300,16 @@ function applyTableReplacements(items, replacements, stats) {
     const recall = Math.max(tokenRecall(ours, r.text), uniqueTokenRecall(ours, r.text), tokenRecall(ours, g), uniqueTokenRecall(ours, g));
     const lost = DOCLING_REQUIRE_NUMBERS ? numbersLost(ours, g) : [];
     const conflicts = DOCLING_REQUIRE_NUMBERS ? labelConflicts(members.map((i) => items[i]), g) : [];
-    if (members.length < 3 || recall < DOCLING_MIN_RECALL || lost.length || conflicts.length) {
+    // A region whose own text layer is shading filler ("ÎÎÎ" symbol-font runs, onsemi
+    // 2N3771) also carries overprinted/merged words ("VCECE", "2N37712N3772") that no clean
+    // reading can match: there the word bar is lowered — numbers and labels are still checked.
+    const noisyLayer = /([À-ÖØ-öø-ÿ])\1{2,}/.test(ours);
+    const minRecall = noisyLayer ? Math.min(DOCLING_MIN_RECALL, 0.7) : DOCLING_MIN_RECALL;
+    if (members.length < 3 || recall < minRecall || lost.length || conflicts.length) {
       if (stats) stats.rejected = (stats.rejected || 0) + 1;
+      if (process.env.DOCLING_GUARD_DEBUG === "1") {
+        console.error(`[docling-guard] reject members=${members.length} recall=${recall.toFixed(3)} lost=${JSON.stringify(lost.slice(0, 12))} conflicts=${JSON.stringify(conflicts)} :: ${String(r.text).slice(0, 160).replace(/\n/g, " ⏎ ")}`);
+      }
       continue;
     }
     const ri = reps.length;

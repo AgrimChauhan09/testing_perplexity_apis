@@ -20,6 +20,7 @@ import {
   hasLooseProcurementKeyword,
 } from "../intent/rochesterProductMemory.js";
 import { resolveOrdinalProductIndex } from "../shared/conversationEntities.js";
+import { maskEngineeringHowMuch } from "../intent/rochesterEngineeringSignals.js";
 import { extractPartCandidates } from "../shared/partNumbers.js";
 import {
   isRochesterCatalogLookupQuery,
@@ -63,7 +64,7 @@ ANSWER FORMATTING:
 
 /** User explicitly requested commerce fields in the current message. */
 export function rochesterQueryRequestsCommerce(question = "") {
-  const q = String(question || "");
+  const q = maskEngineeringHowMuch(String(question || ""));
   if (
     isEngineeringSpecNumericTurn(q) &&
     !/\b(stock|in stock|availability|price|pricing|moq|quote|rfq|cost|lead time|how much|unit price|qty|quantity needed|pieces?|pcs)\b/i.test(q)
@@ -346,7 +347,7 @@ function pickDeterministicCommerceVariant(variants = [], seed = "") {
 }
 
 export function classifyCommercePhrasingSituation(question = "") {
-  const q = String(question || "").trim().toLowerCase();
+  const q = maskEngineeringHowMuch(String(question || "").trim()).toLowerCase();
   if (
     /\b(can you|could you)\s+supply\b/i.test(q) &&
     /\b(whole|full|entire|all|that|the)\b/i.test(q)

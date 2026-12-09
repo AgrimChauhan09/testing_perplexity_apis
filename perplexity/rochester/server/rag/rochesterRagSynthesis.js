@@ -25,7 +25,8 @@ export function ragGroqBudget(baseBudget = {}) {
     // fitGroqSynthesisPayload drop EVERY prior turn on datasheet-RAG turns, so
     // the model never saw the conversation ("give me its datasheet" lost "it").
     // gpt-4.1-mini has ample context; ~48k chars ≈ 12k tokens.
-    maxInputChars: Math.min(80_000, Math.max(baseBudget.maxInputChars ?? 26_000, 48_000)),
+    // 64k: labelled table rows + the datasheet checklist pushed 15 of 80 eval turns past 48k.
+    maxInputChars: Math.min(80_000, Math.max(baseBudget.maxInputChars ?? 26_000, 64_000)),
     maxHistoryMessages: Math.min(10, Math.max(baseBudget.maxHistoryMessages ?? 6, 8)),
   };
 }

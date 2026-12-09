@@ -138,8 +138,14 @@ function applyUserTurn(state, text = "") {
   if (/\b24\s*v\b/i.test(t) && /\b(load|switch)\b/i.test(t)) {
     state.loadVoltageV = 24;
   }
+  // "a load of 0.1 A to 1.1 A" is a range, not 0.1 A; a later "… out at 1.1 A" replaces it
+  // (the writer answered a 0.1 A dissipation question that nobody asked).
+  const loadRange = /\b(\d+(?:\.\d+)?)\s*a?\s*(?:to|–|-)\s*(\d+(?:\.\d+)?)\s*a\b/i.exec(t);
   const loadA = /\b(\d+(?:\.\d+)?)\s*a\b/i.exec(t);
-  if (loadA && /\bload\b/i.test(t)) state.loadCurrentA = Number(loadA[1]);
+  const atA = /\bat\s+(\d+(?:\.\d+)?)\s*a\b/i.exec(t);
+  if (loadRange && /\bload\b/i.test(t)) state.loadCurrentA = `${loadRange[1]} to ${loadRange[2]}`;
+  else if (loadA && /\bload\b/i.test(t)) state.loadCurrentA = Number(loadA[1]);
+  else if (atA) state.loadCurrentA = Number(atA[1]);
 
   const qty = /\b([\d,]+)\s*(?:units?|pcs|pieces)\b/i.exec(t);
   if (qty) state.quantity = qty[1].replace(/,/g, "");

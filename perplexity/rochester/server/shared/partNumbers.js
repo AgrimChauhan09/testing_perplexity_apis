@@ -5,7 +5,10 @@
  */
 
 /** Compliance references read like part numbers but never identify a product. */
-const STANDARD_TOKEN = /^(iec|iso|mil|aec|jedec|ansi|ieee|eccn|astm|ipc|csa|vde|nist)(std|prf|spec|q)?\d/i;
+// A standard is the body prefix plus a number ("iso9001", "iec61000-4-2", "aecq100",
+// "milprf38535"). An ordering code continues with letters after its digits: ISO7741QDBQQ1,
+// ISO1050DUB (TI isolators) were rejected as "ISO standards" and the turn asked "which part?".
+const STANDARD_TOKEN = /^(iec|iso|mil|aec|jedec|ansi|ieee|eccn|astm|ipc|csa|vde|nist)(std|prf|spec|q)?\d[\d\-:.]*$/i;
 /** "en"/"ul" also prefix real parts, so only the bare standard number counts. */
 const AMBIGUOUS_STANDARD_TOKEN = /^(en|ul|din|jis)\d{4,6}(-\d+)?$/i;
 
@@ -43,9 +46,11 @@ const NON_PART_TOKENS = new Set([
 // A "." joins a token only BETWEEN TWO DIGITS (ADM7171ACPZ-3.3-R7, LP2985-1.8):
 // voltage-variant MPNs were truncated at the dot ("ADM7171ACPZ-3"), while
 // "Fig.10" or a sentence-final "LM317." must not become part numbers.
-const TOKEN_PATTERN = /\b[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+|(?<=\d)\.\d+)*\b/g;
+// The decimal may carry the reel / option suffix glued on ("ADP1713AUJZ-0.75R7"):
+// stopping at "0.75" left a non-boundary, so the match fell back to "ADP1713AUJZ-0".
+const TOKEN_PATTERN = /\b[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+|(?<=\d)\.\d+[A-Za-z0-9]*)*\b/g;
 /** Analog Devices–style OPNs: 3B47-B-11, 5962-1222402V9A */
-const DIGIT_LED_TOKEN_PATTERN = /\b\d+[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+|(?<=\d)\.\d+)*\b/g;
+const DIGIT_LED_TOKEN_PATTERN = /\b\d+[A-Za-z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+|(?<=\d)\.\d+[A-Za-z0-9]*)*\b/g;
 /** Full MIL-style catalogue numbers (must run before digit-led suffix tokens like 8757102XA). */
 const PREFIXED_CATALOG_PART =
   /\b(5962-\d[A-Za-z0-9-]+|3B47-[A-Za-z0-9-]+|5962-\d{7}[A-Za-z0-9]+)\b/gi;
@@ -73,6 +78,9 @@ export function isPartLikeToken(token = "") {
   if (raw.length < 4 || raw.length > maxLen) return false;
 
   const compact = raw.replace(/[-/]/g, "");
+  // "10 Hz-10 kHz" is a frequency band: "Hz-10" replaced the active part (AD534LDZ) and
+  // retrieval searched every datasheet for "hz10".
+  if (/^[kmg]?hz[-/]?\d/i.test(raw)) return false;
   // A value with a unit ("600V", "3.3V", "100mA", "48VDC", "2.4GHz") is a requirement, not an MPN.
   if (/^\d+(?:\.\d+)?(?:[kmuµnp]?(?:v|a|w|hz|f|h|ohms?)|vac|vdc|db|dbm|ppm)$/i.test(compact)) return false;
   const digits = (compact.match(/\d/g) || []).length;

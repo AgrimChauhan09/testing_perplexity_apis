@@ -11,6 +11,7 @@
  * Perplexity Search replaces Tavily for informational turns in both modes.
  */
 import { classifyRetrievalQuery } from "../../pipeline/src/rag/retrieval/queryRouter.js";
+import { maskEngineeringHowMuch } from "./rochesterEngineeringSignals.js";
 import { extractPartCandidates, extractRequestedCatalogPart, normalizePartKey } from "../shared/partNumbers.js";
 import {
   isPriorProductListFollowUp,
@@ -74,6 +75,11 @@ const THEORY_RE =
   /\b(how does|how do|how can|what is|what are|what's|why |explain|describe|tell me about|difference between|compared to|versus)\b/i;
 const LIVE_COMMERCE_RE =
   /\b(stock|inventory|in[- ]?stock|out of stock|availability|available now|unit price|unit cost|pricing|priced|list price|moq|quote|rfq|how much|\bcost\b|cost per|lead[- ]?times?|allocate|market price|market pricing|distributor price|unit pricing|deliver(?:y|ed|ies)?|ship(?:s|ped|ping|ment|ments)?|dispatch(?:ed)?)\b/i;
+
+/** Live stock / price ask; an engineering "how much power" is not one. */
+function liveCommerceAsk(q = "") {
+  return LIVE_COMMERCE_RE.test(maskEngineeringHowMuch(q));
+}
 const PRONOUN_COMMERCE_RE =
   /\b(its|their|this part|that part|the same part|this product|that product)\b/i;
 
@@ -212,7 +218,7 @@ export function interpretRochesterQueryRoute(userQuery = "", messages = [], opts
     }
   }
 
-  if (LIVE_COMMERCE_RE.test(q) && !THEORY_RE.test(q) && !isRochesterPolicyOnlyTurn(q, topicHint)) {
+  if (liveCommerceAsk(q) && !THEORY_RE.test(q) && !isRochesterPolicyOnlyTurn(q, topicHint)) {
     const namedPart =
       extractRequestedCatalogPart(q) ||
       extractPartCandidates(q, { max: 1 })[0] ||
@@ -513,7 +519,7 @@ export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = 
   if (tavilyOnlyMode()) return false;
   if (opts.skipSiteSearch) return false;
 
-  if (opts.catalogListContinuation && LIVE_COMMERCE_RE.test(q)) {
+  if (opts.catalogListContinuation && liveCommerceAsk(q)) {
     return true;
   }
 
@@ -526,12 +532,12 @@ export function needsLiveCommerceEvidence(userQuery = "", messages = [], opts = 
   const partKey = normalizePartKey(namedPart);
   const topicKey = normalizePartKey(opts.topicHint || "");
 
-  if (LIVE_COMMERCE_RE.test(q) && !THEORY_RE.test(q)) {
+  if (liveCommerceAsk(q) && !THEORY_RE.test(q)) {
     return true;
   }
 
   if (
-    LIVE_COMMERCE_RE.test(q) &&
+    liveCommerceAsk(q) &&
     (partKey.length >= 6 || topicKey.length >= 6 || PRONOUN_COMMERCE_RE.test(q))
   ) {
     return true;

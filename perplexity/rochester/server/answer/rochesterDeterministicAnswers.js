@@ -27,6 +27,7 @@ import {
   tryAnswerProcurementFromCatalogResults,
 } from "../intent/rochesterProductMemory.js";
 import { rochesterQueryRequestsCommerce } from "../prompts/rochesterPrompt.js";
+import { maskEngineeringHowMuch } from "../intent/rochesterEngineeringSignals.js";
 import { resolveCatalogListContinuation } from "../catalog/rochesterCatalogContinuation.js";
 import {
   resolveLikelyCorrectedPartFromThread,
@@ -585,7 +586,7 @@ export function isBarePartNumberTurn(userQuery = "") {
 
 /** The user asked whether Rochester has the part, how many, or what it costs. */
 export function isRochesterAvailabilityOrPriceAsk(userQuery = "") {
-  const q = String(userQuery || "").trim();
+  const q = maskEngineeringHowMuch(String(userQuery || "").trim());
   if (!q) return false;
   return (
     /\b(do you (have|stock|carry|list)|have you got|in stock|stock|available|availability|inventory|on hand|units?|pieces?|pcs|qty|quantity)\b/i.test(q) ||
@@ -970,6 +971,9 @@ export function isRochesterHouseSkuAlias(entered = "", listed = "") {
   const a = normalizePartKey(entered);
   const b = normalizePartKey(listed);
   if (!a || !b || a === b) return a === b && Boolean(a);
+  // Maxim's "+" lead-free marker: part extraction reads "MAX6657YMSA+" as "MAX6657YMSA",
+  // the catalogue lists "MAX6657YMSA+". Same orderable line, not a typo.
+  if (b === `${a}+` || a === `${b}+`) return true;
   const house = /^(ROC|REI|ROCHESTER)$/i;
   if (b.startsWith(a) && house.test(b.slice(a.length))) return true;
   if (a.startsWith(b) && house.test(a.slice(b.length))) return true;
@@ -1179,6 +1183,25 @@ export function buildRochesterNearMissEvidenceAnswer(
   return lines.join("\n").trim();
 }
 
+/** Official datasheet rows (local datasheet RAG, or the datasheet web fallback). */
+export function hasOfficialDatasheetEvidence(results = []) {
+  return (Array.isArray(results) ? results : []).some(
+    (r) => r?.ragPerplexityFallback || (r?.sourceType === "datasheet" && r?.officialTechnicalPdf)
+  );
+}
+
+/**
+ * A filled technical answer grounded in the part's datasheet keeps its specs. The near-miss
+ * template ("not listed exactly … the closest line is MAX9705AETB+T") is for stock / order
+ * asks; it replaced gain, switching-frequency and accuracy answers with a catalogue blurb.
+ */
+export function isTechnicalDatasheetAnswer(text = "", results = [], userQuery = "") {
+  const out = String(text || "").trim();
+  if (out.length < 160 || !/\d/.test(out)) return false;
+  if (isRochesterAvailabilityOrPriceAsk(userQuery)) return false;
+  return hasOfficialDatasheetEvidence(results);
+}
+
 export function isNearMissPartEvidenceTurn(results = [], requestedPart = "") {
   const match = resolveEvidencePartMatch(results, requestedPart);
   return Boolean(match.listedPart && !match.exact);
@@ -1196,6 +1219,7 @@ export function shouldReplaceWithNearMissEvidenceAnswer(
   const out = String(text || "").trim();
   if (!out) return true;
   if (/^not verified in retrieved sources/i.test(out)) return true;
+  if (isTechnicalDatasheetAnswer(out, results, userQuery)) return false;
   const entered = String(match.enteredPart || requestedPart || "").trim();
   if (
     /##\s*Technical overview/i.test(out) &&

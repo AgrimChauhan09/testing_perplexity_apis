@@ -19,6 +19,7 @@ import {
   resolveOrderQuantityFromTurn,
 } from "../intent/rochesterProductMemory.js";
 import { rochesterQueryRequestsCommerce } from "../prompts/rochesterPrompt.js";
+import { maskEngineeringHowMuch } from "../intent/rochesterEngineeringSignals.js";
 
 export const ROCHESTER_COMMERCE_INTENT = {
   UNIT_PRICE: "UNIT_PRICE",
@@ -248,7 +249,7 @@ export function resolveRochesterTurnCommerceIntent({
 
   if (commerceQty && partNumber && quantity != null) {
     const pricedQtyTurn =
-      totalTurn || /\b(?:price|pricing|cost|how much)\b/i.test(q) || /\bunits?\b/i.test(q);
+      totalTurn || /\b(?:price|pricing|cost|how much)\b/i.test(maskEngineeringHowMuch(q)) || /\bunits?\b/i.test(q);
     return {
       intent: pricedQtyTurn ? ROCHESTER_COMMERCE_INTENT.TOTAL_PRICE : ROCHESTER_COMMERCE_INTENT.UNIT_PRICE,
       partNumber,

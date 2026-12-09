@@ -121,6 +121,14 @@ export function inferRegulatorType(product) {
  */
 export function extractOutputVoltageHint(text = "") {
   const q = String(text || "");
+  // An explicitly labelled output ("2.5 V out", "VOUT = 1.8 V", "output of 5 V") wins.
+  const labelled =
+    q.match(/\b(\d+(?:\.\d+)?)\s*v\s+(?:out(?:put)?)\b/i) ||
+    q.match(/\b(?:v\s?out|output(?:\s+voltage)?)\s*(?:=|:|of|at|is)?\s*(\d+(?:\.\d+)?)\s*v\b/i);
+  if (labelled) {
+    const n = Number(labelled[1]);
+    if (Number.isFinite(n) && n > 0 && n <= 48) return n;
+  }
   const beforeReg = q.match(
     /\b(\d+(?:\.\d+)?)\s*v\b[\s\S]{0,64}?\b(linear|ldo|low[- ]?dropout|regulator)\b/i
   );
@@ -133,8 +141,12 @@ export function extractOutputVoltageHint(text = "") {
     const n = Number(volts[0][1]);
     if (Number.isFinite(n) && n > 0 && n <= 48) return n;
   }
-  if (volts.length) {
-    const n = Number(volts[0][1]);
+  // A voltage labelled as an input / supply / control rail is never the output
+  // ("VIN = 3.3 V, VCONTROL = 5 V" made 3.3 V a required output voltage).
+  const unlabelled = volts.filter((m) => !/\b(?:v\s?(?:in|cc|dd|control|ctrl|bat|bus|s|supply)\w*|input|supply|control)\s*(?:=|:|of|at)?\s*$/i.test(q.slice(Math.max(0, m.index - 16), m.index)));
+  if (volts.length && !unlabelled.length) return null;
+  if (unlabelled.length) {
+    const n = Number(unlabelled[0][1]);
     if (Number.isFinite(n) && n > 0 && n <= 48) return n;
   }
   return null;

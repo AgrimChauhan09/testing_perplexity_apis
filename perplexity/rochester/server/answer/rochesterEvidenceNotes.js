@@ -49,16 +49,24 @@ export function buildMpnRelationshipNote(familyMatch = null) {
 }
 
 /** F — what the retrieved datasheet evidence does and does not contain. */
-export function buildEvidenceCoverageNote(coverage = null) {
+export function buildEvidenceCoverageNote(coverage = null, userQuery = "") {
   if (!coverage || !Array.isArray(coverage.needTerms) || !coverage.needTerms.length) return "";
   const base = [
     "EVIDENCE CHECK (datasheet excerpts):",
     "- State numeric specifications only as they appear in the excerpts, with unit and conditions (min/typ/max).",
     "- When excerpts give both an operating/recommended range and an absolute-maximum rating for the same quantity, report them separately and label which is which.",
   ];
-  if (!coverage.covered && coverage.missing?.length) {
+  // Only words of the user's own question that NO excerpt contains. The old list used
+  // single-chunk co-occurrence and the retrieval keyword bag ("recommended", "compare",
+  // "technical"), so it told the writer "flatness is not shown" while the RFLAT rows
+  // were in the excerpts, and the writer then refused those values.
+  const asked = String(userQuery || "").toLowerCase();
+  const gaps = (Array.isArray(coverage.absent) ? coverage.absent : coverage.missing || []).filter(
+    (t) => !asked || asked.includes(String(t).toLowerCase())
+  );
+  if (!coverage.covered && gaps.length) {
     base.push(
-      `- The retrieved excerpts do not mention: ${coverage.missing.join(", ")}. For these, say the available datasheet excerpts do not show it — do not infer from general knowledge or similar parts.`
+      `- The retrieved excerpts do not mention: ${gaps.join(", ")}. For these, say the available datasheet excerpts do not show it — do not infer from general knowledge or similar parts.`
     );
   }
   return base.join("\n");
@@ -70,7 +78,7 @@ export function composeEvidenceNotes({ familyMatch = null, coverage = null, user
     buildOtherGradeNote(part, userQuery),
     // Pin-number turns: the exact pin-table row(s), never a neighbouring row.
     buildPinLookupNote(userQuery, searchResults),
-    buildEvidenceCoverageNote(coverage),
+    buildEvidenceCoverageNote(coverage, userQuery),
     buildCalculationNote(userQuery),
   ]
     .filter(Boolean)
@@ -97,7 +105,7 @@ export function buildOtherGradeNote(part = "", userQuery = "") {
 }
 
 const CALC_RE =
-  /\b(?:calculat\w*|compute|how\s+(?:long|much|many|fast)|minimum\s+time|maximum\s+time|worst[-\s]?case|what(?:'s|\s+is)\s+the\s+(?:total|time))\b/i;
+  /\b(?:calculat\w*|compute|work\s+out|how\s+(?:long|much|many|fast)|minimum\s+time|maximum\s+time|worst[-\s]?case|what(?:'s|\s+is)\s+the\s+(?:total|time)|percentage|as\s+a\s+%|total|whole\s+(?:[\w#-]+\s+)?package|per\s+(?:side|channel|amplifier|amp|gate)|dissipat\w*|junction\s+temperature|cascad\w*|guaranteed|reliabl\w*|at\s+[-−]?\d+\s*°\s*C)\b|\bat\s+[-−]?\d+\s*°\s*C/i;
 
 /**
  * Derived-value turns: the writer picked the wrong governing parameter (74HC595:
@@ -110,6 +118,10 @@ export function buildCalculationNote(userQuery = "") {
     "- First name the datasheet parameter that physically limits the asked quantity, then compute. Show the formula and the table row / condition each input comes from.",
     "- Repeated clocked operations (shifting N bits, N bus cycles, N conversions): time = N x clock period = N / fmax (or N x the minimum cycle time). A propagation delay is a one-time latency added once at the end, never multiplied per bit or cycle.",
     "- Use the limit at the user's stated conditions (supply voltage, temperature column, speed grade); worst case uses MIN for frequencies and MAX for delays / offsets / currents.",
+    "- Worst case also applies every stated tolerance: a rate / frequency with a ±x % variation is evaluated at its slow end (time grows by 1/(1 - x)); give the nominal and the worst-case result.",
+    "- A per-channel / per-amplifier / per-gate limit times the number of channels in the package gives the package total; total power includes the current of every supply pin (control, bias, logic) times its own voltage drop.",
+    "- Cascaded stages: gains in dB add; the input that drives the last stage to its output P1dB is P1dB(out) - total gain + 1 dB.",
+    "- A value asked \"at 125 °C\" (or any temperature / supply) comes from the row or column with that condition; when only the other condition is printed, say so instead of quoting it as the asked one.",
     "- If a needed value is not in the excerpts, say so instead of substituting a different parameter.",
   ].join("\n");
 }

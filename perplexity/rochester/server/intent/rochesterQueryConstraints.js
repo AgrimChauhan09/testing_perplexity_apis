@@ -41,12 +41,22 @@ export function parseOperatingTempMinCFromQuery(text = "") {
     /\b(?:must|should|needs?\s+to|has\s+to|required\s+to)\s+(?:operate|work|run|function|survive)\s+(?:at|down\s+to|from|over|up\s+to|between)\s*(-?\d+)\s*(?:°|deg(?:ree)?s?\s*)?c\b/i
   );
   if (operateAt) return Number(operateAt[1]);
-  if (/\b(?:operate|operating)\s+at\b/i.test(q)) {
-    const m = q.match(/(-?\d+)\s*(?:°|deg(?:ree)?s?\s*)?c\b/i);
+  // Calculation conditions are not an operating requirement: "junction temperature at 50°C
+  // ambient", "TA = 85°C", "at TC = 100°C", "in 25°C air", "trr at 125°C", "keeps the
+  // junction at 175°C" became "Minimum operating temperature required: 50 °C" and the
+  // writer answered a range check instead of the asked dissipation / TJ calculation.
+  const scrubbed = q
+    .replace(/\bt\s?[ajc]\s*=\s*-?\d+\s*(?:°|deg(?:ree)?s?\s*)?\s*c\b/gi, " ")
+    .replace(/-?\d+\s*(?:°|deg(?:ree)?s?\s*)?c\s+(?:ambient|air|case|junction)\b/gi, " ")
+    .replace(/\b(?:ambient|junction|case|die)(?:\s+temperature)?\s+(?:of|at|=)\s*-?\d+\s*(?:°|deg(?:ree)?s?\s*)?c\b/gi, " ")
+    .replace(/\bat\s+-?\d+\s*(?:°|deg(?:ree)?s?\s*)?c\b(?=[^.?!]*\b(?:rise|dissipat|junction|thermal|derat|recovery|loss)\b)/gi, " ")
+    .replace(/\b(?:rise|dissipat\w*|junction|thermal|derat\w*|recovery|loss)\b[^.?!]{0,60}?\bat\s+-?\d+\s*(?:°|deg(?:ree)?s?\s*)?c\b/gi, " ");
+  if (/\b(?:operate|operating)\s+at\b/i.test(scrubbed)) {
+    const m = scrubbed.match(/(-?\d+)\s*(?:°|deg(?:ree)?s?\s*)?c\b/i);
     if (m) return Number(m[1]);
   }
-  if (/\b(?:temp|temperature|industrial|extended|cold)\b/i.test(q)) {
-    const m = q.match(/(-?\d+)\s*(?:°|deg(?:ree)?s?\s*)?c\b/i);
+  if (/\b(?:temp|temperature|industrial|extended|cold)\b/i.test(scrubbed)) {
+    const m = scrubbed.match(/(-?\d+)\s*(?:°|deg(?:ree)?s?\s*)?c\b/i);
     if (m) return Number(m[1]);
   }
   return null;

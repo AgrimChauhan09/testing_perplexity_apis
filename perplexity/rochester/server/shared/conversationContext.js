@@ -807,6 +807,14 @@ export function resolveLikelyCorrectedPartFromThread(messages = [], userQuery = 
   for (let i = history.length - 1; i >= 0; i--) {
     if (history[i].role !== "assistant") continue;
     const body = stripRelatedQuestionsSection(history[i].content || "");
+    // The assistant answered the part the user typed and proposed no correction: other
+    // grades it compared against ("the C/I grade LTC2050CS6 …") are not a typo fix.
+    if (
+      normalizePartKey(body).includes(wrongKey) &&
+      !/closest (?:catalogue )?match|nearest Rochester|not listed exactly|do not list \*\*|no exact (?:hit|match)|did you mean|suffix match|not match a Rochester line|could not find \*\*|does not show \*\*/i.test(body)
+    ) {
+      break;
+    }
     const candidates = extractPartCandidates(body, { max: 10 });
     let best = "";
     for (const candidate of candidates) {
