@@ -113,11 +113,32 @@ export function tableConditionsByChunk(rows = []) {
 
   const out = new Map();
   let prev = null;
+  // The latest condition heading met in reading order (printed before any table row of
+  // its chunk). On a page with two headings (MAX9705 p.3: "3.3 V (continued)" then
+  // "5 V") a table takes the heading right above it, not the earlier table's condition.
+  let heading = null;
+  const headingsBeforeRows = (x) => {
+    const firstRow = x.body.indexOf("|");
+    return x.conditions.filter((c) => firstRow < 0 || c.index < firstRow);
+  };
+  // Pages whose headings sit in two or more chunks (one chunk with "VS = …, TA = …" plus
+  // "Typical values at TA = +25°C" is one heading, not two tables).
+  const headingChunksByPage = new Map();
+  for (const x of info) {
+    if (!headingsBeforeRows(x).length) continue;
+    headingChunksByPage.set(x.pageEnd, (headingChunksByPage.get(x.pageEnd) || 0) + 1);
+  }
+  const noteHeading = (x) => {
+    const before = headingsBeforeRows(x);
+    if (before.length) heading = { text: [...new Set(before.map((c) => c.text))].join("; "), page: x.pageEnd };
+  };
   for (const x of info) {
     if (!x.spec) {
+      noteHeading(x);
       if (prev && x.page > prev.page + 1) prev = null;
       continue;
     }
+    noteHeading(x);
     let cond = x.own.length ? x.own[x.own.length - 1].text : null;
     if (!cond && x.pageEnd > x.page && pageCondition(x.page)) {
       const list = [];
@@ -128,6 +149,7 @@ export function tableConditionsByChunk(rows = []) {
       cond = new Set(list.map((l) => l.c)).size === 1 ? list[0].c : list.map((l) => `p.${l.pg}: ${l.c}`).join("; ");
     }
     if (!cond) cond = pageCondition(x.page);
+    if (!cond && (headingChunksByPage.get(x.page) || 0) > 1 && heading && heading.page === x.page) cond = heading.text;
     if (!cond && prev && x.tableAt < 0 && x.page - prev.page <= 1) cond = prev.text;
     if (cond) {
       out.set(x.r.chunk_id, cond);
@@ -327,8 +349,23 @@ export function withSupplyMismatchNote(text = "", condition = "", questionSuppli
  * current - the writer reported a 1 mA input bias current. A continuation row of the same
  * parameter never jumps from nA / pA to mA (a factor of 10^6), so that "m" is a µ.
  */
+// Symbol-font glyphs the PDF text layer left in the Private Use Area (U+F0xx = the
+// Symbol font's own code). LPC1758 IBAT "1.1 | A" reached the writer as an
+// invisible character + "A" and was read as 1.1 A, so it took the 530 nA row instead.
+const SYMBOL_FONT_PUA = {
+  "": "µ", "": "°", "": "±", "": "Ω", "": "≤", "": "≥",
+  "": "−", "": "×", "": "÷", "": "Δ", "": "θ", "": "α",
+  "": "β", "": "π", "": "σ", "": "τ", "": "η", "": "λ",
+  "": "φ", "": "ρ", "": "ε", "": "→", "": "≈", "": "≠",
+  "": " ",
+};
+export function fixSymbolFontGlyphs(text = "") {
+  const t = String(text || "");
+  return /[-]/.test(t) ? t.replace(/[-]/g, (c) => SYMBOL_FONT_PUA[c] ?? "") : t;
+}
+
 export function fixTableUnits(text = "") {
-  let t = String(text || "");
+  let t = fixSymbolFontGlyphs(text);
   if (/\d\s*∞\s*C|∞C\s*£|£\s*T[AJ]/.test(t)) t = t.replace(/∞\s*C/g, "°C").replace(/\s£\s/g, " ≤ ");
   if (!t.includes("|")) return t;
   let parentPrefix = null;

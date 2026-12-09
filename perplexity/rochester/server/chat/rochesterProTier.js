@@ -13,6 +13,7 @@ import {
 } from "../prompts/rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "../shared/datasheetDiscovery.js";
 import { guardUngroundedSpecValues } from "../answer/rochesterSpecGrounding.js";
+import { repairMinTypMaxLabels } from "../answer/rochesterMinTypMaxRepair.js";
 import { mapCitationUrlsForBrowser } from "../../../server/datasheetViewRoute.js";
 import {
   fetchRochesterCatalogEvidence,
@@ -1146,7 +1147,8 @@ export function buildProSynthesisPayload(
       "(7) A converter LSB is the converter's full-scale range from its transfer function divided by 2^N, not the application's span. A design-limit question (minimum load to latch, largest resistor, worst-case error) gets ONE number from the guaranteed limit (the Max of a current the circuit must exceed, the Min of a gain it must reach; a thyristor stays on after the gate pulse only if the load current has reached the latching current IL - the lower holding current IH applies once it is latched). " +
       "(8) When the asked variant / ordering code is not a row of a table, say it is not listed and give the listed rows around it; never give another row's value as the asked variant's. " +
       "(9) \"Can it reach / is it guaranteed / is it met\" questions: check every limit in the excerpts before answering yes - an input can never exceed the supply or the absolute-maximum input range (codes above that input are unused, so full scale is not reached); a threshold written as a fraction of a supply (0.7 × VCC) is computed at the asked supply before comparing; a value between the guaranteed min and max thresholds is not guaranteed. " +
-      "(10) A tolerance or error band \"over temperature\" uses the row's min / max over the full temperature range, not the 25 °C initial accuracy; a datasheet design formula (a midpoint / average current term, a ballast or offset term) is used exactly as printed, with every term.\n";
+      "(10) A tolerance or error band \"over temperature\" uses the row's min / max over the full temperature range, not the 25 °C initial accuracy; a datasheet design formula (a midpoint / average current term, a ballast or offset term) is used exactly as printed, with every term. " +
+      "(11) A parameter split into sub-rows by an operating condition (\"VDD(REG) present / not present\", enabled / disabled, with / without load) takes the sub-row matching the user's scenario - \"main supply off, only the coin cell\" is the \"not present\" row. A table with one column per package (DWW-16 | DW-16 | DBQ-16) is read in the column of the asked part's own package (decoded from its ordering code), never a neighbouring column.\n";
   }
   // Placed after the question, where gpt-4.1-mini weighs it most: the same rule in the
   // system prompt and in the checklist above did not stop "the datasheet does not state
@@ -3776,6 +3778,19 @@ export async function streamProTierAnswer({
       }
       if (grounded.ungrounded.length) {
         console.info("[Rochester spec grounding] " + JSON.stringify({ replaced: grounded.replaced, ungrounded: grounded.ungrounded.slice(0, 12) }));
+      }
+      // "minimum 10 mA, typical 40 mA, maximum 40 mA" against a row labelled
+      // [Min —, Typ 10, Max 40 mA]: relabel from the row.
+      if (!grounded.replaced) {
+        const relabelled = repairMinTypMaxLabels(
+          accumulatedText,
+          (searchResults || []).map((r) => `${r?.snippet || ""}\n${r?.text || ""}`)
+        );
+        if (relabelled.repaired) {
+          accumulatedText = relabelled.text;
+          validated.issues = [...(validated.issues || []), "min_typ_max_relabelled"];
+          console.info("[Rochester min/typ/max repair] " + JSON.stringify({ runs: relabelled.repaired }));
+        }
       }
     }
     accumulatedText = enforceRochesterProductOrigin(accumulatedText, searchResults);
