@@ -13,7 +13,7 @@ const off = (v) => /^(0|false|off|no)$/i.test(String(v ?? "").trim());
 /**
  * Startup warm-up (called once by server/index.js after listen):
  * - document index from Milvus when the crawler mapping file is not deployed (or SEI_DOC_INDEX=milvus)
- * - one real Milvus search so the first user question does not pay the model loading (SEI_MILVUS_WARMUP=0 disables)
+ * - one real Milvus search only when SEI_MILVUS_WARMUP=1 (loads bge-small; off on the 512MB host)
  */
 export async function warmUp(env = process.env) {
   const profile = RAG_PROFILES.sei;
@@ -28,7 +28,8 @@ export async function warmUp(env = process.env) {
   } catch (err) {
     console.warn("[SEI doc index] warm-up failed:", err?.message || err);
   }
-  if (off(env.SEI_MILVUS_WARMUP ?? "1")) return;
+  // bge-small on top of the in-memory document indexes OOM'd the 512MB Render instance.
+  if (off(env.SEI_MILVUS_WARMUP ?? "0")) return;
   const t0 = Date.now();
   try {
     const { searchSeiDatasheetsMilvus } = await import("./rag/seiMilvusRag.js");

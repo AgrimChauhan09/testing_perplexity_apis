@@ -475,7 +475,7 @@ export async function listDocumentsMilvus({ collection, target } = {}) {
     client,
     targetCollections(collection, cfg),
     "chunk_index == 0",
-    ["document_id", "datasheet_url", "product_url", "product_name", "product_generic", "manufacturer", "document_parts", "text"],
+    ["document_id", "datasheet_url", "product_url", "product_name", "product_generic", "manufacturer", "document_parts"],
     16384
   );
   const byDoc = new Map();
@@ -488,7 +488,7 @@ export async function listDocumentsMilvus({ collection, target } = {}) {
       productName: r.product_name || "",
       productGeneric: r.product_generic || "",
       documentParts: Array.isArray(r.document_parts) ? r.document_parts : String(r.document_parts || "").split(/[,;\s]+/).filter(Boolean),
-      title: (String(r.text || "").match(/^\[([^|\]]+?)\s+\|/) || [])[1]?.trim() || "",
+      title: String(r.product_name || r.product_generic || "").trim(),
       stem: datasheetUrlStem(r.datasheet_url),
     });
   }

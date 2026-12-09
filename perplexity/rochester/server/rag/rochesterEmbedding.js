@@ -13,7 +13,19 @@ function embeddingPipeline() {
     const model = process.env.RAG_EMBEDDING_MODEL || "Xenova/all-MiniLM-L6-v2";
     pipelinePromise = (async () => {
       logProcessMemory("before MiniLM load (rochester)", { model });
-      const pipe = await getTransformersPipeline("feature-extraction", model, {}, process.env);
+      const pipe = await getTransformersPipeline(
+        "feature-extraction",
+        model,
+        {
+          session_options: {
+            intraOpNumThreads: 1,
+            interOpNumThreads: 1,
+            enableCpuMemArena: false,
+            enableMemPattern: false,
+          },
+        },
+        process.env
+      );
       logProcessMemory("after MiniLM load (rochester)", { model });
       return pipe;
     })().catch((err) => {

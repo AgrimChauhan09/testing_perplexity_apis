@@ -48,7 +48,17 @@ function deps() {
     const cfg = loadMilvusConfig(process.env);
     // Same model + dtype as the ingest (v2EmbedderEnv) — query and document
     // vectors must come from identical weights.
-    shared = { cfg, client: new ZillizClient(cfg), embedder: createEmbedder(v2EmbedderEnv()) };
+    const conn = { cfg, client: new ZillizClient(cfg), _embedder: null };
+    // Document-index listing only needs the client. Constructing the embedder
+    // here used to sit on the startup path; the weights load on the first search.
+    Object.defineProperty(conn, "embedder", {
+      enumerable: true,
+      get() {
+        if (!conn._embedder) conn._embedder = createEmbedder(v2EmbedderEnv());
+        return conn._embedder;
+      },
+    });
+    shared = conn;
   }
   return shared;
 }
@@ -398,7 +408,7 @@ export async function listDocumentsMilvus({ collection, target } = {}) {
     client,
     targetCollections(collection, cfg),
     "chunk_index == 0",
-    ["document_id", "datasheet_url", "product_url", "product_name", "product_generic", "manufacturer", "document_parts", "text"],
+    ["document_id", "datasheet_url", "product_url", "product_name", "product_generic", "manufacturer", "document_parts"],
     16384
   );
   const byDoc = new Map();
@@ -411,7 +421,7 @@ export async function listDocumentsMilvus({ collection, target } = {}) {
       productName: r.product_name || "",
       productGeneric: r.product_generic || "",
       documentParts: Array.isArray(r.document_parts) ? r.document_parts : String(r.document_parts || "").split(/[,;\s]+/).filter(Boolean),
-      title: (String(r.text || "").match(/^\[([^|\]]+?)\s+\|/) || [])[1]?.trim() || "",
+      title: String(r.product_name || r.product_generic || "").trim(),
       stem: datasheetUrlStem(r.datasheet_url),
     });
   }
