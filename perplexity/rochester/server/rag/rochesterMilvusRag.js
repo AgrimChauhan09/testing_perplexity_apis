@@ -896,7 +896,15 @@ export async function milvusRetrieveFormatted(query, options = {}) {
 export async function milvusDocumentStoreHooks() {
   const { loadDocumentRowsMilvus, findDocumentIdsByMpnMilvus } = await milvusModule();
   return {
-    loadRows: (ids) => loadDocumentRowsMilvus(ids),
+    // Chunks the whole-datasheet pass adds get the same table treatment as retrieved
+    // ones (conditions, unit fixes, Min / Typ / Max labels): LPC1758 IBAT "1.1 | A"
+    // (Symbol-font µ lost) reached the writer raw through this path.
+    loadRows: async (ids) => {
+      const rows = await loadDocumentRowsMilvus(ids);
+      const shaped = rows.map((r) => ({ ...r, document_id: r.metadata?.documentId, page: r.metadata?.page }));
+      const { rows: labelled } = await labelTableConditions(shaped, "", "");
+      return labelled.map(({ document_id: _d, page: _p, supply_match: _s, ...r }) => r);
+    },
     findDocumentsMentioning: (token) => findDocumentIdsByMpnMilvus(token),
   };
 }
