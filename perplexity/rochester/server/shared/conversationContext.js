@@ -215,7 +215,8 @@ export function isStandaloneTopicAnchor(text = "", messages = []) {
   if (
     q.length >= 60 &&
     /^(?:i\s+(?:need|want|am|have|require)|we\s+need|find|looking\s+for|recommend|suggest|my\s+(?:bom|board|design|customer))\b/i.test(q) &&
-    !/\b(?:these|those|them|it|that\s+part|this\s+part|same|above|previous|earlier|listed)\b/i.test(q)
+    // "I want to drive a SiC MOSFET at 18 V. Is this variant suitable …" points back.
+    !/\b(?:these|those|them|it|its|(?:this|that)\s+(?:part|variant|version|device|chip|ic|one|option|grade|model)|same|above|previous|earlier|listed)\b/i.test(q)
   ) {
     return true;
   }
@@ -387,26 +388,37 @@ const TOPIC_STOP_WORDS = new Set([
   "your",
 ]);
 
-function scoreTopicAnchorForFollowUp(messages = [], anchorIndex = 0, userQuery = "") {
-  const list = Array.isArray(messages) ? messages : [];
-  const slice = sliceMessagesForTopicAt(list, anchorIndex);
-  const blob = slice
+function topicBlobAt(list = [], anchorIndex = 0) {
+  return sliceMessagesForTopicAt(list, anchorIndex)
     .filter((m) => m && (m.role === "user" || m.role === "assistant"))
     .map((m) => stripRelatedQuestionsSection(String(m.content || "")))
     .join("\n")
     .toLowerCase();
+}
+
+/**
+ * How strongly a follow-up points at the topic opened at anchorIndex. With
+ * `excludeBlob` (the latest topic's text) only words that topic does NOT share
+ * count: "its maximum ground current over temperature" also matches an older
+ * charger topic, but those words say nothing about which part "its" means.
+ */
+function scoreTopicAnchorForFollowUp(messages = [], anchorIndex = 0, userQuery = "", excludeBlob = "") {
+  const list = Array.isArray(messages) ? messages : [];
+  const slice = sliceMessagesForTopicAt(list, anchorIndex);
+  const blob = topicBlobAt(list, anchorIndex);
   const q = String(userQuery || "").trim().toLowerCase();
   if (!q || !blob) return 0;
+  const shared = (term) => Boolean(excludeBlob) && excludeBlob.includes(term);
 
   let score = 0;
   for (const term of SEARCH_INTENT_TERMS) {
-    if (q.includes(term) && blob.includes(term)) score += 3;
+    if (q.includes(term) && blob.includes(term) && !shared(term)) score += 3;
   }
 
   const anchorQ = String(list[anchorIndex]?.content || "").toLowerCase();
   for (const token of anchorQ.split(/\s+/)) {
     const t = token.replace(/[^a-z0-9]/gi, "");
-    if (t.length >= 5 && !TOPIC_STOP_WORDS.has(t) && q.includes(t)) score += 4;
+    if (t.length >= 5 && !TOPIC_STOP_WORDS.has(t) && q.includes(t) && !shared(t)) score += 4;
   }
 
   const topicPart = resolveCompanyTopicFromMessages([
@@ -414,8 +426,15 @@ function scoreTopicAnchorForFollowUp(messages = [], anchorIndex = 0, userQuery =
     { role: "user", content: userQuery },
   ]);
   if (topicPart) {
+    // Compare in the same normalized form ("ADP1713AUJZ-0.75R7" in the text vs
+    // its key): otherwise only parts without - or / ever earned this bonus.
+    // An earlier topic (excludeBlob set) earns it only when the follow-up itself
+    // names that part; every topic mentions its own part.
     const key = partPrefixKey(topicPart);
-    if (key.length >= 6 && (q.includes(key) || blob.includes(normalizePartKey(topicPart)))) {
+    const qKey = normalizePartKey(q);
+    const named = qKey.includes(key);
+    const inTopic = normalizePartKey(blob).includes(normalizePartKey(topicPart));
+    if (key.length >= 6 && (named || (!excludeBlob && inTopic))) {
       score += 12;
     }
   }
@@ -453,11 +472,16 @@ export function pickTopicAnchorIndexForFollowUp(messages = [], userQuery = "") {
     }
   }
 
-  let bestIdx = anchors[anchors.length - 1];
-  let bestScore = -Infinity;
-  for (const ai of anchors) {
-    const s = scoreTopicAnchorForFollowUp(list, ai, userQuery);
-    if (s > bestScore) {
+  // The latest topic is the default subject of "it / its / this part". An
+  // earlier topic only takes over when the follow-up names something that
+  // belongs to it and not to the latest topic.
+  const latest = anchors[anchors.length - 1];
+  const latestBlob = topicBlobAt(list, latest);
+  let bestIdx = latest;
+  let bestScore = scoreTopicAnchorForFollowUp(list, latest, userQuery);
+  for (const ai of anchors.slice(0, -1)) {
+    const s = scoreTopicAnchorForFollowUp(list, ai, userQuery, latestBlob);
+    if (s >= 4 && s > bestScore) {
       bestScore = s;
       bestIdx = ai;
     }

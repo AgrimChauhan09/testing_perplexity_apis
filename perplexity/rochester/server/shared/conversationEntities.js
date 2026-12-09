@@ -1,7 +1,7 @@
 /**
  * Multi-product thread memory for comparisons and ambiguous pronouns.
  */
-import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
+import { extractPartCandidates, isPackageCodeInText, normalizePartKey } from "./partNumbers.js";
 function stripRelatedQuestionsSection(content = "") {
   return String(content).replace(/\n##\s*Related questions[\s\S]*$/i, "").trim();
 }
@@ -43,7 +43,8 @@ export function collectRecommendedMpnsFromThread(messages = [], max = 8) {
     const body = stripRelatedQuestionsSection(String(msg.content || ""));
     for (const m of body.matchAll(/\*\*([A-Z0-9][A-Z0-9._\-/]{4,})\*\*/g)) {
       const [part] = extractPartCandidates(m[1], { max: 1 });
-      if (part && !looksLikeMeasurement(part)) pushPart(part);
+      // "**DBQ-16** (16-pin SSOP package)": the bold span alone hides that it is a package.
+      if (part && !looksLikeMeasurement(part) && !isPackageCodeInText(part, body)) pushPart(part);
     }
     for (const part of parseOrderedProductsFromAssistantBody(body)) {
       pushPart(part);
@@ -87,7 +88,7 @@ export function parseOrderedProductsFromAssistantBody(text = "") {
 
   const pushPart = (part) => {
     const key = normalizePartKey(part);
-    if (!key || seen.has(key)) return;
+    if (!key || seen.has(key) || isPackageCodeInText(part, body)) return;
     seen.add(key);
     ordered.push(part);
   };
@@ -431,7 +432,15 @@ export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
 
 function resolveComparisonPairFromThreadInner(messages = [], userQuery = "") {
   const userParts = collectUserIntroducedParts(messages);
-  const q = String(userQuery || "").trim();
+  // "At 5 V on both sides", "both channels", "both supply rails": "both" here is
+  // about one part's sides/conditions, not two parts. Dropped before any of the
+  // plural-reference tests below.
+  const q = String(userQuery || "")
+    .trim()
+    .replace(
+      /\bboth\s+(?:the\s+)?(?:sides?|ends?|channels?|supplies|supply\s+rails?|rails?|directions?|edges?|inputs?|outputs?|modes?|polarities|voltages?|temperatures?|conditions?|loads?|pins?)\b/gi,
+      " "
+    );
   const order = longestAssistantProductOrderInThread(messages);
 
   if (/\bcompare\b/i.test(q) && order.length >= 2) {
@@ -463,6 +472,16 @@ function resolveComparisonPairFromThreadInner(messages = [], userQuery = "") {
         clarifyPrompt: `Summarize the comparison of **${prior[0]}** vs **${prior[1]}** only.`,
       };
     }
+  }
+
+  // "What switching frequency does it run at in fixed-frequency mode versus
+  // spread-spectrum mode?" — the subject is one part ("it"); "versus" compares two
+  // conditions of that part, not two parts from earlier in the thread.
+  const singlePartSubject =
+    /\b(it|its|it's|this (?:part|device|chip|ic|one))\b/i.test(q) &&
+    !/\b(both|them|they|their|these|those|the two|each|either|other)\b/i.test(q);
+  if (singlePartSubject && namedInQuestion.length === 0) {
+    return { pair: [], needsClarification: false, clarifyPrompt: "" };
   }
 
   if (
