@@ -241,6 +241,29 @@ export async function getEmbedding(text) {
   return embedding;
 }
 
+/**
+ * Vector stored with a query log / session in Chroma. Those vectors are read only by the
+ * semantic answer cache; while it is off (CACHE_ENABLED = false) a 384-d hashed
+ * bag-of-words vector is stored instead, so a chat turn no longer loads MiniLM (~100-190 MB
+ * on Render) just to save its log - with the query embedder loaded too, the 512 MB
+ * instance was killed on the first question.
+ */
+function hashedTextEmbedding(text = "", dim = 384) {
+  const v = new Float32Array(dim);
+  const words = String(text || "").toLowerCase().match(/[a-z0-9]+/g) || ["empty"];
+  for (const w of words) {
+    let h = 2166136261;
+    for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w.charCodeAt(i), 16777619);
+    v[(h >>> 0) % dim] += (h & 1) ? 1 : -1;
+  }
+  const norm = Math.hypot(...v) || 1;
+  return Array.from(v, (x) => x / norm);
+}
+
+async function storageEmbedding(text) {
+  return CACHE_ENABLED ? getEmbedding(text) : hashedTextEmbedding(text);
+}
+
 const miniLMEmbeddingFunction = {
   generate: async (texts) => {
     const results = [];
@@ -610,7 +633,7 @@ export async function saveSession(userId, sessionData) {
   if (sessionsCollection) {
     try {
       const sessionText = `${title}\n${JSON.stringify(messages).substring(0, 1000)}`;
-      const sessionEmbedding = await getEmbedding(sessionText);
+      const sessionEmbedding = await storageEmbedding(sessionText);
       if (!Array.isArray(sessionEmbedding) || sessionEmbedding.length !== 384) {
         throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${sessionEmbedding ? sessionEmbedding.length : 0}`);
       }
@@ -1292,7 +1315,7 @@ export async function logQueryMetric(data) {
   // Persist to ChromaDB Cloud so logs survive Render restarts/sleeps
   if (collection) {
     try {
-      const logEmbedding = await getEmbedding(entry.query);
+      const logEmbedding = await storageEmbedding(entry.query);
       if (!Array.isArray(logEmbedding) || logEmbedding.length !== 384) {
         throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${logEmbedding ? logEmbedding.length : 0}`);
       }
@@ -1934,7 +1957,13 @@ app.listen(PORT, "0.0.0.0", () => {
 
   // Settles when the shared embedding warm-up (MiniLM, optional BGE) is done, success or not.
   let embeddingWarmup = Promise.resolve();
-  if (process.env.SKIP_EMBEDDING_WARMUP !== "true") {
+  // MiniLM is only needed up front by the semantic answer cache (off: CACHE_ENABLED) and the
+  // opt-in BGE reranker; otherwise it loads on first real use (Rochester site index), which
+  // keeps ~100-190 MB off the 512 MB Render instance.
+  const bgeRequested = ["1", "true", "yes"].includes(
+    String(process.env.RAG_RERANKER_USE_BGE ?? process.env.RAG_RERANKER_USE_HF ?? "").trim().toLowerCase()
+  );
+  if (process.env.SKIP_EMBEDDING_WARMUP !== "true" && (CACHE_ENABLED || bgeRequested)) {
     embeddingWarmup = getEmbeddingPipeline()
       .then(async () => {
         const bgeSetting = String(
