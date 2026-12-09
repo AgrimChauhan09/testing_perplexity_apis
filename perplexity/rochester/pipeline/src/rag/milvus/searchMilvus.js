@@ -536,6 +536,25 @@ export async function loadDocumentIdentityTextMilvus(documentIds = [], { collect
   return out;
 }
 
+/**
+ * Full rows of each document's opening chunks (features list / description) in
+ * the searchDatasheetChunks row shape, ordered by document then chunk.
+ */
+export async function loadDocumentHeadRowsMilvus(documentIds = [], { collection, chunks = 4, target } = {}) {
+  const ids = [...new Set(documentIds.filter(Boolean))].slice(0, 20);
+  if (!ids.length) return [];
+  const { client, cfg } = deps(target);
+  const rows = await queryAll(
+    client,
+    targetCollections(collection, cfg),
+    `document_id in [${ids.map(exprString).join(", ")}] and chunk_index < ${Math.max(1, chunks | 0)}`,
+    OUTPUT_FIELDS,
+    1000
+  );
+  const order = new Map(ids.map((id, i) => [id, i]));
+  return rows.sort((a, b) => order.get(a.document_id) - order.get(b.document_id) || (a.chunk_index | 0) - (b.chunk_index | 0));
+}
+
 /** Documents that list a part (normalised key) in their MPN set, most chunks first. */
 export async function findDocumentIdsByMpnMilvus(token = "", { collection, maxDocs = 2, target } = {}) {
   const key = normalizePartKey(token);
@@ -551,6 +570,35 @@ export async function findDocumentIdsByMpnMilvus(token = "", { collection, maxDo
   const counts = new Map();
   for (const r of rows) counts.set(r.document_id, (counts.get(r.document_id) || 0) + 1);
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxDocs).map(([id]) => id);
+}
+
+/**
+ * Documents whose MPN set holds ANY of the given keys (family siblings such as
+ * 80C196NT / 83C196NT for 87C196NT), one row per document.
+ * @returns {Promise<Array<{documentId: string, productName: string, productGeneric: string, mpns: string[]}>>}
+ */
+export async function findDocumentsByMpnKeysMilvus(keys = [], { collection, target, maxDocs = 20 } = {}) {
+  const list = [...new Set(keys.map(normalizePartKey).filter((k) => k.length >= 3))].slice(0, 200);
+  if (!list.length) return [];
+  const { client, cfg } = deps(target);
+  const rows = await queryAll(
+    client,
+    targetCollections(collection, cfg),
+    `array_contains_any(mpns, [${list.map(exprString).join(", ")}]) and chunk_index < 2`,
+    ["chunk_id", "document_id", "product_name", "product_generic", "mpns"],
+    4000
+  );
+  const byDoc = new Map();
+  for (const r of rows) {
+    if (byDoc.has(r.document_id)) continue;
+    byDoc.set(r.document_id, {
+      documentId: r.document_id,
+      productName: r.product_name || "",
+      productGeneric: r.product_generic || "",
+      mpns: Array.isArray(r.mpns) ? r.mpns : [],
+    });
+  }
+  return [...byDoc.values()].slice(0, maxDocs);
 }
 
 /**
@@ -601,6 +649,23 @@ export async function findChunksContainingAllMilvus(values = [], { collection, t
   const scope = ids.length ? `document_id in [${ids.map(exprString).join(", ")}] and ` : "";
   const filter = scope + vals.map((v) => `text like ${exprString(`%${v}%`)}`).join(" and ");
   return queryAll(client, targetCollections(collection, cfg), filter, OUTPUT_FIELDS, limit);
+}
+
+/**
+ * Chunks of the given documents whose text holds an exact identifier ("P19", "CCB1",
+ * "WDE", "0AH", "TCK") as a whole token. Vector / BM25 search splits or ignores such
+ * codes, so a pin-map row or register table never ranked. Raw rows (search-hit shape).
+ */
+export async function findChunksWithTokenMilvus(token = "", documentIds = [], { collection, target, limit = 60 } = {}) {
+  const t = String(token || "").trim();
+  const ids = [...new Set(documentIds.filter(Boolean).map(String))].slice(0, 20);
+  if (t.length < 2 || !ids.length || /["\\%_]/.test(t)) return [];
+  const { client, cfg } = deps(target);
+  const filter = `document_id in [${ids.map(exprString).join(", ")}] and text like ${exprString(`%${t}%`)}`;
+  const rows = await queryAll(client, targetCollections(collection, cfg), filter, OUTPUT_FIELDS, limit);
+  const esc = t.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const re = new RegExp(`(?<![A-Za-z0-9])${esc}(?![A-Za-z0-9])`);
+  return rows.filter((r) => re.test(String(r.text || "")));
 }
 
 /**

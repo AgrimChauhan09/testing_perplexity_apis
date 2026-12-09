@@ -158,6 +158,17 @@ export function garbledTextScore(text = "") {
   const wordy = toks.filter((x) => /^[(["']?[A-Za-z][a-z]{2,}[)\].,:;'"]*$/.test(x) && /[aeiouy]/i.test(x)).length;
   return { chars: n, odd, wordShare: toks.length ? wordy / toks.length : 0 };
 }
+/** Drop runs of one repeated Latin-1 glyph (shading / rule filler), keep everything else. */
+export function stripFillerGlyphRuns(text = "") {
+  return String(text || "")
+    .replace(/([À-ÖØ-öø-ÿ])\1+/g, " ")
+    // a lone filler glyph left between cells / on its own line on such a page
+    .replace(/(^|[\s|])[À-ÖØ-öø-ÿ](?=$|[\s|])/gm, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/ +\|/g, " |")
+    .replace(/\| +/g, "| ");
+}
+
 export function isGarbledTextPage(text = "") {
   const g = garbledTextScore(text);
   return g.chars >= 150 && g.odd > GARBLED_ODD_SHARE && g.wordShare < GARBLED_MAX_WORD_SHARE;
@@ -207,6 +218,15 @@ async function extractWithOcr(doc, opts, log) {
     hiddenSpans: hidden?.byPage || null,
     hiddenStats,
   });
+  // Table shading drawn with a symbol font reaches the text layer as runs of one Latin-1
+  // glyph ("ÎÎÎÎ Collector-Emitter Voltage ÎÎÎ | ÎÎÎ 60 ÎÎÎ", onsemi 2N3771/2N3772): it
+  // hid the values from search and the writer. Real text never repeats such a glyph.
+  for (const p of extracted.pages || []) {
+    if (/([À-ÿ])\1/.test(p.text || "")) {
+      p.text = stripFillerGlyphRuns(p.text);
+      p.charCount = p.text.length;
+    }
+  }
   extracted.hiddenText = hidden ? { spans: hidden.spans, itemsRemoved: hiddenStats.removed, charsRemoved: hiddenStats.chars } : null;
   extracted.docling = docling
     ? { signature: docling.signature, flaggedPages: docling.pages.length, tablesUsed: replacementStats.used, tablesRejected: replacementStats.rejected }

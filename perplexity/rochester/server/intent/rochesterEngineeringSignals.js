@@ -20,6 +20,35 @@ export function isEngineeringHowManyQuestion(text = "") {
   return /\bhow many\s+(?:does|do)\s+(?:it|this|that|the)\s+have\b/i.test(q);
 }
 
+// Engineering quantities a "how much …" question can ask about. "How much power does
+// it dissipate", "how much total gate charge", "how much does gain change" were read as
+// price asks ("how much") and answered by the commerce tools with invented specs.
+const ENGINEERING_HOW_MUCH_OBJECT_RE =
+  /\b(?:power|current|voltage|heat|energy|charge|gain|noise|time|margin|headroom|error|drift|ripple|dissipat\w*|load|memory|flash|ram|sram|eeprom|storage|bandwidth|resistance|capacitance|inductance|offset|leakage|temperature|rise|drop|junction|differential|isolation|attenuation|loss|swing|delay|jitter|frequency|signal|output|input|change|shift|variation|torque|force|pressure|watts?|amps?|volts?)\b/i;
+const HOW_MUCH_COMMERCE_RE =
+  /\b(?:price|pricing|priced|cost|costs|stock|inventory|order|buy|purchase|pay|quote|rfq|moq|units?|pieces?|pcs|usd|dollars?|lead\s+time)\b|\$/i;
+
+/**
+ * "How much <engineering quantity> …" — a datasheet question, not a price ask.
+ * The quantity must follow "how much" within a few words, and the question must not
+ * also name a commerce term ("how much does 500 units cost" stays commerce).
+ */
+export function isEngineeringHowMuchQuestion(text = "") {
+  const q = String(text || "");
+  if (!/\bhow\s+much\b/i.test(q)) return false;
+  if (HOW_MUCH_COMMERCE_RE.test(q)) return false;
+  for (const m of q.matchAll(/\bhow\s+much\b((?:\s+[^\s?.!,;:]+){1,7})/gi)) {
+    if (ENGINEERING_HOW_MUCH_OBJECT_RE.test(m[1])) return true;
+  }
+  return false;
+}
+
+/** Neutralise an engineering "how much" so commerce keyword tests do not fire on it. */
+export function maskEngineeringHowMuch(text = "") {
+  const q = String(text || "");
+  return isEngineeringHowMuchQuestion(q) ? q.replace(/\bhow\s+much\b/gi, "what amount of") : q;
+}
+
 /** Temperature/voltage/current/etc. — not a procurement quantity. */
 export function isEngineeringSpecNumericTurn(text = "") {
   const q = String(text || "").trim();
@@ -37,7 +66,8 @@ export function isEngineeringSpecNumericTurn(text = "") {
   }
   if (/\b(?:operate|operating)\s+at\b/i.test(q)) return true;
   if (
-    /\b[-−]?\d+(?:\.\d+)?\s*(?:mv|v|kv|ma|ua|µa|a|hz|khz|mhz|ghz|pf|nf|uf|µf|mf|uh|mh|ppm|db|ohm|Ω|kohm|mohm|bits?|kb|mb)\b/i.test(q)
+    /\b[-−]?\d+(?:\.\d+)?\s*(?:mv|v|kv|ma|ua|µa|na|a|w|mw|hz|khz|mhz|ghz|pf|nf|uf|µf|mf|uh|mh|ppm|db|dbm|ohm|Ω|kohm|mohm|bits?|kb|mb|ns|µs|us|ms|nc)(?:rms|pk|pp|p-p|dc|ac)?\b/i.test(q) ||
+    /\b\d+(?:\.\d+)?\s*[kmµun]?Ω/i.test(q)
   ) {
     return true;
   }
@@ -49,7 +79,7 @@ export function isEngineeringSpecNumericTurn(text = "") {
  * Verified false positives: "full specifications", "power supply requirements".
  */
 export function isProcurementKeywordInTechnicalContext(text = "") {
-  const q = String(text || "").trim();
+  const q = maskEngineeringHowMuch(String(text || "").trim());
   if (!q) return false;
   if (
     /\b(stock|in stock|price|pricing|cost|moq|quote|rfq|availability|inventory|pieces?|pcs|qty|quantity needed|how much|unit price|for\s+\d[\d,]*\s*(?:units?|pieces?|pcs))\b/i.test(

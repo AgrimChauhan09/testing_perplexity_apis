@@ -38,6 +38,7 @@ import {
   isEngineeringSpecNumericTurn,
   isProcurementKeywordInTechnicalContext,
   hasLooseProcurementKeyword,
+  maskEngineeringHowMuch,
 } from "./rochesterEngineeringSignals.js";
 
 export {
@@ -527,7 +528,7 @@ export function isFacetAttributeFollowUp(text = "") {
 }
 
 export function isStockOrPriceFollowUp(text = "") {
-  const q = String(text || "").trim().toLowerCase();
+  const q = maskEngineeringHowMuch(String(text || "").trim()).toLowerCase();
   if (!q || q.length > 160) return false;
   if (isEngineeringHowManyQuestion(text)) return false;
   if (isCommerceConfirmationFollowUp(text)) return true;
@@ -701,8 +702,12 @@ export function isProcurementQuantityFollowUp(text = "") {
   }
   if (/\b(whole|full|entire|all)\s+(of\s+the\s+)?quantity\b/i.test(q)) return true;
   if (/\bcan\s+you\s+supply\b/i.test(q)) return true;
-  if (/\bfor\s+\d[\d,]*\b/i.test(q)) return true;
-  if (/\b(supply|fulfill|ship|allocate)\b/i.test(q) && /\b(whole|full|all|quantity|that many|those)\b/i.test(q)) {
+  if (/\bfor\s+\d[\d,]*\b(?![.,]\d|\s*[a-zµΩ°%])/i.test(q)) return true;
+  // "supply current for the whole package" is an electrical spec, not a supply-the-order ask.
+  if (
+    /\b(supply(?!\s+(?:current|voltage|rail|range|pin|rejection|side|sequenc\w*))|fulfill|ship|allocate)\b/i.test(q) &&
+    /\b(whole|full|all|quantity|that many|those)\b/i.test(q)
+  ) {
     return true;
   }
   return false;

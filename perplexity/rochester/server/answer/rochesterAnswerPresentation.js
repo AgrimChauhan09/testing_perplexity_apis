@@ -33,13 +33,22 @@ function isUnverifiedValue(value = "") {
   return UNVERIFIED_PHRASE_RE.test(v) && v.replace(UNVERIFIED_PHRASE_RE, "").replace(/[^a-z0-9]/gi, "").length < 25;
 }
 
+/**
+ * Split into sentences / "; " clauses without breaking decimals or part numbers:
+ * "VSD is **1.3 V**; not verified … at 125°C." was split at "1." and everything
+ * after the decimal point was dropped, leaving "is given as **1.".
+ */
+function splitSentenceClauses(line = "") {
+  return String(line || "").split(/(?<=[.!?](?:\*\*)?|;)(?=\s+\S)/);
+}
+
 function dropUnverifiedSentences(line = "") {
   if (!UNVERIFIED_PHRASE_RE.test(line)) return line;
-  const sentences = line.match(/[^.!?]+(?:[.!?]+|$)/g) || [line];
-  return sentences
-    .filter((s) => !UNVERIFIED_PHRASE_RE.test(s))
-    .join("")
-    .trim();
+  const sentences = splitSentenceClauses(line);
+  const kept = sentences.filter((s) => !UNVERIFIED_PHRASE_RE.test(s));
+  if (!kept.length) return "";
+  // A value clause kept from "X is 1.3 V; not verified …" ends in ";": close the sentence.
+  return kept.join("").trim().replace(/[;,]\s*$/, ".");
 }
 
 /** Remove bullet rows / table rows / sentences whose content is an unverified placeholder. */

@@ -391,7 +391,45 @@ function longestAssistantProductOrderInThread(messages = [], max = 12) {
   return best.slice(0, max);
 }
 
+const PACKAGE_CODE_RE =
+  /^(?:TO|SOT|SOD|SOIC|SO|DIP|PDIP|CDIP|CERDIP|QFN|VQFN|DFN|TDFN|UDFN|WSON|SON|LQFP|TQFP|QFP|BGA|FBGA|LGA|TSSOP|SSOP|MSOP|TSOP|SC|DO|SMA|SMB|SMC|TSOT|WLCSP|PLCC|LCC|DPAK|D2PAK|HSOP|PSOP|SIP|ZIP)[-\s]?\d/i;
+
+/** A package designation ("TO-243AA-4", "SOT-89", "14-CDIP") is never a part to compare against. */
+export function isPackageDesignation(token = "") {
+  const s = String(token || "").trim();
+  return PACKAGE_CODE_RE.test(s) || /^\d{1,3}-(?:CDIP|DIP|SOIC|QFN|DFN|TSSOP|SSOP|LQFP|TQFP|BGA|LGA|LCC|PLCC)\b/i.test(s);
+}
+
+/**
+ * Not a comparison of two parts: several units of the same part ("cascade two of them",
+ * "how many of these can share one bus") or grades / versions of the active part
+ * ("how do the J, K and L grades compare").
+ */
+export function isSamePartPluralQuestion(userQuery = "") {
+  const q = String(userQuery || "");
+  const names = extractPartCandidates(q, { max: 2 });
+  if (names.length >= 2) return false;
+  if (/\b(?:another|other|alternative|second|different)\s+(?:part|mpn|opn|device|chip|ic|model|manufacturer)s?\b|\b(?:vs\.?|versus)\s/i.test(q)) return false;
+  if (/\b(?:two|three|four|\d+|several|multiple|many)\s+of\s+(?:them|these|those|it)\b|\bcascad\w*|\bin\s+(?:series|parallel)\b|\bshare\s+(?:one|a|the|same)\b/i.test(q)) return true;
+  return /\b(?:grades?|versions?|variants?|suffix(?:es)?|speed\s+grades?|temperature\s+grades?|ordering\s+codes?)\b/i.test(q);
+}
+
 export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
+  if (isSamePartPluralQuestion(userQuery)) return { pair: [], needsClarification: false, clarifyPrompt: "" };
+  const out = resolveComparisonPairFromThreadInner(messages, userQuery);
+  if (out?.pair?.some((p) => isPackageDesignation(p))) {
+    return { pair: [], needsClarification: false, clarifyPrompt: "" };
+  }
+  // Siblings of one datasheet ("SN65HVD230D … versus the HVD231", "ADP1712 vs ADP1713")
+  // are answered from that datasheet's own tables, not by a two-column catalogue
+  // comparison that invents the sibling's values.
+  if (out?.pair?.length === 2 && sameDatasheetFamily(out.pair[0], out.pair[1])) {
+    return { pair: [], needsClarification: false, clarifyPrompt: "" };
+  }
+  return out;
+}
+
+function resolveComparisonPairFromThreadInner(messages = [], userQuery = "") {
   const userParts = collectUserIntroducedParts(messages);
   const q = String(userQuery || "").trim();
   const order = longestAssistantProductOrderInThread(messages);
@@ -486,6 +524,16 @@ export function resolveComparisonPairFromThread(messages = [], userQuery = "") {
     if (namedInQuestion.length === 1 && !/\b(?:another|other|alternative|second|different|similar)\s+(?:part|mpn|opn|device|chip|ic|model)s?\b|\b(?:vs\.?|versus)\s|\bwith\s+(?:another|other|a\s+different)\b/i.test(q)) {
       return { pair: [], needsClarification: false, clarifyPrompt: "" };
     }
+    // Grades / versions / suffixes / temperature grades of the active part ("how do the J,
+    // K and L grades compare", "C/I versus H grade") are columns of its own datasheet, not
+    // a second part to ask for.
+    if (
+      namedInQuestion.length <= 1 &&
+      /\b(?:grades?|versions?|variants?|suffix(?:es)?|options?|speed\s+grades?|temperature\s+grades?|ordering\s+codes?)\b/i.test(q) &&
+      !/\b(?:another|other|alternative|second|different)\s+(?:part|mpn|opn|device|chip|ic|model|manufacturer)s?\b/i.test(q)
+    ) {
+      return { pair: [], needsClarification: false, clarifyPrompt: "" };
+    }
     const known =
       namedInQuestion[0] || userParts[userParts.length - 1] || "";
     return {
@@ -506,4 +554,18 @@ export function buildUnderspecifiedComparisonReply(knownPart = "") {
     return `I can run a comparison, but I need two orderable part numbers. You were looking at **${known}**. What is the second MPN you want to compare it with?`;
   }
   return "I can compare two Rochester parts side by side — which two orderable MPNs should I use?";
+}
+
+/** Two ordering codes of one device family: they share a stem of 5+ characters with digits ("HVD23", "ADP171"). */
+export function sameDatasheetFamily(a = "", b = "") {
+  const x = normalizePartKey(a);
+  const y = normalizePartKey(b);
+  if (!x || !y || x === y) return false;
+  for (let len = Math.min(x.length, y.length); len >= 5; len--) {
+    for (let i = 0; i + len <= x.length; i++) {
+      const sub = x.slice(i, i + len);
+      if (/\d/.test(sub) && /[A-Z]/i.test(sub) && y.includes(sub)) return true;
+    }
+  }
+  return false;
 }

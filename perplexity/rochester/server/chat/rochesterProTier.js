@@ -110,7 +110,9 @@ function needsRochesterPartNumber(userQuery = "", messages = [], topicHint = "")
   if (!PIN_OR_RATING_RE.test(q) || PART_DISCOVERY_RE.test(q)) return "";
   if (extractRequestedCatalogPart(q)) return "";
   for (const m of messages) if (extractRequestedCatalogPart(String(m?.content || ""))) return "";
-  return "Which part is this about? Please share the part number (MPN), for example **1EBN1001AEXUMA1**, and I'll look up that device's datasheet values.";
+  // No sample MPN here: a real-looking example ("for example 1EBN1001AEXUMA1") was read back
+  // from the thread as the active part, so every later follow-up used that datasheet.
+  return "Which part is this about? Please share the full part number (MPN) as printed on your BOM or the datasheet, and I'll look up that device's datasheet values.";
 }
 
 function buildRochesterPartNotFoundAnswer(part = "", userQuery = "", messages = []) {
@@ -293,6 +295,7 @@ import {
   buildRochesterNearMissEvidenceAnswer,
   isRochesterTechnicalAndCommerceQuery,
   isNearMissPartEvidenceTurn,
+  hasOfficialDatasheetEvidence,
 } from "../answer/rochesterDeterministicAnswers.js";
 import { tryBuildDeterministicParametricAnswer } from "../shared/parametricPresentation.js";
 import { tryAnswerEngineeringConstraintFollowUp } from "../answer/rochesterEngineeringConstraintAnswer.js";
@@ -989,6 +992,38 @@ export function buildSearchEvidenceFallback(
   ].join("\n");
 }
 
+/**
+ * Short rules keyed to the SHAPE of a datasheet question, placed after the question.
+ * The same rules inside the long checklist were skipped by the writer: grade comparisons
+ * answered with typicals only (AD534 J/K/L), "thresholds" answered with one row
+ * (2EDF7275 VINH only), a cascade's system input power not computed (HMC589), a
+ * load-range formula evaluated at the maximum load (LT3080 IMID), a 25 °C value quoted
+ * "at 125 °C" (IRFB3306 VSD).
+ */
+export function datasheetQuestionShapeRules(question = "") {
+  const q = String(question || "");
+  const rules = [];
+  if (/\b(?:grades?|suffix(?:es)?|versions?|variants?)\b/i.test(q) && /\b(?:compare|comparison|vs\.?|versus|differ|between|each)\b|\b[A-Z]\s*,\s*[A-Z]\s*(?:,|and)\s*[A-Z]\b/i.test(q)) {
+    rules.push("For each grade / variant give its guaranteed limit (Max for errors, offsets, currents; Min for gains) side by side, then the typical; a comparison of typicals alone does not answer it.");
+  }
+  if (/\b(?:thresholds|currents|limits|ratings|voltages|resistances|times)\b/i.test(q)) {
+    rules.push("A plural ask covers every row of that group in the table: both rising and falling thresholds, hysteresis and input pull-up / pull-down resistance; the quiescent current of every supply pin or side; each listed limit with min / typ / max.");
+  }
+  if (/\bcascad\w*|\btwo of them\b|\bsecond stage\b|\blast stage\b|\bstages\b/i.test(q) && /\bP1\s?dB|compression|input power\b/i.test(q)) {
+    rules.push("Cascade: total gain = sum of stage gains in dB. The SYSTEM input power that drives the last stage to its output P1dB = P1dB(out) - total gain + 1 dB (the stage is 1 dB compressed there); give that system-input value, not only the interstage level.");
+  }
+  if (/\b\d+(?:\.\d+)?\s*m?A\s*(?:to|-|–)\s*\d+(?:\.\d+)?\s*m?A\b|\bload range\b|\bover (?:a|the) load\b/i.test(q)) {
+    rules.push("A load range with a datasheet formula: when the formula has a mid / average load-current term, evaluate it at (Imin + Imax) / 2 of the user's range and keep every printed term; report the drop at the asked current separately.");
+  }
+  if (/\bwhich (?:value|one|number)\b.*\b(?:design|use)\b|\bfront page\b|\btable says\b|\bdesign with\b/i.test(q)) {
+    rules.push("Design with the electrical-specification table: give its value for every frequency band / condition it lists, with min and typ for each, and explain that the front-page figure is a headline (typical / best-band) number.");
+  }
+  if (/\bat\s*[-−]?\d+\s*°\s*C\b/i.test(q)) {
+    rules.push("For each value asked at that temperature, quote only a row printed at that temperature; when the table prints it only at another temperature (e.g. TJ = 25 °C), give it with its own temperature and say the asked temperature is not specified.");
+  }
+  return rules.length ? `\n\nAlso for this question:\n- ${rules.join("\n- ")}` : "";
+}
+
 export function buildProSynthesisPayload(
   requestPayload = {},
   searchBlock = "",
@@ -1094,10 +1129,35 @@ export function buildProSynthesisPayload(
   bodyInstructions +=
     "\nNUMBERS AND CLAIMS: every value, rating, range, qualification or certification you state must appear in the numbered results below for the asked part. A datasheet table for its family / ordering-code variant counts as that part (e.g. LD1117#33 or LD1117 3.3 V for LD1117S33CTR; the RMCF datasheet row for RMCF0603) - use it and pick the matching variant row. " +
     "Do not take it from an unrelated part or a different series, earlier conversation turns, or your own knowledge. " +
-    "If the results do not give it, say in one sentence that the sources found do not state it (and offer to check the datasheet), instead of estimating. USER FORMAT: when the question itself asks for a format (a table with named columns, a row limit, a citation for each row), follow it exactly - those columns, at most that many rows, and the [n] source number inside each row; this overrides the default layout. Only list items the results describe as what was asked (a privacy policy is not a service). PIN NUMBERS: state a pin number only when the excerpt prints that number with that pin name (a pin table or numbered list). A pinout drawing extracted as a list of names without numbers does not give pin numbers - then say the excerpts do not show the pin numbers and point to the datasheet pin-configuration page; never infer numbers from the order of names. MERGED TABLE CELLS: a value that repeats down one column for unrelated rows with different units is an extraction artifact - report that cell as not specified.\n";
+    "If the results do not give it, say in one sentence that the sources found do not state it (and offer to check the datasheet), instead of estimating. " +
+    "CALCULATIONS ARE NOT ESTIMATES: a value computed from values in the results (a sum, product, ratio, unit conversion, derating, junction rise, cascaded gain, error band, battery life) is required whenever the question asks for it - show the formula with the datasheet values and the result; never answer that the datasheet does not state a result you can compute. USER FORMAT: when the question itself asks for a format (a table with named columns, a row limit, a citation for each row), follow it exactly - those columns, at most that many rows, and the [n] source number inside each row; this overrides the default layout. Only list items the results describe as what was asked (a privacy policy is not a service). PIN NUMBERS: state a pin number only when the excerpt prints that number with that pin name (a pin table or numbered list). A pinout drawing extracted as a list of names without numbers does not give pin numbers - then say the excerpts do not show the pin numbers and point to the datasheet pin-configuration page; never infer numbers from the order of names. MERGED TABLE CELLS: a value that repeats down one column for unrelated rows with different units is an extraction artifact - report that cell as not specified.\n";
+  // Datasheet answers: the misreads a 20-part × 4-turn audit found in gpt-4.1-mini
+  // answers (typ read as min, 25 °C limit given for "over temperature", ±15 V row on a
+  // 5 V question, 1 W into 8 Ω input worked out wrong, "No" next to in-range values).
+  if (options.datasheetRagMode) {
+    bodyInstructions +=
+      "\nDATASHEET ANSWER CHECKLIST: " +
+      "(1) Table rows end with their column labels, e.g. [Min —, Typ 10, Max 40 mA] or [H SUFFIX: Min —, Typ 0.75, Max 1.2 mA]: take min / typ / max only from those labels, give every limit the row states for each asked item, and call a Typ-only value typical, never guaranteed. " +
+      "(2) Use only the table whose conditions (supply voltage, temperature range, grade or suffix, package) match the question, and keep using that same table in follow-ups. \"Worst case\", \"over temperature\" or \"full range\" means the row specified over the full temperature range. " +
+      "(3) Calculations: write the formula, substitute the datasheet values, compute, then check units and magnitude (µ/m/k prefixes, hours vs years). Drift is referenced to 25 °C; a %-of-full-scale error uses the full-scale value; a variant code that encodes a value (frequency, voltage) must be decoded from the datasheet's own naming pattern. " +
+      "(4) A yes / no answer must agree with the numbers you give (inside the allowed range → yes). " +
+      "(5) A chunk marked \"NOT the … supply asked about\" is another supply's table: never quote it for the asked supply. A line \"(… row has merged cells; its group prints them in adjacent rows - …)\" gives that row's values; prefer it over another document's selector table. " +
+      "(6) PDF text can garble a stacked formula in a table cell (\"(X 1 − X 10 2)(VY 1 −Y 2 ) + Z 2\" is (X1−X2)(Y1−Y2)/10 V + Z2): when the same formula is printed plainly elsewhere, use the plain one, and reject a result outside the device's own input / output range. " +
+      "(7) A converter LSB is the converter's full-scale range from its transfer function divided by 2^N, not the application's span. A design-limit question (minimum load to latch, largest resistor, worst-case error) gets ONE number from the guaranteed limit (the Max of a current the circuit must exceed, the Min of a gain it must reach; a thyristor stays on after the gate pulse only if the load current has reached the latching current IL - the lower holding current IH applies once it is latched). " +
+      "(8) When the asked variant / ordering code is not a row of a table, say it is not listed and give the listed rows around it; never give another row's value as the asked variant's. " +
+      "(9) \"Can it reach / is it guaranteed / is it met\" questions: check every limit in the excerpts before answering yes - an input can never exceed the supply or the absolute-maximum input range (codes above that input are unused, so full scale is not reached); a threshold written as a fraction of a supply (0.7 × VCC) is computed at the asked supply before comparing; a value between the guaranteed min and max thresholds is not guaranteed. " +
+      "(10) A tolerance or error band \"over temperature\" uses the row's min / max over the full temperature range, not the 25 °C initial accuracy; a datasheet design formula (a midpoint / average current term, a ballast or offset term) is used exactly as printed, with every term.\n";
+  }
+  // Placed after the question, where gpt-4.1-mini weighs it most: the same rule in the
+  // system prompt and in the checklist above did not stop "the datasheet does not state
+  // the cascaded gain / derated power / precharge current" refusals.
+  const computeTail = options.datasheetRagMode
+    ? "\n\nAnswer rule: if any part of this question needs arithmetic on datasheet values (gain sums, dB/power steps, derating, junction rise, error bands, ratios, battery life, a resistor or current from a formula), find the inputs in the results, write formula → numbers → result, and check units. Never reply that the datasheet does not state a value you can compute from it. Temperature coefficients apply from 25 °C to the asked temperature."
+    : "";
+  const shapeTail = options.datasheetRagMode ? datasheetQuestionShapeRules(question) : "";
   const enrichedUser = {
     role: "user",
-    content: `${bodyInstructions}\n${searchBlock}\n\nQuestion: ${question}`,
+    content: `${bodyInstructions}\n${searchBlock}\n\nQuestion: ${question}${computeTail}${shapeTail}`,
   };
   const payload = {
     model,
@@ -1748,6 +1808,19 @@ export async function streamProTierAnswer({
         messages
       );
     }
+    // A canned memory reply only knows catalogue attributes (package, memory size, …).
+    // It must not answer an engineering question that only mentions one of them:
+    // "how many can share one I2C bus and what total memory…" got "Memory: 4 Kbit.",
+    // and "cascade two of them" got a two-column comparison against a package code.
+    if (
+      memoryFirstAnswer &&
+      !isProcurementQuantityFollowUp(userQuery) &&
+      !isStockOrPriceFollowUp(userQuery) &&
+      !rochesterQueryRequestsCommerce(userQuery) &&
+      memoryAnswerCannotCoverQuestion(userQuery)
+    ) {
+      memoryFirstAnswer = null;
+    }
     const noSearchRequested = /\bwithout\s+(performing\s+)?(another\s+)?search\b/i.test(userQuery);
     const memoryClarifyOnly =
       memoryFirstAnswer && isMemoryClarifyOnlyAnswer(memoryFirstAnswer);
@@ -2323,6 +2396,12 @@ export async function streamProTierAnswer({
         const ragCallOpts = {
           messages: ragThread,
           conversationState: ragConversationState,
+          // The raw question: the RAG query is a keyword bag, but aspect retrieval
+          // needs the user's own separators ("…, and …?").
+          userQuestion: userQuery,
+          // The whole thread: the supply a follow-up's tables must match is often only in an
+          // earlier turn ("on a single 5 V supply"), which the topic window can drop.
+          threadMessages: messages,
           ...(rochesterRagRequestOpts || {}),
         };
         const namedPart =
@@ -3084,7 +3163,14 @@ export async function streamProTierAnswer({
     !partFinderTurn &&
     isRochester &&
     commerceSupplement &&
-    rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED
+    rochesterQueryRoute?.route !== ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED &&
+    // A technical question with the part's datasheet in evidence is answered from it;
+    // the validator then adds the closest catalogue line in one sentence.
+    !(
+      rochesterDatasheetRagMode &&
+      !isRochesterAvailabilityOrPriceAsk(userQuery) &&
+      hasOfficialDatasheetEvidence(searchResults)
+    )
   ) {
     const reqPart =
       extractRequestedCatalogPart(userQuery) ||
@@ -3862,4 +3948,22 @@ export async function streamProTierAnswer({
   res.end();
 
   return { userQuery, accumulatedText, responseTimeMs, cites, lastParsedPayload, searchMode };
+}
+
+/**
+ * True when a question needs more than a stored catalogue attribute: several asks,
+ * a calculation/design question, or an engineering quantity. Such turns go to
+ * retrieval + synthesis, never to a canned product-memory reply.
+ */
+export function memoryAnswerCannotCoverQuestion(userQuery = "") {
+  const q = String(userQuery || "").trim();
+  if (!q) return false;
+  if ((q.match(/\?/g) || []).length >= 2) return true;
+  if (isEngineeringSpecNumericTurn(q)) return true;
+  if (/\b(?:how\s+(?:many|much|long|fast|close|is|are|does|do|can|should|would)|why|what\s+(?:happens|would|should|if)|if\s+i\b|calculate|compute|estimate|worst[-\s]?case|total|cascade|share|addressed|address(?:ing)?|guarantee[sd]?|derat\w*|budget|enough|suitable|within)\b/i.test(q)) {
+    return true;
+  }
+  // Two or more asks joined by "and" ("what X …, and what Y …").
+  if (/\b(?:and|also)\s+(?:what|which|how|the|its|does|is|are|can)\b/i.test(q) && q.length > 60) return true;
+  return false;
 }

@@ -45,6 +45,15 @@ function candidates(u) {
   // ST: old "content/ccc/…/DM00047334.pdf/files/…" links → public /resource/en/datasheet/DMxxxx.pdf
   const st = String(u).match(/st\.com\/.*?\b((?:DM|CD)\d{6,})\.pdf/i);
   if (st) list.push(`https://www.st.com/resource/en/datasheet/${st[1].toUpperCase()}.pdf`);
+  // ST product page (st.com/en/<category>/<part>.html) → its datasheet
+  const stProduct = String(u).match(/st\.com\/en\/[^?#]*\/([a-z0-9][a-z0-9_.-]*)\.html/i);
+  if (stProduct) list.push(`https://www.st.com/resource/en/datasheet/${stProduct[1].toLowerCase()}.pdf`);
+  // Nexperia product / chemical-content page → data sheet asset
+  const nx = String(u).match(/nexperia\.com\/(?:product|chemical-content)\/([A-Za-z0-9_.-]+?)(?:\.html)?(?:[?#]|$)/i);
+  if (nx) list.push(`https://assets.nexperia.com/documents/data-sheet/${nx[1].toUpperCase()}.pdf`);
+  // TI product page → generic-part datasheet redirect
+  const tiProduct = String(u).match(/ti\.com\/product\/([A-Za-z0-9_.-]+)/i);
+  if (tiProduct) list.push(`https://www.ti.com/lit/gpn/${tiProduct[1].toLowerCase()}`);
   // Maxim (site retired, 522) → same document name on analog.com
   const mx = String(u).match(/maximintegrated\.com\/(?:.*\/)?([^/?#]+)\.pdf/i);
   if (mx) for (const n of [mx[1], mx[1].toUpperCase()]) list.push(`https://www.analog.com/media/en/technical-documentation/data-sheets/${n}.pdf`);

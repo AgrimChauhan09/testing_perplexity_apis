@@ -316,8 +316,16 @@ export function ragHitsToSearchResults(hits = []) {
     const verified =
       pickVerifiedDatasheetUrl([h.datasheet, h.metadata?.datasheetUrl, h.url], part) ||
       lookupTestpackDatasheetUrl(part);
+    // A verified family datasheet is filed under one catalogue MPN ("LPC1769FBD100K",
+    // "OP492GP"): titling its chunks with that MPN made the writer treat them as another
+    // part's data and skip them. Name the asked part and the document it comes from.
+    const verifiedFor = String(h.metadata?.verifiedFor || "").trim();
+    const shown =
+      verifiedFor && normalizePartKey(verifiedFor) !== normalizePartKey(part)
+        ? `${verifiedFor} datasheet (document filed as ${part})`
+        : part;
     return {
-      title: `${part}${section}${page}`.trim(),
+      title: `${shown}${section}${page}`.trim(),
       url: sanitizeCitationUrl(verified || ""),
       snippet: buildSpecRichSnippet(
         /^(?:v2\.0\.[012])?$/.test(h.metadata?.pipelineVersion || "")

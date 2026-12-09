@@ -175,6 +175,20 @@ export const MANUFACTURER_PROFILES = {
     materializeLegacyOcrSources: false,
     excludedDocumentIds: readStemList(path.join(RAG_ROOT, "datasheets_mfr_new2", "already_in_milvus.json")),
   },
+  // Generic batch N of the remaining re-crawl datasheets (tools/batch/buildBatches.mjs →
+  // docs/batch<N>_datasheet_urls.json). RE_BATCH=<N> picks the batch: datasheets_batch<N>/,
+  // output/rag_v2_batch<N>, same AE-cluster collection as rest / reinew / mfrnew. npm run batch:*
+  batch: {
+    id: "batch",
+    label: `Re-crawl datasheets batch ${process.env.RE_BATCH || "?"} (AE cluster collection)`,
+    pdfDir: path.join(RAG_ROOT, `datasheets_batch${process.env.RE_BATCH || "0"}`),
+    outputDir: path.join(RAG_ROOT, "output", "rag", `batch${process.env.RE_BATCH || "0"}`),
+    mappingPath: path.join(RAG_ROOT, `datasheets_batch${process.env.RE_BATCH || "0"}`, "datasheet_mapping.json"),
+    defaultManufacturer: "MIXED",
+    chromaCollection: "all_datasheets_poc",
+    materializeLegacyOcrSources: false,
+    excludedDocumentIds: readStemList(path.join(RAG_ROOT, `datasheets_batch${process.env.RE_BATCH || "0"}`, "already_in_milvus.json")),
+  },
   // Advanced Energy (advancedenergy.com) — crawled by
   // perplexity/advanced-energy/pipeline/crawlAeDatasheets.js into perplexity/advanced-energy/datasheets
   // (pdfs/<category>/AE_<SERIES>_datasheet_<guid8>.pdf). Kept apart from every

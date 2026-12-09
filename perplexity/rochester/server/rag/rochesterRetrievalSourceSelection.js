@@ -8,6 +8,7 @@ import { isSourcingDocumentationFollowUp } from "../intent/rochesterClaimContext
 import { buildMergedParametricUserQuery } from "../intent/rochesterQueryConstraints.js";
 import { isRochesterParametricEngineeringQuery } from "../prompts/rochesterPrompt.js";
 import { classifyRetrievalQuery } from "../../pipeline/src/rag/retrieval/queryRouter.js";
+import { maskEngineeringHowMuch } from "../intent/rochesterEngineeringSignals.js";
 
 export const ROCHESTER_EVIDENCE_NEED = {
   COMMERCE: "commerce",
@@ -61,7 +62,7 @@ export function classifyRochesterEvidenceNeed(userQuery = "", topicHint = "", me
   const q = String(userQuery || "").trim();
   if (!q) return null;
 
-  if (LIVE_COMMERCE_RE.test(q) && !/\bhow does\b/i.test(q)) {
+  if (LIVE_COMMERCE_RE.test(maskEngineeringHowMuch(q)) && !/\bhow does\b/i.test(q)) {
     const part = activePart(q, topicHint, messages);
     if (part || PRONOUN_RE.test(q)) {
       return { need: ROCHESTER_EVIDENCE_NEED.COMMERCE, kind: "commercial", reason: "live_pricing_inventory" };

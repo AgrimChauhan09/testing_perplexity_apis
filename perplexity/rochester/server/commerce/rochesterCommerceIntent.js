@@ -125,6 +125,34 @@ function countTokenIsOutputVoltage(query = "", token = "", matchIndex = 0) {
   return new RegExp(`^${t}\\.\\d+\\s*v\\b`, "i").test(tail.trim());
 }
 
+const MEASUREMENT_UNIT_RE =
+  /^(?:[.,]\d|\s*(?:[-–]|to)\s*\d|\s*(?:k|m|µ|u|n|p|g)?(?:v|a|w|hz|bps|sps|s|Ω|ohms?|db|bits?|lsbs?|bytes?|°|%|c\b|f\b|x\b)(?![a-z]))/i;
+
+/**
+ * A count token that is really a measurement or a range bound ("0-3.3 V", "5 V on both
+ * sides", "10% of the bit time", "50 Mbps") — "0-3.3 V … converter" made a one-product
+ * list and "5 V … part-to-part skew" a five-product list, so datasheet questions were
+ * answered from catalogue rows.
+ */
+function countTokenIsMeasurement(query = "", token = "", matchIndex = -1) {
+  const q = String(query || "");
+  const t = String(token || "");
+  const idx = matchIndex >= 0 ? q.toLowerCase().indexOf(t.toLowerCase(), matchIndex) : -1;
+  if (idx < 0) return false;
+  if (/[\d.,\-–=±×]\s*$/.test(q.slice(Math.max(0, idx - 2), idx))) return true;
+  return MEASUREMENT_UNIT_RE.test(q.slice(idx + t.length));
+}
+
+/** "part-to-part skew", "parts-per-million": a compound word, not a product noun. */
+function nounIsCompound(query = "", match) {
+  const end = match.index + match[0].length;
+  return /^-[a-z]/i.test(String(query || "").slice(end, end + 2));
+}
+
+function validCountMatch(q, m) {
+  return m && !countTokenIsOutputVoltage(q, m[1], m.index) && !countTokenIsMeasurement(q, m[1], m.index) && !nounIsCompound(q, m);
+}
+
 /**
  * Detects "Find 3 Rochester Electronics products …" style list counts (words may appear between number and noun).
  * @returns {{ count: number, explicit: true } | null}
@@ -134,18 +162,17 @@ export function productListCountFromQuery(query = "") {
   const adjacent = q.match(
     new RegExp(`\\b${PRODUCT_COUNT_TOKEN}\\s+(?:different\\s+)?${PRODUCT_COUNT_NOUNS}\\b`, "i")
   );
-  if (adjacent && !countTokenIsOutputVoltage(q, adjacent[1], adjacent.index)) {
+  if (validCountMatch(q, adjacent)) {
     return { count: parseCountToken(adjacent[1]), explicit: true };
   }
 
-  const loose = q.match(
+  for (const loose of q.matchAll(
     new RegExp(
       `\\b${PRODUCT_COUNT_TOKEN}\\b[\\s\\S]{0,120}?\\b(?:different\\s+)?${PRODUCT_COUNT_NOUNS}\\b`,
-      "i"
+      "gi"
     )
-  );
-  if (loose && !countTokenIsOutputVoltage(q, loose[1], loose.index)) {
-    return { count: parseCountToken(loose[1]), explicit: true };
+  )) {
+    if (validCountMatch(q, loose)) return { count: parseCountToken(loose[1]), explicit: true };
   }
 
   if (/\b(a few|several)\s+(products?|parts?)\b/i.test(q)) return { count: 5, explicit: true };

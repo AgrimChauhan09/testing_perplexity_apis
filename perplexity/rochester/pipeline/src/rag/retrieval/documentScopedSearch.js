@@ -93,7 +93,12 @@ export function evidenceCoverage(hits = [], needTerms = []) {
   const missing = terms.filter((t) => !best.includes(t));
   const ratio = best.length / terms.length;
   const needed = terms.length <= 2 ? terms.length : Math.ceil(terms.length * 0.6);
-  return { needTerms: terms, matched: best, missing, ratio, covered: best.length >= needed };
+  // Terms no chunk contains at all. `missing` (co-occurrence in one chunk) drives the
+  // whole-datasheet pass; a multi-ask question ("off isolation, bandwidth and flatness")
+  // has each ask in its own table row, so only `absent` terms are real evidence gaps.
+  const bodies = hits.map((h) => String(h.text || "").replace(CONTEXT_HEADER_RE, "").toLowerCase());
+  const absent = missing.filter((t) => !bodies.some((b) => termIn(b, t)));
+  return { needTerms: terms, matched: best, missing, absent, ratio, covered: best.length >= needed };
 }
 
 /**

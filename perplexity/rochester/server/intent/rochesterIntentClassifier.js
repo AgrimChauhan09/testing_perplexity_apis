@@ -39,7 +39,7 @@ Intent definitions:
 - policy: questions about Rochester itself and its services or processes, not about a part's specifications (this includes sourcing / documentation / certificate / traceability questions even when a part is named): obsolescence / lifecycle support, long-term or multi-year supply needs (annual volumes over several years, "for another N years" — even when a quantity is given, this is a supply-program question, not a stock check), licensed manufacturing, replication, authorized sourcing vs brokers, certificates, traceability, quality, returns, warranty, website / account workflows (uploading a part or BOM list, handling shortfalls, requesting quotes or help, payment methods, order tracking, invoices), Rochester programs, services, markets, locations, careers, news and white papers. "TLS360" / "Through Life Support 360" is a Rochester lifecycle program, NOT a part number (part stays empty).
 - parametric: the user wants candidate parts found, recommended, listed or compared by requirements (device type, voltage, current, temperature, package, manufacturer, stock, power) and has not fixed one specific part; also refinements of such a search ("only ST", "include other manufacturers", "compare the closest matches").
   A message that only adds or changes requirements during such a search ("Single 5 V supply, rail-to-rail, low offset", "must work at -40 °C") is parametric too, even if an earlier answer recommended a part — the search must be re-run with the new requirements.
-- part_technical: a technical, specification, datasheet, pinout, package, power, compatibility or comparison question about specific identified part(s) — the user is asking ABOUT a part, not adding search requirements.
+- part_technical: a technical, specification, datasheet, pinout, package, power, compatibility or comparison question about specific identified part(s) — the user is asking ABOUT a part, not adding search requirements. A specific part's listing / classification field (ECCN, HTS code, RoHS, REACH, lead-free, MSL) is part_technical too — it is printed on that part's catalogue record — not policy.
 - general_theory: a general electronics concept question not about a specific part.
 - other: greetings, thanks, small talk, or anything else.`;
 
@@ -190,6 +190,20 @@ export function getRochesterLlmIntent(userQuery = "", messages = []) {
 const SITE_INFO_CUES =
   /\b(deliver\w*|ship\w*|lead[\s-]?times?|expedit\w*|arriv\w*|reach\w*|transit|courier|freight|incoterms?|customs|export|import duty|tariff|certificat\w*|c\s?of\s?c|coc|traceab\w*|documentation|paperwork|warrant\w*|returns?|rma|quality|authori[sz]\w*|broker\w*|counterfeit|lifecycle|life[\s-]?cycle|obsolete|eol|end[\s-]of[\s-]life|last[\s-]time[\s-]buy|ltb|long[\s-]term|years?|annual\w*|replicat\w*|licensed|account|upload|bom|payment|terms|credit|invoice|how (?:do|can) i (?:order|buy|place)|order process|process|policy|policies|when (?:will|can|would))\b/i;
 
+/** Per-part fields printed on the catalogue record (export / compliance classification). */
+const PART_LISTING_FIELD_RE =
+  /\b(?:eccn|export\s+control\s+classification(?:\s+number)?|export\s+classification|hts(?:\s+code)?|harmoni[sz]ed\s+tariff|schedule\s+b|rohs|reach\s+complian\w*|lead[\s-]?free|pb[\s-]?free|msl|moisture\s+sensitivity)\b/i;
+// Rochester-wide policy wording: these stay policy even with a part named.
+const LISTING_POLICY_RE =
+  /\b(?:certificat\w*|c\s?of\s?c|coc|traceab\w*|documentation|paperwork|policy|policies|all\s+(?:your\s+)?(?:parts|products)|every\s+part|do\s+you\s+(?:provide|offer|supply))\b/i;
+
+/** A named part's listing field (ECCN, HTS, RoHS, MSL …) — answered from its catalogue record. */
+export function isPartListingFieldQuestion(intent, userQuery = "") {
+  const q = String(userQuery || "");
+  if (!intent || intent.intent !== "policy" || !String(intent.part || "").trim()) return false;
+  return PART_LISTING_FIELD_RE.test(q) && !LISTING_POLICY_RE.test(q);
+}
+
 export function requiresSiteInfo(intent, userQuery = "") {
   if (!intent?.needsSiteInfo) return false;
   if (intent.intent === "commerce" || intent.intent === "parametric") return SITE_INFO_CUES.test(String(userQuery || ""));
@@ -281,6 +295,11 @@ export async function classifyRochesterTurnWithLlm({ userQuery, messages = [], c
       }).catch(() => "");
       const retry = retryText ? parseIntentJson(retryText, groups) : null;
       if (retry?.resolution) parsed = { ...parsed, resolution: retry.resolution, resolutionRetried: true };
+    }
+    // "What ECCN is EN87C196NT?" was classified policy → site pages only, and the answer
+    // said "ECCN not specified" while the part's catalogue record lists EAR99.
+    if (isPartListingFieldQuestion(parsed, q)) {
+      parsed = { ...parsed, intent: "part_technical", needsSiteInfo: false, siteQuery: "", listingFieldOverride: true };
     }
     // Plain stock / price / quantity checks never need the website search.
     if (parsed.needsSiteInfo && !requiresSiteInfo(parsed, q)) {

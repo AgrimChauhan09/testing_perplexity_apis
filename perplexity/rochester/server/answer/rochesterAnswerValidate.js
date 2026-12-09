@@ -23,6 +23,7 @@ import {
   resolveEvidencePartMatch,
   shouldReplaceWithNearMissEvidenceAnswer,
   isNearMissPartEvidenceTurn,
+  hasOfficialDatasheetEvidence,
 } from "./rochesterDeterministicAnswers.js";
 import {
   isProcurementQuantityFollowUp,
@@ -448,7 +449,8 @@ export function validateRochesterAnswer(text = "", options = {}) {
       !isStockOrPriceFollowUp(String(options.userQuery || "")) &&
       String(out).trim().length >= 160 &&
       /\d/.test(out) &&
-      (options.searchResults || []).some((r) => r?.ragPerplexityFallback);
+      // Local datasheet RAG evidence counts as much as the web datasheet fallback.
+      hasOfficialDatasheetEvidence(options.searchResults);
     const requestedForNearMiss =
       extractPartCandidates(String(options.userQuery || ""), { max: 1 })[0] ||
       String(options.topicHint || "").trim();

@@ -105,9 +105,16 @@ export function fitGroqSynthesisPayload(payload = {}, budget = {}) {
   }
 
   if (chars > maxInput && last?.role === "user") {
+    // Cut only the overflow. Cutting straight to maxSearch made a payload 1 k over the
+    // cap lose ~70 % of its evidence (Rochester hard-20 eval: 2 of 13 datasheet
+    // sources left, and the writer invented the missing K(SET), VOS and IGND values).
+    const content = String(last.content || "");
+    const qAt = content.indexOf("\n\nQuestion: ");
+    const searchLen = qAt === -1 ? content.length : qAt;
+    const target = Math.max(1200, Math.min(searchLen, searchLen - (chars - maxInput) - 200));
     last = {
       ...last,
-      content: shrinkSearchInUserContent(last.content, Math.max(1200, maxSearch - 800)),
+      content: shrinkSearchInUserContent(last.content, Math.max(target, Math.min(searchLen, maxSearch - 800))),
     };
     current = { ...payload, messages: [system, ...middle, last] };
     chars = estimatePayloadChars(current);
