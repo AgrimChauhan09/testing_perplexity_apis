@@ -218,7 +218,19 @@ async function getEmbeddingPipeline() {
     const { getTransformersPipeline } = await import(
       "./common/transformersShared.js"
     );
-    extractorPipeline = await getTransformersPipeline("feature-extraction", model, {}, process.env);
+    extractorPipeline = await getTransformersPipeline(
+      "feature-extraction",
+      model,
+      {
+        session_options: {
+          intraOpNumThreads: 1,
+          interOpNumThreads: 1,
+          enableCpuMemArena: false,
+          enableMemPattern: false,
+        },
+      },
+      process.env
+    );
     logProcessMemory("after MiniLM load", { model });
     console.log("[Embedding] Model pipeline initialized successfully.");
     return extractorPipeline;
@@ -228,6 +240,11 @@ async function getEmbeddingPipeline() {
 }
 
 export async function getEmbedding(text) {
+  // Chroma only stores these vectors for the semantic cache. While that cache is
+  // off, a hashed vector is enough — loading MiniLM here (~120MB RSS, then an
+  // ORT arena on the first inference) killed the 512MB Render process once the
+  // company document indexes were already resident, and every page 502'd.
+  if (!CACHE_ENABLED) return hashedTextEmbedding(text);
   const safeText = (text || "").trim() || "empty query";
   const pipe = await getEmbeddingPipeline();
   const output = await pipe(safeText, { pooling: "mean", normalize: true });
@@ -1967,13 +1984,17 @@ app.listen(PORT, "0.0.0.0", () => {
 
   // Settles when the shared embedding warm-up (MiniLM, optional BGE) is done, success or not.
   let embeddingWarmup = Promise.resolve();
-  // MiniLM is only needed up front by the semantic answer cache (off: CACHE_ENABLED) and the
-  // opt-in BGE reranker; otherwise it loads on first real use (Rochester site index), which
-  // keeps ~100-190 MB off the 512 MB Render instance.
+  // MiniLM / BGE stay unloaded at boot. The semantic cache is off, and pre-loading
+  // either model after the document indexes crossed the 512MB Render limit
+  // (RSS ~206MB after Littelfuse's 7393 docs, ~330MB after MiniLM, then the
+  // process was killed). Set EMBEDDING_WARMUP=1 to opt back in.
   const bgeRequested = ["1", "true", "yes"].includes(
     String(process.env.RAG_RERANKER_USE_BGE ?? process.env.RAG_RERANKER_USE_HF ?? "").trim().toLowerCase()
   );
-  if (process.env.SKIP_EMBEDDING_WARMUP !== "true" && (CACHE_ENABLED || bgeRequested)) {
+  const embeddingWarmupRequested = ["1", "true", "yes"].includes(
+    String(process.env.EMBEDDING_WARMUP || "").trim().toLowerCase()
+  );
+  if (embeddingWarmupRequested && process.env.SKIP_EMBEDDING_WARMUP !== "true" && (CACHE_ENABLED || bgeRequested)) {
     embeddingWarmup = getEmbeddingPipeline()
       .then(async () => {
         const bgeSetting = String(

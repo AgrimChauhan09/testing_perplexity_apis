@@ -45,14 +45,30 @@ function pipelineCacheKey(task, modelId, options = {}) {
  * Lazy singleton pipeline (feature-extraction, text-classification, …).
  * MiniLM embeddings and BGE reranker share the same Transformers.js module + ORT binding.
  */
+function pipelineOptions(options = {}, env = process.env) {
+  const lowMem = env.RENDER === "true" || /^(1|true|yes)$/i.test(String(env.LOW_MEM_ORT || ""));
+  if (!lowMem) return options;
+  return {
+    ...options,
+    session_options: {
+      intraOpNumThreads: 1,
+      interOpNumThreads: 1,
+      enableCpuMemArena: false,
+      enableMemPattern: false,
+      ...(options.session_options || {}),
+    },
+  };
+}
+
 export async function getTransformersPipeline(task, modelId, options = {}, env = process.env) {
-  const key = pipelineCacheKey(task, modelId, options);
+  const resolved = pipelineOptions(options, env);
+  const key = pipelineCacheKey(task, modelId, resolved);
   if (!pipelinePromises.has(key)) {
     pipelinePromises.set(
       key,
       (async () => {
         const { pipeline } = await loadTransformersJs(env);
-        return pipeline(task, modelId, options);
+        return pipeline(task, modelId, resolved);
       })()
     );
   }

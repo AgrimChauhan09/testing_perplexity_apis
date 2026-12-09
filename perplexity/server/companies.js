@@ -21,6 +21,7 @@ import * as advancedEnergy from "../advanced-energy/server/index.js";
 import * as miller from "../miller/server/index.js";
 import * as sei from "../sei/server/index.js";
 import * as littelfuse from "../littelfuse/server/index.js";
+import { logProcessMemory, readProcessMemory } from "./memoryDiagnostics.js";
 
 export const COMPANY_MODULES = [rochester, advancedEnergy, miller, sei, littelfuse];
 const BY_ID = new Map(COMPANY_MODULES.map((m) => [m.CLIENT_ID, m]));
@@ -36,9 +37,20 @@ export function registerCompanyRoutes(app, deps) {
 }
 
 export async function warmUpCompanies(env = process.env) {
+  // 512MB Render: stop eager work before the next index load can OOM the
+  // process (a dead process 502s every page, including the static company sites).
+  const capMb = Number(env.WARMUP_RSS_CAP_MB || 420);
   for (const m of COMPANY_MODULES) {
+    const rssMb = readProcessMemory().rssMb;
+    if (Number.isFinite(capMb) && capMb > 0 && rssMb >= capMb) {
+      console.warn(
+        `[${m.CLIENT_ID}] warm-up skipped — rss ${rssMb}MB is at the ${capMb}MB cap. The document index loads on the first question.`
+      );
+      continue;
+    }
     try {
       await m.warmUp?.(env);
+      logProcessMemory(`after ${m.CLIENT_ID} warm-up`);
     } catch (err) {
       console.warn(`[${m.CLIENT_ID}] warm-up failed:`, err?.message || err);
     }
