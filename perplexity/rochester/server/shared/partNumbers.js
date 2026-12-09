@@ -155,7 +155,29 @@ export function sanitizeDisplayMpn(token = "") {
 /** Part numbers, series, and program codes named in free text, newest first. */
 // Package designators are not part numbers ("available in TO-220 package" answered
 // "We do not list TO-220 exactly").
-const PACKAGE_DESIGNATOR_RE = /^(?:TO|SOT|SOD|SC|DO|SMA|SMB|SMC|SOIC|SOP|SSOP|TSSOP|MSOP|QSOP|DIP|PDIP|CDIP|SDIP|PLCC|QFN|DFN|QFP|LQFP|TQFP|BGA|LGA|CSP|WLCSP|DPAK|D2PAK|TSOP|CERDIP|LCC|CLCC|SIP|ZIP)-?\d{1,3}[A-Z]{0,3}$/i;
+const PACKAGE_DESIGNATOR_RE = /^(?:TO|SOT|SOD|SC|DO|SMA|SMB|SMC|SOIC|SOP|SSOP|TSSOP|MSOP|QSOP|DIP|PDIP|CDIP|SDIP|PLCC|QFN|DFN|QFP|LQFP|TQFP|BGA|LGA|CSP|WLCSP|DPAK|D2PAK|TSOP|CERDIP|LCC|CLCC|SIP|ZIP)-?\d{1,3}[A-Z]{0,3}(?:-\d{1,3})?$/i;
+// Vendor package codes with a pin count (TI "DBQ-16", "DWW-16", "DW-16") are only
+// packages when the text itself says so: "DBQ-16 (16-pin SSOP)", "the DWW-16
+// package". Treating them as parts turned a follow-up into a part comparison.
+const SHORT_PACKAGE_CODE_RE = /^[A-Z]{1,4}-\d{1,3}$/i;
+function textCallsTokenPackage(source = "", token = "") {
+  const t = String(token).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(
+    `${t}\\W{0,6}(?:\\(\\s*\\d{1,3}[- ]?(?:pin|lead|ball)|package|pkg)|\\b(?:package|pkg)\\W{0,6}${t}\\b`,
+    "i"
+  ).test(source);
+}
+/**
+ * True when `token` is a package designator, or a short vendor package code that
+ * `text` itself calls a package. For callers that extract from a fragment (a bold
+ * span) and still have the surrounding text.
+ */
+export function isPackageCodeInText(token = "", text = "") {
+  const t = String(token || "").trim();
+  if (!t) return false;
+  if (PACKAGE_DESIGNATOR_RE.test(t)) return true;
+  return SHORT_PACKAGE_CODE_RE.test(t) && textCallsTokenPackage(sanitizePartTypography(String(text || "")), t);
+}
 function pushPartToken(found, seen, token, max) {
   if (!isPartLikeToken(token)) return;
   if (PACKAGE_DESIGNATOR_RE.test(String(token || "").trim())) return;
@@ -172,10 +194,10 @@ export function extractPartCandidates(text = "", { max = 6 } = {}) {
 
   for (const match of source.matchAll(PREFIXED_CATALOG_PART)) {
     pushPartToken(found, seen, match[1], max);
-    if (found.length >= max) return found.slice(0, max);
+    if (found.length >= max) break;
   }
 
-  for (const match of source.matchAll(TOKEN_PATTERN)) {
+  for (const match of found.length >= max ? [] : source.matchAll(TOKEN_PATTERN)) {
     pushPartToken(found, seen, match[0], max);
     const glued = splitGluedSearchVerbToken(match[0]);
     if (glued) pushPartToken(found, seen, glued, max);
@@ -188,7 +210,9 @@ export function extractPartCandidates(text = "", { max = 6 } = {}) {
     }
   }
 
-  return dropPartCandidatesContainedInLongerMpns(found).slice(0, max);
+  return dropPartCandidatesContainedInLongerMpns(
+    found.filter((p) => !(SHORT_PACKAGE_CODE_RE.test(p) && textCallsTokenPackage(source, p)))
+  ).slice(0, max);
 }
 
 /** Drop digit-led suffix tokens (e.g. 120DM/B inside AM27C010-120DM/B). */
