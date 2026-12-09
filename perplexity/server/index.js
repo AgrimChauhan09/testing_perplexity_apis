@@ -1489,6 +1489,16 @@ app.get("/api/admin/queries", adminAuthMiddleware, async (req, res) => {
   }
 });
 
+// Usage & Cost dashboard toggle. Off unless USAGE_DASHBOARD_ENABLED=true: its
+// reports load whole usage collections, which a small instance cannot afford.
+// Usage tracking (writes) keeps running either way; only the reports are off.
+const USAGE_DASHBOARD_ENABLED = String(process.env.USAGE_DASHBOARD_ENABLED || "").trim().toLowerCase() === "true";
+console.log(`[usage] Usage & Cost dashboard ${USAGE_DASHBOARD_ENABLED ? "enabled" : "disabled (set USAGE_DASHBOARD_ENABLED=true to enable)"}`);
+if (!USAGE_DASHBOARD_ENABLED) {
+  app.use(["/api/admin/usage", "/api/super-admin/usage"], (req, res) => {
+    res.status(503).json({ error: "Usage & Cost is temporarily disabled.", disabled: true });
+  });
+}
 registerUsageRoutes(app, { adminAuthMiddleware });
 // All companies in one dashboard (company-sites/super-admin.html).
 registerSuperAdminRoutes(app, { jwtSecret: JWT_SECRET });
