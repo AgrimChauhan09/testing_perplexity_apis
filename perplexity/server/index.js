@@ -1932,8 +1932,10 @@ app.listen(PORT, "0.0.0.0", () => {
   const memPeriodicMs = Number(process.env.MEM_DIAG_PERIODIC_MS || 0);
   if (memPeriodicMs > 0) startPeriodicMemoryLogs(memPeriodicMs);
 
+  // Settles when the shared embedding warm-up (MiniLM, optional BGE) is done, success or not.
+  let embeddingWarmup = Promise.resolve();
   if (process.env.SKIP_EMBEDDING_WARMUP !== "true") {
-    getEmbeddingPipeline()
+    embeddingWarmup = getEmbeddingPipeline()
       .then(async () => {
         const bgeSetting = String(
           process.env.RAG_RERANKER_USE_BGE ?? process.env.RAG_RERANKER_USE_HF ?? ""
@@ -1962,9 +1964,14 @@ app.listen(PORT, "0.0.0.0", () => {
   }
 
   // Company warm-ups (document index, first Milvus search): each company module's warmUp().
-  setTimeout(() => {
-    warmUpCompanies().catch((err) => console.warn("[companies] warm-up failed:", err?.message || err));
-  }, 1_000);
+  // They start only after the embedding warm-up: on a slow 512 MB Render instance MiniLM and
+  // the companies' bge-small query embedder loaded at the same time (~400 MB), and with the
+  // document indexes on top the process was killed / missed its 5 s health check.
+  embeddingWarmup
+    .catch(() => {})
+    .then(() => new Promise((resolve) => setTimeout(resolve, 1_000)))
+    .then(() => warmUpCompanies())
+    .catch((err) => console.warn("[companies] warm-up failed:", err?.message || err));
 
   initChroma()
     .then(() => hydrateFromChroma())
