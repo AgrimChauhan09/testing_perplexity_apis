@@ -172,8 +172,25 @@ function memoryMatch(doc, filter) {
  * Mongo-style equality / $in / ts range filter on ONE app's collection; newest first.
  * `app` is required — there is no cross-app query.
  */
-export async function findUsage(kind, filter = {}, { app, limit = 200_000 } = {}) {
-  if (!app) throw new Error("findUsage: app is required (usage data is isolated per app)");
+// The dashboard fires overview + users/records together and each needs the same
+// rows; identical queries share one in-flight result instead of each building its
+// own copy of the collection in memory (matters on small instances).
+const sharedQueries = new Map();
+const SHARED_QUERY_MS = 3_000;
+
+export function findUsage(kind, filter = {}, { app, limit = 200_000 } = {}) {
+  if (!app) return Promise.reject(new Error("findUsage: app is required (usage data is isolated per app)"));
+  const key = `${app}|${kind === "turns" ? "turns" : "calls"}|${limit}|${JSON.stringify(filter)}`;
+  const hit = sharedQueries.get(key);
+  if (hit) return hit;
+  const p = queryUsage(kind, filter, { app, limit });
+  sharedQueries.set(key, p);
+  const drop = () => setTimeout(() => sharedQueries.delete(key), SHARED_QUERY_MS).unref?.();
+  p.then(drop, () => sharedQueries.delete(key));
+  return p;
+}
+
+async function queryUsage(kind, filter, { app, limit }) {
   const k = kind === "turns" ? "turns" : "calls";
   const col = await collectionFor(app, k);
   if (col) {

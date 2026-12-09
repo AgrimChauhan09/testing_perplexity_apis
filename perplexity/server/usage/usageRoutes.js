@@ -42,7 +42,9 @@ function appOf(req) {
 
 function parseQuery(req) {
   const q = req.query || {};
-  const now = Date.now();
+  // Rounded so the dashboard's parallel requests ask for the same window and
+  // share one query (see findUsage).
+  const now = Math.ceil(Date.now() / 10_000) * 10_000;
   const to = Number(q.to) > 0 ? Number(q.to) : now;
   const from = Number(q.from) > 0 ? Number(q.from) : to - 30 * DAY;
   return {
@@ -98,8 +100,14 @@ export function registerUsageRoutes(app, { adminAuthMiddleware }) {
     const f = parseQuery(req);
     const { calls, turns } = await load(f);
     // Today / this week / this month always use the live calendar, not the range.
-    const recent = await findUsage("calls", { ...filters({ ...f, from: Date.now() - 32 * DAY, to: Date.now() }).calls }, { app: f.app });
-    const [optCalls, optTurns] = await Promise.all([
+    const now = Math.ceil(Date.now() / 10_000) * 10_000;
+    const recentFrom = now - 32 * DAY;
+    const recent = f.from <= recentFrom && f.to >= now
+      ? calls.filter((c) => c.ts >= recentFrom)
+      : await findUsage("calls", { ...filters({ ...f, from: recentFrom, to: now }).calls }, { app: f.app });
+    // Without filters the option lists come from the rows already loaded.
+    const unfiltered = !f.provider && !f.model && !f.user;
+    const [optCalls, optTurns] = unfiltered ? [calls, turns] : await Promise.all([
       findUsage("calls", filters({ ...f, provider: "", model: "", user: "" }).calls, { app: f.app }),
       findUsage("turns", filters({ ...f, user: "" }).turns, { app: f.app }),
     ]);
