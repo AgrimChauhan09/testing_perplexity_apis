@@ -19,6 +19,10 @@ import {
   tableConditionsByChunk,
   tableSupplyMatch,
   unstackTableRows,
+  carryRowConditions,
+  markDefaultConditionRows,
+  collapseRepeatedHeaderWords,
+  flagMinAboveTyp,
   withSupplyMismatchNote,
   withTableConditionText,
 } from "./rochesterTableConditions.js";
@@ -598,6 +602,61 @@ async function ratingChunks(question, documentIds, results) {
   return out.slice(0, 4);
 }
 
+/**
+ * Pins the question names ("the TEMP pin", "EN pin", "TRIM/NR pin"): the uppercase name
+ * right before "pin" / "pins" / "output" / "input". Common words are not pins.
+ */
+export function questionPinNames(question = "") {
+  const out = new Set();
+  for (const m of String(question || "").matchAll(/\b([A-Z][A-Z0-9]{0,7}(?:\/[A-Z][A-Z0-9]{0,7})?)\s+(?:pins?|output|input|terminal)\b/g)) {
+    if (!/^(?:I|A|AN|THE|AND|OR|IC|PCB|DC|AC|USB|LED)$/.test(m[1])) out.add(m[1]);
+  }
+  return [...out].slice(0, 3);
+}
+
+/**
+ * Pin questions ("feed the TEMP pin into a 10 kΩ input") are answered by the
+ * functional-description prose of that pin ("8.3.4 Temperature Monitoring … 60-kΩ source
+ * impedance … buffer with a low-drift op amp"), which ranked below the table row that only
+ * gives its typical voltage. Pull up to two prose (non-table) chunks that name the pin,
+ * preferring ones whose section or text talks about it at length.
+ */
+export async function pinChunks(question, documentIds, results) {
+  const pins = questionPinNames(question);
+  if (!pins.length || !documentIds.length) return [];
+  const { findChunksWithTokenMilvus } = await milvusModule();
+  const docIds = documentIds.slice(0, 3);
+  const seen = new Set(results.map((r) => r.chunk_id));
+  const seenText = new Set(results.map((r) => String(r.text || "").slice(-300)));
+  const words = (String(question).toLowerCase().match(/[a-z0-9][a-z0-9-]{2,}/g) || []).filter((w) => !ASPECT_STOPWORDS.has(w));
+  const out = [];
+  for (const pin of pins) {
+    const rows = await findChunksWithTokenMilvus(pin, docIds, { limit: 40 }).catch(() => []);
+    const pinRe = new RegExp(`(?<![A-Za-z0-9])${escapeRe(pin)}(?![A-Za-z0-9])`, "g");
+    const ranked = rows
+      .filter((r) => !seen.has(r.chunk_id) && !r.is_table)
+      .map((r) => {
+        const text = String(r.text || "");
+        const lower = text.toLowerCase();
+        const mentions = (text.match(pinRe) || []).length;
+        const inSection = new RegExp(escapeRe(pin), "i").test(String(r.section || "")) ? 3 : 0;
+        return { r, score: mentions + inSection + words.filter((w) => lower.includes(w)).length };
+      })
+      .filter((x) => x.score >= 3)
+      .sort((a, b) => b.score - a.score);
+    let taken = 0;
+    for (const { r } of ranked) {
+      const tail = String(r.text || "").slice(-300);
+      if (taken >= 2 || seenText.has(tail)) continue;
+      seen.add(r.chunk_id);
+      seenText.add(tail);
+      out.push(r);
+      taken++;
+    }
+  }
+  return out.slice(0, 4);
+}
+
 const FORMULA_SYMBOL_RE = /\b[A-Z][A-Za-z]{0,3}\([A-Z][A-Za-z0-9-]{1,10}\)/g;
 
 /** Symbols on the right-hand side of formulas in table rows ("IO(PRECHG) = (K(SET) × V(PRECHG))/ RSET"). */
@@ -691,8 +750,12 @@ async function withTableConditions(rows = [], question = "", part = "") {
       if (supply === "match") matched++;
     }
     // Stacked sub-rows split (see unstackTableRows), symbol-font units fixed, then Min / Typ / Max named on every row (see labelTableColumns).
-    const fixed = annotateMergedPartRows(fixTableUnits(unstackTableRows(conditioned)), part);
-    const text = process.env.ROCHESTER_TABLE_COLUMNS === "0" ? fixed : labelTableColumns(fixed);
+    // Repeated header words collapsed first so the columns can be named (see collapseRepeatedHeaderWords).
+    const fixed = annotateMergedPartRows(fixTableUnits(unstackTableRows(collapseRepeatedHeaderWords(conditioned))), part);
+    // Sub-rows that drop the supply / temperature of the row above get it spelled out (see carryRowConditions);
+    // a Min above its own Typ is flagged as a misplaced cell (see flagMinAboveTyp).
+    // A sub-row with no condition of its own is at the table default, not at its neighbour's (see markDefaultConditionRows).
+    const text = markDefaultConditionRows(carryRowConditions(process.env.ROCHESTER_TABLE_COLUMNS === "0" ? fixed : flagMinAboveTyp(labelTableColumns(fixed))), cond);
     const row = text === r.text ? r : { ...r, text };
     return supply ? { ...row, supply_match: supply } : row;
   });
@@ -811,6 +874,22 @@ export async function searchDatasheetRagMilvus(query, topK = 5, options = {}) {
       results = [...results.slice(0, 4), ...documented, ...results.slice(4)];
     }
   }
+  let pinAdded = 0;
+  if (scopedBy && verified.ids.length && results.length && process.env.ROCHESTER_PIN_SEARCH !== "0") {
+    const question = String(options.userQuestion || lastUserText(options.messages) || "");
+    const extra = await pinChunks(question, verified.ids, results).catch((err) => {
+      console.warn("[Rochester RAG] pin search failed:", err?.message || err);
+      return [];
+    });
+    if (extra.length) {
+      pinAdded = extra.length;
+      const documented = extra.map((r) => {
+        const parts = [r.document_parts].flat().join(",").split(",").map((s) => s.trim()).filter(Boolean);
+        return { ...r, verified_for: requestedPart, document_parts: [...new Set([...parts, requestedPart])].join(", ") };
+      });
+      results = [...results.slice(0, 4), ...documented, ...results.slice(4)];
+    }
+  }
   let constantAdded = 0;
   if (scopedBy && verified.ids.length && results.length && process.env.ROCHESTER_FORMULA_CONSTANTS !== "0") {
     const extra = await formulaConstantChunks(results, verified.ids).catch((err) => {
@@ -830,7 +909,7 @@ export async function searchDatasheetRagMilvus(query, topK = 5, options = {}) {
   results = conditioned.rows;
   console.info(
     "[Rochester RAG] milvus retrieve",
-    JSON.stringify({ query: q.slice(0, 160), topK, mpn: mpnKey, mpnFiltered, scopedBy, hits: results.length, headAdded, idAdded, aspectAdded, ratingAdded, constantAdded, tableConditions: conditioned.labelled, ms: Date.now() - t0 })
+    JSON.stringify({ query: q.slice(0, 160), topK, mpn: mpnKey, mpnFiltered, scopedBy, hits: results.length, headAdded, idAdded, aspectAdded, ratingAdded, pinAdded, constantAdded, tableConditions: conditioned.labelled, ms: Date.now() - t0 })
   );
   return {
     query: q,

@@ -1,7 +1,7 @@
 /**
  * Grade runHard20 results against the datasheet ground truth in tests/eval/rochesterHard20.json.
  *
- *   node rochester/scripts/eval/judgeHard20.mjs --run <resultsDir> [--model gpt-4.1]
+ *   node rochester/scripts/eval/judgeHard20.mjs --run <resultsDir> [--model gpt-4.1] [--bank tests/eval/rochesterGorilla100.json]
  *
  * For every turn an LLM judge marks each ground-truth fact correct / partial / missing / wrong
  * and flags trap claims. Judgements are cached in <resultsDir>/judged/<case>.json, so a
@@ -26,7 +26,7 @@ const args = Object.fromEntries(
 );
 const runDir = path.resolve(args.run);
 const model = args.model || "gpt-4.1";
-const bank = JSON.parse(fs.readFileSync(path.join(rochesterRoot, "tests/eval/rochesterHard20.json"), "utf8"));
+const bank = JSON.parse(fs.readFileSync(path.resolve(rochesterRoot, args.bank || "tests/eval/rochesterHard20.json"), "utf8"));
 const apiKey = process.env.OPENAI_API_KEY || process.env.SUPERDEV_API_KEY;
 const judgedDir = path.join(runDir, "judged");
 fs.mkdirSync(judgedDir, { recursive: true });

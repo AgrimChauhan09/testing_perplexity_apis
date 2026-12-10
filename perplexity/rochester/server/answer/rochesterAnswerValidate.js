@@ -175,6 +175,10 @@ export function pruneHollowDatasheetSections(text = "") {
 const COMMERCIAL_GUARANTEE_RE =
   /\b(stock|inventory|availab|deliver|ship|lead[- ]time|price|pricing|cost|quote|allocation|supply|order|in time|on time|warrant)/i;
 
+// A number with an electrical / thermal unit ("12.75 V", "100 mA", "−40 °C", "4.7 kΩ", "150 kHz").
+const ELECTRICAL_VALUE_RE =
+  /[-−+±]?\d+(?:[.,]\d+)?\s*(?:[pnuµμmkKMG]?(?:V|A|W|Ω|ohms?|Hz|F|s)\b|°\s?C|ppm|dB)/;
+
 function mentionsUnsupportedGuarantee(text = "") {
   return (
     /\bguarantee(?:d|s)?\b/i.test(text) &&
@@ -403,6 +407,11 @@ export function validateRochesterAnswer(text = "", options = {}) {
         return sentence;
       }
       if (!COMMERCIAL_GUARANTEE_RE.test(sentence) || /\b(do not|cannot|can't|not|no) guarantee/i.test(sentence)) {
+        return sentence;
+      }
+      // "guaranteed VOH at 100 mA for 15 V supplies" / "delivers 2 A": a datasheet limit with an
+      // electrical value is technical even when "supply" / "deliver" also appear in it.
+      if (ELECTRICAL_VALUE_RE.test(sentence)) {
         return sentence;
       }
       rewrote = true;

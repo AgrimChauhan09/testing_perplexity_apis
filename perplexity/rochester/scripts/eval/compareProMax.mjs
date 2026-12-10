@@ -1,7 +1,7 @@
 /**
  * Pairwise Pro (RAG) vs MAX (Agent API) comparison with an LLM judge (default gpt-4.1).
  *
- *   node rochester/scripts/eval/compareProMax.mjs --pro <proRunDir> --max <maxRunDir> [--cases C21,C22] [--model gpt-4.1]
+ *   node rochester/scripts/eval/compareProMax.mjs --pro <proRunDir> --max <maxRunDir> [--cases C21,C22] [--model gpt-4.1] [--bank tests/eval/rochesterGorilla100.json]
  *
  * For every turn present in both runs the judge reads the question, the datasheet ground-truth
  * facts, the MAX answer and the Pro answer, and returns:
@@ -33,7 +33,7 @@ const proDir = path.resolve(args.pro);
 const maxDir = path.resolve(args.max);
 const model = args.model || "gpt-4.1";
 const wanted = args.cases ? new Set(args.cases.split(",")) : null;
-const bank = JSON.parse(fs.readFileSync(path.join(rochesterRoot, "tests/eval/rochesterHard20.json"), "utf8"));
+const bank = JSON.parse(fs.readFileSync(path.resolve(rochesterRoot, args.bank || "tests/eval/rochesterHard20.json"), "utf8"));
 const apiKey = process.env.OPENAI_API_KEY || process.env.SUPERDEV_API_KEY;
 const cacheDir = path.join(proDir, "compare");
 fs.mkdirSync(cacheDir, { recursive: true });

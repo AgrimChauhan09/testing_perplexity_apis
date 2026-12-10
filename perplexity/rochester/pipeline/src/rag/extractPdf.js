@@ -79,6 +79,160 @@ function summarizePages(pages) {
  * datasheets); the whole table is rendered row-wise ("Flash (Kbytes) | 256")
  * as one paragraph where its first item appears in the stream.
  */
+/**
+ * Reading order for a page whose prose sits in two columns. TI front pages draw the
+ * "Features" (left) and "Description" (right) columns line by line on shared baselines,
+ * and a wide whitespace item bridges the gutter, so both columns were joined into one
+ * line: "– 500-mA RMS, 2-A Peak per H-Bridge in PW includes circuitry to regulate…"
+ * (DRV8833), which lost which package each current belongs to.
+ *
+ * Returns item indices in reading order: everything above the two-column band, then the
+ * left column, then the right column, then everything below. Only prose qualifies: both
+ * sides need many items of mostly letters, no item may straddle the gutter inside the
+ * band, and the band holds no ruled table / Docling region - an unruled spec table
+ * (short numeric cells) never matches. Returns null when the page is not two-column prose.
+ */
+export function twoColumnReadingOrder(items = [], skip = () => false) {
+  if (process.env.RAG_V2_COLUMN_SPLIT === "0") return null;
+  const boxes = [];
+  items.forEach((it, i) => {
+    if (!it || !("str" in it)) return;
+    const s = String(it.str ?? "");
+    const tr = it.transform || [1, 0, 0, 1, 0, 0];
+    boxes.push({ i, x: tr[4], y: tr[5], w: Number(it.width) || 0, s, blank: !s.trim(), skip: skip(i) });
+  });
+  const text = boxes.filter((b) => !b.blank);
+  if (text.length < 40) return null;
+  const right = Math.max(...text.map((b) => b.x + b.w));
+  const left = Math.min(...text.map((b) => b.x));
+  const width = right - left;
+  if (width < 200) return null;
+  const proseStats = (list) => {
+    const chars = list.reduce((n, b) => n + b.s.trim().length, 0);
+    const letters = list.reduce((n, b) => n + (b.s.match(/[A-Za-z]/g) || []).length, 0);
+    return { n: list.length, avg: list.length ? chars / list.length : 0, letterShare: chars ? letters / chars : 0 };
+  };
+  // Try gutter positions crossed by the fewest items first: scanning from 0.40 stopped at a
+  // position inside the left column, where its long bullet lines straddle the "gutter" and
+  // cut the band to a third of the columns (TPS386000-Q1 page 1).
+  const gutters = [];
+  for (let f = 0.4; f <= 0.6001; f += 0.02) {
+    const g = left + width * f;
+    gutters.push({ g, cross: text.filter((b) => b.x < g - 2 && b.x + b.w > g + 2).length });
+  }
+  gutters.sort((a, b) => a.cross - b.cross || Math.abs(a.g - (left + width / 2)) - Math.abs(b.g - (left + width / 2)));
+  const accepted = [];
+  for (const { g } of gutters) {
+    const L = text.filter((b) => b.x + b.w <= g - 2);
+    const R = text.filter((b) => b.x >= g + 2);
+    if (L.length < 15 || R.length < 15) continue;
+    // The band: the tallest stretch of the page, between items that straddle the gutter
+    // (a full-width title above, a schematic below), where both columns hold text.
+    const crossY = text.filter((b) => b.x < g - 2 && b.x + b.w > g + 2).map((b) => b.y);
+    const cuts = [Infinity, ...crossY.sort((a, b) => b - a), -Infinity];
+    let best = null;
+    for (let c = 0; c + 1 < cuts.length; c++) {
+      const hi = cuts[c];
+      const lo = cuts[c + 1];
+      const segL = L.filter((b) => b.y < hi - 1 && b.y > lo + 1);
+      const segR = R.filter((b) => b.y < hi - 1 && b.y > lo + 1);
+      const score = Math.min(segL.length, segR.length);
+      if (!best || score > best.score) best = { score, segL, segR };
+    }
+    const early = (why) => process.env.RAG_V2_COLUMN_DEBUG === "1" && console.error(`[columns] g=${g.toFixed(0)} early-reject ${why}`);
+    if (!best || best.score < 15) { early(`band score ${best?.score} cross=${crossY.length}`); continue; }
+    let top = Math.min(Math.max(...best.segL.map((b) => b.y)), Math.max(...best.segR.map((b) => b.y)));
+    let bottom = Math.max(Math.min(...best.segL.map((b) => b.y)), Math.min(...best.segR.map((b) => b.y)));
+    // A ruled table / figure grid across the gutter at the bottom (or top) of the band ends
+    // the two columns there: the band stops above (below) it instead of being rejected
+    // (TPS62404 page 1: Features | Description over a full-width application circuit).
+    {
+      const spanning = boxes.filter((b) => b.skip && !b.blank && b.y <= top + 1 && b.y >= bottom - 1);
+      if (spanning.some((b) => b.x < g) && spanning.some((b) => b.x + b.w > g)) {
+        const mid = (top + bottom) / 2;
+        const ys = spanning.map((b) => b.y);
+        if (ys.every((y) => y < mid)) bottom = Math.max(...ys) + 2;
+        else if (ys.every((y) => y > mid)) top = Math.min(...ys) - 2;
+      }
+    }
+    if (top - bottom < 120) { early(`band height ${(top - bottom).toFixed(0)}`); continue; }
+    const inBand = (b) => b.y <= top + 1 && b.y >= bottom - 1;
+    const crossing = text.filter((b) => inBand(b) && b.x < g - 2 && b.x + b.w > g + 2);
+    if (crossing.length > 1) { early(`crossing ${crossing.length}`); continue; }
+    // A ruled table / Docling region inside one column keeps its place in that column;
+    // one that spans the gutter means this is not a two-column page.
+    const tableItems = boxes.filter((b) => b.skip && inBand(b) && !b.blank);
+    if (tableItems.length && tableItems.some((b) => b.x < g) && tableItems.some((b) => b.x + b.w > g)) { early("table spans gutter"); continue; }
+    if (process.env.RAG_V2_COLUMN_DEBUG === "1") {
+      console.error(`[columns] g=${g.toFixed(0)} band=${bottom.toFixed(0)}..${top.toFixed(0)} L=${L.filter(inBand).length} R=${R.filter(inBand).length}`);
+    }
+    const lb = L.filter(inBand);
+    const rb = R.filter(inBand);
+    const ls = proseStats(lb);
+    const rs = proseStats(rb);
+    // Prose on both sides: plenty of letters, few purely numeric cells (an unruled spec
+    // table is mostly short numbers).
+    const letters = (list) => list.reduce((n, b) => n + (b.s.match(/[A-Za-z]/g) || []).length, 0);
+    const numericShare = (list) => list.filter((b) => /^[\s\d.,±+–−-]+[a-zA-Zµ°%Ω]{0,3}$/.test(b.s.trim())).length / Math.max(1, list.length);
+    const dbg = (why) => process.env.RAG_V2_COLUMN_DEBUG === "1" && console.error(`[columns]   reject ${why}`);
+    if (ls.n < 15 || rs.n < 15 || letters(lb) < 300 || letters(rb) < 300) { dbg(`prose L=${letters(lb)} R=${letters(rb)}`); continue; }
+    if (ls.letterShare < 0.6 || rs.letterShare < 0.6 || numericShare(lb) > 0.3 || numericShare(rb) > 0.3) { dbg(`share ${ls.letterShare.toFixed(2)}/${rs.letterShare.toFixed(2)} num ${numericShare(lb).toFixed(2)}/${numericShare(rb).toFixed(2)}`); continue; }
+    // An unruled table across the gutter ("LM555CMX | LM555CM | SOIC 8L | Tape & Reel")
+    // also puts text on both sides of one baseline, but in short cells: when shared
+    // baselines carry short text on either side, this is a table row, not two columns.
+    const lineText = (list) => {
+      const m = new Map();
+      for (const b of list) {
+        const k = [...m.keys()].find((y) => Math.abs(y - b.y) <= 2) ?? b.y;
+        m.set(k, `${m.get(k) || ""} ${b.s}`.trim());
+      }
+      return m;
+    };
+    const lLines = lineText(lb);
+    const rLines = lineText(rb);
+    let sharedLines = 0;
+    let shortShared = 0;
+    for (const [y, rt] of rLines) {
+      const ly = [...lLines.keys()].find((k) => Math.abs(k - y) <= 2);
+      if (ly === undefined) continue;
+      sharedLines++;
+      // Numbered section headings side by side ("1 Features" | "3 Description") are prose
+      // page structure, not table cells.
+      const heading = (t) => /^\d{1,2}(?:\.\d+)*\s+[A-Z][A-Za-z ]{2,40}$/.test(t.trim());
+      if (heading(lLines.get(ly)) || heading(rt)) continue;
+      if (Math.min(lLines.get(ly).length, rt.length) < 12) shortShared++;
+    }
+    if (shortShared > 2 && shortShared > sharedLines * 0.2) { dbg(`short shared ${shortShared}/${sharedLines}`); continue; }
+    // Only worth reordering when the content stream really alternates between the columns.
+    const side = new Map([...lb.map((b) => [b.i, "L"]), ...rb.map((b) => [b.i, "R"])]);
+    let switches = 0;
+    let last = "";
+    for (const b of text) {
+      const s = side.get(b.i);
+      if (!s) continue;
+      if (last && s !== last) switches++;
+      last = s;
+    }
+    if (switches < 6) { dbg(`switches ${switches}`); continue; }
+    const above = [];
+    const colL = [];
+    const colR = [];
+    const below = [];
+    const crossSet = new Set(crossing.map((b) => b.i));
+    for (const b of boxes) {
+      if (b.y > top + 1) above.push(b.i);
+      else if (b.y < bottom - 1) below.push(b.i);
+      else if (crossSet.has(b.i) || b.x + b.w / 2 < g) colL.push(b.i);
+      else colR.push(b.i);
+    }
+    accepted.push({ height: top - bottom, order: [...above, ...colL, ...colR, ...below] });
+  }
+  // Every accepted gutter is a valid split; the one covering the tallest band wins (a gutter
+  // inside the left column passes too, on a short band, leaving the rest interleaved).
+  if (!accepted.length) return null;
+  return accepted.sort((a, b) => b.height - a.height)[0].order;
+}
+
 export function pdfjsItemsToText(items = [], options = {}) {
   const lines = [];
   let cur = null;
@@ -129,7 +283,14 @@ export function pdfjsItemsToText(items = [], options = {}) {
     cur = null;
   };
 
-  for (let idx = 0; idx < items.length; idx++) {
+  // Two-column prose (front-page Features | Description) is read column by column.
+  const readingOrder =
+    options.columnSplit === false
+      ? null
+      : twoColumnReadingOrder(items, (i) => (reps.length && repOf[i] >= 0) || (grids.length && gridOf[i] >= 0));
+  if (readingOrder && options.columnStats) options.columnStats.pages = (options.columnStats.pages || 0) + 1;
+  const order = readingOrder || items.map((_, i) => i);
+  for (const idx of order) {
     const item = items[idx];
     if (!item || !("str" in item)) continue;
     const ri = reps.length ? repOf[idx] : -1;

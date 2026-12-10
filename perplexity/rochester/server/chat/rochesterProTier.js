@@ -13,7 +13,7 @@ import {
 } from "../prompts/rochesterPrompt.js";
 import { enrichWithDatasheets, findDocumentDatasheets, withDeadline } from "../shared/datasheetDiscovery.js";
 import { guardUngroundedSpecValues } from "../answer/rochesterSpecGrounding.js";
-import { repairMinTypMaxLabels } from "../answer/rochesterMinTypMaxRepair.js";
+import { findMinTypMaxContradictions, repairMinTypMaxLabels } from "../answer/rochesterMinTypMaxRepair.js";
 import { mapCitationUrlsForBrowser } from "../../../server/datasheetViewRoute.js";
 import {
   fetchRochesterCatalogEvidence,
@@ -313,6 +313,7 @@ import {
 import {
   extractPartCandidates,
   isPartLikeToken,
+  isSecondaryPartMention,
   extractRequestedCatalogPart,
   normalizePartKey,
   sanitizeDisplayMpn,
@@ -496,6 +497,17 @@ async function answerFromConversation({ messages = [], userQuery = "", call }) {
   });
   return String(text || "").trim();
 }
+
+const ANSWER_REVIEW_PROMPT =
+  "Review your answer above against the numbered results and the question, then fix it. Check each point:\n" +
+  "1. Coverage: split the question into every item it asks (each parameter, each condition, each sub-question, yes/no parts, calculations). Every item must be answered; add any that is missing, from the results.\n" +
+  "2. Full rows: for every value you quote from a table, give every limit that row states (min, typ, max) with its condition (supply, temperature, load). Call a Typ-only value typical. If the row has a separate over-temperature limit, give it too.\n" +
+  "3. Right row: the value must come from the asked part's own grade, suffix, rank and package row (see any ASKED PART GRADE / PACKAGE line), and from the row whose conditions match the question. Replace any value taken from another grade, package or condition.\n" +
+  "4. Calculations: recompute every formula from the datasheet values (check each substitution, arithmetic, units and µ/m/k prefixes). A result from a typ input is typical; a worst case uses the guaranteed limit.\n" +
+  "5. Limits and premises: for \"is it OK / within range / can I\" questions, compare the user's value with every limit in the results that applies to that pin or quantity (absolute maximum, recommended operating range, common-mode or input range, full-scale range); the strictest one decides. A register range, ADC full scale or nominal rating does not allow a voltage above the absolute maximum. If the question's premise is wrong, say so first.\n" +
+  "6. Do not add values that are not in the results, and do not remove correct content.\n" +
+  "If nothing needs to change, reply with exactly: OK\n" +
+  "Otherwise reply with the full corrected answer only (same format and source numbers), no notes about the review.";
 
 async function callSynthesisJsonOnce({ synthesisUrl, synthesisApiKey, synthesisModel, payload, timeoutMs = 4_000 }) {
   if (!synthesisUrl || !synthesisApiKey) throw new Error("synthesis model not configured");
@@ -1148,7 +1160,13 @@ export function buildProSynthesisPayload(
       "(8) When the asked variant / ordering code is not a row of a table, say it is not listed and give the listed rows around it; never give another row's value as the asked variant's. " +
       "(9) \"Can it reach / is it guaranteed / is it met\" questions: check every limit in the excerpts before answering yes - an input can never exceed the supply or the absolute-maximum input range (codes above that input are unused, so full scale is not reached); a threshold written as a fraction of a supply (0.7 × VCC) is computed at the asked supply before comparing; a value between the guaranteed min and max thresholds is not guaranteed. " +
       "(10) A tolerance or error band \"over temperature\" uses the row's min / max over the full temperature range, not the 25 °C initial accuracy; a datasheet design formula (a midpoint / average current term, a ballast or offset term) is used exactly as printed, with every term. " +
-      "(11) A parameter split into sub-rows by an operating condition (\"VDD(REG) present / not present\", enabled / disabled, with / without load) takes the sub-row matching the user's scenario - \"main supply off, only the coin cell\" is the \"not present\" row. A table with one column per package (DWW-16 | DW-16 | DBQ-16) is read in the column of the asked part's own package (decoded from its ordering code), never a neighbouring column.\n";
+      "(11) A parameter split into sub-rows by an operating condition (\"VDD(REG) present / not present\", enabled / disabled, with / without load) takes the sub-row matching the user's scenario - \"main supply off, only the coin cell\" is the \"not present\" row. A table with one column per package (DWW-16 | DW-16 | DBQ-16) is read in the column of the asked part's own package (decoded from its ordering code), never a neighbouring column. " +
+      "(12) \"Can I connect / load it with X\" questions: check the pin's source / output impedance, drive limit and any buffering advice in the excerpts; a load comparable to or lower than the stated source impedance causes an error - say so and give the datasheet's remedy, never \"no issue\" without that check. Also give the accuracy the datasheet states for that output. " +
+      "(13) Name a package, pin count or ordering option only as the excerpts spell it; when the asked ordering code's package is not one the excerpts list, say this datasheet does not cover that package instead of guessing its name or data. " +
+      "(14) A value belongs to the asked condition only when its row's own or carried condition (\"[condition carried from row above: …]\") matches every asked number (supply AND load / current AND temperature); a row at another load (ISINK = 5 mA when 50 mA is asked) is not that value - state the condition it is specified at, or say the datasheet gives no value for the asked combination. " +
+      "(15) An \"ASKED PART GRADE\" or \"ASKED PART PACKAGE\" line above the results is decoded from the datasheet and is binding: quote only that grade's / package's columns, rows and thermal data; a TO-92 or A-grade value is never given for a SOT-23 or B-grade part. Only mention pins, address bits or options the asked part's own pin table lists. " +
+      "(16) Work the circuit before quoting a minimum: a current set by the user's components (supply minus output over the series resistor, divider current = VREF / R) is computed and used in power and error results, and the datasheet minimum is only the floor it must stay above. When a result depends on a value that itself depends on the result (RDS(on) at the junction temperature the dissipation produces), use the datasheet value at the resulting temperature and say so. " +
+      "(17) A register code, address or count is computed from the datasheet's LSB, bit layout or page size (value / LSB → integer → hex, two's complement for negatives); never say the datasheet does not give it when the LSB or layout is in the excerpts.\n";
   }
   // Placed after the question, where gpt-4.1-mini weighs it most: the same rule in the
   // system prompt and in the checklist above did not stop "the datasheet does not state
@@ -1586,7 +1604,7 @@ export async function streamProTierAnswer({
       synthesisApiKey,
       synthesisModel,
     });
-    const contextualPart = extractPartCandidates(searchQuery, { max: 1 })[0];
+    let contextualPart = extractPartCandidates(searchQuery, { max: 1 })[0];
     if (
       clientConfig.clientId === "rochester-electronics" &&
       !contextualPart &&
@@ -1607,6 +1625,19 @@ export async function streamProTierAnswer({
       const anchor =
         resolveAuthoritativeListedMpnFromThread(messages, userQuery) || threadUserParts.at(-1);
       if (anchor) searchQuery = buildPartSearchQuery(userQuery, anchor);
+      // The rewriter shortened the user's ordering code to its family ("TL431" for
+      // TL431AIDBZR,215): the follow-up then read other makers' TL431 sheets. Keep the
+      // user's own part when the rewrite is a prefix of it.
+      const anchorKey = normalizePartKey(anchor || "");
+      const shortKey = normalizePartKey(contextualPart);
+      if (anchor && shortKey.length >= 3 && anchorKey.startsWith(shortKey)) contextualPart = anchor;
+    }
+    if (contextualPart && isSecondaryPartMention(userQuery, contextualPart)) {
+      const subject = resolveCompanyTopicFromMessages(messages);
+      if (subject && normalizePartKey(subject) !== normalizePartKey(contextualPart)) {
+        contextualPart = subject;
+        searchQuery = buildPartSearchQuery(userQuery, subject);
+      }
     }
     if (contextualPart && !isRochesterPriorAnswerRecallTurn(userQuery)) {
       const commerceFollowUp =
@@ -1681,9 +1712,16 @@ export async function streamProTierAnswer({
         searchQuery = buildPartSearchQuery(userQuery, topicHint);
       }
     }
-    const requestedPart = isRochesterPriorAnswerRecallTurn(userQuery)
+    let requestedPart = isRochesterPriorAnswerRecallTurn(userQuery)
       ? ""
       : extractRequestedCatalogPart(userQuery);
+    if (requestedPart && isSecondaryPartMention(userQuery, requestedPart)) {
+      const subject = resolveCompanyTopicFromMessages(messages);
+      if (subject && normalizePartKey(subject) !== normalizePartKey(requestedPart)) {
+        requestedPart = "";
+        topicHint = sanitizeDisplayMpn(subject) || subject;
+      }
+    }
     let activePart = requestedPart || topicHint;
     if (!activePart && isManufacturerBrandConfirmFollowUp(userQuery)) {
       activePart =
@@ -3383,7 +3421,37 @@ export async function streamProTierAnswer({
           userQuery,
         })
       : "";
-  const searchBlock = [memoryBlock, "", appendRagNumericHint(
+  // The asked ordering code's package, decoded from the evidence's orderable-device table,
+  // so per-package ratings (PW vs PWP) are not mixed up (see orderablePackageNote).
+  let packageNote = "";
+  if (isRochester && topicHint) {
+    try {
+      const { orderablePackageNote, gradeSiblingNote } = await import("../rag/rochesterTableConditions.js");
+      const evidenceText = evidence.map((r) => r?.snippet || r?.content || r?.text || "").join("\n");
+      packageNote = [orderablePackageNote(topicHint, evidenceText), gradeSiblingNote(topicHint, evidenceText)]
+        .filter(Boolean)
+        .join("\n");
+      // The catalogue maker vs the publisher of the datasheet the answer will quote.
+      const { datasheetPublisherNote } = await import("../answer/rochesterDatasheetPublisher.js");
+      const partKey = normalizePartKey(topicHint);
+      const catalogueRow = evidence.find(
+        (r) => (r?.sourceType === "catalog" || r?.officialCatalogRecord) && normalizePartKey(String(r?.title || "").split("|")[0]) === partKey
+      );
+      const catalogueMaker = String(catalogueRow?.manufacturer || String(catalogueRow?.title || "").split("|")[1] || "").trim();
+      const sheetText = evidence
+        .filter((r) => r?.officialTechnicalPdf || r?.sourceType === "datasheet")
+        .map((r) => `${r?.url || r?.link || ""}\n${r?.snippet || r?.content || r?.text || ""}`)
+        .join("\n");
+      const identityNote = datasheetPublisherNote(topicHint, catalogueMaker, sheetText);
+      if (identityNote) {
+        packageNote = [identityNote, packageNote].filter(Boolean).join("\n");
+        console.info("[Rochester datasheet identity] " + JSON.stringify({ part: topicHint, catalogueMaker }));
+      }
+    } catch {
+      packageNote = "";
+    }
+  }
+  const searchBlock = [memoryBlock, packageNote, "", appendRagNumericHint(
     formatSearchResultsBlock(evidence, {
       maxSnippetChars: snippetCap,
       clientConfig,
@@ -3395,6 +3463,8 @@ export async function streamProTierAnswer({
   let lastParsedPayload = null;
   let relatedQuestionsFromStream = [];
   let isStream = false;
+  // The writer's final request, for the correction / review passes after the stream.
+  let finalSynthPayload = null;
   // A recommendation turn gets the server verdict prepended after synthesis: hold it too.
   const holdClientStreamUntilFinalize = isRochester || false || false || false || false;
 
@@ -3493,6 +3563,7 @@ export async function streamProTierAnswer({
         : maxOut;
     synthPayload.max_tokens = Math.max(synthPayload.max_tokens || 4096, cap);
   }
+  finalSynthPayload = synthPayload;
 
   if (isRochesterPipelineDebug() && isRochester) {
     logRochesterPipeline("OPENROUTER_REQUEST", summarizeOpenRouterPayload(synthPayload, {
@@ -3790,6 +3861,82 @@ export async function streamProTierAnswer({
           accumulatedText = relabelled.text;
           validated.issues = [...(validated.issues || []), "min_typ_max_relabelled"];
           console.info("[Rochester min/typ/max repair] " + JSON.stringify({ runs: relabelled.repaired }));
+        }
+      }
+      // A single value under the wrong label ("typical 30 ppm/mA" for a row [Typ 20, Max 30])
+      // also feeds the calculations after it: one correction pass rewrites the value and
+      // everything computed from it. Only runs when a contradiction is found.
+      const contradictions = findMinTypMaxContradictions(
+        accumulatedText,
+        (searchResults || []).map((r) => `${r?.snippet || ""}\n${r?.text || ""}`)
+      );
+      if (contradictions.length && process.env.ROCHESTER_MINTYPMAX_CORRECT !== "0") {
+        const name = { min: "minimum", typ: "typical", max: "maximum" };
+        const list = contradictions
+          .map((c) => {
+            const row = ["min", "typ", "max"].map((l) => `${name[l]} ${c.row[l] || "—"}`).join(", ");
+            return `- "${c.line}": the answer gives ${c.value} as the ${name[c.label]} value, but the datasheet row is [${row}], so the ${name[c.label]} value is ${c.correct}.`;
+          })
+          .join("\n");
+        try {
+          const corrected = await callSynthesisJsonOnce({
+            synthesisUrl,
+            synthesisApiKey,
+            synthesisModel: finalSynthPayload?.model,
+            timeoutMs: 30_000,
+            payload: {
+              temperature: 0,
+              max_tokens: 4096,
+              messages: [
+                {
+                  role: "system",
+                  content:
+                    "You correct a datasheet answer. Fix ONLY the listed min/typ/max values and every calculation, result and summary line that used them (recompute those numbers). Keep every other word, number, heading, link and the markdown format exactly as they are. Return the full corrected answer and nothing else.",
+                },
+                { role: "user", content: `Corrections:\n${list}\n\nAnswer:\n${accumulatedText}` },
+              ],
+            },
+          });
+          const fixed = String(corrected || "").trim();
+          if (fixed.length >= accumulatedText.length * 0.6 && fixed.length <= accumulatedText.length * 1.5) {
+            accumulatedText = fixed;
+            validated.issues = [...(validated.issues || []), "min_typ_max_corrected"];
+          }
+          console.info("[Rochester min/typ/max correction] " + JSON.stringify({ found: contradictions.length, applied: accumulatedText === fixed }));
+        } catch (err) {
+          console.warn("[Rochester min/typ/max correction] failed: " + (err?.message || err));
+        }
+      }
+      // Review pass: most remaining datasheet misses had the value in the evidence - a
+      // sub-question or one limit of the row left out, another grade's / package's row
+      // quoted, or a calculation mis-computed. The writer re-reads its draft against the
+      // same evidence once; it returns OK or the full corrected answer.
+      if (process.env.ROCHESTER_ANSWER_REVIEW !== "0" && Array.isArray(finalSynthPayload?.messages) && accumulatedText.trim()) {
+        try {
+          const reviewed = await callSynthesisJsonOnce({
+            synthesisUrl,
+            synthesisApiKey,
+            synthesisModel: finalSynthPayload?.model,
+            timeoutMs: 45_000,
+            payload: {
+              temperature: 0,
+              max_tokens: 4096,
+              messages: [
+                ...finalSynthPayload.messages,
+                { role: "assistant", content: accumulatedText },
+                { role: "user", content: ANSWER_REVIEW_PROMPT },
+              ],
+            },
+          });
+          const out = String(reviewed || "").trim();
+          const ok = /^ok\b[.!]?$/i.test(out) || /^ok\s*$/i.test(out.split("\n")[0]) && out.length < 40;
+          if (!ok && out.length >= accumulatedText.length * 0.7 && out.length <= accumulatedText.length * 2) {
+            accumulatedText = out;
+            validated.issues = [...(validated.issues || []), "answer_reviewed"];
+          }
+          console.info("[Rochester answer review] " + JSON.stringify({ changed: !ok, applied: accumulatedText === out }));
+        } catch (err) {
+          console.warn("[Rochester answer review] failed: " + (err?.message || err));
         }
       }
     }

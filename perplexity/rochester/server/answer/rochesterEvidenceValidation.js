@@ -120,11 +120,21 @@ export function detectUnsupportedRelationshipClaims(text = "", results = []) {
 }
 
 /** Soften unsupported relationship claims in post-processing. */
+// Only a line that relates parts / devices is a relationship claim: "= same as typical max =
+// 0.6 mV" is arithmetic and got "(compatibility must be verified …)" spliced into it.
+const RELATIONSHIP_SUBJECT_RE = /\b(?:parts?|devices?|chips?|ics?|replacements?|alternatives?|substitutes?|footprints?|pinouts?|packages?|sockets?|second[- ]source|cross[- ]reference)\b/i;
 export function softenUnsupportedRelationshipClaims(text = "") {
-  return String(text || "").replace(
-    UNSUPPORTED_COMPARE_RE,
-    (m) => `${m} (compatibility must be verified from official documentation)`
-  );
+  return String(text || "")
+    .split("\n")
+    .map((line) => {
+      if (!UNSUPPORTED_COMPARE_RE.test(line)) return line;
+      if (!extractPartCandidates(line, { max: 1 }).length && !RELATIONSHIP_SUBJECT_RE.test(line)) return line;
+      return line.replace(
+        UNSUPPORTED_COMPARE_RE,
+        (m) => `${m} (compatibility must be verified from official documentation)`
+      );
+    })
+    .join("\n");
 }
 
 /**

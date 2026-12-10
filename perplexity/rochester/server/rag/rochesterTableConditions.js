@@ -601,3 +601,214 @@ export function withContinuationLabel(text = "", label = "") {
   lines[i] = `${label} (continued from the row before)${lines[i].replace(/^\s*/, " ")}`;
   return lines.join("\n");
 }
+
+// Supply / temperature keys a sub-row silently inherits from the row above it.
+const CARRIED_KEY_RE = /^(?:V(?:CC|DD|S|IN|DRIVE|\+)|AVCC|DVDD|T[AJ])$/i;
+const ASSIGN_RE = /\b([A-Z][A-Za-z0-9+]*(?:\([A-Za-z0-9]+\))?)\s*=\s*([-−+±]?\d[\d.,]*\s*[a-zA-Zµμ°]*)/g;
+const assignments = (cell = "") => [...String(cell).matchAll(ASSIGN_RE)].map((m) => ({ key: m[1].replace(/[()]/g, ""), text: m[0].trim() }));
+
+/**
+ * A spec-table sub-row often prints only the condition that changed:
+ *   Low Output Voltage | VOL | VCC = 15V ISINK = 10mA | … | 0.25 | V
+ *   Low Output Voltage | VOL | ISINK = 50mA           | … | 0.75 | V   ← still VCC = 15 V
+ *    |  | VCC = 5V ISINK = 5mA                         | … | 0.35 | V
+ * The writer read the 50 mA row as a 5 V value (NE555 VOL). When a row of the same
+ * parameter drops a supply / temperature key that the row above stated, append
+ * "[condition carried from row above: VCC = 15V]" so the row is self-contained.
+ */
+export function carryRowConditions(text = "") {
+  const lines = String(text || "").split("\n");
+  let prev = null;
+  const out = lines.map((line) => {
+    if (!line.includes("|")) {
+      prev = null;
+      return line;
+    }
+    const cells = splitCells(line);
+    const col = cells.findIndex((c) => assignments(c).length);
+    if (col < 0) {
+      prev = null;
+      return line;
+    }
+    const own = assignments(cells[col]);
+    const param = cells.slice(0, col).find((c) => c) || "";
+    let result = line;
+    if (prev && prev.col === col && (!param || param === prev.param)) {
+      const ownKeys = new Set(own.map((a) => a.key.toUpperCase()));
+      const missing = prev.carried.filter((a) => !ownKeys.has(a.key.toUpperCase()));
+      if (missing.length) result = `${line} [condition carried from row above: ${missing.map((a) => a.text).join(", ")}]`;
+      const keep = [...own, ...missing].filter((a) => CARRIED_KEY_RE.test(a.key));
+      prev = { col, param: param || prev.param, carried: keep };
+      return result;
+    }
+    prev = { col, param, carried: own.filter((a) => CARRIED_KEY_RE.test(a.key)) };
+    return result;
+  });
+  return out.join("\n");
+}
+
+const NUMBER_CELL_RE = /^[-−+±]?\d[\d.,]*%?$/;
+const hasNumberCell = (cells) => cells.some((c) => NUMBER_CELL_RE.test(c.replace(/\s+/g, "")));
+// Wider than CARRIED_KEY_RE: input / common-mode pins ("VIN+ = 0 V") and en-dash ranges ("TA = –40°C").
+const DEFAULT_KEY_RE = /^(?:V(?:CC|DD|S|IN[+-]?|CM|DRIVE|IO|\+)|AVCC|DVDD|T[AJ])$/i;
+const DEFAULT_ASSIGN_RE = /\b([A-Z][A-Za-z0-9+-]*?(?:\([A-Za-z0-9]+\))?)\s*=\s*([-−–+±]?\d[\d.,]*\s*[a-zA-Zµμ°]*(?:\s*to\s*[-−–+]?\d[\d.,]*\s*°?C)?)/g;
+const carriedKeys = (cells) =>
+  cells
+    .flatMap((c) => [...String(c).matchAll(DEFAULT_ASSIGN_RE)].map((m) => ({ key: m[1].replace(/[()]/g, ""), text: m[0].trim() })))
+    .filter((a) => DEFAULT_KEY_RE.test(a.key));
+const rowParam = (cells) => cells.find((c) => c && !NUMBER_CELL_RE.test(c.replace(/\s+/g, ""))) || "";
+
+/**
+ * A parameter printed as two rows, one with a condition and one without:
+ *   V  | Offset voltage, RTI | | VIN+ = 0 V | | ±25  | ±150 | μV
+ *   OS | ±100 | ±500 | μV                                   ← table default (VIN+ = 12 V)
+ *   ISD | Shutdown current | EN=Low | | | 1.5 | 25 | μA      ← table default (full TJ range)
+ *       |  |  | TA = -40°C to +85°C | | 1.5 | 4
+ * The row without a condition is specified at the table's default conditions ("unless
+ * otherwise noted"), not at its neighbour's. The writer read the ±150 µV row for a 12 V rail
+ * (INA180) and the 25 µA row for −40…85 °C (TPS62130). Mark such rows. Rows that state some
+ * condition of their own are left to carryRowConditions.
+ */
+export function markDefaultConditionRows(text = "", tableCondition = "") {
+  const defaults = String(tableCondition || "").replace(/\s+/g, " ").replace(/\s*\(?unless otherwise noted\)?\.?\s*$/i, "").trim().slice(0, 200);
+  const lines = String(text || "").split("\n");
+  const info = lines.map((line) => {
+    if (!line.includes("|")) return null;
+    const cells = splitCells(line);
+    const keys = carriedKeys(cells);
+    return { cells, keys, any: keys.length > 0 || cells.some((c) => assignments(c).length), num: hasNumberCell(cells) };
+  });
+  return lines
+    .map((line, i) => {
+      const me = info[i];
+      if (!me || me.any || !me.num || /\[(?:condition carried|row states no condition)/.test(line)) return line;
+      const param = rowParam(me.cells);
+      for (const j of [i - 1, i + 1]) {
+        const nb = info[j];
+        if (!nb || !nb.keys.length || !nb.num) continue;
+        const nbParam = rowParam(nb.cells);
+        // Same parameter: the row has no name, a short symbol fragment ("OS"), or the neighbour has none.
+        const same = !param || param.length <= 4 || !nbParam || nbParam === param;
+        if (!same) continue;
+        const shown = nb.keys.map((a) => a.text).join(", ");
+        const at = defaults ? `the table conditions apply (${defaults})` : "the table's default conditions apply";
+        return `${line} [row states no condition of its own: ${at}, not ${shown} of the adjacent row]`;
+      }
+      return line;
+    })
+    .join("\n");
+}
+
+/**
+ * The asked ordering code's package, read from a package-option / orderable-device table row
+ * in the evidence ("DRV8833PW | ACTIVE | TSSOP | PW | 16 | …"). The writer gave a DRV8833PW
+ * the 1.5 A rating the datasheet states only for the PWP / RTY packages. Returns a note that
+ * names the asked package and the other package codes on the same table, or "".
+ */
+export function orderablePackageNote(part = "", evidenceText = "") {
+  const mpn = String(part || "").trim();
+  if (!mpn || mpn.length < 4) return "";
+  const esc = mpn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const lines = String(evidenceText || "").split("\n");
+  const rowRe = new RegExp(`^\\s*${esc}(?:\\s*\\(\\d\\))?\\s*\\|`, "i");
+  const row = lines.find((l) => rowRe.test(l));
+  if (!row) return "";
+  const PKG_TYPE_RE =
+    /^(?:[A-Z]*(?:SOIC|SOP|SSOP|TSSOP|HTSSOP|MSOP|QFN|VQFN|WQFN|DFN|SON|WSON|VSON|PDIP|DIP|SOT-?\d*|TO-?\d+\w*|BGA|LGA|LQFP|TQFP|QFP|PLCC|DPAK|D2PAK|SC-?\d+|CDIP|CFP|LCCC|CSP|WCSP|DSBGA))$/i;
+  // "TSSOP | PW | 16": package type, then the vendor package code, then the pin count.
+  const packageOf = (rowCells) => {
+    const i = rowCells.findIndex((c, k) => k > 0 && PKG_TYPE_RE.test(c));
+    if (i < 0) return null;
+    return {
+      type: rowCells[i],
+      code: /^[A-Z]{1,4}$/.test(rowCells[i + 1] || "") ? rowCells[i + 1] : "",
+      pins: /^\d{1,3}$/.test(rowCells[i + 2] || "") ? rowCells[i + 2] : "",
+    };
+  };
+  const own = packageOf(row.split("|").map((c) => c.trim()));
+  if (!own) return "";
+  const { type: pkgType, code: drawing, pins } = own;
+  const others = new Set();
+  if (drawing) {
+    const stem = mpn.slice(0, 4).toUpperCase();
+    for (const l of lines) {
+      if (l === row || !l.includes("|")) continue;
+      const c = l.split("|").map((x) => x.trim());
+      if (c[0].slice(0, 4).toUpperCase() !== stem) continue;
+      const p = packageOf(c);
+      if (p?.code && p.code !== drawing) others.add(p.code);
+    }
+  }
+  const pkg = `${pkgType}${drawing ? ` (package code ${drawing})` : ""}${pins ? `, ${pins} pins` : ""}`;
+  const otherNote = others.size
+    ? ` Ratings, currents or thermal values the datasheet labels for the other package codes (${[...others].join(", ")}) do NOT apply to ${mpn}; use the figure stated for ${drawing}${drawing ? "" : " this package"}.`
+    : ` When the datasheet states different ratings per package, use only the figure for ${drawing || pkgType}.`;
+  return `ASKED PART PACKAGE (from the datasheet's orderable-device table): ${mpn} = ${pkg}.${otherNote}`;
+}
+
+/**
+ * Grade / suffix siblings in the evidence: datasheets that cover several grades print
+ * them as column groups ("PARAMETER | INA219A | INA219B") or row labels ("TMP117M |
+ * 0°C to 70 °C"). Names the sibling labels that apply to the asked part and those that
+ * do not, so the writer does not quote the A-grade column for a B-grade part.
+ */
+export function gradeSiblingNote(part = "", evidenceText = "") {
+  const mpn = String(part || "").trim().toUpperCase();
+  const stem = (mpn.match(/^[A-Z]{1,5}\d{2,5}/) || [])[0];
+  if (!stem || stem.length < 4) return "";
+  // The stem is letters + digits only: no regex metacharacters to escape.
+  const labelRe = new RegExp(`(?<![A-Z0-9])${stem}[A-Z]{1,2}\\d?(?:-Q1)?(?![A-Z0-9])`, "g");
+  const labels = new Set();
+  for (const line of String(evidenceText || "").split("\n")) {
+    if (!line.includes("|")) continue;
+    // Orderable / package tables list ordering codes, not grades.
+    if (/\b(?:SOIC|SOP|SSOP|TSSOP|MSOP|PDIP|DIP|QFN|SON|SOT|TUBE|REEL|ACTIVE|OBSOLETE|NRND|NIPDAU)\b/i.test(line)) continue;
+    const found = [...new Set((line.toUpperCase().match(labelRe) || []))];
+    // A grade column header names two grades; a grade row carries a condition or spec.
+    if (found.length < 2 && !/\b(?:PARAMETER|TEST CONDITIONS?)\b|°\s?C|\d\s*(?:[pnuµμmk]?[VAW]|%|ppm)\b/i.test(line)) continue;
+    // A grade label is a short cell of its own: a header group or the first cells of a row.
+    const cells = line.split("|").map((c) => c.trim().toUpperCase());
+    for (const f of found) if (cells.includes(f)) labels.add(f);
+  }
+  if (!labels.size) return "";
+  // "REF5025A-Q1" names REF5025AQDRQ1: the grade before -Q1, the Q1 at the end.
+  const isMine = (l) => (l.endsWith("-Q1") ? mpn.startsWith(l.slice(0, -3)) && /Q1$/.test(mpn) : mpn.startsWith(l));
+  const mine = [...labels].filter(isMine).sort((a, b) => b.length - a.length)[0] || "";
+  const others = [...labels].filter((l) => l !== mine && !(mine && mine.startsWith(l)));
+  if (!others.length) return "";
+  if (mine) {
+    return `ASKED PART GRADE: ${part} is the ${mine} grade. In tables that give separate columns or rows for ${[mine, ...others].join(" / ")}, quote ONLY the ${mine} values; the ${others.join(" / ")} values belong to a different grade and must not be given for ${part}.`;
+  }
+  return `ASKED PART GRADE: ${part} is none of ${others.join(" / ")}: rows or columns labelled with those grade names do NOT apply to ${part}; use the unlabelled / base rows.`;
+}
+
+/**
+ * Before labelTableColumns: a header word printed 2-4 times in one cell
+ * ("Min.Min.Min.Min.", overlaid text layers in some vendor PDFs) is collapsed, so the
+ * columns can be named.
+ */
+export function collapseRepeatedHeaderWords(text = "") {
+  return String(text || "")
+    .split("\n")
+    .map((line) =>
+      line.includes("|") ? line.replace(/(?<![A-Za-z])((?=[A-Za-z.()]{0,15}[a-z.])[A-Za-z][A-Za-z.()]{2,14}?)\1{1,3}(?![a-z])/g, "$1") : line
+    )
+    .join("\n");
+}
+
+/**
+ * After labelTableColumns: a labelled row whose Min is above its own Typ (VOH "Min 12.75,
+ * Typ 12.5") carries a cell pulled from the row below; flag it so the writer does not
+ * quote it as that row's guaranteed minimum.
+ */
+export function flagMinAboveTyp(text = "") {
+  return String(text || "")
+    .split("\n")
+    .map((line) => {
+      const m = line.match(/\[Min (-?\d+(?:\.\d+)?), Typ (-?\d+(?:\.\d+)?)(?:, Max [^\]]*?)?\s*([A-Za-zµΩ°%]{0,4})\]/);
+      if (!m || Number(m[2]) <= 0 || Number(m[1]) <= Number(m[2])) return line;
+      return `${line} [extraction check: Min ${m[1]} is above the typical ${m[2]} - a cell misplaced from another row; this row has no readable minimum]`;
+    })
+    .join("\n");
+}
+
