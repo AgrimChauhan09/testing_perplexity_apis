@@ -28,3 +28,5 @@ server/data/*
 datasheets_rest/
 docs/
 test/
+# Gorilla/MAX eval run outputs (local cache only)
+rochester/tests/eval/maxCache/
