@@ -1,0 +1,153 @@
+{
+ "0": {
+  "key": "832edef867bc3057629e732165013625485985a9",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states that the VIO pin allows logic-level shifting from 3.0 V to 5.5 V (with VCC at 4.5–5.5 V), enabling direct interfacing with 3.3 V logic. This matches the datasheet's description for 'V' suffix devices."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives the correct TXD/STB input thresholds for VIO = 3.3 V: VIH = 0.7 × 3.3 V = 2.31 V, VIL = 0.3 × 3.3 V = 0.99 V. These are the correct values and conditions for the V-suffix device."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer states that CANH and CANL have an absolute maximum voltage range of −70 V to +70 V relative to ground, which matches the datasheet for the H-suffix device."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "d05703af0b79ea4c4c8c6554df0c29d042013322",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives 40 mA typ, 70 mA max for dominant with 60 Ω, matching the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives 1.5 mA typ, 2.5 mA max for recessive, matching the datasheet. It notes the test condition is 50 Ω, which is transparent and accurate."
+    },
+    {
+     "i": 2,
+     "status": "missing",
+     "note": "The answer does not mention the 50 Ω high-load dominant case (45/80 mA), but this is not required for the 60 Ω question."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "acb958dadc9907a8f62a3dca3f5b2ae807396cc3",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "Answer gives 0.5 µA typ, 5 µA max for ICC standby, and correctly notes VCC is not needed in standby for V-suffix devices."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "Answer gives 12 µA typ, 17 µA max for IIO standby, matching datasheet values."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "a520d8934490aeea8570a8e4fa5e1fa3fb32850c",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "States 'dominant CANH − CANL voltage is 1.5 V to 3.0 V' for 60 Ω, matching datasheet's 1.5 V to 3 V for 50 Ω ≤ RL ≤ 65 Ω."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States '2.75 V to 4.5 V for CANH' and '0.5 V to 2.25 V for CANL', matching datasheet values for dominant state."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "States 'recessive bus as biased to VCC/2', '2 V to 3 V for each line, typical 0.5 × VCC', and 'recessive CANH − CANL limit of −120 mV to +12 mV at 60 Ω', matching datasheet. Also notes test conditions and limitations for VIO."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "771525898e21ec3eb7ea0ddb47a481090948302d",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "Answer correctly identifies the SOIC (D) package RθJA as 105.8 °C/W, and distinguishes it from the VSON value."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "Answer calculates TJ ≈ 146.2 °C using the correct formula and values, and notes this is below the 150 °C absolute maximum."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "Answer states thermal shutdown at 170 °C with 5 °C hysteresis, and computes the margin from the calculated TJ."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "5": {
+  "key": "d17aa7d49a7b0379c8c9e1b61a73969d80c4d1b2",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives the falling VCC undervoltage threshold as 4.0 V typ, 3.8 V min, 4.25 V max, matching the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives the rising VCC undervoltage threshold as 4.2 V typ, 4.4 V max, and notes 200 mV hysteresis as typical, matching the datasheet."
+    },
+    {
+     "i": 2,
+     "status": "partial",
+     "note": "The answer mentions VIO undervoltage and its effect (protection mode), but does not specify the 1.3 V to 2.75 V range for VIO undervoltage threshold."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ }
+}

@@ -1,0 +1,168 @@
+{
+ "0": {
+  "key": "a3d3a42128d2d005b5a6e2d657af4cf4dd52dbe1",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "partial",
+     "note": "Answer gives 3.6 A min (should be 4.2 A min) at 25°C and 3.4 A min (should be 3.5 A min) over temp; max values are correct. Typ value at 25°C is 4.5 A (should be 5.6 A). The answer's numbers are from the 'All Output Versions' table, not the '5V Version' table, so the answer is close but not exact for the 5V version."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "Answer correctly explains that 2.5 A load plus ripple must stay below the minimum current limit, and gives the correct calculation for ripple margin (ripple < 1.8 A p-p for 0.9 A margin, which matches the fact)."
+    },
+    {
+     "i": 2,
+     "status": "partial",
+     "note": "Answer gives 127–173 kHz at 25°C (should be 135–165 kHz), and 110–173 kHz over temp (should be 120–180 kHz). Typ value is correct (150 kHz). The ranges are slightly off, likely from the 'All Output Versions' table, not the '5V Version' table."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "514fe0330819b8b7e9a1388f096741d733726741",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "partial",
+     "note": "Answer gives 1.16 V (from TI datasheet) for Vsat at 3 A, while the fact expects 1.5 V typ (1.8 V max at 25°C, 2.0 V over temp). The answer uses the correct test condition (3 A), but the value is lower than the typical in the fact list, reflecting a difference between the TI and ON datasheets. The answer does note the test current and temperature."
+    },
+    {
+     "i": 1,
+     "status": "partial",
+     "note": "Answer calculates switch loss as (0.208)(2.5)(1.16) = 0.60 W, using the datasheet's 1.16 V value and the correct duty cycle and current. The fact expects 0.78 W typ (using 1.5 V), so the answer is correct for the datasheet it cites, but not for the ON values in the fact. The calculation method is correct."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "Answer gives quiescent current as 5 mA × 24 V = 0.12 W, matching the fact's 0.12 W (for typical). It also notes the max value (10 mA) in the fact, but only calculates typical."
+    },
+    {
+     "i": 3,
+     "status": "partial",
+     "note": "Answer uses TI datasheet's board-specific RθJA values (50, 30, 20 °C/W), not the 70 °C/W in the fact. It calculates TJ = 50 + 0.72 × 50 = 86 °C for the 50 °C/W board, which is lower than the fact's 113 °C (using 70 °C/W and 0.9 W). The answer is correct for the TI datasheet's board examples, but does not address the 70 °C/W value directly."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "b0b58cb3a256a2f7289bf9024870088fa4d20830",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states that high (ON/OFF pin > threshold) turns the regulator off, and low or open turns it on. It also notes that open = ON, matching the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "partial",
+     "note": "The answer gives the datasheet's guaranteed ON/OFF thresholds as 0.6 V max for ON and 2.0 V min for OFF over temperature, but the ground truth is 0.8/1.0 V for VIL and 2.2/2.4 V for VIH. The answer's values are from the 'all output versions' table, which is less strict than the 5 V version's specific table. It does mention the 3.3 V logic is compatible, but the exact guaranteed VIH (2.2/2.4 V) is not explicitly stated."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer gives standby current at 40 V input as 80 µA typ, 200 µA max at 25°C, and 250 µA max over temperature, matching the datasheet."
+    },
+    {
+     "i": 3,
+     "status": "missing",
+     "note": "The ON/OFF input current (15 µA typ, 30 µA max at 5 V) is not stated in the answer."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "f1cdd4630240dc70ee0467111f0a4362852e01ab",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "wrong",
+     "note": "The answer refers to a TI LM2596 datasheet with a fixed 5.0 V table, but the indexed onsemi LM2596 datasheet only covers the adjustable version and does not have a separate fixed 5.0 V table."
+    },
+    {
+     "i": 1,
+     "status": "missing",
+     "note": "The answer does not mention the front page's guaranteed 4% output tolerance over specified input and load."
+    },
+    {
+     "i": 2,
+     "status": "partial",
+     "note": "The answer does not mention the feedback voltage values (1.193-1.267 V at 25 °C and 1.18-1.28 V over temperature) from the electrical table, which are relevant for the adjustable version and the test circuit for Vout = 5 V."
+    }
+   ],
+   "trap": true,
+   "trap_note": "The answer invents a 4.8-5.2 V fixed-version table row, which is a listed trap.",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "22f53e89e9ed882161739e00572f899b6734c917",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "partial",
+     "note": "The answer correctly states that the switching frequency drops during a short/overload and that the datasheet does not specify the exact frequency for a short. However, it does not mention the specific value of 'about 30 kHz' or the minimum duty cycle dropping from 5% to ~2% as in the fact. It does mention that the reduction depends on overload severity, which is accurate, but omits the specific numbers."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer explicitly states not to use a 1N5400, citing the datasheet's warning that it is too slow, and recommends a Schottky diode or fast-recovery type, matching the fact."
+    },
+    {
+     "i": 2,
+     "status": "partial",
+     "note": "The answer gives the selection rule as 'at least 1.3 × maximum load current' (3.25 A for 2.5 A load), while the fact says 1.2 ×. The datasheet (TI) actually uses 1.3 × in its example, so the answer is correct for the TI datasheet, but does not mention the 1.2 × figure. The answer also discusses the need to check against the current limit for continuous short, which is extra detail."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "5": {
+  "key": "45cac8ff49f9617af63d1a31656c9d46b2e05998",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "partial",
+     "note": "The answer gives both the datasheet's general guideline (Irms ≥ Iout/2 = 1.25 A RMS) and the idealized calculation (1.02 A RMS for this duty cycle), but does not explicitly state the datasheet's formula Irms > 1.2 × d × ILoad. The calculated value is close (0.63 A), but the answer's lowest value is 1.02 A. The answer does not mention the 1.2×d×Iload formula or the 0.63 A figure, so the specific datasheet minimum is missing, but the answer is conservative and covers the datasheet's more general guidance."
+    },
+    {
+     "i": 1,
+     "status": "partial",
+     "note": "The answer states that too low ESR can cause instability and that there is a lower ESR limit, but does not give the specific ~0.05 Ω value or a numerical lower bound. It refers to datasheet tables and recommends checking the actual capacitor's ESR, but does not state the ~0.05 Ω figure."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer correctly states that electrolytics are not recommended below -25 °C, that ESR increases by ~3× at -25 °C and ~10× at -40 °C, and that solid tantalum is recommended for -40 °C operation, matching the datasheet's guidance."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ }
+}

@@ -1,0 +1,230 @@
+{
+ "id": "G16",
+ "part": "UC3844N",
+ "mode": "max",
+ "turns": [
+  {
+   "turn": 0,
+   "q": "In a flyback using UC3844N with a 0.33 Ω current-sense resistor, what is the maximum peak switch current (typical and worst-case range)? What maximum duty cycle can this controller reach and why?",
+   "answer": "For **UC3844N**, the calculated maximum peak switch-current limit is **3.03 A typical**, with a **2.73 A to 3.33 A threshold range**, assuming an exact 0.33 Ω sense resistor.\n\nThe TI *UCx84x Current-Mode PWM Controllers* datasheet specifies a maximum current-sense input signal of 0.9 V minimum, 1.0 V typical and 1.1 V maximum, at \\(V_{\\text{COMP}}=5\\text{ V}\\). Using \\(I_{\\text{peak}}=V_{\\text{ISENSE}}/R_{\\text{sense}}\\):\n\n- **Typical:** \\(1.0/0.33 = 3.03\\text{ A}\\)\n- **Threshold range:** \\(0.9/0.33\\) to \\(1.1/0.33 = 2.73\\text{ A to }3.33\\text{ A}\\)\n\nThis is the comparator threshold range, not a guaranteed bound on the actual current peak. Resistor tolerance, sensing circuitry and turn-off delay can change the peak.\n\nThe controller can reach **50% maximum duty cycle**; the datasheet gives **48% typical** and **47% minimum** for the *maximum-duty-cycle specification*. An internal toggle flip-flop blanks the output on alternate oscillator cycles, so the switching frequency is half the oscillator frequency and the duty cycle is limited to approximately 50%.\n\n[Rochester product page for UC3844N](https://www.rocelec.com/part/01t4w00000PQZ7bAAH-UC3844N)",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PQZ7bAAH-UC3844N",
+    "https://www.rocelec.com/part/01t4w00000PQZ7cAAH-UC3844NG4",
+    "https://www.onsemi.com/pdf/datasheet/uc3844-d.pdf",
+    "https://www.ti.com/lit/ds/symlink/uc3844a.pdf",
+    "https://www.onsemi.com/pdf/datasheet/uc3844b-d.pdf",
+    "https://www.ti.com/product/UC3844/part-details/UC3844N",
+    "https://www.ti.com/lit/ds/symlink/uc2843.pdf",
+    "https://www.ti.com/lit/ds/symlink/uc1845.pdf?ts=1755705105952",
+    "https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/196/UC3843.pdf",
+    "https://www.ti.com/product/UC3844"
+   ],
+   "ms": 28242,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 1,
+   "q": "I want the MOSFET to switch at 100 kHz. What oscillator frequency do I need, and with CT = 1 nF what RT does the datasheet's approximation give? How accurate is the oscillator?",
+   "answer": "For a **UC3844N** MOSFET switching frequency of **100 kHz**, the oscillator must run at **200 kHz**. As discussed earlier, the controller’s output switches at half the oscillator frequency.\n\nFor \\(C_T = 1\\text{ nF}\\), the timing-resistor approximation and oscillator accuracy for the Unitrode UC3844N are **Not specified in available data.**\n\nRochester’s product page links to an onsemi UC3844B-family datasheet, which does not establish those specifications for the Unitrode UC3844N. Could you provide the Unitrode datasheet so I can check the resistor calculation and accuracy limits against it?",
+   "error": "",
+   "citations": [
+    "https://www.onsemi.com/pdf/datasheet/uc3844-d.pdf",
+    "https://www.onsemi.com/pdf/datasheet/uc3844b-d.pdf",
+    "https://www.ti.com/lit/ds/symlink/uc3844.pdf",
+    "https://www.ti.com/lit/ds/symlink/uc3844a.pdf",
+    "https://www.ti.com/lit/an/slua143/slua143.pdf?ts=1795173047396",
+    "https://www.onsemi.com/download/data-sheet/pdf/uc3844-d.pdf",
+    "https://www.ti.com/lit/ds/symlink/uc1842.pdf?ts=1776974262412",
+    "https://www.onsemi.com/pdf/datasheet/uc3842b-d.pdf",
+    "https://www.ti.com/lit/ds/symlink/uc2842.pdf?ts=1763355488453",
+    "https://www.ti.com/lit/ds/symlink/uc2843.pdf?ts=1788360242416"
+   ],
+   "ms": 127874,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 2,
+   "q": "For startup from a 300 V DC bus through a bleed resistor, what startup current, turn-on threshold and minimum operating voltage apply to this part, and roughly what is the largest startup resistor that still guarantees turn-on? How is the UC3845 different?",
+   "answer": "For the **Unitrode UC3844N**, the startup current, turn-on threshold, and minimum operating voltage are **Not specified in available data.** A largest startup-resistor value that guarantees turn-on therefore cannot be established from those data.\n\nThe Rochester-listed **UC3845AD** is an *A-family* device with a lower-voltage UVLO scheme. Its linked datasheet gives useful comparison figures, but its A-family electrical limits should not be transferred to the non-A UC3844N.\n\n## Startup-resistor calculation\n\nFor a fixed 300 V DC bus, the limiting calculation is:\n\n\\[\nR_{\\text{start}} <\n\\frac{300\\text{ V}-V_{\\text{ON(max)}}}\n{I_{\\text{startup(max)}}+I_{\\text{other leakage(max)}}}\n\\]\n\nHere, \\(V_{\\text{ON(max)}}\\) is the highest permitted turn-on threshold, and the denominator includes the controller’s maximum startup current and other current drawn from its VCC node. The resistor must be **below** the boundary so that current remains available to charge the VCC capacitor through the threshold; equality provides no charging margin.\n\nA practical selection also needs allowance for bus variation, resistor tolerance and the required startup time. After turn-on, the VCC supply must keep the controller above its UVLO-off threshold; reaching the startup threshold alone does not establish sustained operation.\n\n## How the UC3845A differs\n\nThe [UCx84xA Current-Mode PWM Controller datasheet](https://www.ti.com/lit/ds/symlink/uc1842a.pdf), linked from Rochester’s UC3845AD record, specifies for the **UC3845A family**:\n\n| Parameter | Minimum | Typical | Maximum |\n|---|---:|---:|---:|\n| Startup current | — | 0.3 mA | 0.5 mA |\n| Turn-on threshold | 7.8 V | 8.4 V | 9.0 V |\n| UVLO-off threshold after turn-on | 7.0 V | 7.6 V | 8.2 V |\n\nFor comparison within that same datasheet, the **UC3844A** has a 16 V typical turn-on threshold and a 10 V typical UVLO-off threshold. Thus the UC3845A starts at a lower VCC and has narrower typical UVLO hysteresis. These are **UC3844A** figures, not verified limits for the Unitrode UC3844N.\n\nThe A-family datasheet also describes lower startup current than the original UCx84x family. Its **0.5 mA maximum** must not be used to size the UC3844N startup resistor without applicable non-A documentation.\n\nWould you like to provide the Unitrode UC3844N datasheet so the 300 V resistor limit can be calculated for that exact part?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PQZ7eAAH-UC3845AD",
+    "https://www.rocelec.com/part/01t4w00000PQZ7fAAH-UC3845AD8",
+    "https://www.ti.com/ods/sysadd/oa/symlink/uc3845_oa.pdf",
+    "https://ti.com/product/UC3845",
+    "https://www.onsemi.com/products/power-management/ac-dc-power-conversion/offline-controllers/uc3845",
+    "https://www.ti.com/product/UC3845/part-details/UC3845N",
+    "https://www.onsemi.com/download/data-sheet/pdf/uc3844-d.pdf",
+    "https://www.onsemi.com/pdf/datasheet/uc3844-d.pdf",
+    "https://www.ti.com/lit/ds/symlink/uc2845.pdf",
+    "https://www.ti.com/lit/ds/symlink/uc3844a.pdf"
+   ],
+   "ms": 81228,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 3,
+   "q": "Can this exact part run in an 85 °C enclosure? What temperature range is it specified for, which variant would I need otherwise, and what can the DIP package dissipate?",
+   "answer": "The **Unitrode UC3844N** cannot be confirmed for operation in an 85 °C enclosure from the Rochester documents available here. Its specified operating-temperature range and DIP power-dissipation rating are **Not specified in available data.** Do not qualify it for that condition on the basis of the linked B-family datasheet.\n\nThe Rochester-linked datasheet does identify a higher-temperature **UC2844B** family, but it describes onsemi devices—not the exact Unitrode UC3844N. Its figures are useful for evaluating a possible alternative, not for assigning ratings to the original part.\n\n## Operating-temperature assessment\n\nThe [Rochester UC3844N product record](https://www.rocelec.com/part/01t4w00000PQZ7bAAH-UC3844N) identifies the exact part as an eight-pin DIP, but does not give its operating-temperature range. The linked [UC3844B-family datasheet](https://rocelec.widen.net/view/pdf/ybro0cpzha/uc3844b-d.pdf?t.download=true&u=ovmfp3) specifies **0 °C to 70 °C** for the *onsemi UC3844B*, not for the Unitrode UC3844N.\n\nAn enclosure temperature is also not necessarily the air temperature immediately surrounding the controller. Qualification requires the controller’s **local ambient temperature** to remain within the applicable device’s operating range, as well as a separate junction-temperature check.\n\n## Higher-temperature variant\n\nThe Rochester-linked B-family datasheet specifies the **UC2844B** for an ambient range of **−25 °C to 85 °C** and lists an eight-pin DIP package option. It is a possible part family to evaluate for this flyback—not a confirmed substitution for the Unitrode device.\n\nAt a local ambient of exactly 85 °C, that grade is at its upper ambient limit, with no margin for local air temperature to rise further. Check the precise orderable variant, pinout, startup behavior, current-sense limits and oscillator requirements before substitution.\n\n## DIP dissipation\n\nFor the **onsemi B-family N-suffix DIP**, the linked datasheet gives:\n\n- **Maximum dissipation at 25 °C ambient:** 1.25 W\n- **Junction-to-air thermal resistance:** 100 °C/W\n- **Maximum junction temperature:** 150 °C\n\nUsing those B-family thermal figures, the calculated junction-temperature boundary at 85 °C local ambient is:\n\n\\[\nP=\\frac{150-85}{100}=0.65\\ \\text{W}\n\\]\n\nThat **0.65 W is a calculated boundary for the onsemi B-family DIP**, not a verified rating for the Unitrode UC3844N or a guaranteed dissipation in the enclosure. Actual thermal performance depends on the board, airflow and surroundings; operating margin is needed below the boundary.\n\nWhat is the maximum air temperature expected immediately around the controller, including heating from nearby components?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PQZ7bAAH-UC3844N",
+    "https://www.rocelec.com/part/01t4w00000PQZ7cAAH-UC3844NG4",
+    "https://www.ti.com/lit/ds/symlink/uc1842.pdf?ts=1776974262412",
+    "https://www.ti.com/lit/ds/symlink/uc3844.pdf",
+    "https://www.onsemi.com/download/data-sheet/pdf/uc3844-d.pdf",
+    "https://www.ti.com/ods/sysadd/oa/symlink/uc3845_oa.pdf",
+    "https://www.ti.com/ods/sysadd/pm/symlink/uc2844_pm.pdf",
+    "https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/196/UC3843.pdf",
+    "https://www.ti.com/ods/sysadd/oa/symlink/uc2844_oa.pdf",
+    "https://www.ti.com/lit/ds/symlink/uc1845.pdf?ts=1755705105952"
+   ],
+   "ms": 50884,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 4,
+   "q": "How tight is the 5 V reference for this grade over line, load and temperature, how much current can I draw from it, and when does its own undervoltage lockout trip?",
+   "answer": "For the exact **Unitrode UC3844N**, the reference accuracy, available output current and reference-UVLO thresholds are **Not specified in available data.** Rochester’s product record links an onsemi *UC3844B-family* datasheet; it does not establish that the B-family limits apply to the Unitrode non-B part.\n\nThe linked datasheet does provide useful **UC3844B** figures for comparison: 4.82–5.18 V over line, load and temperature; reference capability in excess of 20 mA; and reference-UVLO thresholds of 3.6 V rising and 3.4 V falling. Do not use those figures to qualify the exact UC3844N without applicable Unitrode documentation.\n\n## Reference accuracy: UC3844B comparison\n\nThe [Rochester-linked UC3844B-family datasheet](https://rocelec.widen.net/view/pdf/ybro0cpzha/uc3844b-d.pdf?t.download=true&u=ovmfp3) gives these limits for the onsemi UC384xB grade:\n\n- **At 25 °C:** 4.90–5.10 V with a 1 mA reference load: ±2% around 5 V.\n- **Total variation:** 4.82–5.18 V over line, load and temperature: ±3.6% around 5 V.\n- **Line regulation:** 2 mV typical, 20 mV maximum, for VCC from 12 V to 25 V.\n- **Load regulation:** 3 mV typical, 25 mV maximum, for reference load from 1 mA to 20 mA.\n\nThe total-variation range is the relevant combined figure for that B-family grade under the datasheet conditions; the line and load figures should not simply be added to it as separate allowances. It is not a verified range for the Unitrode UC3844N.\n\n## Reference current and lockout\n\nFor the **UC3844B**, the datasheet says the reference can provide in excess of 20 mA for additional control circuitry. The reference also supplies the oscillator timing network, so any external load must be considered alongside that demand. The 20 mA load-regulation test condition is not, by itself, a verified current rating for the Unitrode part.\n\nThe B-family datasheet describes a separate reference undervoltage-lockout comparator with **3.6 V rising** and **3.4 V falling** thresholds. This is distinct from VCC undervoltage lockout. Those reference thresholds are not verified for the Unitrode UC3844N.\n\n## Implication for the 85 °C enclosure\n\nNeither the B-family reference limits nor its lockout thresholds establish performance of the exact Unitrode part at 85 °C. For design qualification, the needed document is an applicable Unitrode UC3844N datasheet covering its reference specifications and operating-temperature conditions.\n\n[Rochester product page for UC3844N](https://www.rocelec.com/part/01t4w00000PQZ7bAAH-UC3844N)\n\nWould you like to check an applicable Unitrode datasheet if you have one?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PQZ7bAAH-UC3844N",
+    "https://www.rocelec.com/part/01t4w00000PQZ7cAAH-UC3844NG4",
+    "https://www.ti.com/lit/ds/symlink/uc3844.pdf",
+    "https://www.ti.com/document-viewer/UC3844/datasheet/GUID-5F9520B9-701D-47FD-9C92-54FDC791D1D6",
+    "https://www.onsemi.com/pdf/datasheet/uc3844-d.pdf",
+    "https://www.ti.com/product/UC3844",
+    "https://www.ti.com/lit/ds/symlink/uc1842.pdf?ts=1767849209380",
+    "https://www.ti.com/product/UC3844/part-details/UC3844N",
+    "https://www.ti.com/document-viewer/UC3844/datasheet/GUID-C79836DE-F580-484E-97E6-EB91DD2F32B6",
+    "https://www.ti.com/lit/ds/symlink/uc2844.pdf"
+   ],
+   "ms": 34644,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 5,
+   "q": "I'm regulating a 12 V auxiliary through the internal error amplifier with a 2.5 kΩ bottom resistor. What top resistor do I need, what feedback-voltage tolerance applies to this grade, and what is the minimum feedback resistance for the compensation network?",
+   "answer": "For the **Unitrode UC3844N**, a **9.5 kΩ top resistor** is the nominal divider calculation *if* its error-amplifier setpoint is 2.5 V and the compensation network draws no DC current from the feedback node. The exact part’s feedback-voltage tolerance and minimum compensation feedback resistance are **Not specified in available data.**\n\nRochester’s linked *UC3844B-family* datasheet provides a useful illustration: it specifies a 2.5 V nominal feedback voltage, a 2.42–2.58 V range, and an approximately 8.8 kΩ minimum compensation feedback resistance. Those figures apply to the **onsemi UC3844B**, not automatically to the Unitrode UC3844N.\n\n## Divider calculation\n\nAssuming the 12 V auxiliary and controller feedback divider share the same ground, connect the top resistor from the auxiliary output to the feedback node and the 2.5 kΩ bottom resistor from that node to ground. For an assumed 2.5 V feedback setpoint:\n\n\\[\nR_\\text{top}\n=R_\\text{bottom}\\left(\\frac{V_\\text{out}}{V_\\text{FB}}-1\\right)\n=2.5\\text{ kΩ}\\left(\\frac{12}{2.5}-1\\right)\n=\\boxed{9.5\\text{ kΩ}}\n\\]\n\nThis is an **ideal nominal calculation**, not a verified resistor selection for the Unitrode device. Input bias current, resistor tolerances and any DC current through the compensation network affect the result. If the auxiliary is isolated from controller ground, a direct divider connection also requires an isolation review.\n\n## Feedback-voltage tolerance\n\nThe Rochester-linked *UC3844B-family* datasheet specifies **2.42 V minimum, 2.5 V typical and 2.58 V maximum** for the onsemi UC384xB error-amplifier feedback input, with the amplifier output at 2.5 V. That is **±3.2%** around 2.5 V under the stated test conditions.\n\nWith ideal 9.5 kΩ and 2.5 kΩ resistors, the divider ratio is 4.8. Scaling the B-family feedback limits by that ratio gives **11.616 V to 12.384 V** as an illustration of feedback-voltage contribution alone. It is **not** a guaranteed output range for the Unitrode UC3844N, nor a complete regulator tolerance: it excludes resistor error, bias current, compensation-network DC loading and other circuit effects.\n\nThe B-family UC3844B limits apply over its specified **0 °C to 70 °C ambient range**; they do not establish operation in the previously mentioned 85 °C enclosure.\n\n## Compensation feedback resistance\n\nFor the **onsemi UC3844B**, the linked datasheet gives an approximate **8.8 kΩ minimum** error-amplifier feedback resistance. Its calculation uses the amplifier’s 0.5 mA source-current figure and the output voltage needed to reach the current-sense comparator’s clamp level:\n\n\\[\nR_{f(\\min)}\\approx\n\\frac{3(1.0\\text{ V})+1.4\\text{ V}}{0.5\\text{ mA}}\n=8.8\\text{ kΩ}\n\\]\n\nThis is the datasheet’s compensation-network guidance for the **B-family**, not the 9.5 kΩ output-divider resistor and not a verified minimum for the Unitrode part. The compensation network still needs to be designed for the flyback’s loop response.\n\nCan you share the Unitrode UC3844N datasheet and the intended compensation schematic so the exact-part limits and DC divider loading can be checked?",
+   "error": "",
+   "citations": [
+    "https://www.ti.com/document-viewer/UC3844/datasheet/GUID-C79836DE-F580-484E-97E6-EB91DD2F32B6",
+    "https://www.ti.com/lit/ds/symlink/uc3844.pdf",
+    "https://www.ti.com/product/UC3844/part-details/UC3844N",
+    "https://www.onsemi.com/download/data-sheet/pdf/uc3844-d.pdf",
+    "https://www.ti.com/product/UC3844",
+    "https://www.ti.com/document-viewer/UC3844/datasheet/GUID-5F9520B9-701D-47FD-9C92-54FDC791D1D6",
+    "https://www.ti.com/product/ko-kr/UC3844/part-details/UC3844N",
+    "https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/196/UC3843.pdf",
+    "https://www.ti.com/lit/gpn/uc2843",
+    "https://ti.com/lit/gpn/UC3845"
+   ],
+   "ms": 44689,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  }
+ ]
+}

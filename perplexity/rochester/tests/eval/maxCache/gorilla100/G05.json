@@ -1,0 +1,227 @@
+{
+ "id": "G05",
+ "part": "REF5025AQDRQ1",
+ "mode": "max",
+ "turns": [
+  {
+   "turn": 0,
+   "q": "I'm using REF5025AQDRQ1 as the reference of a 16-bit ADC with a 0 to VREF input range. What is the worst-case reference voltage window from 25 °C up to 125 °C (initial accuracy plus drift), and how many ADC LSBs is that error?",
+   "answer": "For **REF5025AQDRQ1**, a conservative worst-case window is approximately **2.49419 V to 2.50581 V** over 25 °C to 125 °C. That is about **±152.2 nominal ADC LSBs** at full scale, considering initial accuracy and temperature drift only.\n\nThe [REF5025AQDRQ1 datasheet](https://rocelec.widen.net/view/pdf/9kaqhlxfnm/ref5020a-q1.pdf?t.download=true&u=5oefqw) specifies ±0.1% initial accuracy at 25 °C and a maximum drift of 8 ppm/°C over its specified −40 °C to 125 °C range. It defines drift using the **box method**, so the maximum coefficient is not necessarily a bound on the local slope over just the 100 °C interval.\n\n- **Initial error:** 2.5 V × 0.1% = ±2.5 mV.\n- **Conservative drift allowance:** 2.5025 V × 8 ppm/°C × 165 °C = approximately ±3.304 mV. The upper initial-voltage limit is used for conservative normalization.\n- **Combined error:** approximately ±5.804 mV.\n- **Nominal ADC LSB:** 2.5 V / 2¹⁶ = approximately 38.15 µV.\n- **Full-scale equivalent:** 5.804 mV / 38.15 µV ≈ **152.2 LSBs**.\n\nMultiplying 8 ppm/°C by only 100 °C gives the commonly calculated **2.4955 V to 2.5045 V**, or ±118 LSBs, but that narrower result assumes drift scales with the interval. The datasheet’s box-method specification alone does not guarantee that assumption.\n\nThis is primarily a **gain error**: its LSB effect scales with input voltage and is largest near full scale. It excludes other effects such as load regulation, noise and long-term drift.",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PQ4ITAA1-REF5025AQDRQ1",
+    "https://www.ti.com/lit/ds/symlink/ref5025a-q1.pdf",
+    "https://www.ti.com/lit/gpn/REF5025A-Q1",
+    "https://www.ti.com/product/REF5025A-Q1/part-details/REF5025AQDRQ1",
+    "https://www.ti.com/product/REF5025A-Q1",
+    "https://www.ti.com/product/cn/REF5025A-Q1",
+    "https://www.ti.com/product/zh-tw/REF5025A-Q1",
+    "https://www.ti.com/product/ko-kr/REF5025A-Q1",
+    "https://www.ti.com/document-viewer/ja-jp/REF5025A-Q1/datasheet",
+    "https://www.ti.com/document-viewer/REF5025A-Q1/datasheet"
+   ],
+   "ms": 46548,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 1,
+   "q": "What is the minimum input voltage for this voltage option - can it run from a 2.7 V rail? What quiescent current must I budget at 25 °C and over temperature, and what's the absolute max input?",
+   "answer": "**REF5025AQDRQ1** has a minimum recommended input voltage of **2.7 V**. It can therefore operate from a 2.7 V rail, but that rail is at the specified minimum and provides no margin for tolerance or droop. Budget **1.0 mA maximum quiescent current at 25 °C** and **1.2 mA maximum over −40 °C to 125 °C**. The absolute maximum input voltage is **18 V**.\n\nThe values below come from the [REF5025AQDRQ1 datasheet](https://rocelec.widen.net/view/pdf/9kaqhlxfnm/ref5020a-q1.pdf?t.download=true&u=5oefqw), sections 7.1, 7.3 and 7.6.\n\n## Input voltage and 2.7 V operation\n\nThe recommended input range is **2.7 V to 18 V** for the 2.5 V output option. The datasheet’s general minimum is VOUT + 0.2 V, with a footnote setting a 2.7 V minimum for output options at or below 2.5 V.\n\nA nominal 2.7 V rail is thus suitable only if the voltage **at the reference input** remains within the recommended range under the intended conditions. Check rail tolerance, ripple, startup and distribution voltage drop: any excursion below 2.7 V takes it below the specified minimum. Also check the ADC reference load; the datasheet describes the 200 mV headroom condition for an unloaded device, while its load-regulation test for this option uses a higher input voltage.\n\n## Quiescent-current budget\n\n- **At 25 °C:** 0.8 mA typical; **1.0 mA maximum**.\n- **Over −40 °C to 125 °C:** **1.2 mA maximum**.\n\nThese are quiescent-current figures, not the complete supply-current budget when the reference sources an ADC load. The electrical-characteristics table uses **zero output load** and a **1 µF output capacitor**, unless otherwise noted. For a sourcing load, include the required output current as well as the reference’s quiescent current in the rail budget.\n\nAt 2.7 V and zero output load, the 1.2 mA maximum corresponds to **3.24 mW** of input power.\n\n## Absolute maximum input\n\nThe **18 V absolute maximum** and the **18 V recommended operating maximum** have the same numerical value. That leaves no numerical margin above the recommended ceiling for input transients; ensure the input does not exceed the absolute maximum.\n\nThe [Rochester product page for REF5025AQDRQ1](https://www.rocelec.com/part/01t4w00000PQ4ITAA1-REF5025AQDRQ1) identifies the 2.5 V orderable device.\n\nWhat are the 2.7 V rail’s minimum voltage and the ADC’s reference-input load?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PQ4ITAA1-REF5025AQDRQ1",
+    "https://www.ti.com/lit/ds/symlink/ref5025a-q1.pdf",
+    "https://www.ti.com/lit/ds/symlink/ref5030a-q1.pdf?ts=1789545731481&ref_url=https%253A%252F%252Fwww.ti.com%252Fproduct%252Fes-mx%252FREF5030A-Q1",
+    "https://www.ti.com/lit/gpn/REF5025A-Q1",
+    "https://ti.com/product/REF5025A-Q1",
+    "https://www.ti.com/product/cn/REF5025A-Q1",
+    "https://ti.com/product/zh-tw/REF5025A-Q1",
+    "https://www.ti.com/product/ko-kr/REF5025A-Q1",
+    "https://www.ti.com/product/REF5025A-Q1/part-details/REF5025AQDRQ1",
+    "https://ti.com/document-viewer/REF5025A-Q1/datasheet"
+   ],
+   "ms": 32110,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 2,
+   "q": "If the ADC driver pulls 8 mA from the reference output, how far can the output move? Give typical, 25 °C max and over-temperature max in mV.",
+   "answer": "For **REF5025AQDRQ1**, an increase in sourced load from 0 to 8 mA corresponds to an estimated output movement of **0.40 mV typical**, **0.60 mV maximum at 25 °C**, and **1.00 mV maximum over −40 °C to 125 °C**, using the datasheet’s load-regulation figures.\n\nThese are load-induced changes relative to the unloaded output—not total error from 2.5 V. The 25 °C figures have a different input-voltage test condition from the 2.7 V rail discussed earlier.\n\n## Calculation\n\nThe [REF5025AQDRQ1 datasheet](https://rocelec.widen.net/view/pdf/9kaqhlxfnm/ref5020a-q1.pdf?t.download=true&u=5oefqw), section 7.6, specifies load regulation for currents between −10 mA and +10 mA. Using the nominal 2.5 V output:\n\n\\[\n|\\Delta V_{\\text{OUT}}|=2.5\\text{ V}\\times\n\\text{load regulation (ppm/mA)}\\times 8\\text{ mA}\\times10^{-6}\n\\]\n\n| Condition | Load regulation | Calculated movement |\n|---|---:|---:|\n| 25 °C typical | 20 ppm/mA | **0.40 mV** |\n| 25 °C maximum | 30 ppm/mA | **0.60 mV** |\n| Over-temperature maximum | 50 ppm/mA | **1.00 mV** |\n\nThe typical figure is not a guaranteed limit. The calculation uses nominal output voltage and expresses the **magnitude** of load-induced movement.\n\n## Relevance to the 2.7 V rail\n\nFor the **25 °C typical and maximum** figures, the datasheet specifies \\(V_{\\text{IN}}=V_{\\text{OUT}}+0.75\\text{ V}\\), or approximately **3.25 V** for this option. Those two figures therefore should not be treated as verified 2.7 V loaded limits.\n\nThe **over-temperature** row does not state a separate input voltage; the electrical-characteristics table’s default input range applies. The datasheet also describes 200 mV of headroom specifically for an *unloaded* device, so the 2.7 V, 8 mA operating point deserves particular validation.\n\nThese steady-state load-regulation figures do not include initial accuracy, temperature drift, or transient movement caused by a changing ADC load.",
+   "error": "",
+   "citations": [
+    "https://www.ti.com/lit/ds/symlink/ref5025a-q1.pdf",
+    "https://ti.com/document-viewer/REF5020A-Q1/datasheet",
+    "https://www.ti.com/product/REF5025A-Q1",
+    "https://www.ti.com/cn/lit/gpn/REF5020A-Q1",
+    "https://www.ti.com/product/REF5020A-Q1",
+    "https://www.ti.com/document-viewer/ref5025a-q1/datasheet",
+    "https://www.ti.com/product/REF5025A-Q1/part-details/REF5025AQDRQ1",
+    "https://www.ti.com/lit/ds/sbos456h/sbos456h.pdf",
+    "https://www.ti.com/document-viewer/REF5025A-Q1/datasheet",
+    "https://www.ti.com/product/REF5025A-Q1?qgpn=ref5025a-q1"
+   ],
+   "ms": 46377,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 3,
+   "q": "I'd like to use the TEMP pin for a board temperature reading. What voltage should I expect at 85 °C, how accurate is it, and can I feed it straight into a 10 kΩ input?",
+   "answer": "At a **REF5025AQDRQ1** chip temperature of 85 °C, the TEMP pin’s nominal unloaded output is **733.4 mV**. The datasheet describes its temperature indication as accurate to approximately **±15 °C**, not as a precision temperature measurement.\n\nDo **not** connect it directly to a 10 kΩ input if that input presents a continuous resistance to ground: the pin’s approximately 60 kΩ source impedance makes the loading substantial. Use a high-input-impedance buffer instead.\n\n## Expected voltage and accuracy\n\nThe [REF5025AQDRQ1 datasheet](https://rocelec.widen.net/view/pdf/9kaqhlxfnm/ref5020a-q1.pdf?t.download=true&u=5oefqw), section 8.3.4, gives the nominal relationship:\n\n\\[\nV_{\\text{TEMP}}=509\\text{ mV}+(2.64\\text{ mV/°C})T\n\\]\n\nAt 85 °C:\n\n\\[\nV_{\\text{TEMP}}=509+2.64(85)=\\mathbf{733.4\\text{ mV}}\n\\]\n\nThe electrical-characteristics table also gives **575 mV typical at 25 °C** and **2.64 mV/°C typical** sensitivity. These support the nominal calculation; they are not guaranteed limits for the voltage at 85 °C.\n\nThe datasheet’s approximately ±15 °C figure describes **general chip-temperature indication**. At the nominal sensitivity, 15 °C corresponds to about **39.6 mV**, but this conversion should not be treated as a guaranteed ±39.6 mV output-voltage specification. Guaranteed TEMP-pin voltage limits at 85 °C: **Not specified in available data.**\n\n## Effect of a 10 kΩ input\n\nFor illustration, if the input is a **10 kΩ resistance to ground**, model the TEMP output as the nominal 733.4 mV source with 60 kΩ series impedance:\n\n\\[\nV_{\\text{loaded}}\\approx733.4\\text{ mV}\n\\frac{10\\text{ kΩ}}{60\\text{ kΩ}+10\\text{ kΩ}}\n\\approx\\mathbf{104.8\\text{ mV}}\n\\]\n\nThat is approximately **628.6 mV below** the nominal unloaded voltage. This is an illustrative calculation, not a guaranteed loaded voltage: the source impedance is approximate, and the result depends on the input’s actual circuit.\n\nThe datasheet warns that low-impedance loading causes a TEMP measurement error, but states that it **does not affect VOUT accuracy**. It recommends buffering TEMP with a suitable low-drift op amp.\n\n## Buffer and board-temperature considerations\n\nConnect **TEMP, pin 3**, to a high-input-impedance buffer, then connect the buffer output to the 10 kΩ input. Check the buffer’s input bias current, input common-mode range at the available supply, and ability to drive the actual load. Input bias current matters because it also creates a voltage drop across the TEMP pin’s high source impedance.\n\nTEMP indicates the **chip’s temperature**, not necessarily the surrounding board temperature. Self-heating, including heating associated with the reference’s output load, and the local thermal path can make those temperatures differ. The approximate ±15 °C indication accuracy does not account for that board-to-chip difference.\n\nDoes the 10 kΩ input behave as a continuous resistance to ground, or is it an ADC input with switching or sampling current?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PQ4ITAA1-REF5025AQDRQ1",
+    "https://www.ti.com/lit/ds/symlink/ref5025a-q1.pdf",
+    "https://www.ti.com/lit/ds/sbos456h/sbos456h.pdf",
+    "https://www.ti.com/lit/ds/symlink/ref5025-ht.pdf?ts=1784255805020",
+    "https://www.ti.com/lit/ds/symlink/ref5025-ep.pdf?ts=1747738853545",
+    "https://www.ti.com/lit/gpn/REF5025A-Q1",
+    "https://ti.com/lit/gpn/REF5020A-Q1",
+    "https://www.ti.com/product/REF5020A-Q1",
+    "https://www.ti.com/product/zh-tw/REF5020A-Q1",
+    "https://www.ti.com/product/REF5020A-Q1/part-details/REF5020AQDRQ1"
+   ],
+   "ms": 38077,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 4,
+   "q": "What 0.1 Hz to 10 Hz noise does this exact voltage option have, how do I lower it with the TRIM/NR pin, what's the short-circuit current, and can I put it into shutdown to save power?",
+   "answer": "For **REF5025AQDRQ1**, the specified 0.1 Hz to 10 Hz output noise is **7.5 µV peak-to-peak typical** at 25 °C. The [Rochester-hosted REF50xxA-Q1 datasheet](https://rocelec.widen.net/view/pdf/9kaqhlxfnm/ref5020a-q1.pdf?t.download=true&u=5oefqw) recommends a capacitor from TRIM/NR to ground to reduce output noise. Short-circuit current is **25 mA typical**, and the device has **no low-power or shutdown mode**.\n\n## Low-frequency noise and ADC impact\n\nThe 7.5 µV figure is specific to the **2.5 V REF5025 option**. It is a typical peak-to-peak value, not an RMS value or a guaranteed maximum.\n\nThe datasheet’s per-device electrical table uses 25 °C, zero output load and a 1 µF output capacitor unless otherwise noted. The noise row does not state a TRIM/NR capacitor condition, so the 7.5 µV figure should not be assumed to quantify the result with a particular noise-reduction capacitor.\n\nFor your nominal 2.5 V, 16-bit ADC range:\n\n\\[\n1\\text{ LSB}=\\frac{2.5\\text{ V}}{2^{16}}\\approx38.15\\text{ µV}\n\\]\n\n\\[\n\\frac{7.5\\text{ µV}_{PP}}{38.15\\text{ µV/LSB}}\n\\approx 0.20\\text{ LSB}_{PP}\n\\]\n\nThat is the reference noise expressed on the ADC’s **nominal full-scale LSB scale**. It is not the ADC’s total noise, and the datasheet notes that reference noise increases with operating temperature. A guaranteed noise maximum for your 85 °C condition: **Not specified in available data.**\n\n## Reducing noise with TRIM/NR\n\nConnect a **1 µF capacitor between TRIM/NR, pin 5, and GND**, as shown in Figure 26 of the datasheet. The capacitor forms a low-pass filter with the device’s internal network. The datasheet states a **14.5 Hz corner frequency** for its suggested 1 µF capacitor and says that higher capacitance produces a lower cutoff frequency.\n\nThe datasheet does not provide a guaranteed post-filter 0.1 Hz to 10 Hz noise value for REF5025AQDRQ1. Validate the improvement in the assembled circuit rather than assuming a specified reduction factor. TRIM/NR can also be used for output adjustment, but the datasheet cautions that adjustment-resistor temperature coefficients can degrade output drift.\n\nThe noise-reduction capacitor does not replace the required **VOUT-to-GND output capacitor**: the application circuit calls for 1 µF to 50 µF with ESR no greater than 1.5 Ω. For your 8 mA reference load, check the complete circuit—including any load transients—at the actual input voltage; the noise figure alone does not establish performance at that loaded 2.7 V operating point.\n\n## Short-circuit current\n\nWith **VOUT = 0 V**, the datasheet lists **25 mA typical** short-circuit current at 25 °C. A guaranteed maximum short-circuit current: **Not specified in available data.**\n\nThe absolute-maximum table separately lists **30 mA for output short-circuit**. Do not treat that rating as a guaranteed current-limit value or as permission for an indefinitely sustained short. A fault also requires consideration of input-supply capability and device heating.\n\n## Power saving and restart\n\nREF5025AQDRQ1 cannot be commanded into a low-power or shutdown mode; it operates when a sufficient input supply is present. If power saving requires turning the reference off, its input supply must instead be controlled externally, with the downstream circuit checked for the off and restart conditions.\n\nThe datasheet gives **200 µs typical** turn-on settling to 0.1% with a 1 µF output capacitor. It is not a guaranteed restart delay, and the stated condition does not establish settling time with your proposed TRIM/NR capacitor and 8 mA load. Validate settling before relying on ADC readings after power is restored.",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PQ4ITAA1-REF5025AQDRQ1",
+    "https://www.ti.com/lit/ds/symlink/ref5025a-q1.pdf",
+    "https://www.ti.com/lit/ds/symlink/ref5025-ep.pdf?ts=1785864354780",
+    "https://www.ti.com/lit/ds/symlink/ref5020-ep.pdf",
+    "https://ti.com/lit/gpn/REF5025A-Q1",
+    "https://www.ti.com/product/REF5025A-Q1?dcmp=dsproject&hqs=pf",
+    "https://www.ti.com/product/REF5020A-Q1?dcmp=dsproject&hqs=support&",
+    "https://www.ti.com/product/cn/REF5025A-Q1",
+    "https://www.ti.com/product/REF5025A-Q1",
+    "https://www.ti.com/product/REF5025A-Q1?dcmp=dsproject&hqs=td&"
+   ],
+   "ms": 73534,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  }
+ ]
+}

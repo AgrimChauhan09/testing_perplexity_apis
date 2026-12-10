@@ -1,0 +1,222 @@
+{
+ "id": "G10",
+ "part": "DRV8833PW",
+ "mode": "max",
+ "turns": [
+  {
+   "turn": 0,
+   "q": "Can a DRV8833PW drive two brushed DC motors at 800 mA continuous each from a 6 V supply? If not, could I parallel the bridges for one motor and how much current would that give in this package?",
+   "answer": "No. **DRV8833PW** can drive two brushed DC motors from a 6 V supply, but its PW package is rated for **500 mA RMS per bridge**, below the requested 800 mA continuous per motor. The supply is within the datasheet’s 2.7 V to 10.8 V operating range.\n\nYes, the two bridges can be paralleled for **one motor**. TI specifies **1 A RMS and 4 A peak** in parallel for the PW package; the headline current figures are given at 5 V and 25°C. Connect corresponding inputs together and corresponding outputs together, following the parallel-mode diagram in the [DRV8833PW datasheet](https://rocelec.widen.net/view/pdf/sr110jtyxa/drv8833.pdf?t.download=true&u=5oefqw).\n\nThe 1 A figure is not a blanket guarantee for the 6 V design: verify thermal performance on the actual PCB and check motor startup and stall currents. The 4 A peak figure is **not** a continuous-current rating.\n\nWhat are the motor’s startup or stall current and the expected ambient temperature?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PP1fzAAD-DRV8833PW",
+    "https://www.rocelec.com/part/01t4w00000PP1g0AAD-DRV8833PWP",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1628136664305",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1765427985672",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1744234181961",
+    "https://www.ti.com/lit/gpn/DRV8833",
+    "https://www.ti.com/product/DRV8833/part-details/DRV8833PW",
+    "https://www.ti.com/product/DRV8833/part-details/DRV8833PWPRG4",
+    "https://www.ti.com/product/DRV8833/part-details/DRV8833PWPR"
+   ],
+   "ms": 21070,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 1,
+   "q": "I want the chopping current at 400 mA. What sense resistor do I use, what chopping current range results from the trip-voltage tolerance, and what PWM frequency and blanking time apply?",
+   "answer": "For **DRV8833PW**, use a **0.5 Ω sense resistor** to target a nominal 400 mA chopping threshold. With an ideal 0.5 Ω resistor, the datasheet’s trip-voltage limits give a calculated threshold range of **320 mA to 480 mA**. The internal current-control PWM is **50 kHz typical**, and current-sense blanking is **3.75 µs typical**.\n\nThese calculations use the [DRV8833PW datasheet](https://rocelec.widen.net/view/pdf/sr110jtyxa/drv8833.pdf?t.download=true&u=5oefqw). Its electrical-characteristics table states an ambient temperature of 25°C unless otherwise noted; the 320–480 mA range should not be treated as a full-temperature guarantee.\n\n## Sense resistor and trip range\n\nThe datasheet gives \\(I_{\\text{CHOP}}=V_{\\text{TRIP}}/R_{\\text{SENSE}}\\), with a nominal trip voltage of 200 mV:\n\n\\[\nR_{\\text{SENSE}}=\\frac{0.200\\text{ V}}{0.400\\text{ A}}=\\mathbf{0.5\\ \\Omega}\n\\]\n\n| Trip voltage | Calculated threshold with exactly 0.5 Ω |\n|---|---:|\n| 160 mV minimum | 320 mA |\n| 200 mV typical | 400 mA |\n| 240 mV maximum | 480 mA |\n\nThis range accounts for **trip-voltage tolerance only**. Resistor tolerance and temperature variation will widen the actual threshold range.\n\nFor the previously discussed **parallel-bridge, one-motor configuration**, the datasheet’s Figure 7 shows AISEN and BISEN joined at a common sense node, with one resistor from that node to ground. Use 0.5 Ω for that common resistor. Follow the figure for the corresponding input and output connections.\n\n## PWM and blanking\n\nThe 50 kHz typical internal chopping frequency corresponds to a calculated **20 µs typical period**. It is the internal current-regulation frequency, not necessarily the frequency of an external motor-speed PWM signal.\n\nAfter current is enabled, the device ignores the sense voltage during the 3.75 µs blanking interval; the datasheet also identifies this as the minimum on-time in chopping mode. Consequently, **320–480 mA is a comparator-threshold range, not a guaranteed ceiling on instantaneous motor current**: current can rise during blanking. At the threshold, the bridge enters slow decay until the next PWM cycle.\n\n## Resistor and motor implications\n\nAt a hypothetical continuous 400 mA RMS through 0.5 Ω, resistor dissipation is \\(I_{\\text{RMS}}^2R=80\\text{ mW}\\). Select its power rating using the **actual sense-resistor RMS current** and temperature, with appropriate margin. The datasheet recommends a low-inductance, surface-mount resistor placed close to the driver.\n\nA nominal **400 mA chopping threshold is below the earlier 800 mA continuous motor-current requirement**. It would therefore not support that original operating point while current chopping is active.\n\nIs the 400 mA target intended to replace the earlier 800 mA operating requirement?",
+   "error": "",
+   "citations": [
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf",
+    "https://www.ti.com/lit/ds/symlink/drv8833c.pdf",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1752522881690",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1765427985672",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1787395162898",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1756708136737",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1628136664305",
+    "https://e2e.ti.com/cfs-file/__key/telligent-evolution-components-attachments/00-38-00-00-00-25-30-45/slvsar1c.pdf",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1744234181961",
+    "https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/908/6215.drv8833.pdf"
+   ],
+   "ms": 50960,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 2,
+   "q": "What is the bridge conduction loss at VM = 5 V carrying 500 mA, typical at 25 °C versus hot at 85 °C junction?",
+   "answer": "For **DRV8833PW**, with **500 mA through one conducting bridge** at \\(V_M=5\\text{ V}\\), the calculated FET conduction loss is **90 mW typical at a 25 °C junction temperature**, versus **150 mW using the maximum on-resistance values at an 85 °C junction temperature**. The hot result is a maximum-based calculation, not a typical hot value.\n\nThese figures use the H-bridge FET specifications and power-dissipation equation in the [DRV8833PW datasheet](https://rocelec.widen.net/view/pdf/sr110jtyxa/drv8833.pdf?t.download=true&u=5oefqw).\n\n## Calculation\n\nFor the conducting path through one high-side and one low-side FET:\n\n\\[\nP_{\\text{conduction}}=I^2\\left(R_{\\text{HS}}+R_{\\text{LS}}\\right)\n\\]\n\n| Junction condition | High-side resistance | Low-side resistance | Path resistance | Loss at 500 mA |\n|---|---:|---:|---:|---:|\n| 25 °C, typical | 200 mΩ | 160 mΩ | 360 mΩ | **90 mW** |\n| 85 °C, maximum values | 325 mΩ | 275 mΩ | 600 mΩ | **150 mW** |\n\nFor example, the hot calculation is \\((0.5\\text{ A})^2(0.325+0.275)\\text{ Ω}=0.150\\text{ W}\\). The datasheet specifies these resistance values at **5 V and 500 mA**. Comparing the typical room-temperature result with the maximum-based hot result does not predict the temperature rise of a particular device.\n\n## What the figures include\n\nThe figures cover the two conducting bridge FETs, not total device power. PWM switching, other operating losses and the external sense resistor are separate. Chopping and recirculation also change the current path over a PWM cycle, so an average system loss calculation requires the actual current waveform and operating state.\n\nFor the previously discussed **parallel-bridge configuration**, the calculations above apply to **500 mA in each bridge**, not automatically to 500 mA shared between both bridges. The branch currents and their corresponding FET resistances are needed to calculate that configuration accurately.\n\nThe earlier nominal **400 mA chopping threshold** is also below the 500 mA condition used here; this is a conduction-loss calculation at the stated current, not a claim that the configured circuit will sustain it.\n\nIs the 500 mA intended **per bridge**, or the total motor current shared by the paralleled bridges?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PP1fzAAD-DRV8833PW",
+    "https://www.rocelec.com/part/01t4w00000PP1g0AAD-DRV8833PWP"
+   ],
+   "ms": 45779,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 3,
+   "q": "I'd like to tie nSLEEP to the 9 V motor supply. Is that OK, what resistor should I use, and what sleep current and wake-up time should I expect?",
+   "answer": "Yes—**DRV8833PW** can have nSLEEP pulled up to the 9 V motor supply, but **do not connect it directly**. Use a **47 kΩ series pull-up resistor** from VM to nSLEEP; it is within the 20 kΩ to 75 kΩ range recommended in the [DRV8833PW datasheet](https://rocelec.widen.net/view/pdf/sr110jtyxa/drv8833.pdf?t.download=true&u=5oefqw).\n\nWhen nSLEEP is driven low, the specified device sleep current is **1.6 µA typical and 2.5 µA maximum**, measured at **VM = 5 V**, not 9 V. Allow up to **1 ms** from nSLEEP going high to the H-bridge turning on.\n\n## Connecting nSLEEP to 9 V\n\nThe datasheet describes an internal nSLEEP clamp at 6.5 V and a typical 500 kΩ pulldown to ground. It recommends the external resistor to limit input current when VM exceeds 6.5 V; currents greater than 250 µA can damage the input structure.\n\nWith an ideal 9 V supply, 47 kΩ resistor and the stated 6.5 V clamp, the illustrative current through the pull-up is:\n\n\\[\nI=\\frac{9-6.5}{47{,}000}=53.2\\ \\mu\\text{A}\n\\]\n\nThat is a calculation at the stated values, **not a guaranteed worst-case input current**. Check supply variation, transients, resistor tolerance and the applicable pin limits in the finished design. The datasheet’s recommended motor-supply range is 2.7 V to 10.8 V, so nominal 9 V is within it.\n\nThe datasheet also lists a recommended digital-input voltage range up to 5.75 V, while separately describing the resistor-limited VM pull-up and 6.5 V clamp. If operating within the general recommended input-voltage range is required, use a suitable logic-level pull-up rather than relying on the 9 V clamp arrangement.\n\n## Sleep current and control\n\nA pull-up alone holds nSLEEP high, so the driver remains active. To enter sleep while VM stays on, provide a means to pull nSLEEP low; the specified low-input threshold is **0.5 V maximum**. Make sure the control device tolerates the voltage present at nSLEEP when released.\n\nThe 1.6 µA typical / 2.5 µA maximum figures are the **driver’s VM sleep-mode supply current at 5 V**. A 9 V sleep-current value is **Not specified in available data.**\n\nIf an ideal switch pulls nSLEEP to ground with the proposed 47 kΩ pull-up still connected to 9 V, the external resistor draws:\n\n\\[\nI=\\frac{9\\text{ V}}{47\\text{ k}\\Omega}=191\\ \\mu\\text{A}\n\\]\n\nThat current is separate from the driver’s sleep-current specification and must be included in the system’s sleep-power budget.\n\n## Wake-up behavior\n\nIn sleep mode, the H-bridges are disabled, the charge pump and internal clocks stop, and internal logic is reset. Inputs are ignored until nSLEEP returns high. The datasheet specifies **1 ms maximum** from nSLEEP inactive high to H-bridge on; allow that interval before relying on the outputs after wake-up.\n\nWill nSLEEP be permanently pulled up, or do you need a controller to switch the driver into sleep?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PP1fzAAD-DRV8833PW",
+    "https://www.rocelec.com/part/01t4w00000PP1g0AAD-DRV8833PWP",
+    "https://www.ti.com/document-viewer/drv8833c/datasheet",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf",
+    "https://www.ti.com/document-viewer/DRV8833/datasheet/specifications",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1756708136737",
+    "https://ti.com/document-viewer/DRV8833/datasheet",
+    "https://www.ti.com/document-viewer/ja-jp/DRV8833/datasheet/specifications",
+    "https://www.ti.com/lit/gpn/DRV8833",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1744234181961"
+   ],
+   "ms": 58744,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 4,
+   "q": "How does overcurrent protection behave - trip level, deglitch, retry - and does a fault on bridge A also stop bridge B? Also, which input pattern gives forward PWM with slow decay?",
+   "answer": "For **DRV8833PW**, the overcurrent trip level, deglitch time, retry behavior, effect on bridge B, and forward-PWM input pattern are **Not specified in available data.**\n\nThe previously discussed [DRV8833PW datasheet](https://rocelec.widen.net/view/pdf/sr110jtyxa/drv8833.pdf?t.download=true&u=5oefqw) is Rochester-hosted, but I can’t verify those sections from it here. Could you upload the datasheet or its protection and bridge-control pages?",
+   "error": "",
+   "citations": [
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf",
+    "https://ti.com/document-viewer/DRV8833/datasheet",
+    "https://ti.com/document-viewer/DRV8833C/datasheet",
+    "https://www.ti.com/lit/gpn/DRV8833",
+    "https://www.ti.com/document-viewer/ja-jp/DRV8833/datasheet/detailed_description.html",
+    "https://www.ti.com/document-viewer/ja-jp/DRV8833C/datasheet/detailed_description",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1756708136737",
+    "https://www.ti.com/document-viewer/DRV8833C/datasheet/important_notice",
+    "https://www.ti.com/lit/ds/symlink/drv8833.pdf?ts=1787395162898",
+    "https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/908/6215.drv8833.pdf"
+   ],
+   "ms": 40753,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  }
+ ]
+}

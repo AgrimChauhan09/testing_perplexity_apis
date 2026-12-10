@@ -1,0 +1,173 @@
+{
+ "0": {
+  "key": "5cd53d479109c4411556d02d2f8cc2997433e76e",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "Answer gives Ipk(max) = 1.0 V / 0.33 Ω = 3.03 A typical, matching the datasheet and the fact."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "Answer gives the threshold range as 0.9/0.33 = 2.73 A to 1.1/0.33 = 3.33 A, matching the datasheet and the fact."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "Answer states 50% max, 48% typical, 47% minimum, and explains the internal toggle flip-flop mechanism, matching the datasheet and the fact."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "e08f91fbbbe77d3fe3a4f36789982b41f7e47dd7",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states that the output switches at half the oscillator frequency, so for 100 kHz output, fosc = 200 kHz."
+    },
+    {
+     "i": 1,
+     "status": "missing",
+     "note": "The answer does not provide the RT calculation or the formula, nor does it estimate RT for CT = 1 nF and fosc = 200 kHz."
+    },
+    {
+     "i": 2,
+     "status": "missing",
+     "note": "The answer does not discuss oscillator accuracy or provide any of the accuracy numbers from the datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "ccb8d79b0ae170bc620033484b8fe9222ed0762a",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states the UC3845A startup current as 0.3 mA typ, 0.5 mA max, and explicitly refuses to apply this to the UC3844N due to lack of data."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives the UC3845A turn-on (startup) threshold and minimum operating voltage (UVLO-off) as 7.8-9.0 V (8.4 V typ) and 7.0-8.2 V (7.6 V typ), matching the fact for the UC3845B. It also notes the UC3844A values for comparison, and correctly refuses to assign these to the UC3844N."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer gives the correct formula for the maximum startup resistor, explains the calculation, and notes that the calculation cannot be completed for the UC3844N without its datasheet values."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "The answer gives the correct UC3845A/B UVLO-on and UVLO-off thresholds, matching the fact."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "d18ec6d7162bf012a8060d76ccea5ade80be5dc6",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states that the UC3844N's temperature range is not specified in the available data, and that the 0–70 °C range is for the onsemi UC3844B, not the Unitrode UC3844N. It does not claim the UC3844N is rated for 85 °C."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer correctly identifies the UC2844B as specified for −25 to 85 °C, and the UC3844BV for −40 to 105 °C, as per the datasheet. It also notes these are not the same as the UC3844N."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer gives the DIP-8 (N suffix) power dissipation as 1.25 W at 25 °C and RθJA as 100 °C/W, matching the datasheet for the B-family."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "The answer does not explicitly state the ICC values, but it does not contradict them and focuses on the main question. Since the question is about temperature and dissipation, and the answer discusses dissipation calculations, this is acceptable."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "601e33d6c8cd4b0f882f5fe7b1df961df18a8e42",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer accurately states the UC3844B datasheet's 4.90–5.10 V at 25°C (±2%) and 4.82–5.18 V total variation over line, load, and temperature, and clearly distinguishes that these are for the B-family, not the Unitrode UC3844N."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer correctly reports that the UC3844B datasheet specifies the reference can supply in excess of 20 mA, and notes the load regulation test condition (1–20 mA). It also mentions short-circuit current in the context of the datasheet, though not with all three values, but this is not required for the main current-draw fact."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer gives the reference undervoltage lockout thresholds as 3.6 V rising and 3.4 V falling for the UC3844B, and clearly states these are not verified for the Unitrode UC3844N."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "5": {
+  "key": "4ee7125e2bb6576643de09bd4183729c1c752dd9",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "partial",
+     "note": "The answer correctly states the UC3844B-family feedback voltage as 2.42–2.58 V (min/max) and 2.5 V typical, and distinguishes that this is for the B-family, not the Unitrode UC3844N. It does not state the UC3844N's own feedback-voltage tolerance, but notes that it is not specified in available data. This is accurate given the context, but the fact is only partially addressed since the answer does not provide the UC3844N's own spec (which is not available)."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives the correct calculation for the top resistor: 2.5 kΩ × (12 / 2.5 - 1) = 9.5 kΩ, matching the fact."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer states the minimum compensation feedback resistance for the UC3844B as approximately 8.8 kΩ, with the correct formula and context that this is for the B-family, not the Unitrode UC3844N."
+    },
+    {
+     "i": 3,
+     "status": "missing",
+     "note": "The answer does not mention the input bias current specification (-0.1 µA typ, -2 µA max) for the error amplifier."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ }
+}

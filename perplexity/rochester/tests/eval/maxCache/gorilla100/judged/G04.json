@@ -1,0 +1,163 @@
+{
+ "0": {
+  "key": "2af7496a2f5a9ee5fd69fac737dc4336b48cb1b1",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states ±0.15 °C max over −30 °C to 60 °C, referencing the −40 °C to 70 °C datasheet row and noting the conditions."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer clearly distinguishes resolution (0.0078 °C) from accuracy and explains the difference."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer states that 1.7 V is not allowed at 120 °C, and gives the correct minimum (1.8 V) for that temperature."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "eb1f580dfb3149041f7c2034fdce65e878a36c82",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer explicitly states: Active conversion 15.5 ms × 8 = 124 ms at 135 µA, standby 1.25 µA for 876 ms. These match the datasheet values and the fact as stated."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer calculates the average as 17.835 µA, matches the formula, and compares it to the table value (16 µA typ, 22 µA max), noting the difference and conditions. This is correct and complete."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer computes 220 mAh / 17.835 µA ≈ 12,335 h ≈ 1.41 years, and also gives the results for 16 µA and 22 µA. This matches the fact and is correct."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "a726931ee0efe5897c7227a86267e03cdbe775df",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states that 1 LSB = 0.0078125 °C (7.8125 m°C), and that 85 °C / 0.0078125 = 10880 = 0x2A80. It also explains the register write format and byte order."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer correctly decodes 0xF380 as -25 °C, showing the two's complement calculation and referencing the datasheet's explicit listing."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "d1db7b3ded5fab84b2a4534e55bfb38bc58cb4e1",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "States 'Up to four TMP117AIDRVT sensors can be individually addressed on one I²C bus using different ADD0 connections' and provides the correct address table."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States 'minimum EEPROM endurance of 1,000 writes' and 'typical 50,000 writes'."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "States 'minimum data retention of 10 years' and 'typical 100 years'."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "States 'EEPROM programming takes 7 ms typically' and clarifies that this is not a guaranteed maximum."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "4ebc65a0de8d295c67a269791c7f6a81ae5869ca",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "Answer states '0.15 µA typical and 0.5 µA maximum at 25 °C' and '5 µA maximum at 150 °C', matching datasheet values and conditions (bus inactive)."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "Answer gives '5 µA maximum at 150 °C', matching the datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "Answer states 'approximately 1.5 ms for power-up before conversions can begin', matching the datasheet's reset time."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "Answer states 'temperature register reads 0x8000, representing −256 °C, before the first conversion', matching the datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "5": {
+  "key": "fe05e8485f7813052ff1c6267a6c84edf264ea83",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "Answer states SCL range as 1 kHz to 400 kHz, matching datasheet Fast Mode spec."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "Answer gives bus timeout as 20 ms min, 40 ms max, with 35 ms typical (the typical is extra but correct)."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "Answer calculates VIH ≥ 1.26 V and VIL ≤ 0.54 V for V+ = 1.8 V, matching datasheet (0.7×V+ and 0.3×V+)."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ }
+}

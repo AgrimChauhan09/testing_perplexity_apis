@@ -1,0 +1,265 @@
+{
+ "id": "G01",
+ "part": "AMC3301QDWERQ1",
+ "mode": "max",
+ "turns": [
+  {
+   "turn": 0,
+   "q": "I'm sensing current with AMC3301QDWERQ1 across a 1 mΩ shunt. What is the largest current I can measure in the specified linear range, what differential output voltage do I get at that current, and what does the output do if a fault pushes 400 A through the shunt?",
+   "answer": "With a nominal 1 mΩ shunt, the **AMC3301QDWERQ1** has a specified linear measurement range of **−250 A to +250 A**. At +250 A, its nominal differential output is **+2.05 V**.\n\n- **Linear limit:** \\(250\\text{ mV} / 1\\text{ mΩ} = 250\\text{ A}\\). The datasheet specifies a differential input range of ±250 mV.\n- **Output at the limit:** \\(250\\text{ mV} \\times 8.2 = 2.05\\text{ V}\\), measured as OUTP minus OUTN. The actual output is subject to device and shunt errors.\n- **At +400 A:** The shunt develops \\(400\\text{ A} \\times 1\\text{ mΩ} = 400\\text{ mV}\\). This exceeds the datasheet’s ±320 mV input-before-clipping value, so the differential output saturates at **approximately +2.49 V**, typical. It cannot provide a linear measurement of the 400 A fault. Reverse current gives the corresponding negative polarity.\n\nAt 400 A, the nominal shunt dissipation is \\(I^2R = 160\\text{ W}\\); check its fault-duration and pulse-power ratings. Input-pin and common-mode limits also depend on how the shunt is connected.\n\nSource: [AMC3301-Q1 datasheet](https://www.ti.com/lit/gpn/amc3301-q1), sections 6.3, 6.9 and 7.3.3.",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000POlrVAAT-AMC3301QDWERQ1"
+   ],
+   "ms": 18003,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 1,
+   "q": "Same shunt. What is the worst-case offset error referred to amps at 25 °C, and how much extra offset in amps can appear if the board heats to 125 °C?",
+   "answer": "For **AMC3301QDWERQ1** with a 1 mΩ shunt, the Rochester catalogue record does not provide the input-offset or offset-drift values needed for either calculation.\n\n- **Worst-case offset at 25 °C:** Not specified in available data.\n- **Additional offset at 125 °C:** Not specified in available data.\n\nThe [Rochester product record](https://www.rocelec.com/part/01t4w00000POlrVAAT-AMC3301QDWERQ1) links to the [AMC3301-Q1 datasheet](https://www.ti.com/lit/gpn/amc3301-q1), which is published by Texas Instruments rather than Rochester.\n\nMay I use that manufacturer datasheet to calculate the errors?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000POlrVAAT-AMC3301QDWERQ1",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf?ts=1750697508992",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1789634885689",
+    "https://www.ti.com/jp/lit/ds/symlink/amc3301-q1.pdf?ts=1707306640156",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1773197791647",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf?ts=1789569853858",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1792932319977",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1747581996827"
+   ],
+   "ms": 41735,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 2,
+   "q": "Can I power it from a 3.3 V rail? How much supply current should I budget worst-case if I also hang a 1 mA load on HLDO_OUT, and what is its maximum power dissipation at 5.5 V?",
+   "answer": "For **AMC3301QDWERQ1**, the Rochester catalogue record does not specify the supply limits or power figures needed to answer the three questions.\n\n## Power requirements\n\n- **Operation from a 3.3 V rail:** Not specified in available data.\n- **Worst-case supply current with a 1 mA HLDO_OUT load:** Not specified in available data.\n- **Maximum power dissipation at 5.5 V:** Not specified in available data.\n\nThe [Rochester product record](https://www.rocelec.com/part/01t4w00000POlrVAAT-AMC3301QDWERQ1) links to the [AMC3301-Q1 datasheet](https://www.ti.com/lit/gpn/amc3301-q1), but that datasheet is published by Texas Instruments rather than Rochester.",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000POlrVAAT-AMC3301QDWERQ1",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf",
+    "https://www.ti.com/document-viewer/AMC3301-Q1/datasheet/GUID-02BE5BD4-A701-43C6-98F6-7F32EE5F375C.html",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf?ts=1789569853858",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf",
+    "https://www.ti.com/document-viewer/AMC3301/datasheet/GUID-D9EFC483-9CF6-4AE4-98E0-869EC548E7D0",
+    "https://www.ti.com/product/AMC3301-Q1",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1786167120560",
+    "https://www.ti.com/document-viewer/amc3301-q1/datasheet",
+    "https://www.ti.com/document-viewer/AMC3301-Q1/datasheet/GUID-ADB77D01-5418-480C-B97E-ACDE91A1238A"
+   ],
+   "ms": 50416,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 3,
+   "q": "If the isolated DC/DC on the high side fails, what does the output show and at what high-side voltages does the device detect it? How is the fault reported to my MCU?",
+   "answer": "For **AMC3301QDWERQ1**, the Rochester product record identifies an isolated amplifier with an integrated DC/DC converter, but does not give the fault behavior or detection thresholds needed to answer your question.\n\n- **Output during a high-side DC/DC failure:** Not specified in available data.\n- **High-side detection voltages:** Not specified in available data.\n- **Fault reporting to the MCU:** Not specified in available data.\n\nThe [Rochester product record](https://www.rocelec.com/part/01t4w00000POlrVAAT-AMC3301QDWERQ1) links to a Texas Instruments datasheet, which is outside the Rochester-only source scope you requested. May I use that manufacturer datasheet to answer these questions?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000POlrVAAT-AMC3301QDWERQ1",
+    "https://www.ti.com/lit/gpn/AMC3301-Q1",
+    "https://www.ti.com/document-viewer/AMC3301-Q1/datasheet/GUID-119C2B4E-8512-4875-BEEF-C1AE94040686",
+    "https://www.ti.com/document-viewer/AMC3301/datasheet/GUID-20F9F740-6FEB-4AB5-9801-90A203AB7F49",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1752609773562",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf?HQS=TI-null-null-alldatasheets-df-pf-SEP-wwe&ts=1743440827436",
+    "https://www.ti.com/product/AMC3301-Q1",
+    "https://www.ti.com/document-viewer/AMC3301/datasheet/GUID-0B1FFC83-1F63-462F-B9F2-E460F7E3AFEF",
+    "https://www.ti.com/document-viewer/AMC3301-Q1/datasheet/GUID-0B1FFC83-1F63-462F-B9F2-E460F7E3AFEF.html",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf"
+   ],
+   "ms": 20148,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 4,
+   "q": "What isolation ratings does this part carry: continuous working voltage, surge, the 1-minute UL1577 rating, and the minimum CMTI?",
+   "answer": "The Rochester catalogue identifies **AMC3301QDWERQ1** as a reinforced isolated amplifier, but its product record does not list the four numerical isolation ratings requested.\n\n## Isolation ratings\n\n- **Continuous working voltage:** Not specified in available data.\n- **Surge isolation voltage:** Not specified in available data.\n- **UL 1577 one-minute withstand voltage:** Not specified in available data.\n- **Minimum CMTI:** Not specified in available data.\n\nThe [Rochester product record for AMC3301QDWERQ1](https://www.rocelec.com/part/01t4w00000POlrVAAT-AMC3301QDWERQ1) links to the manufacturer’s datasheet, which is a Texas Instruments document rather than a Rochester document.",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000POlrVAAT-AMC3301QDWERQ1",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf?HQS=TI-null-null-alldatasheets-df-pf-SEP-wwe&ts=1743440827436",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf?ts=1750697508992",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf?ts=1789569853858",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1786424370738",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1631893508066",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1773197791647",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1789634885689"
+   ],
+   "ms": 23158,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 5,
+   "q": "Last one: what input common-mode range must I hold for normal operation, what common-mode can the inputs survive in a system fault, and what output common-mode voltage will my ADC see?",
+   "answer": "For **AMC3301QDWERQ1**, the available Rochester documentation does not establish the three common-mode limits needed for your design.\n\n- **Normal operating input common-mode range:** Not specified in available data.\n- **Fault-survivable input common-mode range:** Not specified in available data.\n- **Output common-mode voltage:** Not specified in available data.\n\nThe previously discussed ±250 mV differential input range is not an input common-mode limit. Do not use it to establish operating or fault-voltage margins.",
+   "error": "",
+   "citations": [
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1752609773562",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1792932319977",
+    "https://ti.com/document-viewer/AMC3301/datasheet",
+    "https://www.ti.com/lit/ds/symlink/amc3301-q1.pdf?HQS=TI-null-null-alldatasheets-df-pf-SEP-wwe&ts=1743440827436",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1713481894181",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1789727546931",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1786167120560",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1773197791647",
+    "https://www.ti.com/lit/ds/symlink/amc3301.pdf?ts=1747581996827"
+   ],
+   "ms": 14694,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  }
+ ]
+}

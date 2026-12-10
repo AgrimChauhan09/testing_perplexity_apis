@@ -1,0 +1,158 @@
+{
+ "0": {
+  "key": "ab7ec9de4e26ffde30f1847e02eb06c20e02b45e",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "Answer correctly states that 200 mV requires PGA /8 (±320 mV), and that /4 (±160 mV) is not enough."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "Answer gives minimum Current_LSB as 2 A / 32767 ≈ 61.04 µA, which is within 2% of the datasheet's 2 A / 32768 ≈ 61 µA."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "Answer gives calibration register value as 4096 for Current_LSB = 100 µA and Rshunt = 0.1 Ω, matching the datasheet formula."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "Answer gives Power_LSB as 2 mW (20 × 100 µA), matching the datasheet formula."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "49221e1f16a6fb3c9d30b4d2f9eeefa8f194fdc5",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "States ±100 µV max for INA219B at PGA /8, and correctly calculates ±1 mA error for 0.1 Ω shunt. Also notes that ±40 µV is typical, not guaranteed, which is correct."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States ±200 µV max for INA219A at PGA /8, and correctly calculates ±2 mA error for 0.1 Ω shunt."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "d3b89b0283b1573110fe140ae8b68001a0606aaf",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer states ±0.3% max at 25 °C for INA219B, matching the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer states ±0.5% max over −25 °C to +85 °C for INA219B, matching the datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer explicitly states the over-temperature spec is for −25 °C to +85 °C, matching the datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "5aef25a0f2bf57e9cf0e66dcf35619b7ab5171a3",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer clearly states that 32 V BRNG is only ADC scaling and that the absolute maximum common-mode voltage is 26 V. It warns that exceeding this can damage the device and explains the distinction between measurement range and input voltage rating."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer states that the bus-voltage register's scale is 4 mV per count, matching the datasheet's bus voltage LSB."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "4170f58d64a96251a3008d596722ae96a7cbc136",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "Correct: A1 = SDA, A0 = SDA gives 0x4A (1001010), matches datasheet Table 1."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "Correct: A1 = VS, A0 = SCL gives 0x47 (1000111), matches datasheet Table 1."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "Correct: SMBus timeout is given as 28 ms typical, 35 ms max; answer states both values and the correct context."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "5": {
+  "key": "93ec8a4a6ceb9f5949abafb531672b7a762fa1ad",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "States both 532 µs typical and 586 µs maximum for 12-bit conversion, matching datasheet values and conditions."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States up to 68 ms between shunt and bus samples at 12-bit, 128-sample averaging, matching datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "States 6 µA typical and 15 µA maximum for power-down supply current, matching datasheet."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "States 40 µs full recovery from power-down, matching datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ }
+}

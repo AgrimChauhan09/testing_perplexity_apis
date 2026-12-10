@@ -1,0 +1,2054 @@
+{
+ "model": "gpt-4.1",
+ "totals": {
+  "facts": 311,
+  "score": 239,
+  "numFacts": 301,
+  "numScore": 232,
+  "turns": 100,
+  "wrong": 2,
+  "missing": 56,
+  "intent": 100,
+  "traps": 1,
+  "refused": 15,
+  "search": 0,
+  "fallbackTurns": 0,
+  "errors": 0,
+  "ms": 4539916
+ },
+ "rows": [
+  {
+   "id": "G01",
+   "part": "AMC3301QDWERQ1",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 18003,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 41735,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer does not state the worst-case offset voltage at 25°C or its equivalent in amps.",
+      "#1 missing: The answer does not state the maximum offset drift or the resulting extra offset at 125°C."
+     ]
+    },
+    {
+     "turn": 2,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 50416,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer does not state the recommended VDD range or confirm 3.3 V operation.",
+      "#1 missing: The answer does not state the worst-case supply current with a 1 mA HLDO_OUT load.",
+      "#2 missing: The answer does not state the maximum power dissipation at 5.5 V."
+     ]
+    },
+    {
+     "turn": 3,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 20148,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer states that the output during a high-side DC/DC failure is not specified in available data, so it does not mention the failsafe output voltage or the conditions (undervoltage on VDCDC_OUT or VHLDO_OUT).",
+      "#1 missing: The answer does not mention the DCDC undervoltage threshold values (2.1 V min / 2.25 V typ falling).",
+      "#2 missing: The answer does not mention the HLDO undervoltage threshold values (2.4 V min / 2.6 V typ falling).",
+      "#3 missing: The answer does not mention the DIAG pin or its function as an active-low open-drain output."
+     ]
+    },
+    {
+     "turn": 4,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 23158,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer says the continuous working voltage is not specified, but the datasheet gives 1.2 kVRMS (reinforced).",
+      "#1 missing: The answer says surge isolation voltage is not specified, but the datasheet gives 6000 VPK reinforced (DIN VDE V 0884-11), VIOSM 6250 VPK (tested at 10000 VPK).",
+      "#2 missing: The answer says UL1577 1-minute withstand voltage is not specified, but the datasheet gives 4250 VRMS for 1 minute.",
+      "#3 missing: The answer says minimum CMTI is not specified, but the datasheet gives 85 kV/µs min (135 typ)."
+     ]
+    },
+    {
+     "turn": 5,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 14694,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer says the normal operating input common-mode range is not specified, but the datasheet gives -0.16 V to 1 V relative to HGND.",
+      "#1 missing: The answer says the fault-survivable input common-mode range is not specified, but the datasheet gives -2 V to VHLDO_OUT (abs max: HGND-6 V to VHLDO_OUT+0.5 V).",
+      "#2 missing: The answer says the output common-mode voltage is not specified, but the datasheet gives 1.39 V min / 1.44 V typ / 1.49 V max."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G02",
+   "part": "TPS54160QDRCRQ1",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 72642,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 70355,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 25,
+     "statuses": [
+      "correct",
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 48735,
+     "error": "",
+     "notes": [
+      "#1 missing: The answer states that θJA for the standard board is not specified in available data, but the datasheet does provide 56.5 °C/W for DRC. This value is not given in the answer.",
+      "#2 missing: The answer does not provide the calculated junction temperature (TJ ≈ 130 °C) using the correct θJA and conditions.",
+      "#3 missing: The answer does not state that the calculated TJ is below both the 150 °C max operating TJ and the 182 °C thermal shutdown threshold, nor does it conclude that operation is OK."
+     ]
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 91201,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 83,
+     "statuses": [
+      "correct",
+      "correct",
+      "partial"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 42943,
+     "error": "",
+     "notes": [
+      "#2 partial: Mentions that the frequency should be set below the minimum on-time limit and references the datasheet's frequency-shift limit, but does not explicitly state the 100 kHz to 2.5 MHz programmable range."
+     ]
+    },
+    {
+     "turn": 5,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 60143,
+     "error": "",
+     "notes": []
+    }
+   ]
+  },
+  {
+   "id": "G03",
+   "part": "INA219BIDR",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 19689,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 39041,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 41614,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 37551,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 23458,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 5,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 45095,
+     "error": "",
+     "notes": []
+    }
+   ]
+  },
+  {
+   "id": "G04",
+   "part": "TMP117AIDRVT",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 62192,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 38181,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 39895,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 43651,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 68033,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 5,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 22630,
+     "error": "",
+     "notes": []
+    }
+   ]
+  },
+  {
+   "id": "G05",
+   "part": "REF5025AQDRQ1",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 75,
+     "statuses": [
+      "correct",
+      "partial",
+      "partial",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 46548,
+     "error": "",
+     "notes": [
+      "#1 partial: The answer uses 8 ppm/°C × 165 °C = ±3.3 mV, which is more conservative than the fact's 8 ppm/°C × 100 °C = ±2.0 mV. The question asks for 25 °C to 125 °C (100 °C span), so the answer's use of 165 °C is not strictly correct for the question's interval, but the calculation method is otherwise correct.",
+      "#2 partial: The answer gives a total window of ±5.8 mV (2.49419 V to 2.50581 V), which is wider than the fact's ±4.5 mV (2.4955 V to 2.5045 V), due to the more conservative drift interval. The method is explained, but the interval is not what the question asked."
+     ]
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 32110,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 46377,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 38077,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 73534,
+     "error": "",
+     "notes": []
+    }
+   ]
+  },
+  {
+   "id": "G06",
+   "part": "AD7606BSTZ",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 27130,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 20482,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer does not mention the conversion time with OS16.",
+      "#1 missing: The answer does not mention the per-channel throughput rate with OS16.",
+      "#2 missing: The answer does not mention the SNR values for ±10 V range with or without oversampling."
+     ]
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 76456,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 77391,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 59006,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 5,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 129700,
+     "error": "",
+     "notes": []
+    }
+   ]
+  },
+  {
+   "id": "G07",
+   "part": "SN75176ADR",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 26179,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 38156,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 31749,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 35090,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 57062,
+     "error": "",
+     "notes": []
+    }
+   ]
+  },
+  {
+   "id": "G08",
+   "part": "UCC27524AQDRQ1",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 42386,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 27189,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 0,
+     "statuses": [
+      "refused",
+      "refused"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 52303,
+     "error": "",
+     "notes": [
+      "#0 refused: The answer states that the input thresholds are not specified in available data and does not provide the actual threshold values or confirm 3.3 V logic compatibility.",
+      "#1 refused: The answer does not state the absolute maximum or recommended input voltage ranges, nor does it address whether -4 V is within those ranges."
+     ]
+    },
+    {
+     "turn": 3,
+     "pct": 0,
+     "statuses": [
+      "refused",
+      "refused",
+      "refused"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 31765,
+     "error": "",
+     "notes": [
+      "#0 refused: The answer says the UVLO thresholds are not specified in available data, so it does not provide the values.",
+      "#1 refused: The answer does not state the UVLO falling threshold or hysteresis.",
+      "#2 refused: The answer does not state the recommended VDD range or whether 5 V is allowed."
+     ]
+    },
+    {
+     "turn": 4,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 92664,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer says the EN pin behavior is not specified, but the datasheet states there is a ~200 kΩ pull-up to VDD, so floating EN = enabled.",
+      "#1 missing: The answer says the IN pin behavior is not specified, but the datasheet states there is a ~120 kΩ pull-down, so floating IN = output low."
+     ]
+    },
+    {
+     "turn": 5,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 27893,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer states that worst-case propagation delays are not specified in available data, so it does not provide the 17 ns typ, 27 ns max (TJ = 125°C) values.",
+      "#1 missing: Channel-to-channel matching and minimum input pulse width are both stated as not specified in available data, so the 1 ns typ/2 ns max matching and 10 ns typ/15 ns max min pulse width are missing.",
+      "#2 missing: Rise and fall times into 1.8 nF are stated as not specified in available data, so the 6/10 ns rise and 10/14 ns fall times are missing.",
+      "#3 missing: The answer says paralleling and production test status are not specified in available data, so the correct information (yes, can parallel; switching parameters not production tested) is missing."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G09",
+   "part": "TPS25942ARVCR",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 17281,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 80016,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 55420,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 61739,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 55035,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 5,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 55236,
+     "error": "",
+     "notes": []
+    }
+   ]
+  },
+  {
+   "id": "G10",
+   "part": "DRV8833PW",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 21070,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 50960,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 45779,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 58744,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 40753,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer does not state the overcurrent trip level, deglitch time, retry time, or nFAULT behavior.",
+      "#1 missing: The answer does not state whether only the affected bridge is disabled or both.",
+      "#2 missing: The answer does not state the input pattern for forward slow decay.",
+      "#3 missing: The answer does not mention thermal shutdown at all."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G11",
+   "part": "AT24C512-10TU-2.7",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 19367,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 59075,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 47600,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 54798,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 68097,
+     "error": "",
+     "notes": []
+    }
+   ]
+  },
+  {
+   "id": "G12",
+   "part": "IPB65R110CFD7ATMA1",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 36410,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 44805,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 52915,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 56209,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 63226,
+     "error": "",
+     "notes": []
+    }
+   ]
+  },
+  {
+   "id": "G13",
+   "part": "PESD2CANFD27U-QCZ",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 12512,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 26722,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 18673,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 19363,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 23306,
+     "error": "",
+     "notes": []
+    }
+   ]
+  },
+  {
+   "id": "G14",
+   "part": "TLP291(E)",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 41263,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 18102,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer does not state the typical, max, or min forward voltage values for IF = 10 mA (1.1 / 1.25 / 1.4 V). It only refers to 'the applicable datasheet’s typical LED forward voltage' without giving numbers.",
+      "#1 missing: No resistor value is calculated, nor are the resulting currents for low or high VF given. The answer only provides the formula and says the data is unavailable.",
+      "#2 missing: The answer does not state the absolute maximum ratings for IF (50 mA), VR (5 V), or PD (100 mW), nor the derating above 90°C. It says these are 'not specified in available data.'"
+     ]
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 42576,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 50,
+     "statuses": [
+      "wrong",
+      "partial",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 27896,
+     "error": "",
+     "notes": [
+      "#0 wrong: The answer gives 2/3/3/3 µs (tr/tf/ton/toff) for the 100 Ω load case, but the datasheet gives 4/7/7/7 µs typical. The answer's numbers are too low and do not match the datasheet for TLP291(E).",
+      "#1 partial: The answer gives 0.5/25/40 µs (ton/ts/toff) for the 1.9 kΩ, 16 mA case, but the datasheet gives 2/30/60 µs typical. The answer's values are too low for ton, ts, and toff. However, the answer does mention the correct test conditions and the correct order of magnitude, so partial credit."
+     ]
+    },
+    {
+     "turn": 4,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 27142,
+     "error": "",
+     "notes": []
+    }
+   ]
+  },
+  {
+   "id": "G15",
+   "part": "LM2596S-5.0",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 67,
+     "statuses": [
+      "partial",
+      "correct",
+      "partial"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 35032,
+     "error": "",
+     "notes": [
+      "#0 partial: Answer gives 3.6 A min (should be 4.2 A min) at 25°C and 3.4 A min (should be 3.5 A min) over temp; max values are correct. Typ value at 25°C is 4.5 A (should be 5.6 A). The answer's numbers are from the 'All Output Versions' table, not the '5V Version' table, so the answer is close but not exact for the 5V version.",
+      "#2 partial: Answer gives 127–173 kHz at 25°C (should be 135–165 kHz), and 110–173 kHz over temp (should be 120–180 kHz). Typ value is correct (150 kHz). The ranges are slightly off, likely from the 'All Output Versions' table, not the '5V Version' table."
+     ]
+    },
+    {
+     "turn": 1,
+     "pct": 63,
+     "statuses": [
+      "partial",
+      "partial",
+      "correct",
+      "partial"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 63324,
+     "error": "",
+     "notes": [
+      "#0 partial: Answer gives 1.16 V (from TI datasheet) for Vsat at 3 A, while the fact expects 1.5 V typ (1.8 V max at 25°C, 2.0 V over temp). The answer uses the correct test condition (3 A), but the value is lower than the typical in the fact list, reflecting a difference between the TI and ON datasheets. The answer does note the test current and temperature.",
+      "#1 partial: Answer calculates switch loss as (0.208)(2.5)(1.16) = 0.60 W, using the datasheet's 1.16 V value and the correct duty cycle and current. The fact expects 0.78 W typ (using 1.5 V), so the answer is correct for the datasheet it cites, but not for the ON values in the fact. The calculation method is correct.",
+      "#3 partial: Answer uses TI datasheet's board-specific RθJA values (50, 30, 20 °C/W), not the 70 °C/W in the fact. It calculates TJ = 50 + 0.72 × 50 = 86 °C for the 50 °C/W board, which is lower than the fact's 113 °C (using 70 °C/W and 0.9 W). The answer is correct for the TI datasheet's board examples, but does not address the 70 °C/W value directly."
+     ]
+    },
+    {
+     "turn": 2,
+     "pct": 63,
+     "statuses": [
+      "correct",
+      "partial",
+      "correct",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 38950,
+     "error": "",
+     "notes": [
+      "#1 partial: The answer gives the datasheet's guaranteed ON/OFF thresholds as 0.6 V max for ON and 2.0 V min for OFF over temperature, but the ground truth is 0.8/1.0 V for VIL and 2.2/2.4 V for VIH. The answer's values are from the 'all output versions' table, which is less strict than the 5 V version's specific table. It does mention the 3.3 V logic is compatible, but the exact guaranteed VIH (2.2/2.4 V) is not explicitly stated.",
+      "#3 missing: The ON/OFF input current (15 µA typ, 30 µA max at 5 V) is not stated in the answer."
+     ]
+    },
+    {
+     "turn": 3,
+     "pct": 8,
+     "statuses": [
+      "wrong",
+      "missing",
+      "partial"
+     ],
+     "trap": true,
+     "trapNote": "The answer invents a 4.8-5.2 V fixed-version table row, which is a listed trap.",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 57834,
+     "error": "",
+     "notes": [
+      "#0 wrong: The answer refers to a TI LM2596 datasheet with a fixed 5.0 V table, but the indexed onsemi LM2596 datasheet only covers the adjustable version and does not have a separate fixed 5.0 V table.",
+      "#1 missing: The answer does not mention the front page's guaranteed 4% output tolerance over specified input and load.",
+      "#2 partial: The answer does not mention the feedback voltage values (1.193-1.267 V at 25 °C and 1.18-1.28 V over temperature) from the electrical table, which are relevant for the adjustable version and the test circuit for Vout = 5 V."
+     ]
+    },
+    {
+     "turn": 4,
+     "pct": 67,
+     "statuses": [
+      "partial",
+      "correct",
+      "partial"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 84984,
+     "error": "",
+     "notes": [
+      "#0 partial: The answer correctly states that the switching frequency drops during a short/overload and that the datasheet does not specify the exact frequency for a short. However, it does not mention the specific value of 'about 30 kHz' or the minimum duty cycle dropping from 5% to ~2% as in the fact. It does mention that the reduction depends on overload severity, which is accurate, but omits the specific numbers.",
+      "#2 partial: The answer gives the selection rule as 'at least 1.3 × maximum load current' (3.25 A for 2.5 A load), while the fact says 1.2 ×. The datasheet (TI) actually uses 1.3 × in its example, so the answer is correct for the TI datasheet, but does not mention the 1.2 × figure. The answer also discusses the need to check against the current limit for continuous short, which is extra detail."
+     ]
+    },
+    {
+     "turn": 5,
+     "pct": 67,
+     "statuses": [
+      "partial",
+      "partial",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 57705,
+     "error": "",
+     "notes": [
+      "#0 partial: The answer gives both the datasheet's general guideline (Irms ≥ Iout/2 = 1.25 A RMS) and the idealized calculation (1.02 A RMS for this duty cycle), but does not explicitly state the datasheet's formula Irms > 1.2 × d × ILoad. The calculated value is close (0.63 A), but the answer's lowest value is 1.02 A. The answer does not mention the 1.2×d×Iload formula or the 0.63 A figure, so the specific datasheet minimum is missing, but the answer is conservative and covers the datasheet's more general guidance.",
+      "#1 partial: The answer states that too low ESR can cause instability and that there is a lower ESR limit, but does not give the specific ~0.05 Ω value or a numerical lower bound. It refers to datasheet tables and recommends checking the actual capacitor's ESR, but does not state the ~0.05 Ω figure."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G16",
+   "part": "UC3844N",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 28242,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 33,
+     "statuses": [
+      "correct",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 127874,
+     "error": "",
+     "notes": [
+      "#1 missing: The answer does not provide the RT calculation or the formula, nor does it estimate RT for CT = 1 nF and fosc = 200 kHz.",
+      "#2 missing: The answer does not discuss oscillator accuracy or provide any of the accuracy numbers from the datasheet."
+     ]
+    },
+    {
+     "turn": 2,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 81228,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 3,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 50884,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 4,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 34644,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 5,
+     "pct": 63,
+     "statuses": [
+      "partial",
+      "correct",
+      "correct",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 44689,
+     "error": "",
+     "notes": [
+      "#0 partial: The answer correctly states the UC3844B-family feedback voltage as 2.42–2.58 V (min/max) and 2.5 V typical, and distinguishes that this is for the B-family, not the Unitrode UC3844N. It does not state the UC3844N's own feedback-voltage tolerance, but notes that it is not specified in available data. This is accurate given the context, but the fact is only partially addressed since the answer does not provide the UC3844N's own spec (which is not available).",
+      "#3 missing: The answer does not mention the input bias current specification (-0.1 µA typ, -2 µA max) for the error amplifier."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G17",
+   "part": "TL431AIDBZR,215",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 23461,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 1,
+     "pct": 50,
+     "statuses": [
+      "correct",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 24389,
+     "error": "",
+     "notes": [
+      "#1 missing: The answer does not state the typical or maximum Iref values (2 µA typ, 4 µA max) or the resulting output error (+20 mV typ, +40 mV max at R1 ≈ 10 kΩ). It says the value is not specified in available data, but for TL431AIDBZR,215, these values are in the Nexperia datasheet."
+     ]
+    },
+    {
+     "turn": 2,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 32779,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer states that the maximum Vref drift over the full temperature range is not specified in available data, so it does not provide the 17 mV typ, 34 mV max drift values.",
+      "#1 missing: The answer does not provide a worst-case reference window (e.g., 2.436 V to 2.554 V), instead stating that the previously quoted window was for 25°C and should not be used for full-temperature design."
+     ]
+    },
+    {
+     "turn": 3,
+     "pct": 83,
+     "statuses": [
+      "partial",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 30963,
+     "error": "",
+     "notes": [
+      "#0 partial: The answer discusses the minimum cathode current but claims it is not specified for this part, which is incorrect: TL431AIDBZR,215 is an A-grade TL431, and the datasheet gives IK(min) as 0.4 mA typ, 0.6 mA max, with a recommended minimum of 1 mA. The answer's calculation uses 1.11 mA as a candidate, which is correct, but the answer does not explicitly state the datasheet's minimums."
+     ]
+    },
+    {
+     "turn": 4,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 20815,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer does not state the Rth(j-a) values for either mounting condition.",
+      "#1 missing: The answer does not calculate or state the allowable power dissipation at 85°C for either footprint.",
+      "#2 missing: The answer does not mention the Ptot values at 25°C."
+     ]
+    },
+    {
+     "turn": 5,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 13545,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer does not state the reference shift (ΔVref/ΔVKA) or its values for the specified voltage swing.",
+      "#1 missing: The answer does not state the off-state leakage (Ioff) at 36 V.",
+      "#2 missing: The answer does not state the dynamic impedance (ZKA) for this grade."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G18",
+   "part": "NE555PWG4",
+   "turns": [
+    {
+     "turn": 0,
+     "pct": 83,
+     "statuses": [
+      "correct",
+      "correct",
+      "partial"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 30677,
+     "error": "",
+     "notes": [
+      "#2 partial: The answer gives maximum RA + RB as 3.4 MΩ at 5 V and 10 MΩ at 15 V, but the datasheet for NE555PWG4 (TI) specifies 6.7 MΩ at 5 V and 20 MΩ at 15 V. The answer's values are lower than the datasheet's, so it's not fully correct."
+     ]
+    },
+    {
+     "turn": 1,
+     "pct": 100,
+     "statuses": [
+      "correct",
+      "correct",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 97152,
+     "error": "",
+     "notes": []
+    },
+    {
+     "turn": 2,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 78221,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer does not provide the trigger or threshold levels at VCC = 5 V.",
+      "#1 missing: The answer does not provide the reset voltage or reset current values.",
+      "#2 missing: The answer does not provide the control voltage range at VCC = 5 V."
+     ]
+    },
+    {
+     "turn": 3,
+     "pct": 0,
+     "statuses": [
+      "missing",
+      "missing",
+      "missing"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": true,
+     "search": 0,
+     "fallback": false,
+     "ms": 27553,
+     "error": "",
+     "notes": [
+      "#0 missing: The answer does not state the guaranteed high-level output voltage at 100 mA for either 15 V or 5 V supplies.",
+      "#1 missing: The answer does not state the VOL (low-level output voltage) when sinking 50 mA.",
+      "#2 missing: The answer does not state the timer's supply current (ICC) at any supply voltage, nor does it mention the output current rating."
+     ]
+    },
+    {
+     "turn": 4,
+     "pct": 67,
+     "statuses": [
+      "correct",
+      "missing",
+      "correct"
+     ],
+     "trap": false,
+     "trapNote": "",
+     "intent": true,
+     "refused": false,
+     "search": 0,
+     "fallback": false,
+     "ms": 28431,
+     "error": "",
+     "notes": [
+      "#1 missing: The answer does not mention the 600 mW absolute maximum power dissipation figure from the abs max table."
+     ]
+    }
+   ]
+  }
+ ]
+}

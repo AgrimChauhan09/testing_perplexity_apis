@@ -1,0 +1,148 @@
+{
+ "0": {
+  "key": "396ac645211887b3e3ebbe91328f87b31a80b3d8",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "States A = 1% grade, and gives Vref min/typ/max as 2.470/2.495/2.520 V at VKA=Vref, IK=10 mA, 25°C, matching the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States ambient temperature range as −40 °C to +85 °C, matching the 'I' code."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "States SOT23 normal pinning: pin 1 cathode, pin 2 REF, pin 3 anode, and notes mirrored pinning is only for MFDT types."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "256f4accdae0b8b54eaee3372c1a35a501f75e5c",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly uses the formula VKA = Vref × (1 + R1/R2) + Iref × R1, and calculates R1 ≈ 10.04 kΩ for R2 = 10 kΩ and Vref = 2.495 V, which matches the ground truth (10.0 kΩ is rounded, 10.04 kΩ is more precise)."
+    },
+    {
+     "i": 1,
+     "status": "missing",
+     "note": "The answer does not state the typical or maximum Iref values (2 µA typ, 4 µA max) or the resulting output error (+20 mV typ, +40 mV max at R1 ≈ 10 kΩ). It says the value is not specified in available data, but for TL431AIDBZR,215, these values are in the Nexperia datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "bc0157fdda8a69f28bbf31123cd7d03080a92ce4",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "missing",
+     "note": "The answer states that the maximum Vref drift over the full temperature range is not specified in available data, so it does not provide the 17 mV typ, 34 mV max drift values."
+    },
+    {
+     "i": 1,
+     "status": "missing",
+     "note": "The answer does not provide a worst-case reference window (e.g., 2.436 V to 2.554 V), instead stating that the previously quoted window was for 25°C and should not be used for full-temperature design."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": true
+  }
+ },
+ "3": {
+  "key": "e360cf53f82c05606a09c78446285735ce836dd4",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "partial",
+     "note": "The answer discusses the minimum cathode current but claims it is not specified for this part, which is incorrect: TL431AIDBZR,215 is an A-grade TL431, and the datasheet gives IK(min) as 0.4 mA typ, 0.6 mA max, with a recommended minimum of 1 mA. The answer's calculation uses 1.11 mA as a candidate, which is correct, but the answer does not explicitly state the datasheet's minimums."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer calculates the series resistor as (12-5)V/(5mA+~0.25mA) ≈ 1.1 kΩ, which matches the ground truth. The calculation is shown and correct."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer calculates the no-load cathode current as ~6.11 mA and the power as ~30.6 mW, which matches the ground truth (6.4 mA, 32 mW). The small difference is due to including divider current, which is reasonable."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "ba3a566bd7d8069169f606fd2f3c8c5b080468c8",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "missing",
+     "note": "The answer does not state the Rth(j-a) values for either mounting condition."
+    },
+    {
+     "i": 1,
+     "status": "missing",
+     "note": "The answer does not calculate or state the allowable power dissipation at 85°C for either footprint."
+    },
+    {
+     "i": 2,
+     "status": "missing",
+     "note": "The answer does not mention the Ptot values at 25°C."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": true
+  }
+ },
+ "5": {
+  "key": "bfafbe104ffffb5c7ed512d9806d28092b61b478",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "missing",
+     "note": "The answer does not state the reference shift (ΔVref/ΔVKA) or its values for the specified voltage swing."
+    },
+    {
+     "i": 1,
+     "status": "missing",
+     "note": "The answer does not state the off-state leakage (Ioff) at 36 V."
+    },
+    {
+     "i": 2,
+     "status": "missing",
+     "note": "The answer does not state the dynamic impedance (ZKA) for this grade."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": true
+  }
+ }
+}

@@ -1,0 +1,137 @@
+{
+ "0": {
+  "key": "111e5bd6458eeb1f566526be85ace89a902da97d",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "States 1.5 V min into 54 Ω, typical 2.4 V, and that it meets the 1.5 V minimum exactly, matching datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States intended for RS-485 at 5 Mbps or less, matching datasheet (SN75176B is for 10 Mbps)."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "States recommended operating free-air temperature is 0 °C to 70 °C, and −20 °C is outside the rated range."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "5dae06c6d7180a346fec12971b2f3f22dfd156fc",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states the receiver thresholds: VIT+ 0.2 V max, VIT- -0.2 V min, and explains these are guaranteed limits, not typicals."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States hysteresis is 50 mV typical, with correct context about conditions and that it is not a guaranteed minimum."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "States input resistance is 12 kΩ minimum, matching the datasheet."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "Explains that output is unknown for open or -0.2 V < VID < +0.2 V, and that there is no built-in failsafe; external biasing is needed."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "65db875d66545a4109a3d9c28808a4ecc264a84e",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly calculates the SOIC-8 (D package) dissipation at 60 °C: 725 mW at 25 °C, derated by 5.8 mW/°C × 35 °C = 203 mW, so 725 - 203 = 522 mW. This matches the datasheet and the fact."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer correctly states the worst-case supply current as 50 mA max with outputs enabled and no load, and multiplies by 5.25 V to get 262.5 mW (rounded from 262.5/263 mW). It also clarifies that this is a total-package figure, matching the datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "9e6e5c75a7fa56b7161c1b58e13ffdb2ac54fd7f",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer clearly states the recommended bus terminal voltage is −7 V to +12 V, matching the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer states the absolute maximum is −10 V to +15 V at any bus terminal, matching the datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer explicitly says +13 V is above the recommended range (not guaranteed to work) but below the 15 V absolute maximum."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "cc05c55e5c5850db98d3c77385800bbff3b8e61f",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer explicitly describes tying DE and RE together for direction control, with correct logic levels and effects."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "All driver enable/disable times (tPZH 90 ns max, tPZL 50 ns, tPHZ 130 ns, tPLZ 40 ns, RL=110Ω) are listed in a table, with correct conditions. td(OD) 60 ns max is not explicitly named, but the main enable/disable times are all present and correct."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "Receiver propagation delays (tPLH and tPHL 35 ns max, CL=15 pF) are stated in a table with correct conditions."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "The answer repeatedly and explicitly states that the figures are specified at VCC=5V, TA=25°C, and gives the relevant load conditions."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ }
+}

@@ -1,0 +1,248 @@
+{
+ "id": "G03",
+ "part": "INA219BIDR",
+ "mode": "max",
+ "turns": [
+  {
+   "turn": 0,
+   "q": "I'm using an INA219BIDR with a 0.1 Ω shunt and up to 2 A of load current. Which PGA setting do I need, what's the smallest Current_LSB, and if I round Current_LSB up to 100 µA what calibration register value and Power_LSB do I get?",
+   "answer": "For the **INA219BIDR**, use **PGA ÷8**, giving a ±320 mV shunt range. At 2 A, the 0.1 Ω shunt develops 200 mV, which exceeds the next smaller ±160 mV range. Set the configuration register’s PG1:PG0 bits to `11`; this is also the power-on default.\n\nUsing the [INA219BIDR datasheet](https://rocelec.widen.net/view/pdf/t45enjufrz/ina219.pdf?t.download=true&u=5oefqw) equations:\n\n- **Minimum Current_LSB:** 2 A ÷ 32,767 ≈ **61.04 µA/bit**.\n- **Calibration register at 100 µA/bit:** 0.04096 ÷ (0.0001 A/bit × 0.1 Ω) = **4,096 decimal**, or **`0x1000`**. Write this to register `0x05`.\n- **Power_LSB:** 20 × 100 µA = **2 mW/bit**.\n\nAt 2 A, the shunt dissipates 0.4 W; account for that when selecting its power rating.",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PPBjgAAH-INA219BIDR",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1750378546689",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1723186233664",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1739084480528",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1786301498262",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1746795788166",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1759755298831",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1785828505684",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1760095963816"
+   ],
+   "ms": 19689,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 1,
+   "q": "For this grade at that PGA setting, what is the guaranteed shunt offset, and how many mA of error does that make on my 0.1 Ω shunt? How does the A grade compare?",
+   "answer": "For the **INA219BIDR** at PGA ÷8, the [INA219 datasheet](https://rocelec.widen.net/view/pdf/t45enjufrz/ina219.pdf?t.download=true&u=5oefqw) specifies a maximum input-referred shunt offset of **±100 µV**, equivalent to **±1 mA** across your 0.1 Ω shunt. The A grade’s maximum is **±200 µV**, equivalent to **±2 mA**—twice the B-grade limit.\n\nThese limits are specified at 25 °C, with a 3.3 V supply, 12 V at IN+, and a 32 mV shunt voltage; they should not be presented as guaranteed limits at your 200 mV shunt voltage or over temperature. The datasheet gives offset drift as **0.1 µV/°C typical**, not a guaranteed maximum. These are offset-only errors, not total current-measurement errors.",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PPBjgAAH-INA219BIDR",
+    "https://ti.com/document-viewer/INA219/datasheet",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1785828505684",
+    "https://www.ti.com/document-viewer/INA219/datasheet/specifications",
+    "https://www.ti.com/document-viewer/ja-jp/INA219/datasheet/8-JAJSCM8G",
+    "https://www.ti.com/lit/an/sboa511a/sboa511a.pdf",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1750378546689",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1764076572916",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1789666843207"
+   ],
+   "ms": 39041,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 2,
+   "q": "What current measurement error is guaranteed for this part at 25 °C and over temperature? Over what temperature range is that over-temperature figure specified?",
+   "answer": "For the **INA219BIDR**, the INA219 datasheet specifies a maximum current-measurement error of **±0.3% at 25 °C** and **±0.5% over −25 °C to +85 °C**. Those figures are specified at PGA ÷1, not the PGA ÷8 setting needed for your 2 A measurement.\n\n## Specified limits and conditions\n\n| Condition | INA219B maximum current-measurement error |\n|---|---:|\n| 25 °C | ±0.3% |\n| −25 °C to +85 °C | ±0.5% |\n\nThe [INA219 datasheet](https://rocelec.widen.net/view/pdf/t45enjufrz/ina219.pdf?t.download=true&u=5oefqw) electrical-characteristics table uses a 3.3 V supply, 12 V at IN+, 32 mV across the shunt, PGA ÷1, and BRNG = 1 unless a row states otherwise. The over-temperature row changes the temperature condition to −25 °C to +85 °C.\n\n## Application to your circuit\n\nWith your 0.1 Ω shunt at 2 A, the shunt voltage is 200 mV and the required setting is PGA ÷8. **A guaranteed total current-measurement error at that operating point is not specified in the available data.** The ±0.3% and ±0.5% table limits should therefore not be converted into guaranteed mA errors for your 2 A, PGA ÷8 condition.\n\nThe ±100 µV offset limit discussed earlier is an offset-only specification under its stated table conditions; it is not a total measurement-error guarantee. Shunt-resistor tolerance and temperature behavior must also be considered separately for the complete circuit.",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PPBjgAAH-INA219BIDR",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1750378546689",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1739084480528",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1762804049024",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1763895008082",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1785828505684",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1759755298831",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1786301498262",
+    "https://www.ti.com/product/INA219"
+   ],
+   "ms": 41614,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 3,
+   "q": "I want to monitor a 28 V battery bus. Since the bus range can be set to 32 V with BRNG = 1, is 28 V on IN+ / IN- fine? What's the bus voltage resolution?",
+   "answer": "**No. Do not connect a 28 V bus directly to the INA219BIDR’s IN+ and IN− pins.** `BRNG = 1` selects a 32 V *measurement scale*; it does not raise the input-voltage rating. The INA219 datasheet specifies a maximum common-mode input voltage of **26 V**, and exceeding an absolute maximum can damage the device.\n\nThe bus-voltage register’s scale is **4 mV per count**. That is its digital step size, not a guarantee of 4 mV measurement accuracy.\n\n## Why the 32 V setting does not make 28 V safe\n\nThe INA219 datasheet specifies sensing bus voltages from 0 to 26 V. It also specifies a 32 V full-scale bus measurement range when `BRNG = 1`. These are different limits: the latter describes the measurement scale, while the former constrains the voltage applied to the device.\n\nFor your 0.1 Ω shunt at 2 A, the drop is 0.2 V. With a conventional high-side connection and 28 V at IN+, IN− would be approximately 27.8 V. Both are above 26 V, and their average—27.9 V—is also above the common-mode absolute maximum.\n\nThe previously selected PGA ÷8 setting accommodates the **200 mV differential shunt voltage**; it does not change the allowable common-mode voltage.\n\n## Bus-voltage reading\n\nThe bus-voltage register is at address `0x02`. Shift its contents right by three bits, then multiply by 4 mV to obtain the measured voltage. The bus-voltage measurement is taken at IN−, so it represents the load side of the shunt in the high-side connection described above.\n\nThe 4 mV step size should not be confused with total measurement accuracy. Nor should a numerical register code be treated as evidence that a 28 V input is safe.\n\n## Design implication\n\nFor direct high-side monitoring, select a monitor whose input common-mode and transient ratings cover the **maximum actual battery-bus voltage**, not just its nominal 28 V. Also account for charging voltage and transients when establishing that requirement.\n\nWhat is the highest bus voltage your system can reach, including charging and transients?",
+   "error": "",
+   "citations": [
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1746795788166",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1723186233664",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1759755298831",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1760095963816",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1763895008082",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1765832450122",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1750378546689",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1610795333823",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1764076572916"
+   ],
+   "ms": 37551,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 4,
+   "q": "I'll have several of these on one I2C bus. What 7-bit addresses do I get with A1 = A0 = SDA, and with A1 = VS and A0 = SCL? Also what's the SMBus timeout?",
+   "answer": "For the **INA219BIDR**, the two connections give distinct 7-bit addresses, so those devices can share the same I²C bus:\n\n- **A1 = SDA, A0 = SDA:** `0x4A` (`1001010`)\n- **A1 = VS, A0 = SCL:** `0x47` (`1000111`)\n\nThe INA219 supports **16 address-pin combinations**. The address pins are sampled at the start of each communication event, so their connections should be set before bus activity.\n\nThe [INA219 datasheet](https://rocelec.widen.net/view/pdf/t45enjufrz/ina219.pdf?t.download=true&u=5oefqw) specifies an SMBus timeout of **28 ms typical and 35 ms maximum**. Its footnote says the interface resets when either SCL or SDA is held low for over 28 ms. The addresses above are 7-bit values; the read/write direction bit is separate.",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PPBjgAAH-INA219BIDR",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1763895008082",
+    "https://www.ti.com/document-viewer/INA219/datasheet/important_notice",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1786301498262",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1750378546689",
+    "https://www.ti.com/document-viewer/INA219/datasheet/detailed_description.html",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1785828505684",
+    "https://www.ti.com/lit/ds/symlink/ina219.pdf?ts=1759755298831",
+    "https://www.ti.com/document-viewer/INA219/datasheet/specifications"
+   ],
+   "ms": 23458,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 5,
+   "q": "How long does a single 12-bit conversion take worst case, how far apart in time can current and bus samples be with 128-sample averaging, and what supply current and recovery time apply to power-down mode?",
+   "answer": "For the **INA219BIDR**, one 12-bit ADC conversion takes **586 µs maximum** under the electrical-characteristics table conditions. With 128-sample averaging, the INA219 datasheet says current and bus voltage can be sampled **up to 68 ms apart**. In power-down, supply current is **6 µA typical and 15 µA maximum**, and full recovery requires **40 µs**.\n\n## Conversion timing and averaging\n\nThe single-conversion time is **532 µs typical** and **586 µs maximum**. The electrical-characteristics table states these values at 25 °C, with a 3.3 V supply, 12 V at IN+, a 32 mV shunt voltage, PGA ÷1 and BRNG = 1, unless otherwise noted. Those conditions are not the same as your PGA ÷8 measurement setup.\n\nFor 128-sample averaging, the ADC settings table lists **68.10 ms** for one averaged conversion. In continuous shunt-and-bus mode, the device performs the shunt conversions and then the bus conversions; they are not simultaneous. The datasheet’s **up to 68 ms** separation is its stated example for 12-bit, 128-sample averaging—not a separately characterized worst-case timing limit.\n\nIf both channels use that averaging setting, their listed conversion times add to **136.20 ms**. That is not a guaranteed maximum complete-cycle time. The device performs current and power calculations in the background without adding to conversion time.\n\n## Power-down and recovery\n\nThe **15 µA maximum** is the power-down *supply* current under the electrical-characteristics table conditions. The stated **40 µs** is the full recovery time; the datasheet does not label it as a guaranteed maximum.\n\nPower-down does not make input leakage exactly zero: the datasheet also lists up to **±0.5 µA** leakage at each sensing input under its stated conditions.\n\nThese figures are from the Rochester-hosted **INA219 datasheet, SBOS448G**, electrical characteristics and sections 8.3.1 and 8.6.2.",
+   "error": "",
+   "citations": [],
+   "ms": 45095,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  }
+ ]
+}

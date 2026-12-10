@@ -1,0 +1,127 @@
+{
+ "0": {
+  "key": "d14b83eaf66fcf1b3c7d6cb06b5abc0c98cf835b",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "States 0.110 Ω max at 25°C, uses 8² × 0.110 = 7.04 W, matches datasheet and calculation."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States 0.194 Ω typical at 150°C, uses 8² × 0.194 = 12.42 W, and notes this is not a guaranteed max. Correctly reflects datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "States 14 A at TC = 100°C, confirms 8 A is within rating, matches datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "35368f1c459858b1b5055e427b566a8bb6d051fd",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly calculates gate-drive power using Qg = 41 nC, a 17 V swing (from -5 V to +12 V), and 100 kHz, resulting in 69.7 mW. It also notes that the datasheet Qg is specified for 0 to 10 V, so the calculation is an estimate, which is accurate and appropriately cautious."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives the threshold voltage window as 3.5 V min, 4.0 V typ, 4.5 V max at 25°C, matching the datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer states the static VGS limits as -20 V to +20 V, and confirms -5 V is within this range, matching the datasheet. It also notes to check for overshoot/ringing, which is good engineering advice."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "d0861c983fc889f4b217cadbe5e7feb14bd65c4a",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives trr (110 ns typ, 165 ns max), Qrr (0.56 µC typ, 1.12 µC max), and Irrm (8.7 A typ) with the correct test conditions (VR 400 V, IF 9.7 A, diF/dt 100 A/µs, 25°C). It also notes that the maximum Irrm is not specified, which matches the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer states reverse diode dv/dt 70 V/ns max and max diode commutation diF/dt 1300 A/µs, with the correct conditions (VDS 0-400 V, ISD ≤ 9.7 A, 25°C), and notes the footnote about identical switches/gate resistors for dv/dt."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "5ad93d660b6cbf2115b29e1bdbba98b23d98daca",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives RthJA as 35 °C/W typical and 45 °C/W max for 6 cm² copper, and 62 °C/W max for minimal footprint, matching the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer calculates P = (150 - 60) / 45 = 2.0 W for the worst-case (max) value, and also mentions the typical value and the minimal footprint case."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer does not claim the 114 W or RthJC applies to this scenario, and correctly focuses on RthJA and board-level dissipation."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "24fdae79e01fef93641b3b6967209ec57af5e2fc",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives IDSS at 650 V as 1 µA max at 25 °C, and 8 µA typ, 37 µA max at 125 °C, matching the datasheet. It also notes these are at VGS=0 V and provides the correct context."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer explains that 700 V is the VDS rating at Tj,max (150 °C), and that the breakdown spec is 650 V min at 25 °C (ID=1 mA), matching the datasheet and clarifying the distinction."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer states EAS is 97 mJ (ID=4.7 A, VDD=50 V), and notes this is a single-pulse rating at 25 °C, matching the datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ }
+}

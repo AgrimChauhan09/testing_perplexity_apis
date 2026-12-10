@@ -1,0 +1,203 @@
+{
+ "id": "G12",
+ "part": "IPB65R110CFD7ATMA1",
+ "mode": "max",
+ "turns": [
+  {
+   "turn": 0,
+   "q": "In an LLC stage with the IPB65R110CFD7ATMA1 carrying 8 A RMS, what conduction loss do I get using the guaranteed 25 °C on-resistance, and what if the junction runs at 150 °C? Is 8 A within its continuous drain rating at TC = 100 °C?",
+   "answer": "For **IPB65R110CFD7ATMA1**, assuming 8 A RMS is the current through the MOSFET channel over the full switching cycle, channel conduction loss is \\(P_{\\text{cond}} = I_{\\text{RMS}}^2R_{\\text{DS(on)}}\\):\n\n- **At 25 °C:** Using the guaranteed maximum of 0.110 Ω, \\(8^2 × 0.110 = \\mathbf{7.04\\ W}\\).\n- **At 150 °C:** Using the datasheet’s typical 0.194 Ω, \\(8^2 × 0.194 = \\mathbf{12.42\\ W}\\). This is a typical estimate, **not a guaranteed worst-case loss**; a maximum resistance at 150 °C is not specified.\n\nThe resistance values are specified at \\(V_{\\text{GS}} = 10\\) V and \\(I_D = 9.7\\) A. They do not include switching or body-diode losses.\n\n**Yes:** 8 A is below the **14 A continuous drain-current rating at \\(T_C = 100\\) °C**. That comparison alone does not establish thermal compliance; 150 °C is the maximum operating junction temperature, leaving no temperature margin.\n\nSource: [IPB65R110CFD7ATMA1 datasheet](https://rocelec.widen.net/view/pdf/ktzrfc2sj7/IPB65R110CFD7ATMA1.pdf?t.download=true&u=n9mhyd), tables 2 and 4.",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PPCPbAAP-IPB65R110CFD7ATMA1"
+   ],
+   "ms": 36410,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 1,
+   "q": "I'll drive the gate from a 12 V driver at 100 kHz with -5 V turn-off. What gate-drive power does the gate charge imply, what is the threshold window, and is -5 V allowed on the gate?",
+   "answer": "For **IPB65R110CFD7ATMA1**, the datasheet’s typical gate charge gives a **69.7 mW first-pass switching-power estimate per MOSFET** if the gate swings from −5 V to +12 V. That estimate uses a charge measured over a different voltage swing, so it is not a guaranteed value.\n\nThe threshold-voltage window is **3.5 V to 4.5 V at 25 °C**. A −5 V gate-to-source turn-off level is within the datasheet’s static gate-voltage limits, provided transients remain within the applicable limits.\n\n## Gate-drive power\n\nThe Rochester-hosted *IPB65R110CFD7* datasheet, Table 6, specifies a **typical total gate charge of 41 nC** under these conditions:\n\n- \\(V_{DD}=400\\text{ V}\\)\n- \\(I_D=9.7\\text{ A}\\)\n- \\(V_{GS}=0\\) to \\(10\\text{ V}\\)\n- \\(T_j=25\\ ^\\circ\\text{C}\\)\n\nAssuming your driver actually applies **+12 V and −5 V relative to the MOSFET source**, its gate-voltage swing is 17 V. Using the tabulated 41 nC as a proxy for the charge moved per cycle:\n\n\\[\nP_{\\text{gate}}\\approx Q_g\\,\\Delta V_{GS}\\,f_s\n=41\\text{ nC}\\times17\\text{ V}\\times100\\text{ kHz}\n=\\mathbf{69.7\\text{ mW}}\n\\]\n\nThis is an illustrative gate-switching power estimate, **not an exact or worst-case driver-loss figure**. The tabulated charge covers 0 to 10 V—not −5 to +12 V—and was measured at the conditions above. Actual charge and power depend on the operating waveform and driver circuit; driver quiescent and other circuit losses are additional.\n\n## Threshold and gate-voltage limits\n\nTable 4 specifies \\(V_{GS(th)}\\) as **3.5 V minimum, 4.0 V typical and 4.5 V maximum**, measured at \\(V_{DS}=V_{GS}\\) and \\(I_D=0.48\\text{ mA}\\), at 25 °C. This is a threshold test at a small drain current, not a voltage at which the MOSFET’s 8 A on-resistance is guaranteed. The previously discussed on-resistance values are specified at \\(V_{GS}=10\\text{ V}\\).\n\nTable 2 gives the **static gate-to-source absolute limits as −20 V to +20 V**. Thus, nominal −5 V turn-off and +12 V turn-on are both within those static limits. Check the actual voltage **at the gate relative to the source**, including overshoot and ringing; the 17 V swing is not itself a gate-to-source voltage.\n\nIs **+12 V the actual gate-to-source turn-on voltage**, or is 12 V the driver’s total supply voltage?",
+   "error": "",
+   "citations": [
+    "https://www.onsemi.com/pdf/datasheet/fqa8n90c_f109-d.pdf",
+    "https://www.st.com/resource/en/datasheet/stg80h65fbd7.pdf",
+    "https://www.onsemi.com/download/application-notes/pdf/an-9010.pdf",
+    "https://www.st.com/resource/en/datasheet/dm00072347.pdf",
+    "https://www.onsemi.com/download/data-sheet/pdf/fdmc86102-d.pdf",
+    "https://ww1.microchip.com/downloads/en/Appnotes/00799b.pdf",
+    "https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/196/infineon_2D00_ipb068n20nm6_2D00_datasheet_2D00_en.pdf",
+    "https://www.onsemi.com/pdf/datasheet/fds6570a-d.pdf",
+    "https://www.onsemi.com/pdf/datasheet/fqa11n90c_f109-d.pdf",
+    "https://www.onsemi.com/pdf/datasheet/fcb110n65f-d.pdf"
+   ],
+   "ms": 44805,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 2,
+   "q": "How does the body diode behave in hard commutation: trr, Qrr and peak recovery current (typ and max), and what diode dv/dt and diF/dt limits apply?",
+   "answer": "For **IPB65R110CFD7ATMA1**, the body diode’s specified reverse-recovery time is **110 ns typical, 165 ns maximum**, and its recovery charge is **0.56 µC typical, 1.12 µC maximum**. Peak reverse-recovery current is **8.7 A typical**; a maximum is not specified. These figures apply to the datasheet’s particular 25 °C test conditions, not automatically to your LLC operating point.\n\nThe *IPB65R110CFD7* datasheet also rates reverse-diode \\(dv/dt\\) at **70 V/ns maximum** and diode commutation speed at **1,300 A/µs maximum**, subject to the conditions below.\n\n## Reverse-recovery characteristics\n\nTable 7 gives the following values at \\(T_j=25\\ ^\\circ\\text{C}\\), \\(V_R=400\\text{ V}\\), \\(I_F=9.7\\text{ A}\\), and \\(di_F/dt=100\\text{ A/µs}\\):\n\n- **Reverse-recovery time, \\(t_{rr}\\):** 110 ns typical; 165 ns maximum.\n- **Reverse-recovery charge, \\(Q_{rr}\\):** 0.56 µC typical; 1.12 µC maximum.\n- **Peak reverse-recovery current, \\(I_{rrm}\\):** 8.7 A typical. Maximum: Not specified in available data.\n\nThe datasheet’s electrical-characteristics section specifies 25 °C unless otherwise stated. The recovery test circuit and waveform are shown in Table 8, on page 11.\n\nIn hard commutation, the conducting diode is driven into reverse current before it recovers its blocking state. The tabulated charge, time and peak current describe that event under the stated test conditions; they should not be treated as guaranteed results at a different current, current slope or junction temperature.\n\n## Diode \\(dv/dt\\) and commutation-speed limits\n\nTable 2, page 3, specifies:\n\n- **Reverse-diode \\(dv/dt\\):** 70 V/ns maximum.\n- **Maximum diode commutation speed, \\(di_F/dt\\):** 1,300 A/µs.\n\nBoth rows state \\(V_{DS}=0\\) to \\(400\\text{ V}\\), \\(I_{SD}\\leq9.7\\text{ A}\\), and \\(T_j=25\\ ^\\circ\\text{C}\\), with reference to the Table 8 circuit. The **70 V/ns diode \\(dv/dt\\) rating** also carries a footnote requiring identical low-side and high-side switches with identical gate resistors.\n\nThe separate **120 V/ns MOSFET \\(dv/dt\\) ruggedness** entry is not the reverse-diode rating; it should not be substituted for the 70 V/ns figure.\n\n## Implications for your LLC stage\n\nYour **8 A RMS** channel-current figure does not establish the instantaneous diode forward current at commutation. Likewise, the +12 V/−5 V drive levels and 100 kHz switching frequency do not by themselves establish the diode’s actual \\(di_F/dt\\) or \\(dv/dt\\).\n\nThe quoted recovery values and diode-rate limits are specified at **25 °C**. Corresponding values or limits at your proposed **150 °C junction temperature**: Not specified in available data. Measure or otherwise establish the diode current and voltage waveforms under the actual hard-commutation condition before comparing them with the specified test envelope.\n\nWhat are the bus voltage and estimated **instantaneous diode current at commutation** in your LLC stage?",
+   "error": "",
+   "citations": [
+    "https://www.st.com/resource/en/application_note/dm00122161.pdf",
+    "https://ww1.microchip.com/downloads/en/Appnotes/302.pdf",
+    "https://www.st.com/resource/en/datasheet/dm00065447.pdf",
+    "https://www.st.com/resource/en/application_note/dm00380483-calculation-of-turnoff-power-losses-generated-by-a-ultrafast-diode-stmicroelectronics.pdf",
+    "https://assets.nexperia.com/documents/brochure/nexperia_DIODE_Handbook_230720_lowres.pdf",
+    "https://ww1.microchip.com/downloads/aemDocuments/documents/HRDS/ProductDocuments/DataSheets/00006358A.pdf",
+    "https://www.st.com/content/ccc/resource/technical/document/datasheet/c8/d7/10/b7/41/f4/46/2b/DM00052344.pdf/files/DM00052344.pdf/jcr:content/translations/en.DM00052344.pdf",
+    "https://www.st.com/resource/en/datasheet/stgwa20hp65fb2.pdf",
+    "https://www.st.com/resource/en/conference_paper/an_evaluation_of_the_failures_in_resonant_topologies.pdf",
+    "https://www.st.com/resource/en/datasheet/stgya120m65df2ag.pdf"
+   ],
+   "ms": 52915,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 3,
+   "q": "For the D²PAK on a board with 6 cm² of drain copper, what junction-to-ambient resistance applies versus a minimal footprint, and how much can it dissipate at 60 °C ambient using the worst-case value?",
+   "answer": "For **IPB65R110CFD7ATMA1**, the datasheet gives a junction-to-ambient thermal resistance of **35 °C/W typical and 45 °C/W maximum** on its specified 6 cm² drain-copper test board. For a minimal PCB footprint, it gives **62 °C/W maximum**.\n\nAt **60 °C ambient**, using the 6 cm² board’s maximum thermal resistance and the **150 °C maximum junction temperature**, the calculated steady-state dissipation limit is **2.0 W per MOSFET**. This reaches the junction-temperature limit with no thermal margin.\n\n## Board conditions and thermal resistance\n\nTable 3 of the [IPB65R110CFD7ATMA1 datasheet](https://rocelec.widen.net/view/pdf/ktzrfc2sj7/IPB65R110CFD7ATMA1.pdf?t.download=true&u=n9mhyd) specifies:\n\n- **6 cm² cooling area:** 35 °C/W typical; **45 °C/W maximum**.\n- **Minimal footprint:** **62 °C/W maximum**.\n\nThe 6 cm² result uses a **40 mm × 40 mm × 1.5 mm FR-4 board**, with one **70 µm copper layer** for drain connection and cooling. The board is vertical, without air-stream cooling. Having 6 cm² of copper alone does not establish that a different board will achieve the same thermal resistance.\n\n## Dissipation at 60 °C ambient\n\nFor the specified 6 cm² test configuration, using the maximum resistance:\n\n\\[\nP_{\\max}=\\frac{T_{j,\\max}-T_A}{R_{\\theta JA,\\max}}\n=\\frac{150-60}{45}\n=\\mathbf{2.0\\ W}\n\\]\n\nFor comparison, using the **minimal-footprint maximum** of 62 °C/W gives:\n\n\\[\nP_{\\max}=\\frac{150-60}{62}\\approx\\mathbf{1.45\\ W}\n\\]\n\nThese are steady-state limits based on the stated thermal-resistance values, not recommended operating targets. The MOSFET’s **total dissipation**, including conduction, switching and diode-related losses, must fit within the available thermal budget.\n\n## Implication for the LLC stage\n\nThe earlier **7.04 W conduction-loss calculation** alone exceeds the calculated 2.0 W budget. That comparison assumes the previously stated 8 A RMS is the current through this MOSFET over the full switching cycle; the loss must be recalculated if it is instead the resonant-stage current shared between switches. The earlier calculation also used the 25 °C maximum on-resistance, so it does not establish the loss at the operating junction temperature.\n\nAdditional cooling or a lower per-device loss would be needed under the stated assumptions. The final thermal design should retain margin below 150 °C and be checked on the actual board.\n\nIs the **8 A RMS** value measured through each MOSFET over the full cycle, or is it the LLC resonant current?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PPCPbAAP-IPB65R110CFD7ATMA1",
+    "https://assets.nexperia.com/documents/data-sheet/PBSS8110X.pdf",
+    "https://assets.nexperia.com/documents/data-sheet/PMXB65ENE.pdf",
+    "https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/196/infineon_2D00_ipb068n20nm6_2D00_datasheet_2D00_en.pdf",
+    "https://community.st.com/ysqtg83639/attachments/ysqtg83639/power-management-forum/1596/1/IPD60R600P7S%20SMD.pdf",
+    "https://assets.nexperia.com/documents/data-sheet/PBSS9110X.pdf",
+    "https://assets.nexperia.com/documents/data-sheet/PBSS8110D.pdf",
+    "https://assets.nexperia.com/documents/application-note/AN11076.pdf",
+    "https://www.onsemi.com/download/data-sheet/pdf/fqd7p06-d.pdf",
+    "https://www.st.com/content/ccc/resource/technical/document/datasheet/a9/02/f4/fb/6b/1d/48/a7/DM00116928.pdf/files/DM00116928.pdf/jcr:content/translations/en.DM00116928.pdf"
+   ],
+   "ms": 56209,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  },
+  {
+   "turn": 4,
+   "q": "What leakage should I expect at 650 V when the part is hot (125 °C) versus cold, what does the '700 V at Tj,max' headline mean against the breakdown spec, and what single-pulse avalanche energy is rated?",
+   "answer": "For **IPB65R110CFD7ATMA1**, the Rochester-hosted datasheet specifies zero-gate-voltage drain leakage at 650 V of **1 µA maximum at 25 °C**, versus **8 µA typical and 37 µA maximum at 125 °C**. Its 700 V headline applies at the maximum junction temperature; it should not be substituted for the **650 V minimum breakdown specification at 25 °C**. The single-pulse avalanche energy rating is **97 mJ**, under the specified test conditions.\n\n## Drain leakage at 650 V\n\nThe [IPB65R110CFD7ATMA1 datasheet](https://rocelec.widen.net/view/pdf/ktzrfc2sj7/IPB65R110CFD7ATMA1.pdf?t.download=true&u=n9mhyd), Table 4, gives these values at \\(V_{DS}=650\\text{ V}\\) and \\(V_{GS}=0\\text{ V}\\):\n\n- **At \\(T_j=25\\ ^\\circ\\text{C}\\):** 1 µA maximum; typical value: Not specified in available data.\n- **At \\(T_j=125\\ ^\\circ\\text{C}\\):** 8 µA typical and 37 µA maximum.\n\nThe datasheet states that the maximum leakage specification is defined by a calculated six-sigma upper confidence bound. The 125 °C maximum is **37 times** the 25 °C maximum; that is a comparison of limits, not a prediction that every device’s leakage rises by that factor. Leakage at temperatures below 25 °C: Not specified in available data.\n\nIf 650 V is held continuously across the off-state device, the corresponding drain-leakage dissipation is:\n\n- **25 °C maximum:** \\(650\\text{ V}\\times1\\text{ µA}=0.65\\text{ mW}\\).\n- **125 °C typical:** \\(650\\text{ V}\\times8\\text{ µA}=5.2\\text{ mW}\\).\n- **125 °C maximum:** \\(650\\text{ V}\\times37\\text{ µA}=24.05\\text{ mW}\\).\n\nThese are static calculations at the datasheet’s **zero-gate-voltage** condition. Your proposed −5 V turn-off is a different gate-bias condition, and the actual LLC waveform will determine how long the device holds voltage.\n\n## 700 V headline versus breakdown\n\nThe datasheet’s key-performance table labels **700 V as \\(V_{DS}\\) at \\(T_{j,\\max}\\)**. The specified maximum junction temperature is **150 °C**.\n\nSeparately, Table 4 specifies a **minimum drain-source breakdown voltage of 650 V** at \\(T_j=25\\ ^\\circ\\text{C}\\), \\(V_{GS}=0\\text{ V}\\), and \\(I_D=1\\text{ mA}\\). The datasheet also plots breakdown voltage against junction temperature, but the 700 V headline is not presented in that table as the 25 °C minimum breakdown voltage.\n\nFor your design, don’t treat 700 V as a temperature-independent substitute for the 650 V breakdown specification, or assume the headline establishes a 700 V breakdown limit at 125 °C.\n\n## Single-pulse avalanche\n\nTable 2 rates **single-pulse avalanche energy, \\(E_{AS}\\), at 97 mJ maximum**, with \\(I_D=4.7\\text{ A}\\) and \\(V_{DD}=50\\text{ V}\\). The maximum-ratings table applies at **\\(T_j=25\\ ^\\circ\\text{C}\\)** unless otherwise specified, and refers to the unclamped-inductive-load test circuit in Table 10.\n\nThat is a **single-pulse** rating under those conditions—not an unrestricted repetitive energy allowance or a rating to assume at a 125 °C starting junction temperature. The datasheet’s avalanche-energy-versus-temperature diagram should be considered when evaluating a hot-start event.\n\nWhat is the maximum drain-voltage overshoot you expect during an LLC switching transient?",
+   "error": "",
+   "citations": [
+    "https://www.rocelec.com/part/01t4w00000PPCPbAAP-IPB65R110CFD7ATMA1",
+    "https://www.st.com/content/ccc/resource/technical/document/datasheet/a9/02/f4/fb/6b/1d/48/a7/DM00116928.pdf/files/DM00116928.pdf/jcr:content/translations/en.DM00116928.pdf",
+    "https://www.st.com/resource/en/datasheet/CD00158685.pdf",
+    "https://www.onsemi.com/download/data-sheet/pdf/nvb099n65s3-d.pdf",
+    "https://www.onsemi.com/pdf/datasheet/fqa8n90c_f109-d.pdf",
+    "https://www.st.com/resource/en/datasheet/stf11n65m2-045y.pdf",
+    "https://www.onsemi.com/pdf/datasheet/fcpf11n60t-d.pdf",
+    "https://www.onsemi.com/pdf/datasheet/ntmt110n65s3hf-d.pdf",
+    "https://www.onsemi.com/pdf/datasheet/ntb110n65s3hf-d.pdf",
+    "https://www.st.com/resource/en/datasheet/stl90n10f7.pdf"
+   ],
+   "ms": 63226,
+   "http": {
+    "perplexitySearch": 0,
+    "perplexityAgent": 1,
+    "perplexityOther": 0,
+    "llm": 0,
+    "serper": 0,
+    "all": [
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/search/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products",
+     "www.rocelec.com/webruntime/api/services/data/v68.0/commerce/webstores/0ZE4w0000008UotGAE/pricing/products/*",
+     "www.rocelec.com/webruntime/api/apex/execute",
+     "api.perplexity.ai/v1/agent",
+     "127.0.0.1:3001/api/telemetry/log-query"
+    ]
+   },
+   "fallback": false,
+   "retrievalLogs": []
+  }
+ ]
+}

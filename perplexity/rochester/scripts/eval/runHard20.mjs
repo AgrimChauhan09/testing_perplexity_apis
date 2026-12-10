@@ -2,6 +2,7 @@
  * Rochester hard-question evaluation runner.
  *
  *   node rochester/scripts/eval/runHard20.mjs --mode rag|max --out <dir> [--cases C01,C02] [--parallel 3]
+ *     [--bank tests/eval/rochesterGorilla100.json]   (default: tests/eval/rochesterHard20.json)
  *
  * Runs every case of tests/eval/rochesterHard20.json as ONE conversation (primary +
  * follow-ups, prior answers kept in the thread) through the real Rochester chat handler:
@@ -31,7 +32,12 @@ const args = Object.fromEntries(
 );
 const mode = args.mode === "max" ? "max" : "rag";
 const outDir = path.resolve(args.out || path.join(rochesterRoot, "tests/eval/results", `${mode}-${Date.now()}`));
-const bank = JSON.parse(fs.readFileSync(path.join(rochesterRoot, "tests/eval/rochesterHard20.json"), "utf8"));
+const bankPath = path.resolve(rochesterRoot, args.bank || "tests/eval/rochesterHard20.json");
+const bank = JSON.parse(fs.readFileSync(bankPath, "utf8"));
+
+// Exit code a child uses when the provider says credits / quota are exhausted.
+const CREDIT_EXIT = 3;
+const CREDIT_RE = /insufficient[_ ](?:credit|quota|balance|funds)|out of credits|credit(?:s)? (?:exhausted|balance)|quota exceeded|payment required|\b402\b/i;
 
 if (args.child) {
   await runChild(args.child);
@@ -44,7 +50,9 @@ async function runParent() {
   const wanted = args.cases ? new Set(args.cases.split(",")) : null;
   const done = (c) => {
     try {
-      return JSON.parse(fs.readFileSync(path.join(outDir, `${c.id}.json`), "utf8")).turns.length === c.turns.length;
+      // A turn that errored or came back empty (MAX out of credits) is not done: rerun resumes it.
+      const r = JSON.parse(fs.readFileSync(path.join(outDir, `${c.id}.json`), "utf8"));
+      return r.turns.length === c.turns.length && r.turns.every((t) => !t.error && String(t.answer || "").trim());
     } catch {
       return false;
     }
@@ -53,12 +61,13 @@ async function runParent() {
   const parallel = Math.max(1, Number(args.parallel) || 3);
   console.log(`[eval] mode=${mode} cases=${cases.length} parallel=${parallel} out=${outDir}`);
   let next = 0;
+  let outOfCredits = false;
   const worker = async () => {
-    while (next < cases.length) {
+    while (next < cases.length && !outOfCredits) {
       const c = cases[next++];
       const t0 = Date.now();
       const code = await new Promise((resolve) => {
-        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--child", c.id, "--mode", mode, "--out", outDir], {
+        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--child", c.id, "--mode", mode, "--out", outDir, "--bank", bankPath], {
           cwd: perplexityRoot,
           stdio: ["ignore", "ignore", "pipe"],
           env: { ...process.env, ROCHESTER_PIPELINE_DEBUG: "1" },
@@ -71,6 +80,10 @@ async function runParent() {
         });
       });
       console.log(`[eval] ${c.id} ${c.part} exit=${code} ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+      if (code === CREDIT_EXIT) {
+        outOfCredits = true;
+        console.log("[eval] provider credits / quota exhausted - stopping; rerun the same command later to resume");
+      }
     }
   };
   await Promise.all(Array.from({ length: parallel }, worker));
@@ -221,6 +234,11 @@ async function runChild(caseId) {
     });
     messages.push({ role: "assistant", content: text });
     fs.writeFileSync(path.join(outDir, `${caseId}.json`), JSON.stringify({ id: caseId, part: c.part, mode, turns }, null, 1));
+    // A failed turn poisons the rest of the thread and wastes paid calls: stop this case.
+    if (error || !text.trim()) {
+      const creditText = [error, ...logs.slice(-40)].join("\n");
+      process.exit(CREDIT_RE.test(creditText) ? CREDIT_EXIT : 2);
+    }
   }
   process.exit(0);
 }

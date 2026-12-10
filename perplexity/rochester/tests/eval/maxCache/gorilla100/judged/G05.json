@@ -1,0 +1,137 @@
+{
+ "0": {
+  "key": "d981abb889b4c1f67957bd130b8f56740368d72a",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states initial accuracy as ±0.1% = ±2.5 mV."
+    },
+    {
+     "i": 1,
+     "status": "partial",
+     "note": "The answer uses 8 ppm/°C × 165 °C = ±3.3 mV, which is more conservative than the fact's 8 ppm/°C × 100 °C = ±2.0 mV. The question asks for 25 °C to 125 °C (100 °C span), so the answer's use of 165 °C is not strictly correct for the question's interval, but the calculation method is otherwise correct."
+    },
+    {
+     "i": 2,
+     "status": "partial",
+     "note": "The answer gives a total window of ±5.8 mV (2.49419 V to 2.50581 V), which is wider than the fact's ±4.5 mV (2.4955 V to 2.5045 V), due to the more conservative drift interval. The method is explained, but the interval is not what the question asked."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "The answer correctly calculates the LSB (38.15 µV) and the number of LSBs for the error (152.2 LSBs for the wider window, and also mentions 118 LSBs for the 100 °C interval)."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "fb6250eb4d9bb8a6ab97a3273b03fd861a1b7c48",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "States minimum input voltage is 2.7 V for the 2.5 V output option, and explains the VOUT + 0.2 V rule and the 2.7 V footnote. Correctly concludes 2.7 V rail is suitable for this option."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States 1.0 mA max at 25 °C and 1.2 mA max over temperature, matching datasheet. Also gives typical value and context."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "States absolute maximum input voltage is 18 V, matching datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "46ecc40717738a9e0e9020d39661e7a577088142",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states the load regulation values for non-REF5020 rows: 20 ppm/mA typical, 30 ppm/mA max at 25°C, and 50 ppm/mA max over temperature, with the correct input voltage condition (VIN = VOUT + 0.75 V) for the 25°C figures. It also notes the over-temperature figure applies to the full temperature range."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer calculates the output movement for 8 mA as 0.40 mV typical, 0.60 mV max at 25°C, and 1.00 mV max over temperature, matching the ppm and mV values in the fact. The calculation is shown and the conditions are clearly stated."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "e56abe6905bdb516e3b433594e84d9069dc49c86",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives the correct formula (VTEMP = 509 mV + 2.64 mV/°C × T), calculates 733.4 mV at 85 °C, and notes this is a nominal value, matching the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States the ±15 °C accuracy, explains what it means, and relates it to voltage (39.6 mV), matching the datasheet's description."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "Explains the 60 kΩ source impedance, calculates the voltage divider effect with a 10 kΩ load, and clearly states that a buffer is required, matching datasheet recommendations."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "e94779d687655b5f0caedf536ab356de155ddae9",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "States '7.5 µV peak-to-peak typical' for 0.1-10 Hz noise for REF5025, matches datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States that 1 µF from TRIM/NR to GND gives a 14.5 Hz corner frequency, matching datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "States '25 mA typical' short-circuit current and notes 30 mA abs max, matching datasheet."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "States 'no low-power or shutdown mode', matching datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ }
+}

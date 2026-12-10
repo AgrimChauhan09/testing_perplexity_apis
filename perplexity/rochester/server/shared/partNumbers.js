@@ -178,9 +178,27 @@ export function isPackageCodeInText(token = "", text = "") {
   if (PACKAGE_DESIGNATOR_RE.test(t)) return true;
   return SHORT_PACKAGE_CODE_RE.test(t) && textCallsTokenPackage(sanitizePartTypography(String(text || "")), t);
 }
+// Interface / qualification standards are not parts: "on an RS-485 bus" made RS-485 a
+// "user part", and a later "under what conditions are they specified" became an
+// SN75176ADR-vs-RS-485 comparison with invented values.
+const STANDARD_DESIGNATOR_RE =
+  /^(?:(?:EIA|TIA|EIA\/TIA|ANSI\/TIA)[-/]?)?RS-?\d{3}[A-Z]?$|^(?:EIA|TIA)-?\d{3}[A-Z]?$|^AEC-?Q\d{3}[A-Z]?$|^(?:IEC|EN|ISO|IPC|UL|CISPR)-?\d{2,5}(?:-\d{1,3})*$|^JESD\d{1,3}[A-Z]?(?:-[A-Z0-9]+)?$|^MIL-(?:STD|PRF)-\d+[A-Z]?$/i;
+export function isStandardDesignator(token = "") {
+  const t = String(token || "").trim();
+  if (STANDARD_DESIGNATOR_RE.test(t)) return true;
+  // "RS-422/RS-485", "RS-232/RS-485": every slash-separated piece is a standard.
+  const pieces = t.split("/").map((p) => p.trim()).filter(Boolean);
+  return pieces.length > 1 && pieces.every((p) => STANDARD_DESIGNATOR_RE.test(p));
+}
+// Register values / addresses ("0xF380", "0x0100", "0b1010", "3Fh") are not parts: a
+// TMP117 register question made 0xF380 the active part for the rest of the thread.
+const NUMERIC_LITERAL_RE = /^(?:0x[0-9a-f]+|0b[01]+|[0-9a-f]{1,8}h)$/i;
+
 function pushPartToken(found, seen, token, max) {
   if (!isPartLikeToken(token)) return;
   if (PACKAGE_DESIGNATOR_RE.test(String(token || "").trim())) return;
+  if (isStandardDesignator(token)) return;
+  if (NUMERIC_LITERAL_RE.test(String(token || "").trim())) return;
   const key = normalizePartKey(token);
   if (seen.has(key)) return;
   seen.add(key);
@@ -267,6 +285,40 @@ function catalogPartFromCapture(raw = "") {
   if (candidate.length < 4) return "";
   if (NON_MPN_CAPTURE_WORDS.has(candidate.toLowerCase())) return "";
   return isPartLikeToken(candidate) ? candidate : "";
+}
+
+const BACK_REFERENCE_RE =
+  /\b(?:this|that|the same|my)\s+(?:exact\s+)?(?:part|device|chip|ic|regulator|controller|timer|converter|driver|sensor|reference|transceiver|design|circuit|one)\b|\b(?:it|its|it's)\b/i;
+
+/**
+ * True when a follow-up names `part` only as a component or a comparison point for the
+ * part already under discussion: "which catch diode - can I use a 1N5400?", "compared
+ * with the L version and with the TPS25944", "How is the UC3845 different?". Such a
+ * part must not become (and stay) the active part: LM2596 follow-ups were answered from
+ * a 1N5400 datasheet. Only meaningful when the thread already has a part; a switch
+ * ("… instead", "what about X") is not secondary.
+ */
+export function isSecondaryPartMention(text = "", part = "") {
+  const t = sanitizePartTypography(String(text || ""));
+  const p = String(part || "").trim();
+  if (!t || !p) return false;
+  if (/\binstead\b|\bwhat about\b|\bswitch(?:ing)? to\b|\breplace (?:it|this)\b/i.test(t)) return false;
+  const esc = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const before = `(?:use|using|with|pair(?:ed)? with|add|compared (?:with|to)|versus|vs\\.?|than|or)\\s+(?:a|an|the|one)?\\s*`;
+  if (new RegExp(`\\b${before}${esc}(?![A-Za-z0-9])`, "i").test(t) && BACK_REFERENCE_RE.test(t.replace(new RegExp(esc, "gi"), " "))) return true;
+  if (new RegExp(`\\b(?:can|could|should|may)\\s+I\\s+use\\s+(?:a|an|the)?\\s*${esc}(?![A-Za-z0-9])`, "i").test(t)) return true;
+  if (new RegExp(`\\bhow\\s+(?:is|does|do)\\s+(?:the\\s+)?${esc}(?![A-Za-z0-9])[^?.]{0,40}\\b(?:differ|different|compare)`, "i").test(t)) return true;
+  return false;
+}
+
+/**
+ * Parts a user message is ABOUT: its named parts minus secondary mentions. With
+ * `hasPriorPart` false (first part of the thread) every named part counts.
+ */
+export function extractSubjectPartCandidates(text = "", { max = 6, hasPriorPart = false } = {}) {
+  const parts = extractPartCandidates(text, { max });
+  if (!hasPriorPart) return parts;
+  return parts.filter((p) => !isSecondaryPartMention(text, p));
 }
 
 /** Part number in "specs of …" / "details for …" when token rules miss unicode or digit-led OPNs. */

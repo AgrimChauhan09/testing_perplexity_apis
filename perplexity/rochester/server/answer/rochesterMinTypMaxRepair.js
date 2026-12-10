@@ -143,3 +143,52 @@ export function repairMinTypMaxLabels(text = "", evidence = []) {
   });
   return { text: out.join("\n"), repaired };
 }
+
+/**
+ * Single labelled values that contradict their evidence row: "Load regulation typical:
+ * 30 ppm/mA" when the only row about load regulation holding 30 is [Typ 20, Max 30]
+ * (REF5025). repairMinTypMaxLabels only rewrites runs of two or more labels, and a fix
+ * of the label alone would leave the calculations built on the wrong value, so these
+ * are returned for a correction pass instead.
+ * A finding needs: the answer line names the row's parameter, every row that both names
+ * that parameter and holds the value disagrees with the label in the same way, and no
+ * such row has the value under that label.
+ * @returns {{ line: string, label: string, value: string, correct: string, row: object }[]}
+ */
+const LEADING_LABEL_RE =
+  /\b(min(?:imum)?|typ(?:ical)?|max(?:imum)?)\b\.?\s+([A-Za-z][^:\n|]{2,60}?)\s*:\s*\**\s*(\*{0,2})([±+]?\s?[−-]?\d+(?:\.\d+)?)/gi;
+
+export function findMinTypMaxContradictions(text = "", evidence = []) {
+  if (process.env.ROCHESTER_MINTYPMAX_CHECK === "0") return [];
+  const sets = labelledSetsFromEvidence(evidence);
+  if (!sets.length || !/\b(?:min|typ|max)/i.test(text)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const line of String(text).split("\n")) {
+    // "Load regulation typical: 30" (label after the parameter) and
+    // "Typical load regulation: 30" (label first, parameter between label and value).
+    const found = [
+      ...[...line.matchAll(PAIR_RE)].map((m) => ({ word: m[1], raw: m[3], words: rowWords(line.slice(0, m.index)) })),
+      ...[...line.matchAll(LEADING_LABEL_RE)].map((m) => ({ word: m[1], raw: m[4], words: rowWords(`${line.slice(0, m.index)} ${m[2]}`) })),
+    ];
+    for (const m of found) {
+      const label = labelOf(m.word);
+      const value = numKey(m.raw);
+      if (!value) continue;
+      const lineWords = m.words;
+      if (!lineWords.size) continue;
+      const named = sets.filter((s) => [...lineWords].some((w) => s.words.has(w)));
+      const holding = named.filter((s) => [s.min, s.typ, s.max].includes(value));
+      if (!holding.length || holding.some((s) => s[label] === value)) continue;
+      const correct = new Set(holding.map((s) => s[label]));
+      if (correct.size !== 1) continue;
+      const fix = [...correct][0];
+      if (!fix) continue;
+      const key = `${label}|${value}|${fix}|${[...lineWords].sort().join(",")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ line: line.trim().slice(0, 240), label, value, correct: fix, row: holding[0] });
+    }
+  }
+  return out.slice(0, 6);
+}

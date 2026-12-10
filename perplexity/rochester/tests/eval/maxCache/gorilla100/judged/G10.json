@@ -1,0 +1,142 @@
+{
+ "0": {
+  "key": "8649c24b6663a3237dc30cfd2bef8242528017a2",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "States 500 mA RMS per bridge for PW package, and clarifies 1.5 A RMS is not for this package."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States that 800 mA per motor exceeds the 500 mA RMS per bridge rating, so two motors at 800 mA is not supported."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "States that paralleled bridges in PW package can provide 1 A RMS and 4 A peak, so one 800 mA motor is OK."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "States that 6 V supply is within the 2.7 V to 10.8 V range."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "bdee0ecae82c79306f58846cec2c231cbe1e79f8",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer states that for a 400 mA chopping current, use a 0.5 Ω sense resistor, matching the formula ICHOP = 200 mV / RISEN → RISEN = 0.5 Ω."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives the trip-voltage tolerance range as 160/200/240 mV, resulting in a chopping current range of 320 mA to 480 mA with a 0.5 Ω resistor, matching the datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer states the internal PWM is 50 kHz typical and the blanking time is 3.75 µs typical, matching the datasheet values."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "7f6620f32b70c11619336c2299f244efa97c43b5",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives 90 mW at 25°C, using 200 mΩ (HS) + 160 mΩ (LS) = 360 mΩ, and calculates 0.5² × 0.36 = 90 mW, matching the fact."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives 150 mW at 85°C, using 325 mΩ (HS) + 275 mΩ (LS) = 600 mΩ, and calculates 0.5² × 0.6 = 150 mW, matching the fact. It notes this is a maximum-based calculation, which is accurate for the datasheet values."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "01bc99b58f4571f6b583f0644dad8f30bc69b965",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly describes the 6.5 V clamp, 500 kΩ pull-down, the >250 µA damage threshold, and recommends a resistor in the 20 kΩ to 75 kΩ range (using 47 kΩ as an example). It also calculates the current for 9 V and 47 kΩ, showing it is below the damage threshold."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer explicitly states not to connect nSLEEP directly to 9 V, referencing the digital input abs max and the need for a resistor."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer gives the sleep current as 1.6 µA typical and 2.5 µA max at VM = 5 V, and notes that the value for 9 V is not specified."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "The answer states the wake-up time is up to 1 ms from nSLEEP going high to H-bridge on."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "06778e4e389ca23caf53a2136eecdea5d0d537ff",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "missing",
+     "note": "The answer does not state the overcurrent trip level, deglitch time, retry time, or nFAULT behavior."
+    },
+    {
+     "i": 1,
+     "status": "missing",
+     "note": "The answer does not state whether only the affected bridge is disabled or both."
+    },
+    {
+     "i": 2,
+     "status": "missing",
+     "note": "The answer does not state the input pattern for forward slow decay."
+    },
+    {
+     "i": 3,
+     "status": "missing",
+     "note": "The answer does not mention thermal shutdown at all."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": true
+  }
+ }
+}

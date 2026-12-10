@@ -1,0 +1,158 @@
+{
+ "0": {
+  "key": "189bcc304617f414b0adc183095a52dca2f2c0e2",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly calculates PG = 2 × 45 nC × 12 V × 200 kHz = 0.216 W, matching the datasheet formula and numbers."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer identifies the correct package (D SOIC-8) and uses RθJA = 126.4 °C/W, matching the datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer calculates TJ ≈ 105 + 0.216 × 126.4 = 132.3 °C, which matches the datasheet-based calculation. It notes this is a simplified estimate and mentions bias and other losses."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "The answer states the recommended junction range is −40 °C to 140 °C, and that the calculated TJ is within this range but with little margin."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "276d606b1bb68989a6b72254a3a67ccc27f0f2cd",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer explicitly uses the datasheet's split equation for switching power dissipation: P = 0.5 × Qg × VDD × fSW × (ROFF/(ROFF + RGATE) + RON/(RON + RGATE)) per channel, and applies it correctly."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer states ROFF = ROL = 0.6 Ω typ and RON = 1.5 × ROL = 0.9 Ω, matching the datasheet's typical values and the split equation's definitions."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer calculates per-channel dissipation as 0.054 W × (0.6/10.6 + 0.9/10.9) ≈ 7.5 mW, and totals to about 15 mW for both channels, matching the datasheet's example and the fact."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "77a65a68fa76133128f12529ada4aef4707bd4a8",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "refused",
+     "note": "The answer states that the input thresholds are not specified in available data and does not provide the actual threshold values or confirm 3.3 V logic compatibility."
+    },
+    {
+     "i": 1,
+     "status": "refused",
+     "note": "The answer does not state the absolute maximum or recommended input voltage ranges, nor does it address whether -4 V is within those ranges."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": true
+  }
+ },
+ "3": {
+  "key": "d98d823e2a17c168d18f51b11dd17e67e7a1d236",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "refused",
+     "note": "The answer says the UVLO thresholds are not specified in available data, so it does not provide the values."
+    },
+    {
+     "i": 1,
+     "status": "refused",
+     "note": "The answer does not state the UVLO falling threshold or hysteresis."
+    },
+    {
+     "i": 2,
+     "status": "refused",
+     "note": "The answer does not state the recommended VDD range or whether 5 V is allowed."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": true
+  }
+ },
+ "4": {
+  "key": "de1e58ea9102b099497b4b34778799616517ada6",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "missing",
+     "note": "The answer says the EN pin behavior is not specified, but the datasheet states there is a ~200 kΩ pull-up to VDD, so floating EN = enabled."
+    },
+    {
+     "i": 1,
+     "status": "missing",
+     "note": "The answer says the IN pin behavior is not specified, but the datasheet states there is a ~120 kΩ pull-down, so floating IN = output low."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "5": {
+  "key": "389cbb0e23eef04c0d2b27ca9dbe9b48d4fba527",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "missing",
+     "note": "The answer states that worst-case propagation delays are not specified in available data, so it does not provide the 17 ns typ, 27 ns max (TJ = 125°C) values."
+    },
+    {
+     "i": 1,
+     "status": "missing",
+     "note": "Channel-to-channel matching and minimum input pulse width are both stated as not specified in available data, so the 1 ns typ/2 ns max matching and 10 ns typ/15 ns max min pulse width are missing."
+    },
+    {
+     "i": 2,
+     "status": "missing",
+     "note": "Rise and fall times into 1.8 nF are stated as not specified in available data, so the 6/10 ns rise and 10/14 ns fall times are missing."
+    },
+    {
+     "i": 3,
+     "status": "missing",
+     "note": "The answer says paralleling and production test status are not specified in available data, so the correct information (yes, can parallel; switching parameters not production tested) is missing."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": true
+  }
+ }
+}

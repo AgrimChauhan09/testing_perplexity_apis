@@ -93,6 +93,50 @@ function targetCollections(collection, cfg) {
   return cfg.collections?.length ? cfg.collections : [cfg.collection];
 }
 
+// A Milvus REST query returns at most 16384 rows (offset + limit), with no cursor.
+const QUERY_CAP = 16384;
+const HEX = "0123456789abcdef".split("");
+
+/**
+ * Every row matching `filter`, past the 16384-row cap: the query is split on the first
+ * hex characters of document_id (sha256), and a shard that still fills the cap is split
+ * again. listDocumentsMilvus stopped at 16384 documents per collection while
+ * datasheet_chunks_all_v2 already held more, and the corpus is heading to ~50k PDFs.
+ */
+async function queryAllSharded(client, collections, filter, fields, prefix = "", depth = 0) {
+  const scoped = prefix ? `(${filter}) and document_id like ${exprString(`${prefix}%`)}` : filter;
+  const rows = await queryAll(client, collections, scoped, fields, QUERY_CAP);
+  const perCollection = new Map();
+  for (const r of rows) perCollection.set(r.collection, (perCollection.get(r.collection) || 0) + 1);
+  const full = [...perCollection.values()].some((n) => n >= QUERY_CAP);
+  if (!full || depth >= 3) return rows;
+  const parts = [];
+  for (const h of HEX) parts.push(...(await queryAllSharded(client, collections, filter, fields, prefix + h, depth + 1)));
+  return parts;
+}
+
+/**
+ * Rows whose text contains `p` (infix LIKE). LIKE has no ranking: Milvus returns the
+ * first `limit` matches it meets, and in a growing corpus those are often other
+ * documents' cross-reference lists. The part's own document names it on its opening
+ * chunks and in ordering / spec tables, so those rows are read first (own cap) and
+ * merged ahead of the plain match.
+ */
+async function textLikeRows(client, collections, p, fields, limit) {
+  const like = `text like ${exprString(`%${p}%`)}`;
+  const [own, any] = await Promise.all([
+    queryAll(client, collections, `${like} and (chunk_index < 3 or content_type == "ordering" or is_table == true)`, fields, limit),
+    queryAll(client, collections, like, fields, limit),
+  ]);
+  const seen = new Set();
+  return [...own, ...any].filter((r) => {
+    const k = r.chunk_id || `${r.document_id}|${r.page}|${String(r.text || "").slice(0, 80)}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 /** Query every collection in parallel; a missing / failing collection is skipped. */
 async function queryAll(client, collections, filter, fields, limit) {
   const parts = await Promise.all(
@@ -469,14 +513,26 @@ export function datasheetUrlStem(url = "") {
  * otherwise read from a crawler mapping file — built from Milvus itself, so the
  * deploy (no mapping file) and local runs see the same documents.
  */
+/**
+ * Chunks on the first pages whose text contains every phrase (infix LIKE), across the whole
+ * corpus (sharded past the 16384-row cap). For corpus audits / re-ingest selection, not
+ * for answering.
+ */
+export async function findOpeningPageChunksMilvus(phrases = [], { collection, target, maxPage = 2 } = {}) {
+  const list = phrases.map((p) => String(p || "").trim()).filter((p) => p.length >= 3 && !/["\\%_]/.test(p));
+  if (!list.length) return [];
+  const { client, cfg } = deps(target);
+  const filter = [`page <= ${Math.max(1, maxPage | 0)}`, ...list.map((p) => `text like ${exprString(`%${p}%`)}`)].join(" and ");
+  return queryAllSharded(client, targetCollections(collection, cfg), filter, ["chunk_id", "document_id", "page", "datasheet_url", "product_name", "manufacturer", "text"]);
+}
+
 export async function listDocumentsMilvus({ collection, target } = {}) {
   const { client, cfg } = deps(target);
-  const rows = await queryAll(
+  const rows = await queryAllSharded(
     client,
     targetCollections(collection, cfg),
     "chunk_index == 0",
-    ["document_id", "datasheet_url", "product_url", "product_name", "product_generic", "manufacturer", "document_parts"],
-    16384
+    ["document_id", "datasheet_url", "product_url", "product_name", "product_generic", "manufacturer", "document_parts"]
   );
   const byDoc = new Map();
   for (const r of rows) {
@@ -560,12 +616,20 @@ export async function findDocumentIdsByMpnMilvus(token = "", { collection, maxDo
   const key = normalizePartKey(token);
   if (key.length < 3) return [];
   const { client, cfg } = deps(target);
+  const collections = targetCollections(collection, cfg);
+  // Documents whose own MPN set (repeated on every chunk; read once via chunk 0) lists the
+  // part come first. Counting arbitrary chunk rows capped at 2000 let cross-reference
+  // mentions in other documents fill the cap once the corpus grew.
+  const owners = await queryAll(client, collections, `array_contains(mpns, ${exprString(key)}) and chunk_index == 0`, ["document_id"], QUERY_CAP);
+  const ownerIds = [...new Set(owners.map((r) => r.document_id).filter(Boolean))];
   const rows = await queryAll(
     client,
-    targetCollections(collection, cfg),
-    `array_contains(mpns, ${exprString(key)}) or array_contains(chunk_mpns, ${exprString(key)})`,
+    collections,
+    ownerIds.length && ownerIds.length <= 200
+      ? `document_id in [${ownerIds.map(exprString).join(", ")}] and (array_contains(mpns, ${exprString(key)}) or array_contains(chunk_mpns, ${exprString(key)}))`
+      : `array_contains(mpns, ${exprString(key)}) or array_contains(chunk_mpns, ${exprString(key)})`,
     ["chunk_id", "document_id"],
-    2000
+    ownerIds.length && ownerIds.length <= 200 ? 8000 : 2000
   );
   const counts = new Map();
   for (const r of rows) counts.set(r.document_id, (counts.get(r.document_id) || 0) + 1);
@@ -613,7 +677,7 @@ export async function findPartTextHitsMilvus(part = "", { collection, target, li
   // so the token-boundary check still sees the real hits.
   limit = limit || (p.length <= 5 ? 400 : 80);
   const { client, cfg } = deps(target);
-  const rows = await queryAll(client, targetCollections(collection, cfg), `text like ${exprString(`%${p}%`)}`, ["document_id", "page", "text", "datasheet_url", "product_name"], limit);
+  const rows = await textLikeRows(client, targetCollections(collection, cfg), p, ["chunk_id", "document_id", "page", "text", "datasheet_url", "product_name"], limit);
   const esc = p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   const re = new RegExp(`(?<![A-Za-z0-9])${esc}(?![A-Za-z0-9])`, "i");
   const byDoc = new Map();
@@ -743,7 +807,7 @@ export async function findPartTextLinesMilvus(part = "", { collection, target, m
   const p = String(part || "").trim();
   if (p.length < 4 || !/^[A-Za-z0-9][A-Za-z0-9\-/#.+]*$/.test(p)) return [];
   const { client, cfg } = deps(target);
-  const rows = await queryAll(client, targetCollections(collection, cfg), `text like ${exprString(`%${p}%`)}`, ["document_id", "page", "product_name", "text"], p.length <= 5 ? 400 : 80);
+  const rows = await textLikeRows(client, targetCollections(collection, cfg), p, ["chunk_id", "document_id", "page", "product_name", "text"], p.length <= 5 ? 400 : 80);
   const esc = p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   const re = new RegExp(`(?<![A-Za-z0-9.])${esc}(?![A-Za-z0-9])`, "i");
   const out = [];
@@ -773,7 +837,7 @@ export async function findPartTableRowsMilvus(part = "", { collection, target, m
   const p = String(part || "").trim();
   if (p.length < 4 || !/^[A-Za-z0-9][A-Za-z0-9\-/#.+]*$/.test(p)) return [];
   const { client, cfg } = deps(target);
-  const rows = await queryAll(client, targetCollections(collection, cfg), `text like ${exprString(`%${p}%`)}`, ["document_id", "page", "product_name", "text"], p.length <= 5 ? 400 : 80);
+  const rows = await textLikeRows(client, targetCollections(collection, cfg), p, ["chunk_id", "document_id", "page", "product_name", "text"], p.length <= 5 ? 400 : 80);
   const esc = p.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   const re = new RegExp(`(?<![A-Za-z0-9.])${esc}(?![A-Za-z0-9])`, "i");
   const out = [];

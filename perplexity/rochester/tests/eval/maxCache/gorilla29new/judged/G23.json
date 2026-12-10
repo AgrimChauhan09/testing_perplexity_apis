@@ -1,0 +1,112 @@
+{
+ "0": {
+  "key": "65a56592c5e0b38fdab39108ee9f73f1842d706c",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives ±150 µV typical, ±500 µV max at 25°C, 5 V, and ±1 mV max over −40°C to 85°C, matching the datasheet fact."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "States slew rate as 22 V/µs and GBW as 38 MHz, both at unity gain, matching the datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "States 0.5 µs settling time to 0.01% for a 2 V step at unity gain, matching the datasheet. Also notes the 0.01% band and clarifies typical vs. guaranteed."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "07515edf45b29e95faca0dd9aa134015c22de746",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states the common-mode input range as −0.1 V to 5.1 V for a 0 V to 5 V supply, matching the datasheet's −0.1 V to (V+) + 0.1 V spec over −40°C to 85°C."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives the CMRR values for VS = 5.5 V (74 dB min, 90 dB typ), and notes that CMRR at exactly 5 V is not specified, which is accurate per the datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "3880d91c342561e3ac5f10432eaddf0e776ded54",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states that with a 1 kΩ load, the typical output swing is 25 mV from the rails and the maximum is 200 mV, matching the datasheet. It also clarifies that the typical value is not guaranteed and gives the correct voltage ranges for a 5 V supply."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer states ±40 mA typical output current and ±80 mA typical short-circuit current, matching the datasheet. It also correctly notes that these are not guaranteed minimums and that the short-circuit current is not for normal operation."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "154334cea5940730940e75b985388ef24c13b906",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer clearly distinguishes between the specified temperature range (−40°C to 85°C) and the wider operating range (−55°C to 150°C), and explicitly states that the part is not specified at 125°C but can operate at that temperature. This matches the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives the correct RθJA value for the 8-pin SOIC (D package) as 140.1°C/W, matching the datasheet, and also provides additional related thermal metrics."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "415bf63353e7281e7ecfd8f5b5367bd4452e79fc",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives input bias current as ±0.5 pA typical and ±10 pA maximum at 25°C, matching the datasheet. It also notes that the max is at 25°C and not specified at 125°C, which is accurate."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives voltage noise density as 7 nV/√Hz at 10 kHz, and also includes 4 µV RMS from 100 Hz to 400 kHz and 4 fA/√Hz current noise at 10 kHz, all matching the datasheet. It correctly distinguishes between noise density and integrated noise."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ }
+}

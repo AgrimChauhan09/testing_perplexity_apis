@@ -1,0 +1,153 @@
+{
+ "0": {
+  "key": "0975d48191a789174caecf0897d53fa852bbe1c9",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states the recommended input range as 3 V to 17 V and confirms 12 V is within range."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives the two switching frequencies: FSW low ≈ 2.5 MHz, FSW high ≈ 1.25 MHz."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer states that FSW low (2.5 MHz) gives the smallest solution and lowest ripple, and FSW high (1.25 MHz) gives highest efficiency, matching the datasheet."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "The answer mentions the adjustable output range includes 3.3 V, which is within the 0.9 V to 6 V range."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "89c9ee37207764e1494ddf03ad2979f36a431f70",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer explicitly states the high-side MOSFET forward current limit as 3.6 A min, 4.2 A typ, 4.9 A max at VIN = 12 V, TA = 25°C, matching the datasheet fact."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer explains that 2.5 A plus half the inductor ripple must stay below the 3.6 A minimum, and discusses the static limit and the possibility of temporary overshoot due to propagation delay, matching the fact."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "7523a3b5c745b81237b2bddcc8e28f7286644c95",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states that shutdown current is 1.5 µA typ, 4 µA max for TA = −40 °C to 85 °C, and confirms this meets the <10 µA budget."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer notes the 25 µA max shutdown current over the full TJ −40 °C to 125 °C range, and warns not to apply the 4 µA limit outside the stated ambient range."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer gives 17 µA typ, 25 µA max (−40 °C to 85 °C) and 30 µA max over the full range for quiescent current when enabled but not switching."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "835fcbb5587ed6a6cf3b8a77f988dd025c9c80a4",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives the PG rising threshold as 92/95/98% and falling as 87/90/94% of VOUT, with calculated values for 3.3V. It also notes these are not exact switching points and gives the typical difference. This matches the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer states PG is open-drain, needs a pull-up, and specifies 0.3V max at 2mA sink current. It also notes that the low voltage is not specified at 5mA, only at 2mA, which is correct."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer explains that 5mA is below the 10mA absolute max, but the VOL is only specified at 2mA, and recommends using a buffer for 5mA. This is accurate and covers the fact."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "493161d923ed2bdea2008d2c14732aff7701541d",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives UVLO falling thresholds as 2.6 V min, 2.7 V typ, 2.8 V max, and 200 mV hysteresis, matching the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "Thermal shutdown is stated as 160 °C typical with 20 °C typical hysteresis, matching the datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "The answer uses RθJA = 45 °C/W for the RGT package, calculates TJ = 70 + 1.2×45 = 124 °C, and notes this is just below the 125 °C recommended maximum, matching the fact."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "5": {
+  "key": "4d6250d5abf1aeedec1e7b2b39c253019fb1acd5",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states that DEF high raises the output by 5% (3.3 V × 1.05 = 3.465 V) and DEF low gives nominal (3.3 V)."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives the SS/TR source current as 2.3 µA min, 2.5 µA typ, 2.7 µA max, matching the datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ }
+}

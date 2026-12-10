@@ -87,6 +87,7 @@ import { extractProductHintsFromQuery } from "./groundedAnswerFinalize.js";
 import {
   extractPartCandidates,
   extractRequestedCatalogPart,
+  extractSubjectPartCandidates,
   normalizePartKey,
   partPrefixKey,
   preferPartCandidate,
@@ -209,12 +210,26 @@ export function isStandaloneTopicAnchor(text = "", messages = []) {
   }
   if (isExplicitTopicSwitchRequest(q)) return true;
   if (isCatalogListPaginationRequest(q)) return false;
+  // A design question about the part already under discussion ("Can this exact part run
+  // in an 85 °C enclosure?", "Set the UVLO to 10.8 V with R3 = 31.2 kΩ…") names no part
+  // and asks for no other one: it continues the thread, however long or "how does" it is.
+  if (
+    !extractPartCandidates(q, { max: 1 }).length &&
+    list.slice(0, -1).some((m) => m?.role === "user" && extractPartCandidates(m.content || "", { max: 1 }).length) &&
+    !/\b(?:find|recommend|suggest|alternatives?|replacements?|substitutes?|cross[- ]?ref\w*|looking\s+for|search\s+for|list|show\s+me|other\s+(?:parts|options|products))\b/i.test(q) &&
+    (/\b(?:this|that|the\s+same)\s+(?:exact\s+)?(?:part|device|chip|ic|grade|variant|version|package|one)\b|\b(?:it|its|it's)\b/i.test(q) ||
+      /\d\s*(?:[pnuµμmkKM]?(?:V|A|W|Ω|ohms?|Hz|F|s)\b|°\s?C|%)/.test(q))
+  ) {
+    return false;
+  }
   // "Find a DSP for legacy audio processing. I need an ADSP-21xx family device …" after a
   // flash search: a long, self-contained request with no reference back is a new subject
   // (it was resolved to the previous flash MPN and answered about that part).
   if (
     q.length >= 60 &&
-    /^(?:i\s+(?:need|want|am|have|require)|we\s+need|find|looking\s+for|recommend|suggest|my\s+(?:bom|board|design|customer))\b/i.test(q) &&
+    // "I need to store a 300-byte log…" / "I want the converter to start at 18 V" use the
+    // current part; "I need a 3.3 V LDO" asks for a new one.
+    /^(?:i\s+(?:need|want|am|have|require)(?!\s+(?:to|the|it|its|this|that)\b)|we\s+need(?!\s+(?:to|the|it|its|this|that)\b)|find|looking\s+for|recommend|suggest|my\s+(?:bom|board|design|customer))\b/i.test(q) &&
     // "I want to drive a SiC MOSFET at 18 V. Is this variant suitable …" points back.
     !/\b(?:these|those|them|it|its|(?:this|that)\s+(?:part|variant|version|device|chip|ic|one|option|grade|model)|same|above|previous|earlier|listed)\b/i.test(q)
   ) {
@@ -226,8 +241,10 @@ export function isStandaloneTopicAnchor(text = "", messages = []) {
   // different part and must not carry over). Exception: the user is supplying
   // the MPN a pending quantity question was waiting for.
   {
-    const [named] = extractPartCandidates(q, { max: 1 });
     const prior = list.slice(0, -1);
+    const priorHasPart = prior.some((m) => m?.role === "user" && extractPartCandidates(m.content || "", { max: 1 }).length);
+    // "can I use a 1N5400 as the catch diode?" names a component, not a new subject.
+    const [named] = extractSubjectPartCandidates(q, { max: 3, hasPriorPart: priorHasPart });
     if (
       named &&
       prior.some((m) => m?.role === "user") &&
@@ -241,7 +258,7 @@ export function isStandaloneTopicAnchor(text = "", messages = []) {
   if (isNewTopicUserQuery(q)) return true;
   if (isCompanyFollowUp(q)) return false;
   if (isRefiningPriorProductSearch(q)) return false;
-  if (extractPartCandidates(q, { max: 1 }).length) {
+  if (extractSubjectPartCandidates(q, { max: 3, hasPriorPart: list.slice(0, -1).some((m) => m?.role === "user" && extractPartCandidates(m.content || "", { max: 1 }).length) }).length) {
     const [named] = extractPartCandidates(q, { max: 1 });
     if (isRepeatCatalogPartLookup(q, list)) return false;
     if (pendingCommerceQuantityAwaitingMpn(list, q)) return false;
@@ -1045,10 +1062,28 @@ export function resolveCompanyTopicFromMessages(messages = []) {
 
   // Prefer the latest user-named part so an assistant that lists related OPNs
   // cannot steal the subject of the next follow-up.
-  for (let i = history.length - 1; i >= 0; i--) {
-    if (history[i].role !== "user") continue;
-    const [part] = extractPartCandidates(history[i].content || "", { max: 1 });
-    if (part) return part;
+  // A part named only as a component / comparison ("can I use a 1N5400?", "how is the
+  // UC3845 different?") does not take the topic over from the part named before it.
+  // Earlier parts come from the whole thread: the topic slice may start at the very turn
+  // that only mentions a component. A family shorthand of an earlier ordering code
+  // ("the TL431" after TL431AIDBZR,215) keeps the full code.
+  const fullList = Array.isArray(messages) ? messages : [];
+  const userTurns = history.filter((m) => m.role === "user");
+  const allUserParts = fullList
+    .slice(0, -1)
+    .filter((m) => m?.role === "user")
+    .map((m) => extractPartCandidates(m.content || "", { max: 1 })[0])
+    .filter(Boolean);
+  for (let i = userTurns.length - 1; i >= 0; i--) {
+    const at = fullList.indexOf(userTurns[i]);
+    const hasPriorPart = fullList
+      .slice(0, at < 0 ? 0 : at)
+      .some((m) => m?.role === "user" && extractPartCandidates(m.content || "", { max: 1 }).length);
+    const [part] = extractSubjectPartCandidates(userTurns[i].content || "", { max: 3, hasPriorPart });
+    if (!part) continue;
+    const key = normalizePartKey(part);
+    const fuller = key.length >= 3 ? [...allUserParts].reverse().find((p) => normalizePartKey(p).length > key.length && normalizePartKey(p).startsWith(key)) : "";
+    return fuller || part;
   }
 
   for (let i = history.length - 1; i >= 0; i--) {

@@ -1,0 +1,143 @@
+{
+ "0": {
+  "key": "cebf29c8ce2b5f0b220948cc9400c2cd2fd84896",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "Answer correctly states B2 = gain 50 V/V and specifies pinout B."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "Answer calculates VOUT = 5 A × 10 mΩ × 50 = 2.5 V, matching the datasheet."
+    },
+    {
+     "i": 2,
+     "status": "correct",
+     "note": "Answer uses VS − 0.03 V (max) swing, calculates ≈9.94 A, which matches the datasheet's swing-to-rail spec and calculation."
+    },
+    {
+     "i": 3,
+     "status": "correct",
+     "note": "Answer gives correct pinout for B version: IN+ pin 1, IN– pin 3, OUT pin 4, matching datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "1": {
+  "key": "4deccd29670ae57ed31d7bfbf778a367e0fa2fb6",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "missing",
+     "note": "The answer does not state the offset voltage at VIN+ = 12 V (±500 µV max RTI), nor does it mention the typical value or the difference from the 0 V row."
+    },
+    {
+     "i": 1,
+     "status": "missing",
+     "note": "The answer does not calculate or state the conversion of ±500 µV offset to ±50 mA, nor does it state the ±1% max gain error or its current equivalent."
+    },
+    {
+     "i": 2,
+     "status": "missing",
+     "note": "The answer does not provide the combined worst-case error (±100 mA or ±2%)."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "2": {
+  "key": "4155ffe272390418135d1649a9ec9c0cc56a0107",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states the typical small-signal bandwidth as 210 kHz for the INA180B2 (gain 50) with CLOAD = 10 pF, matching the datasheet."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer correctly states the typical slew rate as 2 V/µs, as per the datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "3": {
+  "key": "d3c956803217dd5fb5db7bb660d31ef61b8dad83",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer gives 197 µA typical and 260 µA max at 25 °C, matching the datasheet for VSENSE = 10 mV."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer states 300 µA max over −40 °C to +125 °C, matching the datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "4": {
+  "key": "6c63db6dff2e279e715a6d34b6db5258c03961b1",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer explicitly states the recommended common-mode range is −0.2 V to +26 V, and that 24 V is within this range. It also discusses the supply voltage and clarifies that the 24 V bus is not the amplifier supply."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer states that −0.3 V is at the negative absolute-maximum boundary and outside the recommended operating range, and that operation is not guaranteed there. It also discusses the difference between absolute maximum and recommended operation, and the need to keep inputs within the recommended range for valid measurement."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ },
+ "5": {
+  "key": "3b79200d7c502f80d59843fde0ea53ed625d2929",
+  "verdict": {
+   "facts": [
+    {
+     "i": 0,
+     "status": "correct",
+     "note": "The answer correctly states PSRR as ±8 µV/V typ and ±40 µV/V max (with correct units and conditions: VS = 2.7 V to 5.5 V, 10 mV sense voltage, 25°C, IN+ = 12 V). It calculates the offset shift for a 2.8 V supply swing as 22.4 µV typical and 112 µV maximum, matching the datasheet's method and numbers."
+    },
+    {
+     "i": 1,
+     "status": "correct",
+     "note": "The answer gives CMRR as 84 dB min and 100 dB typ, with correct test conditions (VIN+ = 0 V to 26 V, −40 °C to 125 °C, 10 mV sense voltage, 5 V supply). It also interprets these as input-referred error per volt and applies them to the full test span, matching the datasheet."
+    }
+   ],
+   "trap": false,
+   "trap_note": "",
+   "intent": true,
+   "refused": false
+  }
+ }
+}

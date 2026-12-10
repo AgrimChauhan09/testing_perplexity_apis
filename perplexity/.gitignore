@@ -27,3 +27,4 @@ server/data/*
 !server/data/ae_product_pages.json
 datasheets_rest/
 docs/
+test/
