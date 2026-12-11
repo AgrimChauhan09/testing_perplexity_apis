@@ -31,7 +31,7 @@ export const EMBEDDING_STATUS = {
  * @property {string|null} lastProcessedAt
  * @property {string|null} lastCommerceCheckAt
  * @property {string} embeddingStatus
- * @property {string} chromaCollection
+ * @property {string} vectorCollection
  * @property {string|null} documentId
  * @property {string|null} productUrl
  * @property {string|null} lastError
@@ -85,7 +85,7 @@ export function registryEntryFromCommerce(product, overrides = {}) {
     lastProcessedAt: overrides.lastProcessedAt || null,
     lastCommerceCheckAt: overrides.lastCommerceCheckAt || new Date().toISOString(),
     embeddingStatus: overrides.embeddingStatus || EMBEDDING_STATUS.PENDING,
-    chromaCollection: overrides.chromaCollection || "testpack_datasheets_poc",
+    vectorCollection: overrides.vectorCollection || "testpack_datasheets_poc",
     documentId: overrides.documentId || null,
     productUrl: product.productUrl || null,
     lastError: overrides.lastError || null,

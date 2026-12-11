@@ -8,12 +8,11 @@
  *   GET  /api/admin/usage/conversations/:id one conversation: turns with their LLM calls
  *   GET  /api/admin/usage/export.csv        filtered calls as CSV
  *   GET  /api/admin/usage/pricing           rate card in use
- *   GET|PUT /api/admin/usage/settings       USD→INR rate (per admin scope)
  *
  * Common query: from, to (epoch ms), provider, model, user, granularity=day|week|month.
  * Usage is isolated per app: the AE admin (no clientId in the JWT) sees only AE,
  * a company admin (JWT clientId, e.g. Rochester) sees only its own app. Each app
- * reads its own MongoDB collections, so there is no way to mix them.
+ * reads its own Milvus collections, so there is no way to mix them.
  */
 import {
   byModel,
@@ -29,7 +28,7 @@ import {
   USAGE_TZ,
 } from "./usageAnalytics.js";
 import { PRICING_VERIFIED_AT, publicRateCard } from "./pricing.js";
-import { findUsage, getUsageSettings, saveUsageSettings, usageCollectionName, usageStoreBackend } from "./usageStore.js";
+import { findUsage, usageCollectionName, usageStoreBackend } from "./usageStore.js";
 import { appForClient } from "./usageContext.js";
 
 const DAY = 86400_000;
@@ -121,7 +120,6 @@ export function registerUsageRoutes(app, { adminAuthMiddleware }) {
       byProvider: byProvider(calls),
       byModel: byModel(calls),
       options: filterOptions(optCalls, optTurns),
-      settings: await getUsageSettings(f.app),
     });
   }));
 
@@ -183,18 +181,5 @@ export function registerUsageRoutes(app, { adminAuthMiddleware }) {
     const recent = await findUsage("calls", { ts: { $gte: Date.now() - 90 * DAY } }, { app: appOf(req), limit: 20_000 });
     const seen = [...new Set(recent.map((c) => c.pricingKey))];
     res.json({ verifiedAt: PRICING_VERIFIED_AT, currency: "USD", unit: "per 1M tokens; fees per request", rates: publicRateCard(seen) });
-  }));
-
-  app.get("/api/admin/usage/settings", auth, wrap(async (req, res) => {
-    res.json({ settings: await getUsageSettings(appOf(req)) });
-  }));
-
-  app.put("/api/admin/usage/settings", auth, wrap(async (req, res) => {
-    try {
-      const settings = await saveUsageSettings(req.body || {}, req.admin?.email || "", appOf(req));
-      res.json({ settings });
-    } catch (err) {
-      res.status(400).json({ error: err.message });
-    }
   }));
 }

@@ -1,5 +1,5 @@
 /**
- * VectorStore — Chroma-backed QA-turn semantic cache.
+ * VectorStore — Milvus-backed QA-turn semantic cache (ae_conversations qa_turn rows).
  *
  *   vectorStore.init(collection)              → void
  *   vectorStore.isReady                       → boolean
@@ -10,18 +10,18 @@
 
 /** @typedef {{ id: string, distance: number, metadata: Record<string, any> }} VectorHit */
 
-class ChromaVectorStore {
+class MilvusVectorStore {
   constructor() {
-    /** @type {import("chromadb").Collection | null} */
+    /** @type {import("./milvusDocStore.js").MilvusDocCollection | null} */
     this._collection = null;
   }
 
   init(collection) {
     this._collection = collection;
     if (collection) {
-      console.log("[VectorStore/Chroma] Backend ready.");
+      console.log("[VectorStore] Backend ready.");
     } else {
-      console.warn("[VectorStore/Chroma] No collection — memory-fallback-only mode.");
+      console.warn("[VectorStore] No collection — memory-fallback-only mode.");
     }
   }
 
@@ -41,7 +41,7 @@ class ChromaVectorStore {
       const metadatas = res.metadatas?.[0] ?? ids.map(() => ({}));
       return ids.map((id, i) => ({ id, distance: distances[i] ?? 0, metadata: metadatas[i] ?? {} }));
     } catch (err) {
-      console.warn("[VectorStore/Chroma] search() warning:", err.message);
+      console.warn("[VectorStore] search() warning:", err.message);
       return [];
     }
   }
@@ -52,7 +52,7 @@ class ChromaVectorStore {
       await this._collection.upsert({ ids: [id], embeddings: [vector], metadatas: [metadata], documents: [document] });
       return true;
     } catch (err) {
-      console.error("[VectorStore/Chroma] upsert() error:", err.message);
+      console.error("[VectorStore] upsert() error:", err.message);
       return false;
     }
   }
@@ -60,11 +60,11 @@ class ChromaVectorStore {
   async deleteMany(ids) {
     if (!this._collection || !ids.length) return;
     try { await this._collection.delete({ ids }); }
-    catch (err) { console.error("[VectorStore/Chroma] deleteMany() error:", err.message); }
+    catch (err) { console.error("[VectorStore] deleteMany() error:", err.message); }
   }
 }
 
-const _backend = new ChromaVectorStore();
+const _backend = new MilvusVectorStore();
 
 export const vectorStore = {
   init:        (collection)               => _backend.init(collection),

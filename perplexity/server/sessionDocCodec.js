@@ -1,7 +1,7 @@
 /**
- * Lossless session <-> Chroma document codec.
+ * Lossless session <-> store-row codec.
  *
- * Chroma rows have a document size limit, so a long chat thread cannot live
+ * Store rows (Milvus VarChar document) have a size limit, so a long chat thread cannot live
  * in one row. The old compaction cut the oldest answer to 200 chars
  * ("… [truncated]") or dropped whole turns, and the widget then replaced the
  * full local answer with that cut copy on the next sync.
@@ -119,7 +119,7 @@ export function unpackSessionDocuments(docs = []) {
 }
 
 /**
- * Group raw Chroma get() rows into sessions. Main rows (type user_session or
+ * Group raw store get() rows into sessions. Main rows (type user_session or
  * legacy rows without parts) carry partCount; part rows carry sessionId +
  * partIndex. Returns Map(sessionId -> { id, meta, messages }).
  */

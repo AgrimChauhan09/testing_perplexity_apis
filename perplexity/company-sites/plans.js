@@ -16,13 +16,11 @@
   const showRagPicker = false;
   const RAG_MODES = [
     { id: "milvus", value: "milvus_rag", label: "RAG Milvus", short: "Milvus", subtitle: "Milvus hybrid (dense + BM25)" },
-    { id: "vector", value: "datasheet_rag", label: "RAG", short: "Chroma", subtitle: "Chroma hybrid retrieval" },
   ];
 
   function readStoredRagUiMode() {
     try {
       const v = String(localStorage.getItem(RAG_STORAGE_KEY) || "").trim().toLowerCase();
-      if (v === "vector" || v === "datasheet_rag" || v === "chroma") return "vector";
       if (v === "milvus" || v === "milvus_rag") return "milvus";
     } catch {
       /* ignore */
@@ -176,7 +174,7 @@
   let auth = load();
   let searchMode = canAccess(auth.mode, auth.plan) ? auth.mode : "standard";
   let deepResearchEnabled = readDeepResearchEnabled();
-  let ragUiMode = showRagPicker ? readStoredRagUiMode() : "vector";
+  let ragUiMode = showRagPicker ? readStoredRagUiMode() : "milvus";
 
   function effectiveSearchMode() {
     return deepResearchEnabled ? "agent" : searchMode;

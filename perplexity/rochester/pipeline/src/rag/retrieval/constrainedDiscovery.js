@@ -73,7 +73,7 @@ export async function discoverCandidatesFromRag(query, options = {}) {
   const packs = await Promise.all(
     searches.map((sq) =>
       // options.retrieve: pluggable retrieval backend (Milvus in milvus_rag
-      // mode); defaults to the v1 multi-profile Chroma/BM25 retrieval.
+      // mode); defaults to the v1 multi-profile vector/BM25 retrieval.
       (options.retrieve || multiManufacturerRetrieveFormatted)(sq, {
         ...options,
         profiles,

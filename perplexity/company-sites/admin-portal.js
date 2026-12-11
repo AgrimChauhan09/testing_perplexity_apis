@@ -1,6 +1,6 @@
 /**
  * Company-site admin portal (Miller / SEI).
- * Same telemetry dashboard as Advanced Energy, scoped to this client's Chroma collection.
+ * Same telemetry dashboard as Advanced Energy, scoped to this client's own query-telemetry collection.
  *
  * Required window.COMPANY_ADMIN:
  *   { clientId, brand, email, password, tokenKey }
@@ -447,14 +447,14 @@ body.ae-admin-open{overflow:hidden}
           <div class="ae-modal-body">
             <div class="ae-detail-group"><label>User Query</label><div class="ae-detail-box">${escapeHtml(d.query)}</div></div>
             <div class="ae-detail-grid">
-              <div><label>Source Pipeline</label><div class="ae-detail-val">${d.fromCache ? "ChromaDB Cloud Semantic Cache" : "Live Perplexity API"}</div></div>
+              <div><label>Source Pipeline</label><div class="ae-detail-val">${d.fromCache ? "Semantic Cache (Milvus)" : "Live Perplexity API"}</div></div>
               <div><label>Similarity Score</label><div class="ae-detail-val">${d.fromCache ? `${((d.similarityScore || 0) * 100).toFixed(2)}%` : "N/A (Fresh Generation)"}</div></div>
               <div><label>Total Response Time</label><div class="ae-detail-val">${((d.responseTimeMs || 0) / 1000).toFixed(2)}s</div></div>
               <div><label>Query Repeat Count</label><div class="ae-detail-val">${d.repeatCount || 1} times</div></div>
             </div>
             ${
               state.inspectLoading && !d.answer
-                ? `<div class="ae-detail-group"><label>Cached / Generated Answer Preview</label><div class="ae-detail-box ae-detail-answer-box" style="color:#94a3b8;font-style:italic">Fetching full context &amp; answer from ChromaDB...</div></div>`
+                ? `<div class="ae-detail-group"><label>Cached / Generated Answer Preview</label><div class="ae-detail-box ae-detail-answer-box" style="color:#94a3b8;font-style:italic">Fetching full context &amp; answer...</div></div>`
                 : ""
             }
             ${

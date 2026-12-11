@@ -14,7 +14,7 @@ function readStemList(file) {
 }
 
 /**
- * PDF → extract → (OCR if scanned) → chunk → embed → Chroma → retrieve → Groq
+ * PDF → extract → (OCR if scanned) → chunk → embed → vector index → retrieve → Groq
  * One profile per on-disk datasheet folder + commerce mapping JSON.
  */
 export const MANUFACTURER_PROFILES = {
@@ -30,7 +30,7 @@ export const MANUFACTURER_PROFILES = {
       "rochester_manufacturer_datasheet_mapping.json"
     ),
     defaultManufacturer: "REI",
-    chromaCollection: "rochester_datasheets_poc",
+    vectorCollection: "rochester_datasheets_poc",
     materializeLegacyOcrSources: true,
     excludedDocumentIds: EXCLUDED_DOCUMENT_IDS,
   },
@@ -46,7 +46,7 @@ export const MANUFACTURER_PROFILES = {
       "ti_manufacturer_datasheet_mapping.json"
     ),
     defaultManufacturer: "TIS",
-    chromaCollection: "ti_datasheets_poc",
+    vectorCollection: "ti_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
@@ -62,7 +62,7 @@ export const MANUFACTURER_PROFILES = {
       "nsc_manufacturer_datasheet_mapping.json"
     ),
     defaultManufacturer: "NSC",
-    chromaCollection: "nsc_datasheets_poc",
+    vectorCollection: "nsc_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
@@ -78,7 +78,7 @@ export const MANUFACTURER_PROFILES = {
       "testpack_datasheet_mapping.json"
     ),
     defaultManufacturer: "MIXED",
-    chromaCollection: "testpack_datasheets_poc",
+    vectorCollection: "testpack_datasheets_poc",
     materializeLegacyOcrSources: false,
     // en.DM00284211.pdf is a byte-identical duplicate of the STM32L496xx datasheet
     // (DS11585, indexed as a80f94b9…). It was wrongly mapped to STM32L151VCT6TR,
@@ -95,16 +95,16 @@ export const MANUFACTURER_PROFILES = {
     outputDir: path.join(RAG_ROOT, "output", "rag", "all"),
     mappingPath: path.join(RAG_ROOT, "output", "full-catalog", "product_datasheet_mapping.json"),
     defaultManufacturer: "MIXED",
-    chromaCollection: "all_datasheets_poc",
+    vectorCollection: "all_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
   // Rochester datasheets added one at a time (not in the lost datasheets/ batch folder):
   // datasheets_extra/<sha256(datasheetUrl)>.pdf + datasheets_extra/datasheet_mapping.json
-  // (one row per catalogue product). Ingest into datasheet_chunks_all_v2 (target rochester):
+  // (one row per catalogue product). Ingest into rochester_datasheet_chunks_extra_v2 (AE serverless cluster):
   //   node src/rag/v2/runPipelineV2.js --profiles extra --out output/rag_v2_extra
   //   node src/rag/v2/auditV2.js --out output/rag_v2_extra --golden src/rag/v2/goldenChecks_none.json
-  //   node src/rag/milvus/ingestMilvus.js --out output/rag_v2_extra --collection datasheet_chunks_all_v2
+  //   node src/rag/milvus/ingestMilvus.js --out output/rag_v2_extra --collection rochester_datasheet_chunks_extra_v2
   extra: {
     id: "extra",
     label: "Rochester datasheets added individually",
@@ -112,14 +112,14 @@ export const MANUFACTURER_PROFILES = {
     outputDir: path.join(RAG_ROOT, "output", "rag", "extra"),
     mappingPath: path.join(RAG_ROOT, "datasheets_extra", "datasheet_mapping.json"),
     defaultManufacturer: "MIXED",
-    chromaCollection: "all_datasheets_poc",
+    vectorCollection: "all_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
   // Rochester datasheets of docs/datasheet_urls_az.json that were NOT in Milvus (2026-11-25):
   // tools/downloadMissingDatasheets.mjs → datasheets_rest/, tools/buildRestMapping.mjs → mapping.
   // Indexed on the AE cluster (Rochester cluster is ~4.4/5 GB): collection
-  // rochester_datasheet_chunks_extra_v2 (target rochester_extra). npm run rest:*
+  // rochester_datasheet_chunks_extra_v2 (target rochester, the only Rochester collection). npm run rest:*
   rest: {
     id: "rest",
     label: "Rochester datasheets not in the Rochester cluster (AE cluster collection)",
@@ -127,7 +127,7 @@ export const MANUFACTURER_PROFILES = {
     outputDir: path.join(RAG_ROOT, "output", "rag", "rest"),
     mappingPath: path.join(RAG_ROOT, "datasheets_rest", "datasheet_mapping.json"),
     defaultManufacturer: "MIXED",
-    chromaCollection: "all_datasheets_poc",
+    vectorCollection: "all_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
@@ -143,7 +143,7 @@ export const MANUFACTURER_PROFILES = {
     outputDir: path.join(RAG_ROOT, "output", "rag", "reinew"),
     mappingPath: path.join(RAG_ROOT, "datasheets_rei_new", "datasheet_mapping.json"),
     defaultManufacturer: "REI",
-    chromaCollection: "all_datasheets_poc",
+    vectorCollection: "all_datasheets_poc",
     materializeLegacyOcrSources: false,
     // File stems already in Milvus (tools/rei_new/checkExisting.mjs) — never prepared / ingested again.
     excludedDocumentIds: readStemList(path.join(RAG_ROOT, "datasheets_rei_new", "already_in_milvus.json")),
@@ -158,7 +158,7 @@ export const MANUFACTURER_PROFILES = {
     outputDir: path.join(RAG_ROOT, "output", "rag", "mfrnew"),
     mappingPath: path.join(RAG_ROOT, "datasheets_mfr_new", "datasheet_mapping.json"),
     defaultManufacturer: "MIXED",
-    chromaCollection: "all_datasheets_poc",
+    vectorCollection: "all_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: readStemList(path.join(RAG_ROOT, "datasheets_mfr_new", "already_in_milvus.json")),
   },
@@ -171,7 +171,7 @@ export const MANUFACTURER_PROFILES = {
     outputDir: path.join(RAG_ROOT, "output", "rag", "mfrnew2"),
     mappingPath: path.join(RAG_ROOT, "datasheets_mfr_new2", "datasheet_mapping.json"),
     defaultManufacturer: "MIXED",
-    chromaCollection: "all_datasheets_poc",
+    vectorCollection: "all_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: readStemList(path.join(RAG_ROOT, "datasheets_mfr_new2", "already_in_milvus.json")),
   },
@@ -185,7 +185,7 @@ export const MANUFACTURER_PROFILES = {
     outputDir: path.join(RAG_ROOT, "output", "rag", `batch${process.env.RE_BATCH || "0"}`),
     mappingPath: path.join(RAG_ROOT, `datasheets_batch${process.env.RE_BATCH || "0"}`, "datasheet_mapping.json"),
     defaultManufacturer: "MIXED",
-    chromaCollection: "all_datasheets_poc",
+    vectorCollection: "all_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: readStemList(path.join(RAG_ROOT, `datasheets_batch${process.env.RE_BATCH || "0"}`, "already_in_milvus.json")),
   },
@@ -203,7 +203,7 @@ export const MANUFACTURER_PROFILES = {
     outputDir: path.join(RAG_ROOT, "output", "rag", "ae"),
     mappingPath: path.join(RAG_ROOT, "..", "..", "advanced-energy", "datasheets", "ae_datasheet_mapping.json"),
     defaultManufacturer: "Advanced Energy",
-    chromaCollection: "ae_datasheets_poc",
+    vectorCollection: "ae_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
@@ -218,7 +218,7 @@ export const MANUFACTURER_PROFILES = {
     outputDir: path.join(RAG_ROOT, "output", "rag", "miller"),
     mappingPath: path.join(RAG_ROOT, "..", "..", "miller", "datasheets", "miller_datasheet_mapping.json"),
     defaultManufacturer: "Miller MMIC",
-    chromaCollection: "miller_datasheets_poc",
+    vectorCollection: "miller_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
@@ -233,7 +233,7 @@ export const MANUFACTURER_PROFILES = {
     outputDir: path.join(RAG_ROOT, "output", "rag", "sei"),
     mappingPath: path.join(RAG_ROOT, "..", "..", "sei", "datasheets", "sei_datasheet_mapping.json"),
     defaultManufacturer: "Stackpole Electronics",
-    chromaCollection: "sei_datasheets_poc",
+    vectorCollection: "sei_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
@@ -249,7 +249,7 @@ export const MANUFACTURER_PROFILES = {
     outputDir: path.join(RAG_ROOT, "output", "rag", "littelfuse"),
     mappingPath: path.join(RAG_ROOT, "..", "..", "littelfuse", "datasheets", "littelfuse_datasheet_mapping.json"),
     defaultManufacturer: "Littelfuse",
-    chromaCollection: "littelfuse_datasheets_poc",
+    vectorCollection: "littelfuse_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
@@ -265,7 +265,7 @@ export const MANUFACTURER_PROFILES = {
       "onsemi_manufacturer_datasheet_mapping.json"
     ),
     defaultManufacturer: "ONSEMI",
-    chromaCollection: "onsemi_datasheets_poc",
+    vectorCollection: "onsemi_datasheets_poc",
     materializeLegacyOcrSources: false,
     excludedDocumentIds: new Set(),
   },
@@ -283,7 +283,7 @@ export function resolveManufacturerProfile(profileId = "rei") {
 }
 
 export function applyProfileEnv(profile, env = process.env) {
-  env.RAG_CHROMA_COLLECTION = profile.chromaCollection;
+  env.RAG_VECTOR_COLLECTION = profile.vectorCollection;
 }
 
 export function profileChunksPath(profile) {

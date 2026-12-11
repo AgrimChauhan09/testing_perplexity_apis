@@ -414,7 +414,7 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
     if (structured && typeof structured === "object") structured.manufacturer_hint = null;
   }
   // milvus_rag mode: discovery AND per-part evidence come from the Milvus v2
-  // collection (seconds) instead of the v1 Chroma/BM25 corpora (minutes).
+  // collection (seconds) instead of the v1 vector/BM25 corpora (minutes).
   const { effectiveRochesterRetrievalMode } = await import("./rochesterRetrievalModeContext.js");
   const milvusMode = effectiveRochesterRetrievalMode(options) === "milvus_rag";
   const retrieve = milvusMode ? (await import("./rochesterMilvusRag.js")).milvusRetrieveFormatted : null;
@@ -511,7 +511,7 @@ export async function searchParametricDatasheetRag(userQuery, clientConfig, opti
   const validationConcurrency = parametricValidationConcurrency();
   // Individual candidates are independent. Validate a small bounded batch in
   // parallel (default two) so a six-candidate search does not serialize six
-  // remote retrieval chains, while avoiding an unbounded Chroma/CPU burst.
+  // remote retrieval chains, while avoiding an unbounded store/CPU burst.
   for (let start = 0; start < validationQueue.length; start += validationConcurrency) {
     const batch = validationQueue.slice(start, start + validationConcurrency);
     const completed = await Promise.all(

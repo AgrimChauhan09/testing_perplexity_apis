@@ -4,7 +4,6 @@ import dotenv from "dotenv";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
-import { ChromaClient } from "chromadb";
 import { createTicket, initTicketStore, listTickets, updateTicket } from "./ticketStore.js";
 import path from "path";
 import fs from "fs";
@@ -26,7 +25,8 @@ import {
   saveProject,
   deleteUserProject,
 } from "./projectStore.js";
-import { assertClientSecret, getClientChromaOptions, getClientConfig, getSeparateAdminCredentials } from "./clientConfig.js";
+import { assertClientSecret, getSeparateAdminCredentials } from "./clientConfig.js";
+import { appCollection, appDataCollectionName, isAppMilvusConfigured, SEMANTIC_DIM } from "./milvusDocStore.js";
 import {
   assembleSessionRows,
   deleteSessionDocuments,
@@ -36,11 +36,8 @@ import {
 } from "./sessionDocCodec.js";
 import { bindAeSessionsCollection } from "../advanced-energy/server/history/aeConversationStore.js";
 import {
-  companyChromaUsersCollectionName,
-  dedupeSessionTurns as dedupeCompanySessionTurns,
   deleteCompanySession,
-  ensureCompanyUser,
-  loadCompanySessionsFromChroma,
+  loadCompanySessions,
   normalizeCompanySessionId,
   saveCompanySession,
   verifyCompanyClientSecret,
@@ -53,12 +50,9 @@ import {
   createCompanyUser,
   getCompanyUserByEmail,
   getCompanyUserById,
-  deleteCompanySessionMongo,
-  loadCompanySessionsMongo,
-  saveCompanySessionMongo,
   touchCompanyUserLogin,
   updateCompanyUserPlan,
-  usesCompanyMongoUsers,
+  usesCompanyAccounts,
 } from "./companyUserStore.js";
 import { logProcessMemory, startPeriodicMemoryLogs } from "./memoryDiagnostics.js";
 import { installLlmUsageTracker } from "./usage/llmUsageTracker.js";
@@ -85,7 +79,7 @@ const PORT = process.env.PORT || process.env.SERVER_PORT || 3001;
 app.get("/api/health", (req, res) => {
   res.json({
     status: "ok",
-    chromaReady: Boolean(sessionsCollection),
+    appDataReady: Boolean(sessionsCollection),
     uptimeSeconds: process.uptime(),
   });
 });
@@ -198,7 +192,6 @@ function localhostOnly(req, res, next) {
   return res.status(403).json({ error: "Forbidden" });
 }
 
-let chromaClient = null;
 let usersCollection = null;
 let sessionsCollection = null;
 let queryLogsCollection = null;
@@ -240,7 +233,7 @@ async function getEmbeddingPipeline() {
 }
 
 export async function getEmbedding(text) {
-  // Chroma only stores these vectors for the semantic cache. While that cache is
+  // The store keeps these vectors only for the semantic cache. While that cache is
   // off, a hashed vector is enough — loading MiniLM here (~120MB RSS, then an
   // ORT arena on the first inference) killed the 512MB Render process once the
   // company document indexes were already resident, and every page 502'd.
@@ -252,14 +245,14 @@ export async function getEmbedding(text) {
 
   if (!Array.isArray(embedding) || embedding.length !== 384) {
     const actualLength = Array.isArray(embedding) ? embedding.length : typeof embedding;
-    throw new Error(`[ChromaDB Embedding Validation Error] Collection expecting embedding with dimension of 384, got ${actualLength}.`);
+    throw new Error(`[Embedding Validation Error] Expected an embedding with dimension 384, got ${actualLength}.`);
   }
 
   return embedding;
 }
 
 /**
- * Vector stored with a query log / session in Chroma. Those vectors are read only by the
+ * Vector stored with a query log / session row. Those vectors are read only by the
  * semantic answer cache; while it is off (CACHE_ENABLED = false) a 384-d hashed
  * bag-of-words vector is stored instead, so a chat turn no longer loads MiniLM (~100-190 MB
  * on Render) just to save its log - with the query embedder loaded too, the 512 MB
@@ -281,68 +274,39 @@ async function storageEmbedding(text) {
   return CACHE_ENABLED ? getEmbedding(text) : hashedTextEmbedding(text);
 }
 
-const miniLMEmbeddingFunction = {
-  generate: async (texts) => {
-    const results = [];
-    for (const txt of texts) {
-      const vec = await getEmbedding(txt);
-      results.push(vec);
-    }
-    return results;
-  },
-};
-
-async function initChroma() {
+/**
+ * Advanced Energy (shared) app data in Milvus: ae_users, ae_conversations (threads +
+ * semantic-cache qa_turn rows), ae_query_telemetry, ae_projects. Without the store the
+ * server keeps working from memory (and the local users file).
+ */
+async function initAppDataStores() {
   await bootstrapUserStore();
+  if (!isAppMilvusConfigured()) {
+    console.warn("[Backend] APP_MILVUS_URI / token not set - accounts, threads and telemetry are kept in memory only.");
+    initUserStore(null);
+    initProjectStore(null);
+    vectorStore.init(null);
+    return;
+  }
   try {
-    const apiKey = process.env.CHROMA_API_KEY;
-    const tenant = process.env.CHROMA_TENANT;
-    const database = process.env.CHROMA_DATABASE;
-
-    const options = {};
-    if (apiKey) {
-      options.host = "api.trychroma.com";
-      options.ssl = true;
-      options.port = 443;
-      options.headers = {
-        Authorization: `Bearer ${apiKey}`,
-        "x-chroma-token": apiKey,
-      };
-    }
-    if (tenant) options.tenant = tenant;
-    if (database) options.database = database;
-
-    logProcessMemory("before Chroma AE init");
-    chromaClient = new ChromaClient(options);
-
-    usersCollection = await chromaClient.getOrCreateCollection({
-      name: "ae_users",
-      embeddingFunction: miniLMEmbeddingFunction,
-    });
-    initUserStore(usersCollection);
-    sessionsCollection = await chromaClient.getOrCreateCollection({
-      name: "ae_sessions",
-      embeddingFunction: miniLMEmbeddingFunction,
-    });
-    bindAeSessionsCollection(sessionsCollection);
-    queryLogsCollection = await chromaClient.getOrCreateCollection({
-      name: "ae_query_logs",
-      embeddingFunction: miniLMEmbeddingFunction,
-    });
-    const workspaceProjectsCollection = await chromaClient.getOrCreateCollection({
-      name: "ae_projects",
-      embeddingFunction: miniLMEmbeddingFunction,
-    });
-    initProjectStore(workspaceProjectsCollection);
-
-    // Wire the interface layer — from this point on, searchSemanticContext
-    // and indexTurnInChroma talk to Chroma through vectorStore, not directly.
-    vectorStore.init(sessionsCollection);
-
-    console.log("[Backend] Connected to ChromaDB Cloud successfully.");
-    logProcessMemory("after Chroma AE init");
+    logProcessMemory("before app data init");
+    const users = appCollection("ae_users");
+    const sessions = appCollection("ae_conversations", { dim: SEMANTIC_DIM });
+    const logs = appCollection("ae_query_telemetry");
+    const projects = appCollection("ae_projects");
+    await Promise.all([users.ensure(), sessions.ensure(), logs.ensure(), projects.ensure()]);
+    usersCollection = users;
+    sessionsCollection = sessions;
+    queryLogsCollection = logs;
+    initUserStore(users);
+    bindAeSessionsCollection(sessions);
+    initProjectStore(projects);
+    // searchSemanticContext and indexTurnInCache reach the semantic cache through vectorStore.
+    vectorStore.init(sessions);
+    console.log("[Backend] App data store ready (Milvus: ae_users, ae_conversations, ae_query_telemetry, ae_projects).");
+    logProcessMemory("after app data init");
   } catch (err) {
-    console.error("[Backend] Error initializing ChromaDB client (using memory fallback):", err.message);
+    console.error("[Backend] App data store init failed (using memory fallback):", err.message);
     bindAeSessionsCollection(null);
     initUserStore(null);
     initProjectStore(null);
@@ -351,7 +315,7 @@ async function initChroma() {
   }
 }
 
-function queryLogFromChroma(id, metadata) {
+function queryLogFromRow(id, metadata) {
   const meta = metadata || {};
   let sources = [];
   try { sources = meta.sourcesJson ? JSON.parse(meta.sourcesJson) : []; } catch (e) { }
@@ -369,106 +333,56 @@ function queryLogFromChroma(id, metadata) {
   };
 }
 
-// Clients with their own admin portal keep logs apart from Advanced Energy (own Chroma DB when configured).
+// Clients with their own admin portal keep logs apart from Advanced Energy: each has its own
+// <company>_query_telemetry and <company>_conversations collections.
 const companyQueryLogStores = new Map();
 
 function companyQueryLogStore(clientId) {
   if (!companyQueryLogStores.has(clientId)) {
-    companyQueryLogStores.set(clientId, { logs: [], collection: null, sessions: null, users: null });
+    companyQueryLogStores.set(clientId, { logs: [], collection: null, sessions: null });
   }
   return companyQueryLogStores.get(clientId);
 }
 
-/**
- * Chroma options for a separate-admin client: its own DB (CHROMA_*_<SUFFIX>) when configured,
- * else the main Chroma DB (CHROMA_API_KEY/TENANT/DATABASE) with the client's own
- * chromaSessions / chromaQueryLogs collection names (Littelfuse, Miller, SEI).
- */
-function companyChromaConfig(clientId) {
-  const own = getClientChromaOptions(clientId);
-  if (own) return { ...own, sharedDb: false };
-  const apiKey = process.env.CHROMA_API_KEY;
-  if (!apiKey) return null;
-  let config;
-  try {
-    config = getClientConfig(clientId);
-  } catch {
-    return null;
-  }
-  if (!config.chromaSessions || !config.chromaQueryLogs) return null;
-  return {
-    host: "api.trychroma.com",
-    apiKey,
-    tenant: process.env.CHROMA_TENANT || undefined,
-    database: process.env.CHROMA_DATABASE || undefined,
-    queryLogsCollection: config.chromaQueryLogs,
-    sessionsCollection: config.chromaSessions,
-    sharedDb: true,
-  };
-}
-
-async function initCompanyChroma(clientId) {
-  const opts = companyChromaConfig(clientId);
-  if (!opts) {
-    console.warn(`[Backend] ${clientId} has no Chroma config — chat sessions will not be saved.`);
+async function initCompanyStores(clientId) {
+  const store = companyQueryLogStore(clientId);
+  if (!isAppMilvusConfigured()) {
+    console.warn(`[Backend] ${clientId}: app data store not configured - chat threads and telemetry stay in memory.`);
     return;
   }
-  const store = companyQueryLogStore(clientId);
+  const telemetryName = appDataCollectionName(clientId, "query_telemetry");
+  const sessionsName = appDataCollectionName(clientId, "conversations");
   try {
-    const client = new ChromaClient({
-      host: opts.host,
-      ssl: true,
-      port: 443,
-      headers: { Authorization: `Bearer ${opts.apiKey}`, "x-chroma-token": opts.apiKey },
-      ...(opts.tenant ? { tenant: opts.tenant } : {}),
-      ...(opts.database ? { database: opts.database } : {}),
-    });
-    store.collection = await client.getOrCreateCollection({
-      name: opts.queryLogsCollection,
-      embeddingFunction: miniLMEmbeddingFunction,
-    });
-    store.sessions = await client.getOrCreateCollection({
-      name: opts.sessionsCollection,
-      embeddingFunction: miniLMEmbeddingFunction,
-    });
-    // Shared main DB: users stay on the shared store / Mongo, no <client>_users collection.
-    const usersName = opts.sharedDb ? null : companyChromaUsersCollectionName(clientId);
-    if (usersName) {
-      store.users = await client.getOrCreateCollection({
-        name: usersName,
-        embeddingFunction: miniLMEmbeddingFunction,
-      });
-    }
-    const res = await store.collection.get({ limit: 300 });
-    const logs = (res?.ids || []).map((id, i) => queryLogFromChroma(id, res.metadatas?.[i]));
+    const telemetry = appCollection(telemetryName);
+    const sessions = appCollection(sessionsName, { dim: SEMANTIC_DIM });
+    await Promise.all([telemetry.ensure(), sessions.ensure()]);
+    store.collection = telemetry;
+    store.sessions = sessions;
+    const res = await telemetry.get({ limit: 300, newestFirst: true });
+    const logs = res.ids.map((id, i) => queryLogFromRow(id, res.metadatas[i]));
     logs.sort((a, b) => b.timestamp - a.timestamp);
     store.logs = logs.slice(0, 500);
-    console.log(
-      `[Backend] ${clientId} Chroma connected (${opts.database || "default db"}): ` +
-      `${opts.queryLogsCollection} (${store.logs.length} logs), ${opts.sessionsCollection}` +
-      `${store.users ? `, ${usersName}` : ""}.`
-    );
-    logProcessMemory(`after Chroma ${clientId} init`, { logs: store.logs.length });
+    console.log(`[Backend] ${clientId} app data ready: ${telemetryName} (${store.logs.length} logs), ${sessionsName}.`);
+    logProcessMemory(`after ${clientId} app data init`, { logs: store.logs.length });
   } catch (err) {
     store.collection = null;
     store.sessions = null;
-    store.users = null;
-    console.error(`[Backend] ${clientId} Chroma init failed (memory only):`, err.message);
+    console.error(`[Backend] ${clientId} app data init failed (memory only):`, err.message);
   }
 }
 
-// Load persisted query logs and QA turns from ChromaDB Cloud into the in-memory
-// caches so the admin portal and semantic cache survive Render restarts/sleeps.
-async function hydrateFromChroma() {
+// Load persisted query logs and QA turns into the in-memory caches so the admin portal
+// and semantic cache survive Render restarts/sleeps.
+async function hydrateAppData() {
   if (queryLogsCollection) {
     try {
-      const res = await queryLogsCollection.get({ limit: 300 });
+      const res = await queryLogsCollection.get({ limit: 300, newestFirst: true });
       if (res && res.ids && res.ids.length > 0) {
-        const logs = res.ids.map((id, i) => queryLogFromChroma(id, res.metadatas[i]));
+        const logs = res.ids.map((id, i) => queryLogFromRow(id, res.metadatas[i]));
         logs.sort((a, b) => b.timestamp - a.timestamp);
         inMemoryQueryLogs.length = 0;
         inMemoryQueryLogs.push(...logs.slice(0, 500));
-        console.log(`[Backend] Hydrated ${inMemoryQueryLogs.length} query logs from ChromaDB (ae_query_logs).`);
+        console.log(`[Backend] Hydrated ${inMemoryQueryLogs.length} query logs (ae_query_telemetry).`);
       }
     } catch (e) {
       console.warn("[Backend] Hydrate query logs warning:", e.message);
@@ -502,13 +416,13 @@ async function hydrateFromChroma() {
         turns.sort((a, b) => b.createdAt - a.createdAt);
         inMemoryQATurns.length = 0;
         inMemoryQATurns.push(...turns.slice(0, 100));
-        console.log(`[Backend] Hydrated ${inMemoryQATurns.length} QA turns from ChromaDB (ae_sessions/qa_turn).`);
+        console.log(`[Backend] Hydrated ${inMemoryQATurns.length} QA turns (ae_conversations/qa_turn).`);
       }
     } catch (e) {
       console.warn("[Backend] Hydrate QA turns warning:", e.message);
     }
   }
-  logProcessMemory("after hydrateFromChroma");
+  logProcessMemory("after hydrateAppData");
 }
 
 /** clientId is set for company accounts (Miller, SEI …) so a token only works on its own site. */
@@ -532,11 +446,11 @@ function requestClientId(req) {
 }
 
 /**
- * Company sites with their own Mongo accounts only accept tokens issued for
+ * Company sites with their own accounts only accept tokens issued for
  * that site (a Miller token cannot read / write SEI sessions and vice versa).
  */
 function companyTokenMismatch(req, clientId) {
-  if (!usesCompanyMongoUsers(clientId)) return false;
+  if (!usesCompanyAccounts(clientId)) return false;
   return String(req.user?.clientId || "") !== clientId;
 }
 
@@ -547,36 +461,24 @@ function companyAuthError(res, err, fallback) {
 }
 
 /**
- * First sign-in on a company site after the switch to per-company Mongo
- * accounts: an account created there earlier lives in the shared store. Move
- * it (same id, so its chat history stays) when the password matches AND the
- * company's Chroma users collection shows it belongs to this site.
- *
- * Littelfuse always signed in against the shared store (it had no users
- * collection of its own), so a matching shared account moves on password alone.
+ * Littelfuse always signed in against the shared account store (it had no accounts of its
+ * own), so on first sign-in a matching shared account moves into littelfuse_users (same id,
+ * so its chat history stays) when the password matches. Rochester / Miller / SEI accounts
+ * were moved by the one-time migration (rochester/scripts/migrateAppDataToMilvus.mjs).
  */
 const SHARED_STORE_ACCOUNT_CLIENTS = new Set(["litt_0259c6c4"]);
 
 async function migrateLegacyCompanyUser(clientId, email, password) {
+  if (!SHARED_STORE_ACCOUNT_CLIENTS.has(clientId)) return null;
   const legacy = await getUserByEmail(email);
   if (!legacy?.passwordHash) return null;
   if (!(await bcrypt.compare(password, legacy.passwordHash))) return null;
-  if (!SHARED_STORE_ACCOUNT_CLIENTS.has(clientId)) {
-    const store = companyQueryLogStore(clientId);
-    if (!store?.users) return null;
-    try {
-      const hit = await store.users.get({ ids: [legacy.id] });
-      if (!hit?.ids?.length) return null;
-    } catch {
-      return null;
-    }
-  }
   const created = await createCompanyUser(clientId, { ...legacy, migratedFrom: "shared_user_store" });
   if (created.user) console.log(`[companyUsers] migrated ${legacy.id} into ${companyUsersCollectionName(clientId)}`);
   return created.user || (await getCompanyUserByEmail(clientId, email));
 }
 
-// Fallback in-memory storage if ChromaDB cloud credentials fail
+// Fallback in-memory storage if the app data store is unreachable
 const inMemorySessions = new Map();
 
 export async function getUserSessions(userId) {
@@ -584,7 +486,7 @@ export async function getUserSessions(userId) {
     try {
       const res = await getAllSessionRows(sessionsCollection, { userId: userId });
       if (res && res.ids && res.ids.length > 0) {
-        // Threads longer than one Chroma document are stored as a main row +
+        // Threads longer than one store row are kept as a main row +
         // user_session_part rows (sessionDocCodec); join them back losslessly.
         const assembled = assembleSessionRows(res, {
           isMainRow: (meta) => meta.type !== "qa_turn" && meta.type !== SESSION_PART_TYPE,
@@ -613,7 +515,7 @@ export async function getUserSessions(userId) {
         return items;
       }
     } catch (e) {
-      console.warn("[Backend] Chroma query sessions warning:", e.message);
+      console.warn("[Backend] query sessions warning:", e.message);
     }
   }
   const userMap = inMemorySessions.get(userId) || new Map();
@@ -652,7 +554,7 @@ export async function saveSession(userId, sessionData) {
       const sessionText = `${title}\n${JSON.stringify(messages).substring(0, 1000)}`;
       const sessionEmbedding = await storageEmbedding(sessionText);
       if (!Array.isArray(sessionEmbedding) || sessionEmbedding.length !== 384) {
-        throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${sessionEmbedding ? sessionEmbedding.length : 0}`);
+        throw new Error(`[Backend] Expected 384 dimensions, got ${sessionEmbedding ? sessionEmbedding.length : 0}`);
       }
       // Lossless: long threads span several rows instead of truncating answers.
       const { partCount } = await upsertSessionDocuments(sessionsCollection, {
@@ -669,9 +571,9 @@ export async function saveSession(userId, sessionData) {
           projectId,
         },
       });
-      console.log(`[Backend] Saved session ${sessionId} to ChromaDB successfully (${partCount} part${partCount === 1 ? "" : "s"}).`);
+      console.log(`[Backend] Saved session ${sessionId} (${partCount} part${partCount === 1 ? "" : "s"}).`);
     } catch (e) {
-      console.error("[Backend] Chroma upsert session error:", e.message);
+      console.error("[Backend] upsert session error:", e.message);
     }
   }
 
@@ -687,7 +589,7 @@ async function deleteUserSession(userId, sessionId) {
     try {
       await deleteSessionDocuments(sessionsCollection, sessionId);
     } catch (e) {
-      console.error("[Backend] Chroma delete session error:", e.message);
+      console.error("[Backend] delete session error:", e.message);
     }
   }
 }
@@ -815,7 +717,7 @@ app.post("/api/auth/signup", async (req, res) => {
     }
 
     const clientId = requestClientId(req);
-    const companyAccounts = usesCompanyMongoUsers(clientId);
+    const companyAccounts = usesCompanyAccounts(clientId);
 
     const existingUser = companyAccounts
       ? await getCompanyUserByEmail(clientId, normalizedEmail)
@@ -837,7 +739,7 @@ app.post("/api/auth/signup", async (req, res) => {
     };
 
     if (companyAccounts) {
-      // Miller / SEI: own MongoDB collection (<client>_users), not the shared AE store.
+      // Company sites: own accounts collection (<company>_users), not the shared AE store.
       const created = await createCompanyUser(clientId, newUser);
       if (created.duplicate) {
         return res.status(400).json({ error: "User with this email already exists" });
@@ -845,19 +747,6 @@ app.post("/api/auth/signup", async (req, res) => {
       newUser = { ...created.user, passwordHash };
     } else {
       await saveUser(newUser, getEmbedding);
-    }
-
-    if (clientId) {
-      const companyStore = companyQueryLogStore(clientId);
-      if (companyStore?.users) {
-        await ensureCompanyUser({
-          clientId,
-          usersCollection: companyStore.users,
-          userId: newUser.id,
-          email: newUser.email,
-          getEmbedding,
-        });
-      }
     }
 
     const token = signUserToken(newUser, companyAccounts ? clientId : "");
@@ -880,7 +769,7 @@ app.post("/api/auth/login", async (req, res) => {
     }
     const normalizedEmail = email.toLowerCase().trim();
     const clientId = requestClientId(req);
-    const companyAccounts = usesCompanyMongoUsers(clientId);
+    const companyAccounts = usesCompanyAccounts(clientId);
     let user = companyAccounts
       ? await getCompanyUserByEmail(clientId, normalizedEmail)
       : await getUserByEmail(normalizedEmail);
@@ -897,19 +786,6 @@ app.post("/api/auth/login", async (req, res) => {
     }
     if (companyAccounts) touchCompanyUserLogin(clientId, user.id);
 
-    if (clientId) {
-      const companyStore = companyQueryLogStore(clientId);
-      if (companyStore?.users) {
-        await ensureCompanyUser({
-          clientId,
-          usersCollection: companyStore.users,
-          userId: user.id,
-          email: user.email,
-          getEmbedding,
-        });
-      }
-    }
-
     const token = signUserToken(user, companyAccounts ? clientId : "");
 
     return res.json({
@@ -922,10 +798,10 @@ app.post("/api/auth/login", async (req, res) => {
   }
 });
 
-/** User for this request's token: the company Mongo store for company tokens, else the shared store. */
+/** User for this request's token: the company accounts for company tokens, else the shared store. */
 async function userForToken(reqUser) {
   const tokenClient = String(reqUser?.clientId || "");
-  return usesCompanyMongoUsers(tokenClient)
+  return usesCompanyAccounts(tokenClient)
     ? getCompanyUserById(tokenClient, reqUser.id)
     : getUserById(reqUser.id);
 }
@@ -951,7 +827,7 @@ app.get("/api/auth/me", authMiddleware, async (req, res) => {
 app.post("/api/billing/demo-upgrade", authMiddleware, async (req, res) => {
   try {
     const tokenClient = String(req.user?.clientId || "");
-    if (usesCompanyMongoUsers(tokenClient)) {
+    if (usesCompanyAccounts(tokenClient)) {
       const requested = normalizeUserPlan(req.body?.plan);
       if (requested !== "pro" && requested !== "max") {
         return res.status(400).json({ error: 'plan must be "pro" or "max"' });
@@ -1032,7 +908,7 @@ async function resolveCompanyStore(clientId) {
   return companyQueryLogStore(admin.clientId);
 }
 
-/** Rochester / white-label: one Chroma row per chat thread (messages[]), like ae_sessions. */
+/** Company sites: chat threads in <company>_conversations (main row + part rows per thread). */
 app.post("/api/company/sessions/save", authMiddleware, async (req, res) => {
   try {
     const clientId = String(req.body?.client_id || req.body?.clientId || "").trim();
@@ -1044,46 +920,15 @@ app.post("/api/company/sessions/save", authMiddleware, async (req, res) => {
       return res.status(401).json({ error: "Please sign in again for this site." });
     }
     const store = await resolveCompanyStore(clientId);
-    if (usesCompanyMongoUsers(clientId)) {
-      // Miller / SEI / Littelfuse: threads live in Mongo next to the accounts,
-      // so they survive restarts / deploys even when Chroma is unreachable.
-      const sessionData = {
-        ...session,
-        id: normalizeCompanySessionId(session.id),
-        messages: dedupeCompanySessionTurns(Array.isArray(session.messages) ? session.messages : []),
-      };
-      const saved = await saveCompanySessionMongo(clientId, req.user.id, sessionData);
-      if (store?.sessions) {
-        // Best-effort copy for the Chroma-based admin views; never blocks the save.
-        saveCompanySession({
-          clientId,
-          sessionsCollection: store.sessions,
-          userId: req.user.id,
-          getEmbedding,
-          sessionData,
-        }).catch((e) => console.warn(`[${clientId}] Chroma session copy failed:`, e.message));
-      }
-      return res.json({ message: "Session saved", session: saved });
-    }
     if (!store?.sessions) {
       return res.status(503).json({ error: "Company session storage is not configured" });
     }
-    await ensureCompanyUser({
-      clientId,
-      usersCollection: store.users,
-      userId: req.user.id,
-      email: req.user.email,
-      getEmbedding,
-    });
     const saved = await saveCompanySession({
       clientId,
       sessionsCollection: store.sessions,
       userId: req.user.id,
-      getEmbedding,
-      sessionData: {
-        ...session,
-        id: normalizeCompanySessionId(session.id),
-      },
+      getEmbedding: storageEmbedding,
+      sessionData: { ...session, id: normalizeCompanySessionId(session.id) },
     });
     return res.json({ message: "Session saved", session: saved });
   } catch (err) {
@@ -1104,13 +949,6 @@ app.delete("/api/company/sessions/:sessionId", authMiddleware, async (req, res) 
       return res.status(401).json({ error: "Please sign in again for this site." });
     }
     const store = await resolveCompanyStore(clientId);
-    if (usesCompanyMongoUsers(clientId)) {
-      await deleteCompanySessionMongo(clientId, req.user.id, normalizeCompanySessionId(sessionId));
-      if (store?.sessions) {
-        deleteCompanySession({ clientId, sessionsCollection: store.sessions, userId: req.user.id, sessionId }).catch(() => {});
-      }
-      return res.json({ message: "Session deleted", id: sessionId });
-    }
     if (!store?.sessions) {
       return res.status(503).json({ error: "Company session storage is not configured" });
     }
@@ -1137,36 +975,21 @@ app.get("/api/company/sessions", authMiddleware, async (req, res) => {
       return res.status(401).json({ error: "Please sign in again for this site." });
     }
     const store = await resolveCompanyStore(clientId);
-    if (usesCompanyMongoUsers(clientId)) {
-      const sessions = await loadCompanySessionsMongo(clientId, req.user.id);
-      if (store?.sessions) {
-        // Threads saved before the Mongo switch (Chroma only) still come back.
-        const have = new Set(sessions.map((s) => s.id));
-        const older = await loadCompanySessionsFromChroma({
-          clientId,
-          sessionsCollection: store.sessions,
-          userId: req.user.id,
-        }).catch(() => []);
-        for (const s of older) if (s?.id && !have.has(s.id)) sessions.push(s);
-        sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      }
-      // Company fix-ups of stored threads (e.g. Littelfuse rewrites dead links to live ones).
-      try {
-        const company = companyModuleFor(clientId);
-        if (company?.rewriteSessionMessages) await company.rewriteSessionMessages(sessions);
-      } catch (err) {
-        console.warn("[company sessions] thread clean-up skipped:", err?.message || err);
-      }
-      return res.json({ sessions });
-    }
     if (!store?.sessions) {
       return res.json({ sessions: [] });
     }
-    const sessions = await loadCompanySessionsFromChroma({
+    const sessions = await loadCompanySessions({
       clientId,
       sessionsCollection: store.sessions,
       userId: req.user.id,
     });
+    // Company fix-ups of stored threads (e.g. Littelfuse rewrites dead links to live ones).
+    try {
+      const company = companyModuleFor(clientId);
+      if (company?.rewriteSessionMessages) await company.rewriteSessionMessages(sessions);
+    } catch (err) {
+      console.warn("[company sessions] thread clean-up skipped:", err?.message || err);
+    }
     return res.json({ sessions });
   } catch (err) {
     console.error("Company sessions fetch error:", err);
@@ -1242,7 +1065,7 @@ app.get("/api/search/history", async (req, res) => {
           query:            msg.query,
           answer:           msg.answer || "",
           from_cache:       Boolean(msg.fromCache),
-          cache_layer:      msg.fromCache ? "L2_chroma" : "L3_llm",
+          cache_layer:      msg.fromCache ? "L2_semantic" : "L3_llm",
           similarity_score: msg.similarityScore || 0,
           latency_ms:       msg.responseTimeMs || 0,
           sources:          Array.isArray(msg.sources) ? msg.sources : [],
@@ -1329,12 +1152,12 @@ export async function logQueryMetric(data) {
   if (logs.length > 500) logs.pop();
   console.log(`[Telemetry Log]${companyStore ? ` [${separateAdmin.clientId}]` : ""} Q: "${entry.query.substring(0, 30)}" | Cache: ${entry.fromCache} | Sim: ${entry.similarityScore.toFixed(3)} | Time: ${entry.responseTimeMs}ms`);
 
-  // Persist to ChromaDB Cloud so logs survive Render restarts/sleeps
+  // Persist to <company>_query_telemetry so logs survive Render restarts/sleeps
   if (collection) {
     try {
       const logEmbedding = await storageEmbedding(entry.query);
       if (!Array.isArray(logEmbedding) || logEmbedding.length !== 384) {
-        throw new Error(`[ChromaDB Validation Error] Expected 384 dimensions, got ${logEmbedding ? logEmbedding.length : 0}`);
+        throw new Error(`[Telemetry] Expected 384 dimensions, got ${logEmbedding ? logEmbedding.length : 0}`);
       }
       await collection.upsert({
         ids: [entry.id],
@@ -1355,29 +1178,10 @@ export async function logQueryMetric(data) {
         ],
         documents: [entry.query],
       });
-      if (companyStore?.sessions && entry.sessionId && entry.sessionId !== "guest_session") {
-        const fullAnswer = String(data.answer || "").slice(0, 12000);
-        let sessionUserId = entry.userId || "guest";
-        if (companyStore.users && sessionUserId !== "guest") {
-          const userRecord = sessionUserId.includes("@")
-            ? await getUserByEmail(sessionUserId)
-            : await getUserById(sessionUserId);
-          if (userRecord?.id && userRecord?.email) {
-            sessionUserId = userRecord.id;
-            await ensureCompanyUser({
-              clientId: separateAdmin.clientId,
-              usersCollection: companyStore.users,
-              userId: userRecord.id,
-              email: userRecord.email,
-              getEmbedding,
-            });
-          }
-        }
-        // Widget / company UI already persist full threads via /api/company/sessions/save.
-        // Appending the same turn from query logs duplicates sidebar history after refresh.
-      }
+      // Widget / company UI persist full threads via /api/company/sessions/save; appending
+      // the same turn from query logs would duplicate sidebar history after refresh.
     } catch (e) {
-      console.error("[Backend] Chroma upsert query log error:", e.message);
+      console.error("[Backend] upsert query log error:", e.message);
     }
   }
 }
@@ -1506,16 +1310,6 @@ app.get("/api/admin/queries", adminAuthMiddleware, async (req, res) => {
   }
 });
 
-// Usage & Cost dashboard toggle. Off unless USAGE_DASHBOARD_ENABLED=true: its
-// reports load whole usage collections, which a small instance cannot afford.
-// Usage tracking (writes) keeps running either way; only the reports are off.
-const USAGE_DASHBOARD_ENABLED = String(process.env.USAGE_DASHBOARD_ENABLED || "").trim().toLowerCase() === "true";
-console.log(`[usage] Usage & Cost dashboard ${USAGE_DASHBOARD_ENABLED ? "enabled" : "disabled (set USAGE_DASHBOARD_ENABLED=true to enable)"}`);
-if (!USAGE_DASHBOARD_ENABLED) {
-  app.use(["/api/admin/usage", "/api/super-admin/usage"], (req, res) => {
-    res.status(503).json({ error: "Usage & Cost is temporarily disabled.", disabled: true });
-  });
-}
 registerUsageRoutes(app, { adminAuthMiddleware });
 // All companies in one dashboard (company-sites/super-admin.html).
 registerSuperAdminRoutes(app, { jwtSecret: JWT_SECRET });
@@ -1594,34 +1388,13 @@ app.post("/api/admin/clean-duplicates", adminAuthMiddleware, aeAdminOnly, async 
   try {
     let deletedCount = 0;
     if (sessionsCollection) {
-      // Fetch ALL records in batches and filter client-side because ChromaDB
-      // doesn't support ID prefix filtering via `where`. We target:
-      //   - IDs starting with "crawler_turn_"  (old 5-min crawler dirty records)
-      //   - IDs tagged with sessionId "crawler_updated" (old legacy marker)
-      const batchSize = 500;
-      let offset = 0;
-      const toDelete = [];
-
-      while (true) {
-        const batch = await sessionsCollection.get({ limit: batchSize, offset });
-        if (!batch?.ids?.length) break;
-
-        batch.ids.forEach((id, i) => {
-          const meta = batch.metadatas?.[i] || {};
-          if (
-            id.startsWith("crawler_turn_") ||
-            meta.sessionId === "crawler_updated"
-          ) {
-            toDelete.push(id);
-          }
-        });
-
-        if (batch.ids.length < batchSize) break;
-        offset += batchSize;
-      }
+      // Old crawler records: ids "crawler_turn_…" or sessionId "crawler_updated".
+      const all = await sessionsCollection.get({});
+      const toDelete = all.ids.filter(
+        (id, i) => id.startsWith("crawler_turn_") || (all.metadatas?.[i] || {}).sessionId === "crawler_updated"
+      );
 
       if (toDelete.length > 0) {
-        // ChromaDB delete accepts up to ~500 IDs at once
         for (let i = 0; i < toDelete.length; i += 500) {
           await sessionsCollection.delete({ ids: toDelete.slice(i, i + 500) });
         }
@@ -1629,7 +1402,7 @@ app.post("/api/admin/clean-duplicates", adminAuthMiddleware, aeAdminOnly, async 
       }
     }
     return res.json({
-      message: `Cleaned up ${deletedCount} legacy dirty crawler records from ChromaDB.`,
+      message: `Cleaned up ${deletedCount} legacy dirty crawler records.`,
       deletedCount,
     });
   } catch (err) {
@@ -1709,7 +1482,7 @@ export async function searchSemanticContext(queryText, userId = "guest", context
   const queryIntent = detectQueryIntent(rawQuery);
   const maxDistance = parseFloat(process.env.SEMANTIC_MAX_DISTANCE || "0.35");
 
-  // 1. Vector store search (Chroma)
+  // 1. Vector store search (semantic cache rows)
   if (vectorStore.isReady) {
     const queryEmbedding = await getEmbedding(expandedQuery);
     if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== 384) {
@@ -1762,7 +1535,7 @@ export async function searchSemanticContext(queryText, userId = "guest", context
     }
   }
 
-  // 2. Memory Fallback Search (if ChromaDB Cloud is offline or empty)
+  // 2. Memory Fallback Search (if the store is offline or empty)
   for (const turn of inMemoryQATurns) {
     const sim = computeTextSimilarity(expandedQuery, turn.query);
     if (sim < 0.35) continue;
@@ -1797,6 +1570,7 @@ export async function searchSemanticContext(queryText, userId = "guest", context
       const sessionResult = await sessionsCollection.get({
         where: { type: "user_session" },
         limit: 100,
+        newestFirst: true,
       });
 
       if (sessionResult?.ids?.length) {
@@ -1836,7 +1610,7 @@ export async function searchSemanticContext(queryText, userId = "guest", context
         if (bestMatch) {
           console.log(`[Session Fallback] HIT in sess messages for "${rawQuery}" (Similarity=${bestSim.toFixed(2)})`);
           // Index this as a turn_xxx so future queries hit L2 directly
-          indexTurnInChroma(
+          indexTurnInCache(
             bestMatch.sessionId || "global",
             userId,
             bestMatch.query,
@@ -1863,7 +1637,7 @@ export async function searchSemanticContext(queryText, userId = "guest", context
   return null;
 }
 
-export async function indexTurnInChroma(sessionId, userId, queryText, answerText, sources = [], relatedQuestions = []) {
+export async function indexTurnInCache(sessionId, userId, queryText, answerText, sources = [], relatedQuestions = []) {
   // ===== DEMO MODE: CACHE DISABLED, SEE CACHE_ENABLED FLAG =====
   if (!CACHE_ENABLED) return;
 
@@ -1900,7 +1674,7 @@ export async function indexTurnInChroma(sessionId, userId, queryText, answerText
     if (inMemoryQATurns.length > 100) inMemoryQATurns.pop();
   }
 
-  // Persist to vector store (Chroma)
+  // Persist to the semantic cache (ae_conversations qa_turn rows)
   if (vectorStore.isReady) {
     const turnEmbedding = await getEmbedding(queryText);
     if (!Array.isArray(turnEmbedding) || turnEmbedding.length !== 384) {
@@ -1941,7 +1715,7 @@ app.post("/api/context/semantic-search", localhostOnly, async (req, res) => {
 app.post("/api/context/index-turn", localhostOnly, async (req, res) => {
   try {
     const { sessionId, userId, query, answer, sources, relatedQuestions } = req.body || {};
-    await indexTurnInChroma(sessionId, userId || "guest", query, answer, sources, relatedQuestions);
+    await indexTurnInCache(sessionId, userId || "guest", query, answer, sources, relatedQuestions);
     return res.json({ message: "Turn indexed successfully" });
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -2033,19 +1807,18 @@ app.listen(PORT, "0.0.0.0", () => {
     .then(() => warmUpCompanies())
     .catch((err) => console.warn("[companies] warm-up failed:", err?.message || err));
 
-  initChroma()
-    .then(() => hydrateFromChroma())
+  initAppDataStores()
+    .then(() => hydrateAppData())
     .then(() => {
       // 7-day link health and validation crawler (checks HTTP 200 OK across documentation sources)
       startPeriodicCrawler(getQueryLogs, getInMemoryQATurns, getSessionsCollection, 7 * 24 * 60 * 60 * 1000);
     })
     .catch((err) => {
-      console.error("[Backend] Background ChromaDB init failed:", err.message);
+      console.error("[Backend] Background app data init failed:", err.message);
     });
 
-  initCompanyChroma("rochester-electronics");
-  // Sessions + query logs for the other separate-admin sites live in the main Chroma DB.
-  for (const id of ["litt_0259c6c4", "miller-mmic", "sei-electronics"]) initCompanyChroma(id);
+  // Separate-admin company sites: own <company>_conversations / _query_telemetry collections.
+  for (const id of ["rochester-electronics", "litt_0259c6c4", "miller-mmic", "sei-electronics"]) initCompanyStores(id);
 
   initUsageStore();
 

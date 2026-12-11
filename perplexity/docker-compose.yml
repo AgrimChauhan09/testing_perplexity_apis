@@ -1,6 +1,6 @@
 # AE Search — Local development stack
 # Mirrors the AWS services we will use (ElastiCache → Redis, RDS → Postgres)
-# so the interface swap from Chroma/in-memory can be tested before touching AWS.
+# so the interface swap from in-memory stores can be tested before touching AWS.
 #
 # Usage:
 #   docker compose up -d          <- start all three in background

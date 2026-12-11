@@ -1,7 +1,7 @@
 /**
  * Super admin: one view of LLM usage & cost across EVERY company site
  * (Advanced Energy, Rochester, Miller MMIC, SEI / Stackpole, Littelfuse, plus any other
- * app that has <app>_llm_usage_* collections in MongoDB).
+ * app that has <app>_usage_* collections in Milvus).
  *
  *   POST /api/super-admin/login               { email, password } → { token }
  *   GET  /api/super-admin/usage/overview      ?from&to&granularity&apps=ae,rochester
@@ -27,6 +27,7 @@ import {
   USAGE_TZ,
 } from "./usageAnalytics.js";
 import { findUsage, listUsageAppKeys, usageAppKey, usageStoreBackend } from "./usageStore.js";
+import { appDataPrefix } from "../milvusDocStore.js";
 
 const DAY = 86400_000;
 
@@ -48,7 +49,8 @@ function superCredentials(env = process.env) {
 /** All companies with usage data: the known sites first, then any discovered app. */
 export async function superAdminCompanies() {
   const known = SUPER_ADMIN_COMPANIES.map((c) => ({ ...c, key: usageAppKey(c.app) }));
-  const seen = new Set(known.map((c) => c.key));
+  // Known sites by collection prefix (miller-mmic → miller), so discovered keys do not repeat them.
+  const seen = new Set(known.map((c) => appDataPrefix(c.key)));
   const extra = (await listUsageAppKeys())
     .filter((k) => !seen.has(k))
     .map((k) => ({ app: k, key: k, label: k.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase()), short: k, site: "" }));

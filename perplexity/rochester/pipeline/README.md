@@ -59,25 +59,27 @@ Artifacts:
 
 Options: `--concurrency 8`, `--no-resume`, `--limit N`, `--input <path>`.
 
-## Phase 3 — RAG (PDF → text → chunks → Chroma → Groq)
+## Phase 3 — v1 RAG (PDF → text → chunks → local vector index → Groq)
+
+Production retrieval uses the Milvus v2 collections (`src/rag/milvus/`); this v1 flow is offline only.
 
 Same pipeline for each manufacturer folder. Embedding default: **Xenova/all-MiniLM-L6-v2**. Answer synthesis in `perplexity/` uses **OpenAI GPT-5.4 mini** with `ROCHESTER_RETRIEVAL_MODE=datasheet_rag`.
 
-| Profile | PDF folder | Mapping | Chroma collection |
+| Profile | PDF folder | Mapping | Vector collection |
 |---------|------------|---------|-------------------|
 | `rei` (default) | `rochester_datasheets/` | `output/rochester-manufacturer/...` | `rochester_datasheets_poc` |
 | `ti` | `Texus_datasheets/` | `output/ti-manufacturer/...` | `ti_datasheets_poc` |
 | `nsc` | `National_Semiconductor/` | `output/nsc-manufacturer/...` | `nsc_datasheets_poc` |
 | `onsemi` | `onsemi_datasheets/` | `output/onsemi-manufacturer/...` | `onsemi_datasheets_poc` |
 
-Flow: **PDF → pdf.js text extract → (Tesseract OCR sidecar if scanned) → clean → section chunks → Xenova embeddings → ChromaDB → hybrid retrieval → GPT-5.4 mini.**
+Flow: **PDF → pdf.js text extract → (Tesseract OCR sidecar if scanned) → clean → section chunks → Xenova embeddings → local vector index → hybrid retrieval → GPT-5.4 mini.**
 
 Low-text / image PDFs: set `RAG_AUTO_OCR=1` (default). OCR writes `{hash}.ocr.txt` next to the PDF (text only; diagram speckle filtered). Disable with `RAG_AUTO_OCR=0` or `--skip-auto-ocr`.
 
 ```bash
 # Texas Instruments (example)
 npm run rag:prepare:ti
-npm run rag:ingest:ti          # uses CHROMA_* from perplexity/.env
+npm run rag:ingest:ti          # local index under output/vector_db/
 npm run rag:ingest:ti:reset    # wipe collection first
 
 # Rochester REI
@@ -85,7 +87,7 @@ npm run rag:prepare
 npm run rag:ingest
 ```
 
-Optional env (project `.env` or `perplexity/.env`): `RAG_CHROMA_COLLECTION`, `RAG_OCR_RENDER_SCALE`, `RAG_OCR_MAX_PAGES`, `RAG_OCR_MIN_CONFIDENCE`.
+Optional env (project `.env` or `perplexity/.env`): `RAG_VECTOR_COLLECTION`, `RAG_OCR_RENDER_SCALE`, `RAG_OCR_MAX_PAGES`, `RAG_OCR_MIN_CONFIDENCE`.
 
 Outputs under `output/rag/` or `output/rag/ti/`:
 
@@ -96,4 +98,4 @@ Outputs under `output/rag/` or `output/rag/ti/`:
 | `scanned_or_failed_pdfs.json` | Low-text PDFs (OCR attempted when enabled) |
 | `pipeline_summary.json` | Run stats |
 
-Test retrieval: `npm run rag:query -- "LM317 dropout voltage"` (uses `RAG_CHROMA_COLLECTION` from env).
+Test retrieval: `npm run rag:query -- "LM317 dropout voltage"` (uses `RAG_VECTOR_COLLECTION` from env).

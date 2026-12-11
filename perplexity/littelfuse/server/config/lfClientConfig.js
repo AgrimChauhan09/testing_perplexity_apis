@@ -1,4 +1,4 @@
-/** Littelfuse client registry entry (hardcoded Chroma collections — do not auto-generate littelfuse_* duplicates). Registered in server/clientConfig.js (CLIENTS). */
+/** Littelfuse client registry entry. Registered in server/clientConfig.js (CLIENTS). */
 
 export const LITTELFUSE_CLIENT_CONFIG = {
   domains: ["littelfuse.com"],
@@ -11,9 +11,8 @@ export const LITTELFUSE_CLIENT_CONFIG = {
     url: "https://www.littelfuse.com/",
   },
   collection: "litt_0259c6c4",
-  chromaSessions: "litt_0259c6c4_sessions",
-  chromaQueryLogs: "litt_0259c6c4_query_logs",
-  chromaSourceStatus: "litt_0259c6c4_source_status",
+  /** App data collections in Milvus: littelfuse_users, littelfuse_conversations, littelfuse_query_telemetry, littelfuse_usage_* … */
+  appDataPrefix: "littelfuse",
   legacyCacheIds: false,
   // Temporary default admin (LITTELFUSE_ADMIN_EMAIL / _PASSWORD in .env override).
   adminEmail: "admin@littelfuse.com",

@@ -443,7 +443,7 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
                   <div>
                     <label>Source Pipeline</label>
                     <div className="ae-detail-val">
-                      {selectedQueryDetail.fromCache ? "ChromaDB Cloud Semantic Cache" : "Live Perplexity API"}
+                      {selectedQueryDetail.fromCache ? "Semantic Cache (Milvus)" : "Live Perplexity API"}
                     </div>
                   </div>
 
@@ -475,7 +475,7 @@ export default function AdminPortal({ adminToken, onLogout, onBackToSearch }) {
                   <div className="ae-detail-group">
                     <label>Cached / Generated Answer Preview</label>
                     <div className="ae-detail-box ae-detail-answer-box" style={{ color: "#94a3b8", fontStyle: "italic" }}>
-                      Fetching full context & answer from ChromaDB...
+                      Fetching full context & answer...
                     </div>
                   </div>
                 )}

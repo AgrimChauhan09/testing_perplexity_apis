@@ -1,6 +1,5 @@
 /**
- * Which datasheet URLs are ALREADY in Milvus (any Rochester collection: the AE-cluster extra collection
- * and the Rochester-cluster search collections)? Matched on datasheet_url exactly and on the Widen asset
+ * Which datasheet URLs are ALREADY in Milvus (the Rochester collection on the AE serverless cluster)? Matched on datasheet_url exactly and on the Widen asset
  * id (rocelec.widen.net/view|download/.../<assetId>/...), before anything is downloaded.
  *
  *   import { urlsInMilvus } from "./inMilvusByUrl.mjs";  await urlsInMilvus(urls) → Set<url>
@@ -14,13 +13,10 @@ import { exprString } from "../../src/rag/milvus/schema.js";
 export const widenAssetId = (u = "") =>
   (String(u).match(/(?:widen\.net|widencdn\.net)\/(?:view|download|content|pdf\/plus)\/(?:pdf\/)?(?:rocelec\/)?([a-z0-9]{10})\//i) || [])[1] || "";
 
+/** The single Rochester collection on the AE serverless cluster. */
 function targets() {
-  const extra = loadMilvusConfig(process.env, { target: "rochester_extra" });
-  const roch = loadMilvusConfig(process.env, {});
-  return [
-    [new ZillizClient(extra), [extra.collection]],
-    [new ZillizClient(roch), [...new Set(roch.collections?.length ? roch.collections : [roch.collection])]],
-  ];
+  const cfg = loadMilvusConfig(process.env, { target: "rochester" });
+  return [[new ZillizClient(cfg), [...new Set(cfg.collections?.length ? cfg.collections : [cfg.collection])]]];
 }
 
 /** URLs whose datasheet is already indexed. */

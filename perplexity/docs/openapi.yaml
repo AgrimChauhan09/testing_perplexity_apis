@@ -93,7 +93,7 @@ paths:
       description: |
         This is the live search API the UI uses. Not `/v1/search`.
 
-        Flow: semantic cache (Chroma qa_turn / session messages) → on miss,
+        Flow: semantic cache (Milvus ae_conversations qa_turn / session messages) → on miss,
         Perplexity sonar with advancedenergy.com filter.
 
         UI sends OpenAI-style `messages` and reads an SSE stream.
@@ -126,7 +126,7 @@ paths:
       tags: [Search]
       summary: Search history for a user
       description: |
-        Last N queries for `user_id` from Chroma `ae_sessions` messages.
+        Last N queries for `user_id` from Milvus `ae_conversations` messages.
         No JWT — `user_id` from signup/login (`user.id`).
       security: []
       operationId: getSearchHistory
@@ -334,7 +334,7 @@ components:
         status:
           type: string
           example: ok
-        chromaReady:
+        appDataReady:
           type: boolean
         uptimeSeconds:
           type: number

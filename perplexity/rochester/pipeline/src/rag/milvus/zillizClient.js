@@ -2,9 +2,9 @@
  * Minimal Zilliz Cloud / Milvus REST v2 client (no native gRPC dependency).
  *
  * Credentials (perplexity/.env, loaded by ../loadEnv.js):
- *   Public_Endpoint  https://in03-….cloud.zilliz.com   (or MILVUS_URI)
- *   Token            API key / user:password            (or MILVUS_TOKEN)
- *   Cluster_ID, Region_ID are informational only.
+ *   Public_Endpoint_Adavanced_Energy  https://in03-1df450c6908d64e….zilliz.com  (the ONE serverless cluster for every manufacturer)
+ *   Token_Adavanced_Energy            API key
+ *   Collections: rochester_datasheet_chunks_extra_v2, ae_datasheet_chunks_v2, miller_/sei_/littelfuse_datasheets_chunks.
  */
 import "../loadEnv.js";
 
@@ -98,38 +98,62 @@ export function loadLittelfuseMilvusConfig(env = process.env) {
   return loadAeClusterManufacturerConfig(env, { target: "littelfuse", prefix: "LITTELFUSE", defaultCollection: LITTELFUSE_DEFAULT_COLLECTION, label: "Littelfuse" });
 }
 
-// Rochester datasheets that did not fit on the Rochester cluster (5 GB free tier), on the AE cluster.
-export const ROCHESTER_EXTRA_DEFAULT_COLLECTION = "rochester_datasheet_chunks_extra_v2";
+/**
+ * Rochester (all manufacturers) lives in ONE collection on the serverless Advanced Energy
+ * cluster: rochester_datasheet_chunks_extra_v2. The old Rochester cluster collections
+ * (datasheet_chunks_v2, datasheet_chunks_all_v2) were merged into it (mergeToExtra.mjs) and are
+ * no longer searched. ROCHESTER_MILVUS_URI / _TOKEN / _COLLECTION / _SEARCH_COLLECTIONS override.
+ */
+export const ROCHESTER_DEFAULT_COLLECTION = "rochester_datasheet_chunks_extra_v2";
+/** @deprecated same collection as ROCHESTER_DEFAULT_COLLECTION; kept for old imports. */
+export const ROCHESTER_EXTRA_DEFAULT_COLLECTION = ROCHESTER_DEFAULT_COLLECTION;
+
+export function loadRochesterMilvusConfig(env = process.env) {
+  // Older .env files name the overrides ROCHESTER_EXTRA_MILVUS_*; they still work.
+  const pick = (k) => env[`ROCHESTER_MILVUS_${k}`] || env[`ROCHESTER_EXTRA_MILVUS_${k}`] || "";
+  env = { ...env, ROCHESTER_MILVUS_URI: pick("URI"), ROCHESTER_MILVUS_TOKEN: pick("TOKEN"), ROCHESTER_MILVUS_COLLECTION: pick("COLLECTION"), ROCHESTER_MILVUS_SEARCH_COLLECTIONS: pick("SEARCH_COLLECTIONS") };
+  return loadAeClusterManufacturerConfig(env, { target: "rochester", prefix: "ROCHESTER", defaultCollection: ROCHESTER_DEFAULT_COLLECTION, label: "Rochester" });
+}
+/** @deprecated "rochester_extra" is now the Rochester target itself. */
 export function loadRochesterExtraMilvusConfig(env = process.env) {
-  return loadAeClusterManufacturerConfig(env, { target: "rochester_extra", prefix: "ROCHESTER_EXTRA", defaultCollection: ROCHESTER_EXTRA_DEFAULT_COLLECTION, label: "Rochester extra" });
+  return loadRochesterMilvusConfig(env);
 }
 
-/** target "ae" → AE collection; "miller" / "sei" / "littelfuse" → their collections on the AE cluster; anything else → Rochester cluster. */
-export function loadMilvusConfig(env = process.env, { target } = {}) {
-  const t = String(target || "").toLowerCase();
-  if (t === "ae") return loadAeMilvusConfig(env);
-  if (t === "miller") return loadMillerMilvusConfig(env);
-  if (t === "sei") return loadSeiMilvusConfig(env);
-  if (t === "littelfuse") return loadLittelfuseMilvusConfig(env);
-  if (t === "rochester_extra") return loadRochesterExtraMilvusConfig(env);
+/**
+ * The retired Rochester cluster (Public_Endpoint / Token). Only for one-off reads or migration
+ * scripts that name it explicitly (target "rochester_legacy"); never used by search or ingest.
+ */
+export function loadRochesterLegacyMilvusConfig(env = process.env) {
   const endpoint = String(env.MILVUS_URI || env.Public_Endpoint || "").trim().replace(/\/$/, "");
   const token = String(env.MILVUS_TOKEN || env.Token || "").trim();
-  // Single collection: ingest target and default for one-collection tools.
-  const collection = String(env.MILVUS_COLLECTION || "datasheet_chunks_v2").trim();
-  // Search reads ALL of these (comma list) and merges the results. Every
-  // collection must use the same embedding model as MILVUS_EMBEDDING_MODEL.
+  const collection = String(env.MILVUS_COLLECTION || "datasheet_chunks_all_v2").trim();
   const collections = [
     ...new Set(
-      String(env.MILVUS_SEARCH_COLLECTIONS || `${collection},datasheet_chunks_all_v2`)
+      String(env.MILVUS_SEARCH_COLLECTIONS || `${collection},datasheet_chunks_v2`)
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean)
     ),
   ];
   if (!endpoint || !token) {
-    throw new Error("Milvus credentials missing: set Public_Endpoint and Token (or MILVUS_URI / MILVUS_TOKEN).");
+    throw new Error("Legacy Rochester Milvus credentials missing: set Public_Endpoint and Token (or MILVUS_URI / MILVUS_TOKEN).");
   }
-  return { target: "rochester", endpoint, token, collection, collections, clusterId: env.Cluster_ID || null, region: env.Region_ID || null };
+  return { target: "rochester_legacy", endpoint, token, collection, collections, clusterId: env.Cluster_ID || null, region: env.Region_ID || null };
+}
+
+/**
+ * target "ae" → AE collection; "miller" / "sei" / "littelfuse" → their collections on the AE cluster;
+ * "rochester_legacy" → retired Rochester cluster; anything else ("rochester", "rochester_extra", none)
+ * → the single Rochester collection on the AE serverless cluster.
+ */
+export function loadMilvusConfig(env = process.env, { target } = {}) {
+  const t = String(target || "").toLowerCase();
+  if (t === "ae") return loadAeMilvusConfig(env);
+  if (t === "miller") return loadMillerMilvusConfig(env);
+  if (t === "sei") return loadSeiMilvusConfig(env);
+  if (t === "littelfuse") return loadLittelfuseMilvusConfig(env);
+  if (t === "rochester_legacy") return loadRochesterLegacyMilvusConfig(env);
+  return loadRochesterMilvusConfig(env);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

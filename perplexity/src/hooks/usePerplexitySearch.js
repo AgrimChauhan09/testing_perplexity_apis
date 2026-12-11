@@ -498,7 +498,7 @@ export function usePerplexitySearch() {
     if (!currentToken || !sessionToSave) return;
     try {
       console.log(
-        "[usePerplexitySearch] Saving session to backend ChromaDB:",
+        "[usePerplexitySearch] Saving session to backend:",
         sessionToSave.id,
         "messages:",
         sessionToSave.messages?.length
@@ -635,7 +635,7 @@ export function usePerplexitySearch() {
       setProjects(mergedProjects);
       setSessions(mergedSessions);
 
-      // Backfill missing links in ChromaDB for older records
+      // Backfill missing links in stored older records
       for (const project of mergedProjects) {
         const backendProject = backendProjects.find((p) => p.id === project.id);
         const backendSessionIds = backendProject?.sessionIds || [];
@@ -1039,7 +1039,7 @@ export function usePerplexitySearch() {
 
         setStreamingTurn(null);
 
-        // Logged-in user: save to ChromaDB immediately after getting answer
+        // Logged-in user: save to the backend immediately after getting answer
         if (isLoggedIn && sessionToSave) {
           await saveSessionToBackend(sessionToSave);
           if (sessionToSave.projectId) {

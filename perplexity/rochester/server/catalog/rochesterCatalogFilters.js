@@ -125,6 +125,12 @@ export function extractOutputVoltageHint(text = "") {
   const labelled =
     q.match(/\b(\d+(?:\.\d+)?)\s*v\s+(?:out(?:put)?)\b/i) ||
     q.match(/\b(?:v\s?out|output(?:\s+voltage)?)\s*(?:=|:|of|at|is)?\s*(\d+(?:\.\d+)?)\s*v\b/i);
+  // "12 V to 5 V buck": the voltage after "to" is the output.
+  const conversion = q.match(/\b\d+(?:\.\d+)?\s*v\s*(?:to|->|→)\s*(\d+(?:\.\d+)?)\s*v\b/i);
+  if (!labelled && conversion) {
+    const n = Number(conversion[1]);
+    if (Number.isFinite(n) && n > 0 && n <= 48) return n;
+  }
   if (labelled) {
     const n = Number(labelled[1]);
     if (Number.isFinite(n) && n > 0 && n <= 48) return n;
@@ -136,7 +142,21 @@ export function extractOutputVoltageHint(text = "") {
     const n = Number(beforeReg[1]);
     if (Number.isFinite(n) && n > 0 && n <= 48) return n;
   }
-  const volts = [...q.matchAll(/\b(\d+(?:\.\d+)?)\s*v\b/gi)];
+  // A voltage given as a pin / device rating or limit ("IN is rated to 28 V", "abs max 30 V",
+  // "withstands up to 40 V") is a limit the user quotes, never a required output voltage.
+  const RATING_BEFORE = /\b(?:rated|rating|ratings|abs(?:olute)?[- ]?max(?:imum)?|max(?:imum)?|withstands?|tolerates?|tolerant|survives?|up to|limit(?:ed)?|breakdown)\b[^.?!,;]{0,20}$/i;
+  const RATING_AFTER = /^\s*(?:abs(?:olute)?[- ]?max|max(?:imum)?\b|rating|tolerant|withstand)/i;
+  // A voltage the circuit is fed from ("from a 12 V car adapter", "VIN = 5 V", "6 V battery")
+  // is an input, not the output the user needs.
+  const SOURCE_BEFORE = /(?:\b(?:from|powered by|fed by|v\s?(?:in|cc|dd|bat|bus|s|supply|control|ctrl)\w*|input|supply)\b[^.?!,;]{0,20}|\b(?:v\s?(?:in|cc|dd|bat|bus|s|supply|control|ctrl)\w*)\s*(?:=|:)\s*)$/i;
+  const SOURCE_AFTER = /^\s*(?:\w+\s+){0,2}?(?:input|supply|rail|adapter|battery|cell|source|bus|mains)\b/i;
+  const volts = [...q.matchAll(/\b(\d+(?:\.\d+)?)\s*v\b/gi)].filter(
+    (m) =>
+      !RATING_BEFORE.test(q.slice(Math.max(0, m.index - 40), m.index)) &&
+      !RATING_AFTER.test(q.slice(m.index + m[0].length, m.index + m[0].length + 24)) &&
+      !SOURCE_BEFORE.test(q.slice(Math.max(0, m.index - 40), m.index)) &&
+      !SOURCE_AFTER.test(q.slice(m.index + m[0].length, m.index + m[0].length + 32))
+  );
   if (volts.length >= 2 && /\b(from|input|vin|supply)\b/i.test(q)) {
     const n = Number(volts[0][1]);
     if (Number.isFinite(n) && n > 0 && n <= 48) return n;

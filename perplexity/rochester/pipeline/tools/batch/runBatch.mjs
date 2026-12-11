@@ -43,7 +43,7 @@ function commands(n) {
     mapping: ["node", "tools/buildRestMapping.mjs", "--dir", dir],
     prepare: ["node", "src/rag/v2/runPipelineV2.js", "--profiles", "batch", "--out", out, "--boilerplate-keep-data", "--boilerplate-min-docs", "20", "--concurrency", PREP],
     audit: ["node", "src/rag/v2/auditV2.js", "--out", out, "--golden", "src/rag/v2/goldenChecks_none.json"],
-    ingest: ["node", "src/rag/milvus/ingestMilvus.js", "--out", out, "--collection", "rochester_datasheet_chunks_extra_v2", "--target", "rochester_extra", "--workers", WORKERS],
+    ingest: ["node", "src/rag/milvus/ingestMilvus.js", "--out", out, "--collection", "rochester_datasheet_chunks_extra_v2", "--workers", WORKERS],
   };
 }
 

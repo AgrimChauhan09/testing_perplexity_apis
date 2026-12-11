@@ -11,7 +11,7 @@
  *   ROCHESTER_SYNC_SITEMAP_LIMIT=0     (0 = full sitemap, default)
  *   ROCHESTER_SYNC_RECONCILE_SIZE=200  existing SKUs checked per run for datasheet URL/hash changes
  *   ROCHESTER_SYNC_INTERVAL_MS         used by runScheduledSync.js
- *   RAG_CHROMA_* / CHROMA_*_ROCHESTER  same as rag:ingest:testpack
+ *   RAG_VECTOR_COLLECTION / RAG_VECTOR_PATH  same as rag:ingest:testpack
  */
 import "../loadEnv.js";
 import { runIncrementalSync } from "./incrementalProductSync.js";
@@ -43,12 +43,12 @@ function parseArgs(argv) {
 
 function printHelp() {
   console.log(`
-Incremental product sync → Chroma (testpack_datasheets_poc)
+Incremental product sync → local vector index (testpack_datasheets_poc)
 
   node src/rag/sync/runIncrementalSync.js [options]
 
 Options:
-  --dry-run                 Log decisions only (no PDF/Chroma writes)
+  --dry-run                 Log decisions only (no PDF/index writes)
   --skip-reconcile          Only process brand-new sitemap IDs
   --sitemap-limit <n>       Cap sitemap IDs per run (POC / dev)
   --product-id <commerceId> Process one Salesforce product id

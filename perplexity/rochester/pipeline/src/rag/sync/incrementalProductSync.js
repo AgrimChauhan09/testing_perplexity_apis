@@ -33,7 +33,7 @@ export function createSyncStats() {
     pdfsProcessed: 0,
     chunksCreated: 0,
     embeddingsCreated: 0,
-    chromaUpserted: 0,
+    vectorUpserted: 0,
     failedProducts: 0,
     failedProductIds: [],
   };
@@ -49,7 +49,7 @@ function logSyncSummary(stats, extra = {}) {
   console.log(`PDFs processed: ${stats.pdfsProcessed}`);
   console.log(`Chunks created: ${stats.chunksCreated}`);
   console.log(`Embeddings created: ${stats.embeddingsCreated}`);
-  console.log(`Chroma records upserted: ${stats.chromaUpserted}`);
+  console.log(`Vector records upserted: ${stats.vectorUpserted}`);
   console.log(`Failed products: ${stats.failedProducts}`);
   if (stats.failedProductIds.length) {
     console.log("Failed IDs (sample):", stats.failedProductIds.slice(0, 20).join(", "));
@@ -74,7 +74,7 @@ async function saveSyncState(state, statePath = DEFAULT_SYNC_STATE) {
   );
 }
 
-async function upsertChunksToChroma(chunks, embedder, store, stats) {
+async function upsertChunksToVectorStore(chunks, embedder, store, stats) {
   const batchSize = Number(process.env.RAG_EMBEDDING_BATCH_SIZE || 64);
   for (let i = 0; i < chunks.length; i += batchSize) {
     const slice = chunks.slice(i, i + batchSize);
@@ -88,7 +88,7 @@ async function upsertChunksToChroma(chunks, embedder, store, stats) {
       metadatas: slice.map((c) => metadataRecordForIngest(c)),
       embeddingModel: embedder.model,
     });
-    stats.chromaUpserted += slice.length;
+    stats.vectorUpserted += slice.length;
   }
 }
 
@@ -107,7 +107,7 @@ export async function runIncrementalSync(options = {}) {
   applyProfileEnv(profile);
 
   console.log("SYNC STARTED");
-  console.log("[sync] profile:", profile.id, profile.chromaCollection);
+  console.log("[sync] profile:", profile.id, profile.vectorCollection);
   console.log("[sync] dryRun:", dryRun);
 
   const cfg = buildCatalogConfig();
@@ -188,7 +188,7 @@ export async function runIncrementalSync(options = {}) {
 
     if (!product.datasheetUrl) {
       const entry = registryEntryFromCommerce(product, {
-        chromaCollection: profile.chromaCollection,
+        vectorCollection: profile.vectorCollection,
         documentId,
         embeddingStatus: EMBEDDING_STATUS.SKIPPED_NO_DATASHEET,
         lastSeenAt: now,
@@ -271,11 +271,11 @@ export async function runIncrementalSync(options = {}) {
       });
       stats.chunksCreated += chunks.length;
 
-      await upsertChunksToChroma(chunks, embedder, store, stats);
+      await upsertChunksToVectorStore(chunks, embedder, store, stats);
       await appendTestpackMappingRow(profile.mappingPath, product, dl.documentId);
 
       const entry = registryEntryFromCommerce(product, {
-        chromaCollection: profile.chromaCollection,
+        vectorCollection: profile.vectorCollection,
         documentId: dl.documentId,
         datasheetHash: dl.datasheetHash,
         embeddingStatus: EMBEDDING_STATUS.EMBEDDED,
@@ -291,7 +291,7 @@ export async function runIncrementalSync(options = {}) {
       stats.failedProductIds.push(id);
       const entry = registryEntryFromCommerce(product, {
         ...(prev || {}),
-        chromaCollection: profile.chromaCollection,
+        vectorCollection: profile.vectorCollection,
         documentId,
         embeddingStatus: EMBEDDING_STATUS.FAILED,
         lastSeenAt: now,
@@ -313,7 +313,7 @@ export async function runIncrementalSync(options = {}) {
   }
 
   logSyncSummary(stats, {
-    collection: profile.chromaCollection,
+    collection: profile.vectorCollection,
     registrySize: registry.size,
     reconcileBatch: reconcileCandidates.length,
   });

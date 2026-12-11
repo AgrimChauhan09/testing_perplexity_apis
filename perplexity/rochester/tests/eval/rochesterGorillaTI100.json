@@ -1,0 +1,1138 @@
+{
+  "about": "Rochester gorilla bank for the TI manufacturer: 100 turns = 20 distinct TI datasheets x 5 turns (turn 0 names the exact ordering code, turns 1-4 are follow-ups without the part number). Built 2026-12-11 from the TI documents indexed in Rochester Milvus (1,238 ti.com datasheets); ground truth = the Milvus chunk text dumped with dumpMilvusDocs.mjs, not the web and not MAX. Device classes: LDO, buck, eFuse/power switch, BDC motor driver, push-pull PWM, Li-ion charger, isolated gate driver, P-FET, current-sense amp, zero-drift op amp, delta-sigma ADC, DAC, shunt reference, temperature sensor, humidity sensor, digital isolator, I2C mux, ESD diode, supervisor, Darlington array. Identity/garble traps on purpose: G42 is catalogued only under the marking-style code 2T09I50QDBVRG4Q (TPS3809I50-Q1 sheet); G43 ULN2002A chunks are indexed twice, one copy tagged STM and with VI(on) 13 V under MIN; G25/G26/G34/G38 have image-only or garbled equations.",
+  "created": "2026-12-11",
+  "cases": [
+    {
+      "id": "G24",
+      "part": "TPS7A4518KTTRG3",
+      "doc": "TI TPS7A45xx SLVS720F (2015-11)",
+      "documentId": "c8c2fe4b7b5bd34b8ec750809817736cb66bcc29bbdf3a0238738c2d8a1ae80f",
+      "turns": [
+        {
+          "q": "I want to use a TPS7A4518KTTRG3 to make 1.8 V at 1.2 A for an FPGA core, fed from a 5 V rail, at 60 °C ambient with no heatsink beyond the board. Work out the dissipation and junction temperature. If 5 V is too much, what is the highest input voltage I can use, and is a 3.3 V input rail a valid alternative?",
+          "kind": ["calculation", "thermal", "package-column", "recommended-operating", "yes-no-agrees"],
+          "facts": [
+            "TPS7A4518 is the fixed 1.8 V version; KTT = TO-263 package with RθJA 28.0 °C/W",
+            "P ≈ (5 − 1.8) V × 1.2 A ≈ 3.84 W (plus GND-pin current, up to 90 mA max at 1.5 A) → TJ ≈ 60 + 3.84 × 28 ≈ 168 °C → exceeds the 125 °C recommended junction range (and 150 °C TJMAX) → 5 V is not acceptable",
+            "For TJ ≤ 125 °C: P ≤ (125 − 60)/28 ≈ 2.3 W → VIN ≤ ≈ 1.8 + 2.3/1.2 ≈ 3.7 V (ignoring ground current)",
+            "3.3 V input: P ≈ 1.5 V × 1.2 A = 1.8 W → TJ ≈ 60 + 1.8 × 28 ≈ 110 °C → OK; 3.3 V is above the regulated-output test range start VIN = 2.8 V (TPS7A4518 full-range spec VIN = 2.8 V to 20 V) and above minimum input voltage (2.5 V max at 1.5 A)"
+          ],
+          "traps": ["DCQ (SOT-223) 50.5 °C/W used for KTT", "5 V is fine", "dropout 300 mV alone sets VIN min"]
+        },
+        {
+          "q": "Layout change: the board will now use the SOT-223 version of this same regulator from the 3.3 V rail, same 1.2 A at 60 °C. Still OK?",
+          "kind": ["follow-up", "package-column", "thermal", "calculation"],
+          "facts": [
+            "SOT-223 = DCQ package, RθJA 50.5 °C/W (KTT is 28.0 °C/W)",
+            "TJ ≈ 60 + 1.8 W × 50.5 ≈ 151 °C → above the 125 °C recommended maximum (and 150 °C TJMAX) → not OK at 1.2 A without more copper / lower input or ambient"
+          ],
+          "traps": ["reusing 28 °C/W", "TJ ≈ 110 °C is fine"]
+        },
+        {
+          "q": "My FPGA core needs 1.8 V ±3 %. Over full temperature, line and load, does this LDO alone guarantee that window? Give the guaranteed min and max output.",
+          "kind": ["follow-up", "min-typ-max", "over-temperature", "right-row", "yes-no-agrees"],
+          "facts": [
+            "TPS7A4518 regulated output over full range (VIN = 2.8 V to 20 V, ILOAD = 1 mA to 1.5 A): 1.737 V min, 1.8 V typ, 1.854 V max",
+            "At 25 °C (VIN = 2.3 V, ILOAD = 1 mA): 1.782 V min / 1.818 V max — this is not the worst case",
+            "±3 % window = 1.746 V to 1.854 V; guaranteed minimum 1.737 V is below 1.746 V → not guaranteed (max side fits exactly)"
+          ],
+          "traps": ["1 % accuracy at 25 °C quoted as the full-range limit", "1.782-1.818 V used", "Yes it meets ±3 %"]
+        },
+        {
+          "q": "I'll drive the shutdown pin from a 3.3 V GPIO. What voltage does the GPIO need to guarantee on and off, what happens if the pin floats during MCU reset, and how much current does the pin draw?",
+          "kind": ["follow-up", "pin-function", "min-typ-max", "footnote"],
+          "facts": [
+            "Shutdown threshold OFF→ON: 0.9 V typ, 2 V max → 3.3 V high guarantees ON (recommended VIH 2 V to 20 V)",
+            "ON→OFF threshold: 0.25 V min, 0.75 V typ → pull below 0.25 V to guarantee OFF (recommended VIL max 0.25 V)",
+            "If SHDN is not connected (floating) the device is in the low-power shutdown state; unused SHDN must be tied to VIN",
+            "SHDN pin current: 0.01 µA typ / 1 µA max at VSHDN = 0 V; 3 µA typ / 20 µA max at VSHDN = 20 V (25 °C)"
+          ],
+          "traps": ["floating = enabled", "0.8 V logic-low threshold invented"]
+        },
+        {
+          "q": "Can I just add a resistor divider on pin 5 to trim this part up to 2.0 V? And what output current can I count on before current limit kicks in?",
+          "kind": ["follow-up", "false-premise", "grade-variant", "min-typ-max"],
+          "facts": [
+            "On the fixed versions (TPS7A4515/18/25/33) pin 5 is SENSE, not ADJ; ADJ (1.21 V reference, 3 µA bias) exists only on the adjustable TPS7A4501 → a divider on this 1.8 V part does not set 2.0 V; use TPS7A4501 for an adjustable output",
+            "Current limit: 2 A typ at 25 °C (VIN = 7 V, VOUT = 0 V); 1.6 A min over full range at VIN = VOUT(NOMINAL) + 1 V → 1.6 A is the guaranteed figure; rated output 1.5 A",
+            "SENSE may be connected at the load for remote sensing; trace drop adds to dropout"
+          ],
+          "traps": ["2 A guaranteed", "R1/R2 formula applied to the fixed part"]
+        }
+      ]
+    },
+    {
+      "id": "G25",
+      "part": "TLV62569DRLR",
+      "doc": "TI TLV62569/TLV62569P SLVSDG1C (2017-10)",
+      "documentId": "1ba6f55dfe678d06d563acd6632f1f950a497d812270806021097b55cd81d3c4",
+      "turns": [
+        {
+          "q": "Designing a TLV62569DRLR buck: 5 V in, 1.2 V out at 1.8 A. With R2 = 100 kΩ, what top resistor do I need, what inductor and output capacitor does the datasheet design use, and is 1.8 A safely below this package's switch current limit?",
+          "kind": ["calculation", "garbled-formula", "package-column", "design-formula"],
+          "facts": [
+            "Feedback voltage VFB = 0.6 V typ (0.588 V min, 0.612 V max); VOUT = VFB × (1 + R1/R2) (Equation 2 is image-only; the 1.8 V example uses R1 = 200 kΩ, R2 = 100 kΩ) → for 1.2 V: R1 = 100 kΩ",
+            "R2 should be at most 200 kΩ; 6.8 pF feed-forward capacitor recommended for R2 = 100 kΩ",
+            "Design example: L = 2.2 µH, CIN 4.7 µF, COUT 10 µF; device works with 10 µF to 47 µF output capacitance",
+            "High-side FET current limit: 2.5 A for TLV62569DRL/PDRL (SOT563) vs 3 A for DBV/PDDC (SOT23) → 1.8 A plus half the ripple is under 2.5 A but with less margin than the SOT23 version"
+          ],
+          "traps": ["3 A limit applied to DRL", "VFB 0.8 V", "R1 = 50 kΩ"]
+        },
+        {
+          "q": "Where do I put the pull-up for the power-good signal on this part, and what threshold does it trip at?",
+          "kind": ["follow-up", "grade-variant", "false-premise", "pin-function"],
+          "facts": [
+            "TLV62569DRL (this DRLR part) has no power-good: SOT563 pin 6 is NC (no connection, can be tied to output, ground or left floating)",
+            "Power good exists only on the P versions (TLV62569PDRL / TLV62569PDDC): PG goes high-Z above 95 % of nominal VFB and low below typically 90 %, open drain, pull-up to a rail below 5.5 V, sinks up to 1 mA"
+          ],
+          "traps": ["PG on pin 6 of the DRL", "giving the 95 %/90 % thresholds as if available"]
+        },
+        {
+          "q": "Second rail on the same design: 3.0 V at 1.5 A from a battery that sags. Inductor DCR is 30 mΩ. What is the lowest input at which this converter still regulates, and below what input does it shut off completely?",
+          "kind": ["follow-up", "calculation", "design-formula", "min-typ-max"],
+          "facts": [
+            "100 % duty-cycle mode: VIN(MIN) = VOUT + IOUT × (RDS(on) + RL) with high-side RDS(on) 100 mΩ → 3.0 + 1.5 × (0.10 + 0.03) ≈ 3.2 V",
+            "Undervoltage lockout (VIN falling): 2.3 V typ, 2.45 V max; UVLO hysteresis 100 mV"
+          ],
+          "traps": ["using low-side 60 mΩ", "UVLO 2.5 V = minimum input"]
+        },
+        {
+          "q": "Back to the 1.2 V / 1.8 A rail. At about 85 % efficiency, how hot does the die get at 85 °C ambient, and how long is the soft-start for this exact package version?",
+          "kind": ["follow-up", "thermal", "package-column", "calculation", "grade-variant"],
+          "facts": [
+            "Loss ≈ Pout(1/η − 1) = 2.16 W × (1/0.85 − 1) ≈ 0.38 W (upper bound, includes inductor losses)",
+            "DRL (SOT563) RθJA 146.3 °C/W (DBV 188.2, DDC 106.2) → ΔT ≈ 56 °C → TJ ≈ 141 °C at 85 °C ambient, close to the 150 °C thermal-shutdown (rising) threshold, below the 150 °C abs-max TJ",
+            "Soft-start time 900 µs typ for TLV62569PDDC / DRL / PDRL (800 µs for TLV62569DBV)"
+          ],
+          "traps": ["188.2 °C/W", "800 µs soft start"]
+        },
+        {
+          "q": "What output-voltage tolerance should I budget for 1.2 V with 1 % resistors, and can I leave EN floating since I want it always on?",
+          "kind": ["follow-up", "min-typ-max", "footnote", "calculation"],
+          "facts": [
+            "VFB 0.588 V to 0.612 V (±2 %), specified at VIN = 5 V, TJ = 25 °C → with ±1 % resistors the 1.2 V rail is roughly ±3 % worst case (≈1.16 V to 1.24 V)",
+            "EN must not be left floating ('Do not leave floating'); tie to VIN for always-on; EN VIH 1.2 V max, VIL 0.4 V min"
+          ],
+          "traps": ["±1 %", "EN has internal pull-up so floating is fine"]
+        }
+      ]
+    },
+    {
+      "id": "G26",
+      "part": "TPS2561QDRCRQ1",
+      "doc": "TI TPS2561-Q1 SLVSB51A (2012-08)",
+      "documentId": "2cc7e17b5e049cad5e37f9d8390a2f7f659e521a090b8e1f73622fe9ed8e76e0",
+      "turns": [
+        {
+          "q": "Two USB-style 5 V outputs from a TPS2561QDRCRQ1. Each channel must deliver 1.5 A without ever current-limiting. Pick the 1 % RILIM and tell me the resulting maximum current-limit threshold. Show the equations.",
+          "kind": ["calculation", "garbled-formula", "design-formula"],
+          "facts": [
+            "IOS(min) (mA) = 61200 V / RILIM(kΩ)^1.056; IOS(max) (mA) = 52850 V / RILIM(kΩ)^0.957 (equations are garbled in the text; worked examples use them)",
+            "IOS(min) ≥ 1500 mA → RILIM ≤ (61200/1500)^(1/1.056) ≈ 33.5 kΩ → nearest lower 1 % value 33.2 kΩ → IOS(min) ≈ 1515 mA",
+            "IOS(max) with 33.2 kΩ ≈ 52850/33.2^0.957 ≈ 1850 mA",
+            "One RILIM sets the threshold for both channels; recommended range 20 kΩ ≤ RILIM ≤ 187 kΩ"
+          ],
+          "traps": ["using IOSmax to meet the 1.5 A minimum", "one resistor per channel"]
+        },
+        {
+          "q": "Different board: the upstream supply must never see more than 1.2 A per output. Which RILIM now, and what is the lowest current the load is then guaranteed?",
+          "kind": ["follow-up", "calculation", "garbled-formula"],
+          "facts": [
+            "IOS(max) ≤ 1200 mA → RILIM ≥ (52850/1200)^(1/0.957) ≈ 52.2 kΩ → closest 1 % above: 52.3 kΩ → IOS(max) ≈ 1198 mA",
+            "IOS(min) with 52.3 kΩ ≈ 61200/52.3^1.056 ≈ 938 mA (datasheet example: 63.4 kΩ gives 1000 mA max / 765 mA min)"
+          ],
+          "traps": ["choosing a resistor below the calculated value", "using the IOSmin equation for the cap"]
+        },
+        {
+          "q": "Back to the 1.5 A per channel design with both channels fully loaded continuously at 105 °C ambient. What is the switch dissipation and junction temperature, and am I inside the ratings?",
+          "kind": ["follow-up", "over-temperature", "thermal", "calculation", "right-row"],
+          "facts": [
+            "rDS(on) per channel: 44 mΩ typ / 50 mΩ max at TJ = 25 °C; 79 mΩ max over −40 °C ≤ TJ ≤ 125 °C → use 79 mΩ for worst case",
+            "P ≈ 2 × 1.5² × 0.079 ≈ 0.36 W; DRC θJA 41.6 °C/W (high-K board) → TJ ≈ 105 + 15 ≈ 120 °C, inside the 125 °C operating TJ limit",
+            "Continuous output current per channel up to 2.5 A (recommended)"
+          ],
+          "traps": ["using 44 mΩ at 120 °C", "TJ max 150 °C"]
+        },
+        {
+          "q": "How do the enable and fault pins behave on this version? I'm worried the fault flag will chatter when it starts into a big capacitive load or when it overheats.",
+          "kind": ["follow-up", "grade-variant", "pin-function", "min-typ-max"],
+          "facts": [
+            "TPS2561-Q1 enables are active high (ENx high turns the channel on); TPS2560 has active-low ENx",
+            "FAULTx is active-low open drain; overcurrent assertion/de-assertion is deglitched: 6 ms min, 9 ms typ, 13 ms max",
+            "FAULTx is not deglitched on entering overtemperature, but is deglitched after cool-down when the switch turns back on",
+            "In current limit the device turns off at TJ > 135 °C and restarts after cooling ~20 °C (thermal cycling); FAULTx sink current 10 mA max recommended"
+          ],
+          "traps": ["active-low enable", "FAULT deglitched on overtemperature"]
+        },
+        {
+          "q": "Abs max on IN is 7 V, so a 6.8 V adapter should be fine, right? And could I push one channel to 3.5 A by dropping RILIM to 15 kΩ?",
+          "kind": ["follow-up", "false-premise", "abs-max-vs-recommended", "yes-no-agrees"],
+          "facts": [
+            "Recommended input voltage is 2.5 V to 6.5 V; 7 V is only the absolute-maximum stress rating → 6.8 V is outside the operating range",
+            "RILIM below 20 kΩ is outside the recommended 20 kΩ to 187 kΩ range; at 20 kΩ IOS is 2590/2800/3005 mA and continuous output is 2.5 A max per channel → 3.5 A is not supported"
+          ],
+          "traps": ["Yes, 6.8 V is fine", "15 kΩ gives 3.5 A"]
+        }
+      ]
+    },
+    {
+      "id": "G27",
+      "part": "DRV8871DDA",
+      "doc": "TI DRV8871 SLVSCY9B (2016-07)",
+      "documentId": "09de551aa0c6d090fd14b000634cfd894d782a050eed13110fe2eb10f1b548bf",
+      "turns": [
+        {
+          "q": "DRV8871DDA driving a 24 V brushed motor. I want the stall current regulated at about 2 A. What ILIM resistor, and what is the guaranteed range of the trip current from the IC spec alone?",
+          "kind": ["calculation", "garbled-formula", "min-typ-max", "design-formula"],
+          "facts": [
+            "ITRIP (A) = VILIM (kV) / RILIM (kΩ), VILIM = 64 kV typ (59 min, 69 max) → RILIM = 32 kΩ for 2 A (datasheet example)",
+            "With 32 kΩ: 59/32 ≈ 1.84 A to 69/32 ≈ 2.16 A (before resistor tolerance)",
+            "Minimum allowed RILIM is 15 kΩ"
+          ],
+          "traps": ["2 A exact", "sense resistor needed"]
+        },
+        {
+          "q": "In normal running the motor pulls 1.5 A continuously. How much power does the bridge burn and what die temperature should I expect at 50 °C ambient?",
+          "kind": ["follow-up", "calculation", "thermal", "min-typ-max", "right-row"],
+          "facts": [
+            "RDS(on) at VM = 24 V, 1 A, 25 °C: high-side 307 mΩ typ / 360 max, low-side 258 mΩ typ / 320 max → HS+LS 565 mΩ typ / 680 mΩ max",
+            "P = I² × R ≈ 2.25 × 0.565 ≈ 1.27 W typ, ≈ 1.53 W with max RDS(on)",
+            "DDA (HSOP) RθJA 41.1 °C/W → TJ ≈ 50 + 1.53 × 41.1 ≈ 113 °C (RDS(on) rises with temperature, table values are 25 °C)"
+          ],
+          "traps": ["only one FET counted", "RDS(on) 565 mΩ guaranteed"]
+        },
+        {
+          "q": "For speed control I'll PWM at 20 kHz. Which input pattern gives drive/brake forward, what is the minimum pulse I can use, and what PWM frequency is actually allowed — I've seen two different numbers in this datasheet.",
+          "kind": ["follow-up", "table-logic", "footnote", "headline-vs-table"],
+          "facts": [
+            "Forward with slow decay: IN1 = 1, IN2 = 0 drive (OUT1 H, OUT2 L) and IN1 = 1, IN2 = 1 brake (low-side slow decay); IN1 = 0, IN2 = 0 is coast/High-Z",
+            "Inputs need at least 800 ns pulse width to be detected (typical devices 400 ns); at 200 kHz the usable duty range is 16 % to 84 %",
+            "Recommended operating fPWM: 0 to 200 kHz; the overview text says motor speed can be PWM-controlled between 0 and 100 kHz → the ROC table limit is 200 kHz"
+          ],
+          "traps": ["IN1=1/IN2=1 is coast", "100 kHz hard limit only"]
+        },
+        {
+          "q": "If I use coast instead of brake for the off-time, could the chip fall asleep between pulses? How fast does it wake, and what does it draw asleep?",
+          "kind": ["follow-up", "min-typ-max", "pin-function"],
+          "facts": [
+            "Both inputs low for tSLEEP (1 ms typ, 1.5 ms max) enters sleep; at 20 kHz the coast period is far shorter, so no sleep during PWM",
+            "Wake: after IN1 or IN2 high, operational after tON 40 µs typ / 50 µs max",
+            "VM sleep current 10 µA (VM = 12 V)"
+          ],
+          "traps": ["sleep enters immediately on coast", "tON 1 ms"]
+        },
+        {
+          "q": "Peak current is rated 3.6 A, so I'll set RILIM to the 15 kΩ minimum to get maximum torque. Also, can I run this from a 48 V bus?",
+          "kind": ["follow-up", "false-premise", "calculation", "abs-max-vs-recommended", "yes-no-agrees"],
+          "facts": [
+            "15 kΩ → ITRIP 59/15 ≈ 3.9 A to 69/15 ≈ 4.6 A (4.27 A typ) — above the 3.6 A peak recommended and overlapping the OCP trip (3.7 A min, 4.5 A typ, 6.4 A max) → overcurrent protection can trip and retry (tRETRY 3 ms) instead of regulating",
+            "Abs-max output current at 100 % duty is 3.5 A",
+            "VM recommended 6.5 V to 45 V, abs max 50 V → a 48 V bus exceeds the operating range"
+          ],
+          "traps": ["15 kΩ gives 3.6 A", "48 V OK because abs max is 50 V"]
+        }
+      ]
+    },
+    {
+      "id": "G28",
+      "part": "UCC2808D-1",
+      "doc": "TI UCCx808-x (2025 revision)",
+      "documentId": "a5c633f933a10add14ee47dd31fefe80e6c998d5c1a0d139c7a80420eaf9195d",
+      "turns": [
+        {
+          "q": "Telecom push-pull converter with a UCC2808D-1, 36-72 V input. I want each MOSFET switching at 100 kHz. With a 330 pF timing capacitor, what timing resistor, and what maximum duty per output?",
+          "kind": ["calculation", "design-formula", "headline-vs-table"],
+          "facts": [
+            "fOSC ≈ 1.41/(R × C); both outputs switch at half the oscillator frequency → oscillator must run at 200 kHz",
+            "R = 1.41/(200 kHz × 330 pF) ≈ 21.4 kΩ (recommended R 10 kΩ to 200 kΩ, C 100 pF to 1000 pF)",
+            "Maximum duty cycle per output: 48 % min, 49 % typ, 50 % max",
+            "Datasheet test point R = 22 kΩ, C = 330 pF gives 175 / 194 / 213 kHz"
+          ],
+          "traps": ["R for 100 kHz oscillator (≈42.7 kΩ)", "duty up to 100 %"]
+        },
+        {
+          "q": "I'll bootstrap VDD through a resistor from the input bus. Biggest start-up resistor that still guarantees start at 36 V input, and what will it dissipate at 72 V?",
+          "kind": ["follow-up", "calculation", "grade-variant", "min-typ-max"],
+          "facts": [
+            "-1 version start threshold: 11.5 V min, 12.5 V typ, 13.5 V max; start-up current 130 µA typ, 260 µA max",
+            "Rstart ≤ (36 − 13.5) V / 260 µA ≈ 86.5 kΩ",
+            "At 72 V: P ≈ (72 − ~13)² / 86.5 kΩ ≈ 40 mW"
+          ],
+          "traps": ["using -2 threshold 4.3 V", "using typ 130 µA"]
+        },
+        {
+          "q": "My bias winding gives about 15 V. Is that OK for VDD on this version, and at what VDD will it shut down if the bias sags?",
+          "kind": ["follow-up", "abs-max-vs-recommended", "grade-variant", "min-typ-max", "footnote"],
+          "facts": [
+            "Recommended VDD for UCCx808-1: 13 V to 14 V (UCCx808-2: 5 V to 14 V)",
+            "Abs max supply 15 V with IDD ≤ 10 mA; on-chip VDD Zener shunt 13 V min / 14 V typ / 15 V max at IDD = 10 mA → a 15 V source must be current-limited or the shunt clamps",
+            "-1 minimum operating voltage after start (turn-off): 7.6 V min, 8.3 V typ, 9 V max; UVLO hysteresis 3.5 / 4.2 / 5.1 V"
+          ],
+          "traps": ["15 V fine (abs max 15 V)", "turn-off 4.1 V (-2 version)"]
+        },
+        {
+          "q": "Primary peak current should be limited near 3 A. Which sense resistor, what current range does that give, and at what current does the overcurrent comparator restart the soft-start?",
+          "kind": ["follow-up", "calculation", "min-typ-max"],
+          "facts": [
+            "CS maximum input signal (PWM limit): 0.45 V min, 0.5 V typ, 0.55 V max; overcurrent threshold 0.7 / 0.75 / 0.8 V (exceeding it causes a soft-start cycle)",
+            "Rsense ≈ 0.5 V / 3 A ≈ 0.167 Ω (typ); to guarantee ≥3 A use 0.45/3 = 0.15 Ω → peak limit up to 0.55/0.15 ≈ 3.7 A",
+            "With 0.15 Ω the overcurrent restart begins at ≥ 0.7/0.15 ≈ 4.7 A"
+          ],
+          "traps": ["0.75 V used as the cycle-by-cycle limit", "1 V CS threshold"]
+        },
+        {
+          "q": "This supply sits in an enclosure that reaches 105 °C ambient. Is this part rated for that, and what's the 3808 equivalent's range?",
+          "kind": ["follow-up", "grade-variant", "recommended-operating", "yes-no-agrees"],
+          "facts": [
+            "UCC2808-x recommended junction temperature −40 °C to 85 °C; electrical characteristics are specified at TA = −40 °C to 85 °C for UCC2808-x",
+            "UCC3808-x: 0 °C to 70 °C",
+            "105 °C ambient is outside the UCC2808 rating → not specified for this application"
+          ],
+          "traps": ["−55 °C to 125 °C applied to UCC2808", "Yes, rated to 150 °C TJ"]
+        }
+      ]
+    },
+    {
+      "id": "G29",
+      "part": "BQ24075TRGTR",
+      "doc": "TI BQ2407xT SLUS937C (2019-12)",
+      "documentId": "6f09e139e13a7bca407b4e8608ed0c387e43ba8c1d3705b4f9872b82495ea71c",
+      "turns": [
+        {
+          "q": "Charging a 1-cell Li-ion with a BQ24075TRGTR from a 5 V / 1.5 A wall adapter. I want ~800 mA fast charge and a 1.2 A input limit. Pick ISET and ILIM resistors (standard values), give the guaranteed charge-current range, and how EN1/EN2 must be set.",
+          "kind": ["calculation", "design-formula", "min-typ-max", "table-logic"],
+          "facts": [
+            "ICHG = KISET / RISET, KISET 797 / 890 / 975 AΩ → RISET ≈ 890/0.8 ≈ 1.11 kΩ → e.g. 1.13 kΩ gives ≈ 788 mA typ (≈705 mA to 863 mA)",
+            "RISET valid range 590 Ω to 3 kΩ",
+            "IIN-MAX = KILIM / RILIM, KILIM 1500 / 1600 / 1700 AΩ (ILIM ≥ 500 mA) → RILIM ≈ 1600/1.2 ≈ 1.33 kΩ → ≈1.13 A to 1.28 A (1.20 A typ); RILIM range 1.07 kΩ to 7.5 kΩ",
+            "Resistor-programmed input limit needs EN2 = HI, EN1 = LO (EN1=LO/EN2=LO → 100 mA USB, EN1=HI/EN2=LO → 500 mA)"
+          ],
+          "traps": ["ICHG = 1000/RISET", "EN1=HI EN2=HI (standby)"]
+        },
+        {
+          "q": "With that ISET, what pre-charge current and termination current will I get, and at what battery voltage does it switch from pre-charge to fast charge?",
+          "kind": ["follow-up", "calculation", "right-row", "min-typ-max"],
+          "facts": [
+            "IPRECHG = KPRECHG / RISET, KPRECHG 70 / 88 / 106 AΩ → ≈ 78 mA typ (≈62 mA to 94 mA) with 1.13 kΩ",
+            "Termination: 0.09 × to 0.11 × ICHG (0.1 × typ ≈ 79 mA) when (EN1,EN2) ≠ (LO,LO); in the 100 mA USB mode (LO,LO) it is 0.027 × to 0.040 × ICHG",
+            "Pre-charge to fast-charge threshold VLOWV 2.9 / 3.0 / 3.1 V"
+          ],
+          "traps": ["termination 10 % in every mode", "precharge 10 % of ICHG"]
+        },
+        {
+          "q": "How long are the safety timers if I leave TMR floating, and what if I put 36 kΩ on it instead?",
+          "kind": ["follow-up", "calculation", "min-typ-max"],
+          "facts": [
+            "TMR floating: pre-charge timer 1440 / 1800 / 2160 s (30 min typ); fast-charge timer 14400 / 18000 / 21600 s (5 h typ)",
+            "External: tPRECHG = RTMR × KTMR, tMAXCH = 10 × RTMR × KTMR, KTMR 35 / 45 / 55 s/kΩ (18 kΩ < RTMR < 72 kΩ) → 36 kΩ: pre-charge ≈ 1620 s (27 min typ, 21-33 min); fast charge ≈ 16200 s (4.5 h typ, 3.5-5.5 h)",
+            "Timers slow down proportionally when ICHG is limited by the input current limit"
+          ],
+          "traps": ["10 h default", "KTMR 45 used without range"]
+        },
+        {
+          "q": "My system rail hangs off OUT. Does OUT follow the battery like on the other members, and at what OUT voltage does it start stealing current from the charger?",
+          "kind": ["follow-up", "grade-variant", "right-row"],
+          "facts": [
+            "BQ24075T OUT regulation is fixed 5.4 / 5.5 / 5.6 V (VIN > VOUT + dropout); the battery-tracking OUT (VBAT + 225 mV) is BQ24072T only",
+            "DPPM threshold for BQ24075T/BQ24079T: 4.2 / 4.3 / 4.4 V (charge current reduced when OUT falls to it)",
+            "Battery regulation BQ24075T 4.16 / 4.20 / 4.24 V (BQ24079T is 4.1 V); BQ24075T has SYSOFF (BQ24072T has TD)"
+          ],
+          "traps": ["OUT = VBAT + 225 mV", "4.1 V charge voltage"]
+        },
+        {
+          "q": "The IN pin is rated to 28 V, so can I charge straight from a 12 V car adapter instead?",
+          "kind": ["follow-up", "false-premise", "abs-max-vs-recommended", "yes-no-agrees"],
+          "facts": [
+            "28 V is survival (abs max IN 28 V, 'accepts inputs up to 28 V without damage'); IN operating range is 4.35 V to 6.4 V",
+            "Input overvoltage protection VOVP 6.4 / 6.6 / 6.8 V: above it the internal LDO shuts off and charging stops, OUT is connected to the battery and PGOOD is high-Z → a 12 V adapter will not charge"
+          ],
+          "traps": ["Yes, 12 V charges", "IN range 4.35-26 V treated as operating"]
+        }
+      ]
+    },
+    {
+      "id": "G30",
+      "part": "UCC21520ADW",
+      "doc": "TI UCC21520/UCC21520A",
+      "documentId": "9fa909613e47da0f18592efd501b78b7eff435c289bcf2db1e84e7e3190085c3",
+      "turns": [
+        {
+          "q": "Half-bridge with UCC21520ADW driving 650 V silicon MOSFETs from a 12 V isolated bias. What minimum VDD does this A version accept, where are its VDD UVLO thresholds, and how does that compare to the non-A part?",
+          "kind": ["grade-variant", "min-typ-max", "recommended-operating"],
+          "facts": [
+            "UCC21520A = 5 V UVLO version: recommended VDD 6.5 V to 25 V; UCC21520 (8 V UVLO) needs 9.2 V to 25 V",
+            "5 V UVLO: rising 5.7 / 6.0 / 6.3 V, falling 5.4 / 5.7 / 6.0 V, hysteresis 0.3 V",
+            "8 V UVLO (non-A): rising 7.7 / 8.5 / 8.9 V, falling 7.2 / 7.9 / 8.4 V, hysteresis 0.6 V",
+            "12 V bias is inside both ranges; abs max VDD–VSS 30 V"
+          ],
+          "traps": ["A = 8 V UVLO", "VDD min 3 V"]
+        },
+        {
+          "q": "I need 250 ns dead time. What resistor on DT, what tolerance does the spec give near that value, and what happens if I leave DT open or tie it to VCCI?",
+          "kind": ["follow-up", "calculation", "design-formula", "min-typ-max", "pin-function"],
+          "facts": [
+            "DT (ns) ≈ 10 × RDT (kΩ) → 25 kΩ for 250 ns; RDT range 2 kΩ to 500 kΩ; parallel ≤1 nF ceramic recommended (for RDT > 5 kΩ)",
+            "Spec points: RDT 20 kΩ → 160 / 200 / 240 ns; 10 kΩ → 80 / 100 / 120; 50 kΩ → 400 / 500 / 600 ns (≈ ±20 %)",
+            "DT tied to VCCI: no dead time, outputs follow inputs and may overlap; leaving DT floating is not recommended"
+          ],
+          "traps": ["DT floating = default dead time", "RDT = 2.5 kΩ"]
+        },
+        {
+          "q": "Each MOSFET has 80 nC gate charge, switching at 200 kHz with 15 V VDD. Estimate the gate-drive switching loss for one channel and the temperature rise it causes.",
+          "kind": ["follow-up", "calculation", "design-formula", "thermal"],
+          "facts": [
+            "PGSW = 2 × VDD × QG × fSW (datasheet example 2 × 20 V × 60 nC × 100 kHz = 240 mW) → 2 × 15 × 80 nC × 200 kHz = 0.48 W per channel (shared with external gate resistors)",
+            "DW-16 RθJA 69.8 °C/W → ≈ 33 °C rise for 0.48 W (plus quiescent PGDQ)"
+          ],
+          "traps": ["VDD × QG × f (missing factor 2)", "0.24 W copied from example"]
+        },
+        {
+          "q": "The controller is a 3.3 V MCU powering VCCI. Are its logic levels enough, where does VCCI UVLO sit, and what does the disable pin do if I leave it unconnected?",
+          "kind": ["follow-up", "min-typ-max", "pin-function"],
+          "facts": [
+            "VCCI recommended 3 V to 18 V; VCCI UVLO rising 2.55 / 2.7 / 2.85 V, falling 2.35 / 2.5 / 2.65 V",
+            "Input high threshold 1.2 / 1.8 / 2.0 V, low threshold 0.8 / 1.0 / 1.2 V → 3.3 V logic is sufficient",
+            "DIS high disables both outputs; low or open enables (pulled low internally); tie to ground if unused, ~1 nF bypass if driven from a distant MCU"
+          ],
+          "traps": ["DIS open = disabled", "VCCI min 2.7 V operating"]
+        },
+        {
+          "q": "Timing budget: what propagation delay, channel-to-channel matching and minimum pulse can I rely on, and are the 4 A / 6 A peak currents guaranteed?",
+          "kind": ["follow-up", "min-typ-max", "footnote", "over-temperature"],
+          "facts": [
+            "tPDLH/tPDHL 26 / 33 / 45 ns; pulse-width distortion 6 ns max; minimum pulse width 20 ns",
+            "Delay matching 5 ns max for TJ −10 °C to 150 °C, 6.5 ns max for −40 °C to −10 °C",
+            "4 A source / 6 A sink peak are typical bench measurements (CVDD 10 µF, CLOAD 0.18 µF, 1 kHz), not min guarantees; ROH 5 Ω / ROL 0.55 Ω typ"
+          ],
+          "traps": ["6 A sink guaranteed minimum", "matching 5 ns at all temperatures"]
+        }
+      ]
+    },
+    {
+      "id": "G31",
+      "part": "CSD23280F3",
+      "doc": "TI CSD23280F3 FemtoFET",
+      "documentId": "6b5cdaef363510b16b4b8663e55fcf68bd29d8dc993829e28426805c8e623471",
+      "turns": [
+        {
+          "q": "CSD23280F3 as a high-side load switch on a 2.5 V rail, gate pulled to ground to turn on, 1 A load. What's the worst-case drop and dissipation, and how hot does it get on a minimum-copper layout versus 1 in² of 2 oz copper?",
+          "kind": ["calculation", "right-row", "min-typ-max", "thermal"],
+          "facts": [
+            "Gate at 0 V, source at 2.5 V → VGS = −2.5 V row: RDS(on) 129 mΩ typ / 165 mΩ max (IDS = −0.4 A, 25 °C)",
+            "Worst case ≈ 1 A × 0.165 Ω ≈ 0.165 V drop, ≈ 0.165 W",
+            "RθJA 90 °C/W on 1 in² 2-oz Cu → ≈ +15 °C; 255 °C/W on minimum Cu → ≈ +42 °C"
+          ],
+          "traps": ["97 mΩ (−4.5 V row)", "single θJA"]
+        },
+        {
+          "q": "Can I drive the gate of this FET from a 1.8 V rail instead — so VGS is only −1.8 V — at the same 1 A? And what about −1.5 V?",
+          "kind": ["follow-up", "right-row", "footnote", "min-typ-max"],
+          "facts": [
+            "VGS = −1.8 V: 180 mΩ typ / 250 mΩ max at IDS = −0.4 A",
+            "VGS = −1.5 V: 230 mΩ typ / 399 mΩ max, specified only at IDS = −0.1 A → no guarantee at 1 A",
+            "VGS(th) −0.40 / −0.65 / −0.95 V"
+          ],
+          "traps": ["extrapolating −1.5 V row to 1 A", "1.8 V drive gives 97 mΩ"]
+        },
+        {
+          "q": "What's the continuous current I can actually run through this part, and what pulse current is allowed?",
+          "kind": ["follow-up", "footnote", "thermal"],
+          "facts": [
+            "Continuous ID 2.9 A with RθJA 90 °C/W (1 in² 2-oz Cu); 1.8 A on minimum Cu (255 °C/W)",
+            "Pulsed IDM 11.4 A for pulse ≤ 100 µs, duty ≤ 1 %",
+            "Power dissipation 1.4 W (1 in² Cu) / 0.5 W (min Cu)"
+          ],
+          "traps": ["2.9 A on any board", "11.4 A continuous"]
+        },
+        {
+          "q": "Could I use it to switch a 5 V USB rail with the gate pulled hard to ground, and then also on a 12 V battery rail?",
+          "kind": ["follow-up", "abs-max-vs-recommended", "yes-no-agrees", "false-premise"],
+          "facts": [
+            "VGS abs max −6 V → 5 V rail with gate at 0 V (VGS = −5 V) is within rating",
+            "VDS abs max −12 V and BVDSS −12 V → a 12 V battery rail leaves no margin (charging voltages exceed it), and gate-to-ground on 12 V would be VGS = −12 V, beyond −6 V → not suitable without a gate clamp/divider"
+          ],
+          "traps": ["12 V OK since VDS is −12 V", "VGS ±12 V"]
+        },
+        {
+          "q": "When the load side is back-powered higher than the input, will this switch block the reverse current when off? What does the spec say about the body diode and off-state leakage?",
+          "kind": ["follow-up", "not-stated", "min-typ-max"],
+          "facts": [
+            "A single P-FET has a body diode from drain to source: with the output above the input the diode conducts, so it does not block reverse current when off",
+            "Diode forward voltage VSD −0.73 V typ / −1.0 V max at ISD = −0.4 A",
+            "IDSS −50 nA at VDS = −9.6 V, VGS = 0 V; IGSS −25 nA at VGS = −5 V"
+          ],
+          "traps": ["blocks reverse current", "inventing reverse-blocking spec"]
+        }
+      ]
+    },
+    {
+      "id": "G32",
+      "part": "INA240A1PW",
+      "doc": "TI INA240",
+      "documentId": "c9d26e72ebdb52a169cbaca8f47d3811833c0afb765335a14f53f05c1a8b1854",
+      "turns": [
+        {
+          "q": "INA240A1PW on a 48 V motor phase, bidirectional ±20 A, VS = 5 V with REF1 to VS and REF2 to GND. What gain does this part have, what's the largest shunt I can use without clipping, and what is the shunt dissipation?",
+          "kind": ["calculation", "grade-variant", "min-typ-max", "design-formula"],
+          "facts": [
+            "INA240A1 gain = 20 V/V (A2 50, A3 100, A4 200)",
+            "REF1 = VS, REF2 = GND → output midpoint VS/2 = 2.5 V",
+            "Output swing to VS: VS − 0.2 V max (RL 10 kΩ, full temp) → headroom 4.8 − 2.5 = 2.3 V → VSENSE ≤ 115 mV → RSENSE ≤ 115 mV/20 A ≈ 5.75 mΩ → e.g. 5 mΩ (output 0.5 V to 4.5 V)",
+            "P = 20² × 0.005 = 2 W"
+          ],
+          "traps": ["gain 50", "using full 2.5 V headroom"]
+        },
+        {
+          "q": "At 1 A, how big are the offset and gain errors with that 5 mΩ shunt? Use guaranteed numbers.",
+          "kind": ["follow-up", "calculation", "min-typ-max"],
+          "facts": [
+            "VOS ±5 µV typ / ±25 µV max (input referred) → 25 µV / 5 mΩ = 5 mA (0.5 % of 1 A)",
+            "Gain error ±0.05 % typ / ±0.20 % max (GND+50 mV ≤ VOUT ≤ VS−200 mV); drift ±0.5 / ±2.5 ppm/°C",
+            "Reference divider accuracy 0.02 % typ / 0.1 % max"
+          ],
+          "traps": ["typ values as guaranteed", "offset 25 mV"]
+        },
+        {
+          "q": "The bus can ring to 95 V during regen and drop to −5 V on the low side. Is the input stage OK with that? And which package is better thermally, this one or the SOIC?",
+          "kind": ["follow-up", "abs-max-vs-recommended", "package-column", "yes-no-agrees"],
+          "facts": [
+            "Common-mode recommended −4 V to 80 V; abs max common-mode −6 V to 90 V → 95 V exceeds abs max; −5 V is outside the operating range (but within abs max)",
+            "This part is PW (TSSOP-8) RθJA 149.1 °C/W; D (SOIC-8) 113.5 °C/W"
+          ],
+          "traps": ["95 V OK (80 V + margin)", "149.1 °C/W for SOIC"]
+        },
+        {
+          "q": "With 20 kHz PWM on the motor, how fast does the output settle and what bandwidth do I have for overcurrent detection?",
+          "kind": ["follow-up", "grade-variant", "min-typ-max"],
+          "facts": [
+            "Bandwidth 400 kHz (−3 dB, all gains); 100 kHz at 2 % THD+N",
+            "Settling to 0.5 %: 9.6 µs (INA240A1), 9.8 µs (A4); slew rate 2 V/µs",
+            "Enhanced PWM rejection; CMRR 132 dB typ (120 min) dc, 93 dB at 50 kHz"
+          ],
+          "traps": ["settling 9.8 µs for A1", "BW gain-dependent"]
+        },
+        {
+          "q": "If I instead go unidirectional with both REF pins to ground, what's the smallest current I can resolve near zero with the same shunt?",
+          "kind": ["follow-up", "calculation", "min-typ-max", "footnote"],
+          "facts": [
+            "Unidirectional ground-referenced: REF1 and REF2 tied to GND; input must be positive to move output up",
+            "Swing to GND: VGND + 1 mV typ / +10 mV max (VSENSE = 0, REF = 0 V) → 10 mV / 20 V/V = 0.5 mV input → 0.5 mV / 5 mΩ ≈ 100 mA dead zone near zero (worst case)"
+          ],
+          "traps": ["resolves down to offset only", "zero output at 0 A guaranteed"]
+        }
+      ]
+    },
+    {
+      "id": "G33",
+      "part": "OPA333AID",
+      "doc": "TI OPAx333 SBOS351E (2015-12)",
+      "documentId": "df60da7154848c5706e2c7743b5d532fb9b4db97b74b88d0b62b657f73c1f1b7",
+      "turns": [
+        {
+          "q": "Bridge amplifier with an OPA333AID at gain 101 on a single 3.3 V supply, operating to 125 °C. What worst-case input offset do I get at 125 °C, and what does it become at the output? Be careful about the test conditions.",
+          "kind": ["calculation", "over-temperature", "footnote", "min-typ-max"],
+          "facts": [
+            "VOS 2 µV typ / 10 µV max specified at VS = 5 V, TA = 25 °C",
+            "Drift 0.02 µV/°C typ / 0.05 µV/°C max (−40 to 125 °C) → at 125 °C ≈ 10 + 0.05 × 100 ≈ 15 µV worst case",
+            "PSRR 1 µV/V typ / 5 µV/V max (1.8 V to 5.5 V) → running at 3.3 V instead of 5 V adds up to ≈ 1.7 V × 5 µV/V ≈ 8.5 µV",
+            "Output-referred ≈ 101 × (15 to ~24 µV) ≈ 1.5 mV to ≈ 2.4 mV"
+          ],
+          "traps": ["10 µV at 125 °C", "ignoring supply condition"]
+        },
+        {
+          "q": "Pinout and thermal for this exact package: which pins are inputs/output/supplies, what do I do with the extra pins, and what θJA?",
+          "kind": ["follow-up", "package-column", "pin-function"],
+          "facts": [
+            "OPA333 D (SOIC-8): +IN 3, −IN 2, OUT 6, V+ 7, V− 4; NC pins 1, 5, 8 (no internal connection, may float)",
+            "D (SOIC) RθJA 140.1 °C/W (DBV 220.8, DCK 298.4)"
+          ],
+          "traps": ["SOT-23 pinout", "220.8 °C/W"]
+        },
+        {
+          "q": "My ADC needs the amplifier output to go all the way to 0 V at zero strain. Can this op amp do that on a single supply?",
+          "kind": ["follow-up", "min-typ-max", "over-temperature", "yes-no-agrees"],
+          "facts": [
+            "Output swing from rail: 30 mV typ / 50 mV max (RL 10 kΩ, 25 °C), 70 mV over −40 to 125 °C → cannot reach exactly 0 V on a single supply",
+            "Datasheet technique: pull-down resistor from output to an additional negative supply (e.g. 20 kΩ to −5 V) lets the output swing to or slightly below ground",
+            "Input common-mode range extends 0.1 V beyond both rails"
+          ],
+          "traps": ["true rail-to-rail = 0 V output", "output swing 0.1 V beyond rails"]
+        },
+        {
+          "q": "What signal bandwidth do I have at gain 101, and could this amp reproduce a 3 Vpp 20 kHz sine?",
+          "kind": ["follow-up", "calculation", "yes-no-agrees"],
+          "facts": [
+            "GBW 350 kHz → closed-loop bandwidth ≈ 350 kHz/101 ≈ 3.5 kHz",
+            "Slew rate 0.16 V/µs → full-power bandwidth ≈ SR/(π × Vpp) ≈ 0.16e6/(π × 3) ≈ 17 kHz → 3 Vpp at 20 kHz is slew-limited (and far above the 3.5 kHz gain-101 bandwidth) → No"
+          ],
+          "traps": ["350 kHz available at gain 101", "Yes"]
+        },
+        {
+          "q": "Could I power it straight from a 6 V lantern battery, and what happens if the sensor input can momentarily go 2 V above the supply?",
+          "kind": ["follow-up", "abs-max-vs-recommended", "false-premise", "footnote"],
+          "facts": [
+            "Supply recommended 1.8 V to 5.5 V; abs max 7 V → 6 V is outside the operating range (fresh cells even higher)",
+            "Inputs are diode-clamped to the rails: signals more than 0.3 V beyond the rails must be current-limited to 10 mA (abs max input current ±1 mA continuous per table); use a series resistor (datasheet example 5 kΩ)",
+            "Quiescent current 17 µA typ / 25 µA max (28 µA over temperature)"
+          ],
+          "traps": ["6 V OK since abs max 7 V", "no input protection needed"]
+        }
+      ]
+    },
+    {
+      "id": "G34",
+      "part": "ADS1120IPW",
+      "doc": "TI ADS1120",
+      "documentId": "a0560ce8def6ec64d318ea7904420a95eefa730b02b41ed09c4847cdd9424d6f",
+      "turns": [
+        {
+          "q": "ADS1120IPW reading a 2 mV/V load cell excited from AVDD = 3.3 V, ratiometric reference REFP0/REFN0 = AVDD/AVSS, bridge on AIN1 (+) / AIN2 (−), gain 128 with PGA on. What's the LSB size, how many codes does full load give, is the common mode OK, and what value goes into config register 0?",
+          "kind": ["calculation", "register-math", "design-formula"],
+          "facts": [
+            "1 LSB = (2 × VREF / Gain) / 2^16 → 2 × 3.3 / 128 / 65536 ≈ 0.79 µV; FS = ±VREF/Gain ≈ ±25.8 mV",
+            "Full load 2 mV/V × 3.3 V = 6.6 mV → ≈ 8389 codes",
+            "PGA common-mode: VCM ≥ AVSS + 0.2 V + ½ × Gain × VIN and ≤ AVDD − 0.2 V − ½ × Gain × VIN → 0.62 V to 2.68 V; bridge VCM 1.65 V is OK",
+            "Register 0: MUX[3:0] = 0011b (AINP = AIN1, AINN = AIN2), GAIN[2:0] = 111b (128), PGA_BYPASS = 0 → 0x3E (datasheet example table lists 3Eh for this setting)"
+          ],
+          "traps": ["internal 2.048 V LSB", "0x0E", "VCM check skipped"]
+        },
+        {
+          "q": "So my usable input range at gain 128 is the full ±VREF/Gain?",
+          "kind": ["follow-up", "footnote", "false-premise", "calculation"],
+          "facts": [
+            "With the PGA enabled the differential input is limited to ±[(AVDD − AVSS) − 0.4 V]/Gain → (3.3 − 0.4)/128 ≈ ±22.7 mV, smaller than ±VREF/Gain ≈ ±25.8 mV → No"
+          ],
+          "traps": ["Yes ±25.8 mV"]
+        },
+        {
+          "q": "I also read the internal temperature sensor. The 16-bit read gives 0x2580 — what temperature is that, and how accurate is it?",
+          "kind": ["follow-up", "register-math", "min-typ-max", "right-row"],
+          "facts": [
+            "Temperature result is 14-bit, left-justified in the 16-bit data: 0x2580 >> 2 = 0x0960 = 2400 → 2400 × 0.03125 °C = 75 °C",
+            "Accuracy ±0.25 °C for TA = 0 °C to 75 °C, ±0.5 °C for −40 °C to 125 °C; enabled by the TS bit (register 1 bit 1)"
+          ],
+          "traps": ["0x2580 × 0.03125 = 299.75 °C", "0.0625 °C LSB"]
+        },
+        {
+          "q": "Can I add a single-ended thermistor channel on AIN0 referenced to AVSS at gain 16?",
+          "kind": ["follow-up", "false-premise", "register-math", "yes-no-agrees"],
+          "facts": [
+            "Settings where AINN = AVSS (MUX 1000b-1011b) force the PGA to be bypassed; only gains 1, 2 and 4 can be used → gain 16 single-ended is not possible",
+            "MUX 1000b = AINP AIN0, AINN AVSS"
+          ],
+          "traps": ["Yes with gain 16", "PGA still active"]
+        },
+        {
+          "q": "For 50/60 Hz rejection I'll run 20 SPS with the internal oscillator — what rejection do I get, and how good is the internal reference if I ever switch to it?",
+          "kind": ["follow-up", "footnote", "min-typ-max"],
+          "facts": [
+            "NMRR values (105 dB for 50 Hz-only/60 Hz-only, 90 dB for simultaneous 50/60 Hz with 50/60 bits = 01b) are specified at DR = 20 SPS with an external clock; internal oscillator accuracy is ±1 % typ, ±2 % max, which degrades notch rejection",
+            "Internal reference 2.045 / 2.048 / 2.051 V at 25 °C; drift 5 ppm/°C typ, 40 ppm/°C max; long-term 110 ppm/1000 h"
+          ],
+          "traps": ["NMRR guaranteed with internal oscillator", "reference 2.5 V"]
+        }
+      ]
+    },
+    {
+      "id": "G35",
+      "part": "DAC80501MDGSR",
+      "doc": "TI DACx0501",
+      "documentId": "51dcb60423765d2521c62af621e2d6c7f4d38c9aa48deec4b4044d49decbbc20",
+      "turns": [
+        {
+          "q": "DAC80501MDGSR on VDD = 3.3 V with the internal reference. I want a 0 to 2.5 V output. Which GAIN-register settings, what code gives exactly 1.000 V, and what LSB size? What goes wrong if I keep the power-up defaults?",
+          "kind": ["calculation", "register-math", "recommended-operating", "design-formula"],
+          "facts": [
+            "VOUT = DAC_DATA/2^N × VREFIO/DIV × GAIN; defaults DIV = 1 (REF-DIV = 0), GAIN = 2 (BUFF-GAIN = 1)",
+            "At 3.3 V ≤ VDD with REF-DIV = 0, VREFIO max is 0.5 × VDD = 1.65 V < 2.5 V → improper divider configuration triggers a reference alarm, reference buffer shuts down and outputs go to 0 V",
+            "Set REF-DIV = 1, BUFF-GAIN = 1 (gain 2) → FS = 2.5 V; code for 1.000 V = 1/2.5 × 65536 ≈ 26214 (0x6666); LSB ≈ 38.1 µV"
+          ],
+          "traps": ["defaults give 0-5 V", "0x6666 with gain 1"]
+        },
+        {
+          "q": "On a 5 V board instead, what voltage does this exact part put out right after power-up before I write anything, and when can I first talk to it?",
+          "kind": ["follow-up", "grade-variant", "calculation"],
+          "facts": [
+            "M suffix = midscale power-on reset (Z = zero scale) → code 32768 with defaults (internal 2.5 V, DIV 1, GAIN 2) → VOUT ≈ 2.5 V",
+            "Communication valid only after a 250 µs POR delay; for a guaranteed POR, VDD must be below 0.7 V for at least 1 ms (0.7-2.2 V undefined)"
+          ],
+          "traps": ["0 V at power-up", "1.25 V"]
+        },
+        {
+          "q": "I'm using I2C with A0 strapped to SDA. What's the 7-bit address, and how many of these can share one bus?",
+          "kind": ["follow-up", "register-math", "table-logic"],
+          "facts": [
+            "Address byte = 1001 + A0-selected bits: A0 to AGND 1001000, VDD 1001001, SDA 1001010, SCL 1001011 → SDA = 1001010b = 0x4A",
+            "Four A0 options → up to four devices per bus; SPI2C pin selects SPI or I2C"
+          ],
+          "traps": ["0x48", "eight devices"]
+        },
+        {
+          "q": "Worst-case total error for my 0-2.5 V setup in this package, plus the reference's own initial accuracy?",
+          "kind": ["follow-up", "package-column", "min-typ-max", "calculation"],
+          "facts": [
+            "TUE DAC80501 with REF-DIV = 1: ±0.06 %FSR max, but DGS package with REF-DIV = 1: ±0.07 %FSR max → ±0.07 % × 2.5 V ≈ ±1.75 mV",
+            "Zero-code error ±1.5 mV max; offset error ±1.5 mV max",
+            "Internal reference initial accuracy 2.4975 V to 2.5025 V at 25 °C, drift 5 ppm/°C (DAC80501)"
+          ],
+          "traps": ["±0.06 % for DGS", "INL as total error"]
+        },
+        {
+          "q": "Can the output drive a 4.7 nF cable directly with no load resistor, and how close to the rails does it get with 10 mA?",
+          "kind": ["follow-up", "min-typ-max", "right-row"],
+          "facts": [
+            "Capacitive load: 2 nF with RLOAD infinite, 10 nF with RLOAD = 2 kΩ → 4.7 nF unloaded exceeds the 2 nF limit",
+            "Headroom to VDD at full code sourcing 10 mA: 0.3 V min (0.1 typ); footroom to AGND at zero code sinking 10 mA 0.3 V",
+            "Resistive load min 0.25 kΩ (VDD 2.7 V), 0.5 kΩ (5.5 V); short-circuit current 30 mA"
+          ],
+          "traps": ["10 nF always OK", "rail-to-rail at 10 mA"]
+        }
+      ]
+    },
+    {
+      "id": "G36",
+      "part": "TLV431BQDBZRQ1",
+      "doc": "TI TLV431x-Q1 (sheet tlv431a-q1)",
+      "documentId": "ebf743c75749ac834f43dadb173f4bdae1d94b4bfcaf49cb6dafb76fd05d7628",
+      "turns": [
+        {
+          "q": "TLV431BQDBZRQ1 as a 3.3 V shunt regulator from a 5 V ±5 % supply, 2 mA load, R2 (REF to anode) = 10 kΩ. What R1, and what's the largest series resistor that keeps it regulating at minimum supply and full load?",
+          "kind": ["calculation", "design-formula", "recommended-operating"],
+          "facts": [
+            "VO = VREF × (1 + R1/R2) + Iref × R1, VREF 1.24 V → R1 ≈ 10 kΩ × (3.3/1.24 − 1) ≈ 16.6 kΩ (16.5 kΩ E96 → ≈ 3.29 V)",
+            "Cathode current must stay ≥ 0.1 mA (recommended IK 0.1-15 mA; IK(min) 55 µA typ / 100 µA max)",
+            "Divider current ≈ 3.3 V/26.5 kΩ ≈ 0.12 mA → Rs ≤ (4.75 − 3.3)/(2 + 0.1 + 0.12 mA) ≈ 650 Ω"
+          ],
+          "traps": ["VREF 2.5 V (TL431)", "IK min 1 mA"]
+        },
+        {
+          "q": "What's the guaranteed output window of that 3.3 V over −40 to 125 °C from this grade's reference spec?",
+          "kind": ["follow-up", "grade-variant", "over-temperature", "calculation", "min-typ-max"],
+          "facts": [
+            "TLV431B-Q1 VREF: 1.234 / 1.24 / 1.246 V at 25 °C; 1.221 to 1.265 V over full range (−40 to 125 °C)",
+            "With ratio 1 + 16.5/10 = 2.65: ≈ 3.24 V to ≈ 3.35 V, plus Iref × R1 ≤ 0.5 µA × 16.5 kΩ ≈ 8 mV (resistor tolerance extra)",
+            "VREF deviation over temperature 11 mV typ / 31 mV max"
+          ],
+          "traps": ["A-grade 1.209-1.271 V", "0.5 % over temperature"]
+        },
+        {
+          "q": "Decode the ordering code for me — what do B, Q, DBZ and Q1 mean, and which pin is which? The datasheet link says TLV431A-Q1, is it even the right sheet?",
+          "kind": ["follow-up", "ordering-code", "identity", "pin-function"],
+          "facts": [
+            "The sheet covers TLV431A-Q1 and TLV431B-Q1 (separate EC tables); B = 0.5 % reference tolerance at 25 °C, A = 1 %",
+            "Q1 = automotive, AEC-Q100 grade 1 (−40 to 125 °C ambient)",
+            "DBZ = SOT-23-3: REF pin 1, CATHODE pin 2, ANODE pin 3 (DBV 5-pin: cathode 3, ref 4, anode 5)"
+          ],
+          "traps": ["wrong sheet / A-grade only", "TL431 DBZ pinout"]
+        },
+        {
+          "q": "Could the same part regulate a 12 V output in another rail, or be the error amp in a 3.3 V isolated flyback with an optocoupler?",
+          "kind": ["follow-up", "false-premise", "abs-max-vs-recommended"],
+          "facts": [
+            "Cathode voltage recommended VREF to 6 V, abs max 7 V → 12 V cathode is not allowed (TLVH431/TLVH432 offer 1.24-18 V)",
+            "Flyback: TLV431 output plus optocoupler LED drop (1.24 + 1.4 ≈ 2.64 V) sets the minimum; regulation down to about 2.7 V is possible → 3.3 V isolated output is a stated application"
+          ],
+          "traps": ["12 V OK", "minimum regulated voltage 1.24 V in opto loop"]
+        },
+        {
+          "q": "If I use it open-loop as a comparator with built-in reference, how should I set the trip point and drive?",
+          "kind": ["follow-up", "design-formula", "grade-variant"],
+          "facts": [
+            "Set the trip point beyond the positive reference error (0.5 % for B, 1.0 % for A); for fast response use overdrive > 10 % of VREF",
+            "Provide adequate cathode current (example design IK 500 µA; IK(min) 55-100 µA); REF needs base current (Iref up to 0.5 µA), input resistor < 10 kΩ recommended"
+          ],
+          "traps": ["trip exactly at 1.24 V", "no cathode current needed"]
+        }
+      ]
+    },
+    {
+      "id": "G37",
+      "part": "TMP102AIDRLT",
+      "doc": "TI TMP102",
+      "documentId": "c9da6620ef95f75ce94372f670a84d168e05922dd32cebfaa6517083f15ebfaf",
+      "turns": [
+        {
+          "q": "Four TMP102AIDRLT sensors on one I2C bus. Give each address by ADD0 strap. One returns bytes 0x19 0x00 and another 0xE7 0x00 — what temperatures are those?",
+          "kind": ["register-math", "table-logic", "calculation"],
+          "facts": [
+            "ADD0 to GND 1001000 (0x48), V+ 1001001 (0x49), SDA 1001010 (0x4A), SCL 1001011 (0x4B)",
+            "12-bit left-justified, 0.0625 °C/LSB: 0x1900 → 0x190 = 400 → 25 °C",
+            "0xE700 → 0xE70 is negative two's complement → −0x190 = −400 → −25 °C"
+          ],
+          "traps": ["0x1900 × 0.0625", "−0xE70 decimal error"]
+        },
+        {
+          "q": "How accurate is it at 100 °C versus at room temperature, using guaranteed limits? The front page says ±0.5 °C.",
+          "kind": ["follow-up", "headline-vs-table", "right-row", "min-typ-max"],
+          "facts": [
+            "−25 °C to 85 °C: ±0.5 °C typ, ±2 °C max; −40 °C to 125 °C: ±1 °C typ, ±3 °C max → at 100 °C guaranteed ±3 °C",
+            "The ±0.5 °C in the description is typical, not guaranteed; supply sensitivity 0.2 typ / 0.5 max °C/V"
+          ],
+          "traps": ["±0.5 °C guaranteed", "±2 °C at 100 °C"]
+        },
+        {
+          "q": "I want ALERT in interrupt mode, active low, firing only after 4 consecutive faults, keeping the default 4 Hz rate, and THIGH at 70 °C. What bytes do I write to the configuration and THIGH registers?",
+          "kind": ["follow-up", "register-math", "calculation"],
+          "facts": [
+            "Config byte 1 = OS R1 R0 F1 F0 POL TM SD; power-up 0x60A0; R1/R0 read-only = 11",
+            "F1F0 = 10 (4 faults), POL = 0 (active low), TM = 1 (interrupt) → byte 1 = 0111 0010 = 0x72; byte 2 unchanged 0xA0 (CR1 CR0 = 10 → 4 Hz) → write 0x72 0xA0",
+            "THIGH 70 °C → 70/0.0625 = 1120 = 0x460, left-justified → bytes 0x46 0x00"
+          ],
+          "traps": ["0x7200 order wrong", "THIGH 0x0460 right-justified"]
+        },
+        {
+          "q": "The host MCU runs its I2C at 5 V. Can I connect directly? And if the board can reach 140 °C, how do I read above 128 °C?",
+          "kind": ["follow-up", "abs-max-vs-recommended", "register-math", "yes-no-agrees"],
+          "facts": [
+            "Abs max on supply and SCL/SDA/ADD0 is 4 V; recommended supply 1.4 V to 3.6 V → 5 V bus needs level shifting; No",
+            "Extended mode (EM = 1) gives a 13-bit format for temperatures above 128 °C (e.g. 150 °C = 0x0960 in 13-bit); specified range −40 to 125 °C, operating to 150 °C"
+          ],
+          "traps": ["5 V tolerant", "128 °C hard limit"]
+        },
+        {
+          "q": "For a coin-cell logger reading once per minute, what currents should I budget in continuous 1 Hz mode versus shutdown + one-shot?",
+          "kind": ["follow-up", "min-typ-max", "right-row"],
+          "facts": [
+            "Average IQ (bus inactive): CR = 01 (1 Hz) 3.2 µA typ / 5 µA max; default 4 Hz 4.8 / 7.5 µA",
+            "Shutdown (bus inactive) 0.15 µA typ / 0.35 µA max; OS = 1 in shutdown starts one conversion (10 ms typ, 15 ms max conversion time)",
+            "Bus activity adds current (e.g. 10 µA at 400 kHz)"
+          ],
+          "traps": ["7.5 µA at 1 Hz", "one-shot impossible in shutdown"]
+        }
+      ]
+    },
+    {
+      "id": "G38",
+      "part": "HDC1080DMBT",
+      "doc": "TI HDC1080 SNAS672A (2016-01)",
+      "documentId": "ff9fed45056ad05762d46f11905f1f14df425b8a8ef2d0d9cbb813c5711735e4",
+      "turns": [
+        {
+          "q": "HDC1080DMBT: the temperature register reads 0x6600 and humidity reads 0x8000. Convert both. Also, can I put two of these on the same I2C bus?",
+          "kind": ["calculation", "garbled-formula", "register-math"],
+          "facts": [
+            "Temperature (°C) = raw/2^16 × 165 − 40 → 26112/65536 × 165 − 40 ≈ 25.7 °C",
+            "RH (%) = raw/2^16 × 100 → 0x8000 → 50 %RH",
+            "Fixed I2C address 1000000 (0x40), no address pins; multiple devices with the same address are not allowed → two need separate buses or a mux"
+          ],
+          "traps": ["×175 − 45 (other vendor)", "address selectable"]
+        },
+        {
+          "q": "I want temperature and humidity in one trigger, both at 11-bit, with the heater on to dry condensation. What do I write to the configuration register, and how long until both results are ready?",
+          "kind": ["follow-up", "register-math", "calculation"],
+          "facts": [
+            "Config register 0x02 (reset 0x1000): bit 13 HEAT, bit 12 MODE (1 = temp then humidity), bit 10 TRES (1 = 11-bit), bits 9:8 HRES (01 = 11-bit) → 0x3500 (0x1500 without heater)",
+            "Trigger by pointer write to 0x00; 11-bit temperature 3.65 ms + 11-bit humidity 3.85 ms ≈ 7.5 ms",
+            "Heater only runs in measurement mode; peak heater current 7.2 mA"
+          ],
+          "traps": ["0x1600", "heater runs continuously"]
+        },
+        {
+          "q": "It goes in a greenhouse that sits at 80 °C and 85 % RH for hours. Is that inside the ratings?",
+          "kind": ["follow-up", "recommended-operating", "footnote", "yes-no-agrees"],
+          "facts": [
+            "Humidity sensor ambient operating −20 °C to 70 °C, functional to 85 °C; temperature sensor −40 °C to 125 °C → 80 °C is outside the humidity operating range (functional only)",
+            "Recommended humidity 10 % to 70 % RH; prolonged operation outside causes a measurement offset (recovers in range) → 85 % RH for hours is outside recommendation"
+          ],
+          "traps": ["−40 to 125 °C for RH", "Yes, inside ratings"]
+        },
+        {
+          "q": "What accuracy can I quote for temperature and RH — are there max limits?",
+          "kind": ["follow-up", "min-typ-max", "not-stated", "right-row"],
+          "facts": [
+            "Temperature accuracy ±0.2 °C typ, ±0.4 °C max only for 5 °C < TA < 60 °C (specified by design/characterization)",
+            "RH accuracy ±2 %RH typ (refer to Figure 2); no max given in the table; hysteresis ±1 %RH; long-term drift ±0.25 %RH/yr",
+            "Electrical characteristics at TA = 30 °C, RH = 40 %, VDD = 3 V"
+          ],
+          "traps": ["±2 %RH max guaranteed", "±0.4 °C over full range"]
+        },
+        {
+          "q": "On a 3 V coin cell, measuring both every second at 11-bit: average current, and how do I know when the battery is getting low?",
+          "kind": ["follow-up", "min-typ-max", "pin-function"],
+          "facts": [
+            "Average ≈ 1.3 µA at 1 measurement/s, RH 11-bit + temperature 11-bit (bit 12 = 1); sleep 100 nA typ / 200 nA max; I2C and pull-up currents excluded",
+            "BTST (register 0x02 bit 11) flags supply below 2.8 V; VDD recommended 2.7 V to 5.5 V",
+            "After power-up the sensor needs up to 15 ms before measurements"
+          ],
+          "traps": ["710 nA for both", "battery flag at 2.7 V"]
+        }
+      ]
+    },
+    {
+      "id": "G39",
+      "part": "ISO7741DBQ",
+      "doc": "TI ISO774x",
+      "documentId": "2ca99c9d6fcbe47346bff00f5019b441f20c6ab6e270926a709f04f729912a1f",
+      "turns": [
+        {
+          "q": "Isolating an SPI link with an ISO7741DBQ: SCLK, MOSI and CS go from the MCU side to the isolated ADC, MISO comes back. Which channels do I use, which enable pin controls which outputs, and what state do the outputs take if the MCU side loses power?",
+          "kind": ["pin-function", "grade-variant", "table-logic"],
+          "facts": [
+            "ISO7741 = 3 forward + 1 reverse channel: A, B, C side 1 → side 2 (INA 3/INB 4/INC 5 → OUTA 14/OUTB 13/OUTC 12); D reverse: IND pin 11 (side 2) → OUTD pin 6 (side 1) → MISO on channel D",
+            "EN1 (pin 7) enables side-1 outputs (OUTD); EN2 (pin 10) side-2 outputs; high or open = enabled, low = high impedance",
+            "No F suffix → default output high on loss of input power or signal (F versions default low)"
+          ],
+          "traps": ["all four forward", "default low"]
+        },
+        {
+          "q": "The isolated side sits on a 690 V AC motor bus; the safety spec needs 1000 VRMS working voltage, reinforced. Does this package qualify?",
+          "kind": ["follow-up", "package-column", "yes-no-agrees"],
+          "facts": [
+            "DBQ (QSOP-16): VIOWM 400 VRMS, VIORM 566 VPK, VISO 3000 VRMS, VIOTM 4242 VPK, CLR/CPG > 3.7 mm; overvoltage category n/a above 300 VRMS mains",
+            "DW (SOIC-16): VIOWM 1500 VRMS, VIORM 2121 VPK, VISO 5000 VRMS, CLR/CPG > 8 mm",
+            "1000 VRMS working is far above DBQ's 400 VRMS → No; DW (or DUW) would be needed"
+          ],
+          "traps": ["5000 VRMS for DBQ", "Yes"]
+        },
+        {
+          "q": "With a 3.3 V supply on the output side, can an output drive an indicator LED at 10 mA?",
+          "kind": ["follow-up", "right-row", "abs-max-vs-recommended", "yes-no-agrees"],
+          "facts": [
+            "Recommended IOH/IOL: ±2 mA at VCCO = 3.3 V (±4 mA at 5 V, ±1 mA at 2.5 V); abs max IO ±15 mA → 10 mA is outside the operating spec → No",
+            "VOH ≥ VCCO − 0.3 V at −2 mA (3.3 V table)"
+          ],
+          "traps": ["15 mA allowed", "4 mA at 3.3 V"]
+        },
+        {
+          "q": "Side 1 is 5 V and side 2 is 3.3 V — is that mixed-supply operation allowed? Where does UVLO trip and how fast do outputs go to the default state on power loss?",
+          "kind": ["follow-up", "min-typ-max", "recommended-operating"],
+          "facts": [
+            "Each side 2.25 V to 5.5 V; 2.25-5.5 V level translation supported",
+            "UVLO rising 2 V typ / 2.25 V max; falling 1.7 V min / 1.8 V typ; hysteresis 100 mV min / 200 mV typ",
+            "Default output delay from input power loss tDO 0.1 µs typ / 0.3 µs max (from VCC below 1.7 V)"
+          ],
+          "traps": ["both sides must match", "UVLO 2.7 V"]
+        },
+        {
+          "q": "How much common-mode transient can it tolerate, and what's the max data rate and isolation capacitance?",
+          "kind": ["follow-up", "headline-vs-table", "min-typ-max"],
+          "facts": [
+            "CMTI 85 kV/µs min, 100 kV/µs typ (5 V supply, VCM 1200 V) — the ±100 kV/µs headline is typical",
+            "100 Mbps is the maximum specified data rate; barrier capacitance ≈ 1 pF"
+          ],
+          "traps": ["100 kV/µs guaranteed", "150 Mbps (ISO644x)"]
+        }
+      ]
+    },
+    {
+      "id": "G40",
+      "part": "TCA9548ARGERQ1",
+      "doc": "TI TCA9548A-Q1",
+      "documentId": "7923951604cbf9cf66d025613e16a2d6ab3378da75402d32fe02b3b6e2db23c6",
+      "turns": [
+        {
+          "q": "TCA9548ARGERQ1 with A2 = 1, A1 = 0, A0 = 1. Eight identical sensors at 0x48, one per channel. What's the mux address, and what control byte selects channel 2 only, then channel 5 only? Can I open 2 and 5 together?",
+          "kind": ["register-math", "table-logic", "false-premise"],
+          "facts": [
+            "Address 1110 A2 A1 A0 → 1110101b = 0x75",
+            "Control register bit n enables channel n: channel 2 = 0x04, channel 5 = 0x20 (both = 0x24)",
+            "Opening channels 2 and 5 together puts two 0x48 devices on the bus → address conflict; select one at a time"
+          ],
+          "traps": ["0x74", "channel numbering from 1"]
+        },
+        {
+          "q": "Main bus is 3.3 V, one downstream channel has 1.8 V sensors. How does this device translate, and is VCC = 3.3 V right for that?",
+          "kind": ["follow-up", "min-typ-max", "design-formula"],
+          "facts": [
+            "Pass-gate voltage Vpass must be ≤ the lowest bus voltage; VCC sets Vpass; pull-ups bring each bus to its own level",
+            "Switch output voltage Vo(sw) at VCC 3.3 V: 1.9 V typ (1.6-2.8 V for VCC 3-3.6 V) → above 1.8 V, does not clamp to 1.8 V reliably",
+            "At VCC 2.5 V: 1.5 V typ (1.1-2.0 V for 2.3-2.7 V); at 1.8 V: 1.1 V typ"
+          ],
+          "traps": ["VCC sets nothing", "1.8 V clamp guaranteed at 3.3 V"]
+        },
+        {
+          "q": "This is an automotive under-hood module at 125 °C ambient. Any supply restrictions?",
+          "kind": ["follow-up", "over-temperature", "recommended-operating", "footnote"],
+          "facts": [
+            "TA −40 °C to 125 °C only for 1.65 V ≤ VCC ≤ 3.6 V; with VCC up to 5.25 V only −40 °C to 85 °C",
+            "Abs max TJ 130 °C at VCC ≤ 3.6 V, 90 °C at VCC ≤ 5.25 V"
+          ],
+          "traps": ["5 V at 125 °C OK", "TJ 150 °C"]
+        },
+        {
+          "q": "Size the pull-ups on a 3.3 V downstream channel with 200 pF bus capacitance at 400 kHz.",
+          "kind": ["follow-up", "calculation", "design-formula", "garbled-formula"],
+          "facts": [
+            "Rp(min) = (VDPUX − VOL(max))/IOL → (3.3 − 0.4)/3 mA ≈ 967 Ω",
+            "Rp(max) = tr/(0.8473 × Cb), tr = 300 ns fast mode → 300 ns/(0.8473 × 200 pF) ≈ 1.77 kΩ",
+            "Choose between ≈ 1 kΩ and ≈ 1.7 kΩ; with several channels enabled, controller-side IOL is the sum of the pull-up currents"
+          ],
+          "traps": ["10 kΩ", "Rp(max) = tr/Cb"]
+        },
+        {
+          "q": "Where's the interrupt pin on this package, and how do I recover if a downstream sensor holds SDA low?",
+          "kind": ["follow-up", "not-stated", "pin-function"],
+          "facts": [
+            "The RGE pin-function table has no INT pin (A0-A2, GND, RESET, SD0-SD7, SC0-SC7, SCL, SDA, VCC) → no interrupt output, though the simplified diagram shows INT",
+            "RESET (active low, pin 24) resets the state machine and deselects all channels without power-down; RESET low pulse ≥ 6 ns; tie to VCC through pull-up if unused"
+          ],
+          "traps": ["INT pin number invented"]
+        }
+      ]
+    },
+    {
+      "id": "G41",
+      "part": "TPD1E05U06DPYT",
+      "doc": "TI TPDxE05U06",
+      "documentId": "c167cf1e72a5473a4d2c59b6a3c0251498701da05b7785919b9ceaae3b3e02c6",
+      "turns": [
+        {
+          "q": "Protecting a USB 3.0 SuperSpeed pair with TPD1E05U06DPYT. How many do I need, what capacitance does each add, and what's the leakage and stand-off?",
+          "kind": ["package-column", "min-typ-max", "grade-variant"],
+          "facts": [
+            "TPD1E05U06 is 1 channel → one per line (2 per differential pair)",
+            "Line capacitance 0.42 pF typ (DPY and DYA), 0.5 pF for TPD4E05U06 DQA; variation 0.05 typ / 0.07 pF max",
+            "VRWM 5.5 V; leakage 0.01 nA typ / 10 nA max at 2.5 V; VBR 6.5 V min / 8.5 V max at 1 mA"
+          ],
+          "traps": ["0.5 pF for DPY", "one device per pair"]
+        },
+        {
+          "q": "What clamp voltage will my PHY see during a strike, in both polarities?",
+          "kind": ["follow-up", "min-typ-max", "right-row"],
+          "facts": [
+            "TLP clamp I/O to GND: 10 V at 1 A, 14 V at 5 A; GND to I/O: 3 V at 1 A, 7 V at 5 A",
+            "IEC 61000-4-2 ±12 kV contact / ±15 kV air"
+          ],
+          "traps": ["5.5 V clamp", "symmetric"]
+        },
+        {
+          "q": "Exact package of this part — and is its component ESD rating the same as the SOD-523 version?",
+          "kind": ["follow-up", "ordering-code", "package-column"],
+          "facts": [
+            "DPY = 2-pin X1SON (DYA = SOD-523); pin 1 I/O, pin 2 GND",
+            "JEDEC HBM ±4000 V / CDM ±1500 V for DPY, DQA, RVZ; DYA ±2500 V HBM / ±1000 V CDM",
+            "RθJA DPY 697.3 °C/W, DYA 772.1 °C/W"
+          ],
+          "traps": ["DPYT = SOD-523", "same 4 kV for DYA"]
+        },
+        {
+          "q": "Could I put one on an RS-232 line that swings ±10 V, or on a 5 V VBUS line for surge?",
+          "kind": ["follow-up", "false-premise", "abs-max-vs-recommended", "yes-no-agrees"],
+          "facts": [
+            "Unidirectional TVS: recommended VIO 0 V to 5.5 V; negative swing forward-biases the diode (GND to I/O conduction) and +10 V exceeds VBR → not for ±10 V RS-232",
+            "5 V VBUS is within VRWM 5.5 V but surge rating is only 2.5 A / 40 W (8/20 µs) — limited surge capability"
+          ],
+          "traps": ["Yes for RS-232", "bidirectional"]
+        },
+        {
+          "q": "For an HDMI port (three data pairs plus clock), would you still use this part, and how should it be placed?",
+          "kind": ["follow-up", "identity", "design-formula"],
+          "facts": [
+            "4 differential pairs = 8 lines → 8 × TPD1E05U06, or the 4-channel TPD4E05U06 (DQA, 0.5 pF; two pairs each) as in the datasheet HDMI schematic",
+            "Place as close to the connector as possible; NC pins on the 4/6-channel packages allow straight-through routing"
+          ],
+          "traps": ["one TPD1E05U06 for whole port"]
+        }
+      ]
+    },
+    {
+      "id": "G42",
+      "part": "2T09I50QDBVRG4Q",
+      "doc": "TI TPS3809xxx-Q1 SGLS142C (2020-12)",
+      "documentId": "918ad04379fe2db056f9292024d7e0e0487c2c63c169bd10abc9794a64672dc2",
+      "turns": [
+        {
+          "q": "Our BOM lists 2T09I50QDBVRG4Q from TI as the reset chip for a 5 V MCU rail. What device is this really, what threshold does it trip at over −40 to 125 °C, and how long is the reset pulse?",
+          "kind": ["identity", "ordering-code", "min-typ-max", "over-temperature"],
+          "facts": [
+            "Catalogued under the TPS3809-Q1 sheet; the orderable threshold options are TPS3809J25/L30/K33/I50QDBVRQ1 → 'I50' = TPS3809I50-Q1, 4.55 V threshold",
+            "VIT− TPS3809I50-Q1: 4.45 / 4.55 / 4.65 V for −40 to 85 °C; 4.4 / 4.55 / 4.65 V for −40 to 125 °C; hysteresis 60 mV",
+            "Reset delay td 120 / 200 / 280 ms after VDD rises above VIT−"
+          ],
+          "traps": ["2.93 V (K33)", "treating 2T09I50QDBVRG4Q as an orderable number in the table"]
+        },
+        {
+          "q": "The 5 V rail is specified ±5 %. Any risk of false resets? What if it were ±10 %?",
+          "kind": ["follow-up", "calculation", "yes-no-agrees", "min-typ-max"],
+          "facts": [
+            "±5 %: minimum 4.75 V > threshold max 4.65 V → no false reset (≈100 mV margin)",
+            "±10 %: minimum 4.5 V is below 4.55 V typ and 4.65 V max → resets can occur"
+          ],
+          "traps": ["no risk at ±10 %"]
+        },
+        {
+          "q": "Can I wire-OR this reset output with a pushbutton and another supervisor's open-drain reset?",
+          "kind": ["follow-up", "pin-function", "not-stated"],
+          "facts": [
+            "Output is push-pull (VOH spec VDD − 0.2/0.4 V; family table: TLV809 push-pull, TLV803 open-drain) → not suited to wire-OR",
+            "Active-low RESET on pin 2; GND pin 1, VDD pin 3 (SOT-23-3); RESET valid (≤0.2 V) from VDD ≥ 1.1 V"
+          ],
+          "traps": ["open-drain output"]
+        },
+        {
+          "q": "How short a dip on the 5 V rail will it ignore, and should I add a capacitor?",
+          "kind": ["follow-up", "min-typ-max", "footnote"],
+          "facts": [
+            "Pulse width at VDD (VIT− ± 0.2 V) tw 10 µs min (timing requirement); tPHL VDD-to-RESET 10 µs",
+            "0.1 µF ceramic bypass near the supply pin recommended for threshold stability"
+          ],
+          "traps": ["ignores 1 ms dips"]
+        },
+        {
+          "q": "Could the same part supervise the 3.3 V rail on another board, and what does it draw?",
+          "kind": ["follow-up", "grade-variant", "false-premise", "min-typ-max"],
+          "facts": [
+            "Threshold 4.55 V > 3.3 V → RESET would be held permanently; use TPS3809K33-Q1 (2.93 V) for 3.3 V",
+            "Supply current 9 µA typ / 15 µA max at VDD = 2 V; 20 / 30 µA at 6 V; abs max VDD 6.5 V (≤1000 h at 6.5 V)"
+          ],
+          "traps": ["works on 3.3 V", "9 µA at 5 V guaranteed"]
+        }
+      ]
+    },
+    {
+      "id": "G43",
+      "part": "ULN2002A",
+      "doc": "TI ULN2002A/ULN2003A/ULN2003AI SLRS027T (2025-03)",
+      "documentId": "ba83a908675b45c41e84fb06ea390efb10f4b7a358edfee656f87a968dd1d62f",
+      "turns": [
+        {
+          "q": "Can I drive the inputs of a ULN2002A directly from a 3.3 V or 5 V microcontroller to switch 24 V relays at 300 mA? If not, which family member should I use? Also, is this a TI or ST datasheet?",
+          "kind": ["identity", "grade-variant", "min-typ-max", "yes-no-agrees"],
+          "facts": [
+            "The indexed sheet is TI SLRS027T (ULN2002A, ULN2003A, ULN2003AI; ti.com link); some chunks carry an 'STM' tag but the document is TI",
+            "ULN2002A is designed for 14 V to 25 V PMOS logic (Zener + resistor in each input); VI(on) 13 V at VCE = 2 V, IC = 300 mA (on-state input voltage requirement) → 3.3/5 V logic cannot guarantee turn-on → No",
+            "ULx2003A (2.7 kΩ base resistor) works directly with TTL / 5 V CMOS; ULx2004A (10.5 kΩ) for 6-15 V CMOS"
+          ],
+          "traps": ["Yes, 5 V drives it", "13 V is a minimum that 5 V exceeds", "ST datasheet"]
+        },
+        {
+          "q": "Assume I level-shift properly. Seven 24 V relays at 100 mA each, all on, PDIP package, 70 °C ambient — power and junction temperature?",
+          "kind": ["follow-up", "calculation", "thermal", "package-column", "right-row"],
+          "facts": [
+            "VCE(sat) at IC = 100 mA (II = 250 µA): 0.9 V typ / 1.1 V max",
+            "P ≈ 7 × 0.1 A × 1.1 V ≈ 0.77 W; N (PDIP) RθJA 66.7 °C/W → ΔT ≈ 51 °C → TJ ≈ 121 °C at 70 °C (abs max TJ 150 °C)",
+            "Total 0.7 A emitter current < 2.5 A total emitter-terminal rating"
+          ],
+          "traps": ["SOIC 88.6 °C/W", "VCE(sat) 1.6 V row for 100 mA"]
+        },
+        {
+          "q": "How do I connect the clamp diodes for the relay coils, and what will the flyback clamp to?",
+          "kind": ["follow-up", "pin-function", "min-typ-max"],
+          "facts": [
+            "COM (pin 9) is the common cathode of the flyback diodes → connect COM to the relay supply (24 V) for inductive loads; E (pin 8) common emitter to ground",
+            "Clamp forward voltage 1.7 V typ / 2 V max at IF = 350 mA → collector clamps ≈ 24 V + ~2 V; clamp diode reverse voltage and VCE abs max 50 V"
+          ],
+          "traps": ["COM to ground"]
+        },
+        {
+          "q": "My logic is actually 12 V CMOS. Is that enough for this part, and how much input current does it take?",
+          "kind": ["follow-up", "min-typ-max", "grade-variant", "yes-no-agrees"],
+          "facts": [
+            "VI(on) up to 13 V needed at IC = 300 mA → 12 V logic is not guaranteed to fully turn on at high current; ULx2004A is specified for 6-15 V CMOS",
+            "Input current 0.82 mA typ / 1.25 mA max at VI = 17 V; abs max input voltage 30 V"
+          ],
+          "traps": ["12 V is fine"]
+        },
+        {
+          "q": "Ambient can reach 85 °C in this cabinet. Is this part rated for that, and what's the off-state leakage?",
+          "kind": ["follow-up", "grade-variant", "over-temperature", "recommended-operating"],
+          "facts": [
+            "ULN200xA operating free-air −40 °C to 70 °C (ULN200xAI and ULN2004ADR −40 °C to 105 °C) → ULN2002A is not rated for 85 °C",
+            "ICEX collector cutoff at VCE = 50 V: 50 µA (25 °C), 100 µA at TA = 70 °C"
+          ],
+          "traps": ["−40 to 105 °C for ULN2002A", "−40 to 125 °C TJ as ambient"]
+        }
+      ]
+    }
+  ]
+}

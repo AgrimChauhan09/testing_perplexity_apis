@@ -149,8 +149,37 @@ function nounIsCompound(query = "", match) {
   return /^-[a-z]/i.test(String(query || "").slice(end, end + 2));
 }
 
+/**
+ * "pin 5 to trim this part", "Figure 3", "Table 2", "Equation 4", "channel 2": the number is
+ * an index / label, not a list size — "pin 5 … this part" made a five-product list and sent
+ * a datasheet follow-up to the catalogue path.
+ */
+function countTokenIsIndexLabel(query = "", token = "", matchIndex = -1) {
+  const q = String(query || "");
+  const idx = matchIndex >= 0 ? q.toLowerCase().indexOf(String(token || "").toLowerCase(), matchIndex) : -1;
+  if (idx < 0) return false;
+  return /\b(?:pins?|pin\s*(?:no\.?|number|#)|#|no\.|figures?|fig\.?|tables?|equations?|eq\.?|sections?|steps?|pages?|p\.|channels?|ch\.?|rev\.?|revision|turns?|options?|cases?|modes?|bits?|bytes?|registers?|address(?:es)?)\s*$/i.test(
+    q.slice(Math.max(0, idx - 24), idx)
+  );
+}
+
+/** "… this part / that device / the same part": one referenced part, not a list noun. */
+function nounIsSingularReference(query = "", match) {
+  const q = String(query || "");
+  const nounStart = match.index + match[0].search(new RegExp(`${PRODUCT_COUNT_NOUNS}$`, "i"));
+  if (nounStart < match.index) return false;
+  return /\b(?:this|that|the|same|my|our|your|its)\s+(?:same\s+)?$/i.test(q.slice(Math.max(0, nounStart - 16), nounStart));
+}
+
 function validCountMatch(q, m) {
-  return m && !countTokenIsOutputVoltage(q, m[1], m.index) && !countTokenIsMeasurement(q, m[1], m.index) && !nounIsCompound(q, m);
+  return (
+    m &&
+    !countTokenIsOutputVoltage(q, m[1], m.index) &&
+    !countTokenIsMeasurement(q, m[1], m.index) &&
+    !countTokenIsIndexLabel(q, m[1], m.index) &&
+    !nounIsCompound(q, m) &&
+    !nounIsSingularReference(q, m)
+  );
 }
 
 /**

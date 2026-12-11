@@ -570,10 +570,15 @@ export function condenseNarrowFollowUpAnswer(text = "") {
   body = polishGroundedAnswerBody(body);
 
   const headingAt = body.search(/(?:^|\n)#{1,3}\s+\S/m);
+  // Worked calculations (formula with numbers, LaTeX block, table) ARE the answer to a design
+  // follow-up ("what is the dissipation and junction temperature?"): keeping only the lead left
+  // "Let's recalculate each item at 1.5 A…" and dropped every result.
+  const workedCalc = (s) => /\\\[|\\\(|^\s*\|.*\|\s*$|[=≈]\s*[-−]?\d/m.test(s);
+  const calcAfterLead = headingAt > 0 && workedCalc(body.slice(headingAt));
   if (headingAt > 0) {
     const lead = body.slice(0, headingAt).trim();
     // "The pin numbers are as follows:" + ## section: the section IS the answer.
-    if (lead.length >= 160 && !/:\s*$/.test(lead)) body = lead;
+    if (lead.length >= 160 && !/:\s*$/.test(lead) && !calcAfterLead) body = lead;
     else body = body.replace(/\n#{1,3}\s*(?:Related questions|Official sources|Sources)\b[\s\S]*$/i, "").replace(/^#{1,3}\s+/gm, "").trim();
   }
   // Bullet lists carrying values ("- 15 V pins: min 30 / typ 50 / max 90 kΩ") ARE the
@@ -587,7 +592,8 @@ export function condenseNarrowFollowUpAnswer(text = "") {
   }
   // Keep whole sentences only — a hard 500-char cut ended answers mid-word ("… detailed fe…").
   const cap = /^\s*[-*]\s+.*\d/m.test(body) ? 1800 : 900;
-  if (body.length > cap) {
+  // A worked calculation is not trimmed: a sentence cut drops its result line.
+  if (body.length > cap && !workedCalc(body)) {
     const cut = body.slice(0, cap);
     const lastEnd = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"), cut.lastIndexOf("? "), cut.lastIndexOf("?\n"));
     if (lastEnd > 200) body = cut.slice(0, lastEnd + 1).trim();

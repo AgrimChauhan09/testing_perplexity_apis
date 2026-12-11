@@ -49,42 +49,14 @@ function deps(target) {
   const t = String(target || "").toLowerCase();
   const key = t === "ae" || t === "miller" || t === "sei" || t === "littelfuse" ? t : "rochester";
   if (!shared.has(key)) {
-    let cfg = loadMilvusConfig(process.env, { target: key });
+    // Every target, Rochester included, is one collection on the AE serverless cluster.
+    const cfg = loadMilvusConfig(process.env, { target: key });
     // Same model + dtype as the ingest (v2EmbedderEnv) — query and document
     // vectors must come from identical weights.
     if (!sharedEmbedder) sharedEmbedder = createEmbedder(v2EmbedderEnv());
-    let client = new ZillizClient(cfg);
-    // Rochester datasheets that did not fit on the Rochester cluster live on the AE
-    // cluster (rochester_datasheet_chunks_extra_v2). ROCHESTER_EXTRA_SEARCH=1 adds that
-    // collection to every Rochester search / lookup; calls are routed by collection name.
-    if (key === "rochester" && String(process.env.ROCHESTER_EXTRA_SEARCH || "") === "1") {
-      try {
-        const extra = loadMilvusConfig(process.env, { target: "rochester_extra" });
-        const extraClient = new ZillizClient(extra);
-        const byCollection = new Map(extra.collections.map((c) => [c, extraClient]));
-        client = routingClient(client, byCollection);
-        cfg = { ...cfg, collections: [...new Set([...(cfg.collections?.length ? cfg.collections : [cfg.collection]), ...extra.collections])] };
-      } catch (err) {
-        console.warn("[milvus] rochester_extra collection not added:", err?.message || err);
-      }
-    }
-    shared.set(key, { cfg, client, embedder: sharedEmbedder });
+    shared.set(key, { cfg, client: new ZillizClient(cfg), embedder: sharedEmbedder });
   }
   return shared.get(key);
-}
-
-/** A client that sends hybridSearch / query to the cluster that holds the collection. */
-function routingClient(base, byCollection) {
-  const pick = (name) => byCollection.get(name) || base;
-  return new Proxy(base, {
-    get(target, prop) {
-      if (prop === "hybridSearch") return (args = {}) => pick(args.collectionName).hybridSearch(args);
-      if (prop === "search") return (args = {}) => pick(args.collectionName).search(args);
-      if (prop === "query") return (collection, ...rest) => pick(collection).query(collection, ...rest);
-      const v = target[prop];
-      return typeof v === "function" ? v.bind(target) : v;
-    },
-  });
 }
 
 /** Collections to read: an explicit `collection` arg wins, else every search collection. */
@@ -720,6 +692,15 @@ export async function findChunksContainingAllMilvus(values = [], { collection, t
  * "WDE", "0AH", "TCK") as a whole token. Vector / BM25 search splits or ignores such
  * codes, so a pin-map row or register table never ranked. Raw rows (search-hit shape).
  */
+/** Chunks by (document_id, chunk_index), e.g. the chunk right after "the following equations …". */
+export async function loadChunksByIndexMilvus(pairs = [], { collection, target } = {}) {
+  const list = pairs.filter((p) => p?.documentId && Number.isInteger(p.chunkIndex) && p.chunkIndex >= 0).slice(0, 20);
+  if (!list.length) return [];
+  const { client, cfg } = deps(target);
+  const filter = list.map((p) => `(document_id == ${exprString(p.documentId)} and chunk_index == ${p.chunkIndex})`).join(" or ");
+  return queryAll(client, targetCollections(collection, cfg), filter, OUTPUT_FIELDS, list.length * 2);
+}
+
 export async function findChunksWithTokenMilvus(token = "", documentIds = [], { collection, target, limit = 60 } = {}) {
   const t = String(token || "").trim();
   const ids = [...new Set(documentIds.filter(Boolean).map(String))].slice(0, 20);

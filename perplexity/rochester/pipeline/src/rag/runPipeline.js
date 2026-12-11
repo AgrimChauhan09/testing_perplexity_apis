@@ -60,7 +60,7 @@ function parseArgs(argv) {
   opts.excludedDocumentIds = profile.excludedDocumentIds;
   opts.materializeLegacyOcrSources = profile.materializeLegacyOcrSources;
   opts.profileLabel = profile.label;
-  opts.chromaCollection = profile.chromaCollection;
+  opts.vectorCollection = profile.vectorCollection;
   applyProfileEnv(profile);
   return opts;
 }
@@ -141,7 +141,7 @@ async function main() {
   console.log("[rag] Profile:", opts.profile, "—", opts.profileLabel);
   console.log("[rag] PDF dir:", opts.pdfDir);
   console.log("[rag] Output:", opts.outputDir);
-  console.log("[rag] Chroma collection (ingest):", opts.chromaCollection);
+  console.log("[rag] vector collection (ingest):", opts.vectorCollection);
   console.log("[rag] Auto OCR:", autoOcrEnabled() && !opts.skipAutoOcr ? "on" : "off");
 
   const mappingRows = await loadReiMapping(opts.mappingPath, fs);
@@ -360,7 +360,7 @@ async function main() {
   const summary = {
     profile: opts.profile,
     profileLabel: opts.profileLabel,
-    chromaCollection: opts.chromaCollection,
+    vectorCollection: opts.vectorCollection,
     pdfFilesOnDisk: pdfCount,
     documentsProcessed: documents.length,
     documentsExcluded: opts.excludedDocumentIds.size,

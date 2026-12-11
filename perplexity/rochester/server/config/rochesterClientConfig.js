@@ -1,6 +1,6 @@
 /**
  * Rochester Electronics client entry for the platform client registry (server/clientConfig.js).
- * Domains, live-catalogue settings, system prompt and Chroma collection names.
+ * Domains, live-catalogue settings, system prompt and app-data collection prefix.
  * Admin / widget credentials: ROCHESTER_ADMIN_EMAIL, ROCHESTER_ADMIN_PASSWORD,
  * ROCHESTER_CLIENT_SECRET in .env override the defaults below.
  */
@@ -44,12 +44,11 @@ export const ROCHESTER_CLIENT_CONFIG = {
     url: "https://www.rocelec.com/",
   },
   collection: "rochester-electronics",
-  chromaSessions: "rochester_sessions",
-  chromaQueryLogs: "rochester_query_logs",
+  /** App data collections in Milvus: rochester_users, rochester_conversations, rochester_query_telemetry, rochester_usage_* … */
+  appDataPrefix: "rochester",
   legacyCacheIds: false,
   clientSecret: "rochester_demo_secret_2026",
   adminEmail: "admin@rochester.com",
   adminPassword: "admin123",
   separateAdmin: true,
-  chromaEnvSuffix: "ROCHESTER",
 };

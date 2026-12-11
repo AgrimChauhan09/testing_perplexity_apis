@@ -8,7 +8,7 @@ const corpusByPath = new Map();
 /** @type {Map<string, boolean>} */
 const availabilityByPath = new Map();
 
-/** Hybrid BM25 needs chunks.jsonl on disk; Chroma Cloud alone is enough for vector retrieval. */
+/** Hybrid BM25 needs chunks.jsonl on disk; the vector index alone is enough for vector retrieval. */
 export async function isChunkCorpusAvailable(chunksPath) {
   const key = String(chunksPath || "").trim();
   if (!key) return false;

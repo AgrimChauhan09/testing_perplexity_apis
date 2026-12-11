@@ -418,7 +418,6 @@
       model: "all",
       user: "all",
       currency: "USD",
-      settings: { usdInrRate: 88 },
       overview: null,
       users: null,
       userSort: { key: "costUsd", dir: -1 },
@@ -513,7 +512,6 @@
           state.tab === "requests" ? api(`/api/admin/usage/records?${qs({ page: String(state.page), pageSize: "50", status: state.status })}`) : Promise.resolve(null),
         ]);
         state.overview = ov;
-        state.settings = ov.settings || state.settings;
         if (us) state.users = us.users;
         if (rec) state.records = rec;
         if (state.tab === "pricing" && !state.pricing) state.pricing = await api("/api/admin/usage/pricing");
@@ -838,7 +836,7 @@
       const backend = ov?.backend;
       root.innerHTML = `
         <div class="ud-head"><div><h2>LLM Usage &amp; Cost</h2><p>${esc(opts.brand || "All apps")} · tokens, cost and response time per request, user and conversation${ov?.range?.timezone ? ` · days in ${esc(ov.range.timezone)}` : ""}</p></div>
-          ${backend ? `<span class="ud-backend ${backend === "memory" ? "mem" : ""}" title="${backend === "memory" ? "MongoDB not reachable — data is kept in server memory only" : "Stored in MongoDB"}"><i></i>${backend === "memory" ? "Memory only" : "MongoDB"}</span>` : ""}
+          ${backend ? `<span class="ud-backend ${backend === "memory" ? "mem" : ""}" title="${backend === "memory" ? "Milvus not reachable — data is kept in server memory only" : "Stored in Milvus"}"><i></i>${backend === "memory" ? "Memory only" : "Milvus"}</span>` : ""}
         </div>
         ${filtersHtml()}
         ${state.error ? `<div class="ud-err">${esc(state.error)}</div>` : ""}
@@ -847,7 +845,7 @@
             ["overview", "Overview"],
             ["users", "Users"],
             ["requests", "Requests"],
-            ["pricing", "Pricing & settings"],
+            ["pricing", "Pricing"],
           ]
             .map(([k, l]) => `<button type="button" role="tab" aria-selected="${state.tab === k}" data-tab="${k}" class="${state.tab === k ? "on" : ""}">${l}</button>`)
             .join("")}
