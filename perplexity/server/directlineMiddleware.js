@@ -709,22 +709,6 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   answer: standardResult.accumulatedText,
                 }),
               }).catch(() => {});
-            } else if (standardResult?.userQuery) {
-              const turnSources = (standardResult.cites || []).map((url) => ({
-                title: url.split("/").pop()?.replace(/[-_]/g, " ") || "Advanced Energy",
-                url,
-                snippet: "Official product documentation on advancedenergy.com",
-              }));
-              fetch("http://127.0.0.1:8000/api/semantic/store", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  query: standardResult.userQuery,
-                  responseTimeMs: standardResult.responseTimeMs,
-                  sources: turnSources,
-                  answer: standardResult.accumulatedText,
-                }),
-              }).catch(() => {});
             }
             return;
           }

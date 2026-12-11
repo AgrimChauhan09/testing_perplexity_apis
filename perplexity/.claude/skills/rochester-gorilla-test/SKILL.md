@@ -15,6 +15,8 @@ answer and not the Agent API (MAX).
 | What | Where |
 |---|---|
 | 100-turn gorilla bank (18 datasheets × 5-6 turns) | `rochester/tests/eval/rochesterGorilla100.json` |
+| 29-turn extension (G19-G23) | `rochester/tests/eval/rochesterGorilla29new.json` |
+| TI-only 100-turn bank (G24-G43, 20 TI datasheets × 5 turns) | `rochester/tests/eval/rochesterGorillaTI100.json` |
 | Older hard bank (25 × 4) | `rochester/tests/eval/rochesterHard20.json` |
 | Runner (one child process per case, full thread) | `rochester/scripts/eval/runHard20.mjs --bank … --mode rag --out … --cases G01,G02` |
 | LLM judge (gpt-4.1, cached per turn) | `rochester/scripts/eval/judgeHard20.mjs --bank … --run <dir>` |

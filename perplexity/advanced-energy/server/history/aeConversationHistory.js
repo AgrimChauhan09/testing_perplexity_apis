@@ -1,6 +1,6 @@
 /**
  * Advanced Energy conversation-history request parsing and response shaping.
- * Storage lives in aeConversationStore.js; this module stays free of Chroma
+ * Storage lives in aeConversationStore.js; this module stays free of the store
  * so the date filter and the HTTP contract can be tested on their own.
  */
 import crypto from "node:crypto";

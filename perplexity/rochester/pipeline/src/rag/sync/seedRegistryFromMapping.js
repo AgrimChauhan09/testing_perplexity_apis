@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Bootstrap product_registry.json from existing testpack mapping (no Chroma writes).
+ * Bootstrap product_registry.json from existing testpack mapping (no index writes).
  * Marks rows as embedded so sync only picks up new sitemap IDs + reconcile rotation.
  */
 import fs from "node:fs/promises";
@@ -37,7 +37,7 @@ async function main() {
           productUrl: row.productUrl,
         },
         {
-          chromaCollection: profile.chromaCollection,
+          vectorCollection: profile.vectorCollection,
           documentId: row.documentId || (url ? urlHash(url) : null),
           embeddingStatus: EMBEDDING_STATUS.EMBEDDED,
           lastProcessedAt: row.syncedAt || new Date().toISOString(),

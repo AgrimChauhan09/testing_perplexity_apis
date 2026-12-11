@@ -136,7 +136,7 @@ export function buildCatalogChunkDocumentMeta(documentMeta, product = {}) {
 }
 
 /**
- * Required Chroma / debug fields on every chunk (Phase 1).
+ * Required index / debug fields on every chunk (Phase 1).
  */
 export function enrichChunkMetadata(chunk, products = [], documentMeta = {}) {
   const primary = products[0] || {};

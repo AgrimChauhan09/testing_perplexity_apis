@@ -67,7 +67,7 @@ async function select() {
   // Mapping rows + extraction method of each document, read per collection's cluster.
   const clients = {};
   const clientFor = (collection) => {
-    const target = /extra/.test(collection) ? "rochester_extra" : "rochester";
+    const target = "rochester"; // one collection on the AE serverless cluster
     if (!clients[target]) clients[target] = new z.ZillizClient(z.loadMilvusConfig(process.env, { target }));
     return clients[target];
   };
@@ -206,7 +206,7 @@ function mapping() {
   for (const [folder, e] of byFolder) {
     fs.writeFileSync(path.join(folder, "datasheet_mapping.json"), JSON.stringify({ mapping: e.rows }, null, 1));
     const name = path.basename(folder).replace(/^datasheets_batch/, "");
-    const target = /extra/.test(e.collection) ? " --target rochester_extra" : "";
+    const target = "";
     console.log(`[mapping] ${folder}: ${e.docs} docs, ${e.rows.length} product rows → ${e.collection}`);
     console.log(`  RE_BATCH=${name} node src/rag/v2/runPipelineV2.js --profiles batch --out output/rag_v2_${name} --boilerplate-keep-data`);
     console.log(`  node src/rag/v2/auditV2.js --out output/rag_v2_${name} --golden src/rag/v2/goldenChecks_none.json`);

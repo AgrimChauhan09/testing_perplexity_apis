@@ -57,7 +57,7 @@ const statePath = path.join(reDir, `patch_state_${collection}${shardN > 1 ? `_s$
 const state = fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, "utf8")) : {};
 const saveState = () => fs.writeFileSync(statePath, JSON.stringify(state, null, 1));
 
-const client = new ZillizClient(loadMilvusConfig(process.env, { target: /extra/.test(collection) ? "rochester_extra" : "rochester" }));
+const client = new ZillizClient(loadMilvusConfig(process.env, { target: "rochester" }));
 const embedder = dryRun ? null : createEmbedder(v2EmbedderEnv());
 const model = v2EmbeddingLabel();
 const norm = (t) => String(t || "").replace(/\s+/g, " ").trim();

@@ -35,7 +35,7 @@ export function registerRochesterRoutes(app, { adminAuthMiddleware, usageTurnMid
     }
   });
 
-  /** Rochester datasheet RAG — Postman / API testing (same Chroma DB + Xenova embeddings as ingest). */
+  /** Rochester datasheet RAG — Postman / API testing (same Milvus collection as the chat). */
   function rochesterClientSecretMiddleware(req, res, next) {
     try {
       const cfg = getClientConfig("rochester-electronics");

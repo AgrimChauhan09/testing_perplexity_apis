@@ -83,7 +83,7 @@ async function validateUrlHealth(urlStr) {
  * Cost: $0 (Validates link health only, no LLM API calls).
  * @param {Array} queryLogs - Global query log list
  * @param {Array} inMemoryQATurns - Memory fallback turns list
- * @param {object} sessionsCollection - ChromaDB sessions collection
+ * @param {object} sessionsCollection - ae_conversations collection (semantic-cache qa_turn rows)
  */
 export async function runCrawlerCycle(queryLogs = [], inMemoryQATurns = [], sessionsCollection = null) {
   if (crawlerState.status === "running") {
@@ -151,7 +151,7 @@ export async function runCrawlerCycle(queryLogs = [], inMemoryQATurns = [], sess
       }
     }
 
-    // 3. Update ChromaDB if sessionsCollection is connected
+    // 3. Update the stored qa_turn rows if the store is connected
     if (sessionsCollection && inMemoryQATurns.length > 0) {
       for (const turn of inMemoryQATurns) {
         if (turn.id && turn.query) {

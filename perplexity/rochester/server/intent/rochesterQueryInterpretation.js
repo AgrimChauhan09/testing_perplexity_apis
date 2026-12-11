@@ -3,7 +3,7 @@
  *
  * 1. **Perplexity Search API → Groq** — service/policy/support turns (lifecycle, broker
  *    sourcing, portal help) without attempting product PDF retrieval first.
- * 2. **Datasheet RAG (Chroma)** — part numbers, specs, parametric discovery, general
+ * 2. **Datasheet RAG (Milvus)** — part numbers, specs, parametric discovery, general
  *    theory, and part-documentation follow-ups (Perplexity only when RAG is weak).
  * 3. **Commerce crawler** — live stock, price, MOQ, allocation-style purchasing.
  *
@@ -24,7 +24,7 @@ import { isRochesterParametricEngineeringQuery } from "../prompts/rochesterPromp
 import { buildMergedParametricUserQuery } from "./rochesterQueryConstraints.js";
 import { sliceMessagesForActiveTopicWindow } from "../shared/conversationContext.js";
 import { pendingCommerceQuantityAwaitingMpn } from "../shared/conversationEntities.js";
-import { getRochesterLlmIntent } from "./rochesterIntentClassifier.js";
+import { getRochesterLlmIntent, isDeviceBehaviourMisreadAsPolicy } from "./rochesterIntentClassifier.js";
 import {
   collectRecommendedMpnsFromThread,
   isCompareClosestMatchesQuery,
@@ -142,6 +142,15 @@ export function routeFromLlmIntent(llm, q = "", topicHint = "", messages = []) {
     case "commerce":
       return { ...base, route: ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE, kind: "commercial" };
     case "policy":
+      if (isDeviceBehaviourMisreadAsPolicy(llm, q, topicHint)) {
+        return {
+          ...base,
+          reason: "llm_policy_device_behaviour",
+          route: ROCHESTER_QUERY_ROUTE.DATASHEET_RAG,
+          kind: "product",
+          evidenceNeed: classifyRochesterEvidenceNeed(q, topicHint, messages),
+        };
+      }
       return {
         ...base,
         route: ROCHESTER_QUERY_ROUTE.PERPLEXITY_GROUNDED,
@@ -341,7 +350,7 @@ function assistantTurnSummariesForSearch(messages = [], maxTurns = 2, perTurnCha
   return summaries.join(" ");
 }
 
-/** Perplexity query when Chroma/datasheet RAG did not return usable product evidence. */
+/** Perplexity query when the datasheet RAG did not return usable product evidence. */
 export function buildRochesterRagPerplexityFallbackQuery(
   userQuery = "",
   messages = [],

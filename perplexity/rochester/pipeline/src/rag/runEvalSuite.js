@@ -25,7 +25,7 @@ async function main() {
   const queries = JSON.parse(await fs.readFile(QUERIES_PATH, "utf8"));
   const report = {
     ranAt: new Date().toISOString(),
-    corpusNote: "7826 chunks / Chroma rochester_datasheets_poc — no re-ingest",
+    corpusNote: "7826 chunks / rochester_datasheets_poc — no re-ingest",
     queries: [],
   };
 

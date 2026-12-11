@@ -46,8 +46,8 @@ export const MILLER_CLIENT_CONFIG = {
     url: "https://millermmic.com/",
   },
   collection: "miller-mmic",
-  chromaSessions: "miller_sessions",
-  chromaQueryLogs: "miller_query_logs",
+  /** App data collections in Milvus: miller_users, miller_conversations, miller_query_telemetry, miller_usage_* … */
+  appDataPrefix: "miller",
   legacyCacheIds: false,
   clientSecret: "miller_demo_secret_2026",
   // Temporary hardcoded admin — replace with real auth later

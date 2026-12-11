@@ -747,6 +747,68 @@ export function orderablePackageNote(part = "", evidenceText = "") {
 }
 
 /**
+ * Feature differences between ordering variants, from a device-comparison / variant table in
+ * the evidence ("TLV62569DRL | - | 19D" vs "TLV62569PDRL | Power Good | 19E"). The writer
+ * described the power-good pin and its thresholds for a TLV62569DRLR, whose row has "-" and
+ * whose pin 6 is NC. The asked part's row is the longest table label the ordering code starts
+ * with; a column where that row is empty / "-" but sibling rows name a feature means the
+ * asked part lacks it. Returns a note naming the missing features and the variants that have
+ * them, or "".
+ */
+export function variantFeatureNote(part = "", evidenceText = "") {
+  const mpn = String(part || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "");
+  const stem = (mpn.match(/^[A-Z]{1,5}\d{2,6}/) || [])[0];
+  if (!stem || stem.length < 4) return "";
+  const EMPTY = /^(?:-|–|—|n\/?a|no|none|)$/i;
+  const missing = new Map();
+  let mine = "";
+  // One table = a run of consecutive "|" lines.
+  const blocks = String(evidenceText || "").split(/\n(?![^\n]*\|)/);
+  const FEATURE_TABLE_RE =
+    /\b(?:functions?|features?|options?|comparison|variants?|device\s+family|power[\s-]good|enable|output\s+type)\b/i;
+  for (let b = 0; b < blocks.length; b++) {
+    const block = blocks[b];
+    // Only a feature / comparison table: an orderable-status table ("Full | production")
+    // has the same shape and a column that is empty on some rows.
+    const header = (block.split("\n").find((l) => l.includes("|")) || "") + " " + String(blocks[b - 1] || "").slice(-200);
+    if (!FEATURE_TABLE_RE.test(header)) continue;
+    const rows = block
+      .split("\n")
+      .filter((l) => l.includes("|"))
+      .map((l) => l.split("|").map((c) => c.trim()))
+      .filter((c) => c.length >= 2 && c[0].toUpperCase().replace(/[^A-Z0-9-]/g, "").startsWith(stem));
+    if (rows.length < 2) continue;
+    const label = (c) => c[0].toUpperCase().replace(/\(\d\)$/, "").replace(/[^A-Z0-9-]/g, "");
+    const own = rows
+      .filter((c) => mpn.startsWith(label(c)) && label(c).length > stem.length)
+      .sort((a, b) => label(b).length - label(a).length)[0];
+    if (!own) continue;
+    const width = own.length;
+    for (let k = 1; k < width; k++) {
+      if (!EMPTY.test(own[k])) continue;
+      for (const c of rows) {
+        if (c === own || c.length !== width) continue;
+        const v = c[k];
+        // A feature name: words, not a number / marking code / package code.
+        if (EMPTY.test(v) || !/[a-z]{3,}/.test(v) || /\d/.test(v)) continue;
+        if (!missing.has(v)) missing.set(v, new Set());
+        missing.get(v).add(c[0]);
+      }
+    }
+    if (missing.size) {
+      mine = own[0];
+      break;
+    }
+  }
+  if (!missing.size) return "";
+  const lines = [...missing].map(
+    ([feature, owners]) =>
+      `"${feature}" is listed only for ${[...owners].join(", ")}; the ${mine} row shows "-" → ${part} does NOT have ${feature}. Do not describe that feature, its pin, thresholds or pull-up as available on ${part}; say it lacks it, give what that pin is on ${part} if the pin table says, and name the variants that have it.`
+  );
+  return `ASKED PART VARIANT (from the datasheet's device-comparison table): ${part} = ${mine}. ${lines.join(" ")}`;
+}
+
+/**
  * Grade / suffix siblings in the evidence: datasheets that cover several grades print
  * them as column groups ("PARAMETER | INA219A | INA219B") or row labels ("TMP117M |
  * 0°C to 70 °C"). Names the sibling labels that apply to the asked part and those that
@@ -812,3 +874,37 @@ export function flagMinAboveTyp(text = "") {
     .join("\n");
 }
 
+
+/**
+ * A recommended-operating table that lists a wide "IN voltage range" row AND a narrower
+ * "IN operating voltage range" row (chargers, protected inputs): the wide row is what the
+ * pin tolerates, the device only works inside the operating row. The writer kept taking
+ * the wide row ("12 V is within 4.35–26 V, so charging from 12 V is fine").
+ */
+export function operatingRangeNote(part, evidenceText = "") {
+  const text = String(evidenceText || "");
+  const ROW = /\|\s*([A-Za-z][\w+\-/ ]{0,24}?)\s+(operating\s+)?(?:supply\s+|input\s+)?voltage(?:\s+range)?\s*\|[^[\n]{0,120}?\[Min\s+(-?[\d.]+),\s*(?:Typ\s+[^,\]]+,\s*)?Max\s+([\d.]+)\s*V\]/gi;
+  const rows = [...text.matchAll(ROW)].map((m) => ({
+    name: m[1].trim().replace(/\s+/g, " "),
+    operating: Boolean(m[2]),
+    min: Number(m[3]),
+    max: Number(m[4]),
+  }));
+  const notes = [];
+  const seen = new Set();
+  for (const op of rows.filter((r) => r.operating)) {
+    const wide = rows.find(
+      (r) => !r.operating && r.name.toLowerCase() === op.name.toLowerCase() && r.max > op.max
+    );
+    const key = `${op.name}|${op.max}`;
+    if (!wide || seen.has(key)) continue;
+    seen.add(key);
+    notes.push(
+      `OPERATING RANGE${part ? ` (${part})` : ""}: ${op.name} operating voltage range ${op.min}–${op.max} V. ` +
+        `The wider "${op.name} voltage range" row (${wide.min}–${wide.max} V) is only what the pin tolerates: ` +
+        `the device works (charges, regulates, converts) only inside ${op.min}–${op.max} V; between ${op.max} V and ${wide.max} V ` +
+        `it does not operate normally (input protection acts) but is not damaged. Judge "can I run it at X V" against ${op.min}–${op.max} V.`
+    );
+  }
+  return notes.join("\n");
+}

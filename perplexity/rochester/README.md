@@ -9,8 +9,8 @@ through `server/index.js` (registered in `perplexity/server/companies.js`: `hand
 `registerRoutes`, `prepareMarketRows`) and the client registry entry in `server/config/rochesterClientConfig.js`.
 The other companies (`advanced-energy/`, `miller/`, `sei/`, `littelfuse/`) are laid out the same way.
 
-Shared platform infrastructure (users, sessions, plans, usage / cost tracking, Chroma
-connection, the `/api/datasheet/view` PDF route) stays in `perplexity/server/`.
+Shared platform infrastructure (users, sessions, plans, usage / cost tracking, app-data
+Milvus collections, the `/api/datasheet/view` PDF route) stays in `perplexity/server/`.
 
 ## Layout
 
@@ -26,7 +26,7 @@ rochester/
 │   ├── intent/             turn understanding: intent classifier, constraints, product memory, follow-ups
 │   ├── catalog/            live rocelec.com catalogue (Salesforce Commerce API), part index, crawlers
 │   ├── commerce/           stock / price / quote intent and presentation
-│   ├── rag/                datasheet RAG (Milvus default, Chroma legacy), parametric RAG, part finder, site index
+│   ├── rag/                datasheet RAG (Milvus), parametric RAG, part finder, site index
 │   ├── answer/             deterministic answers, validation, datasheet links, presentation
 │   ├── core/               orchestrator, pipeline debug logging (ROCHESTER_PIPELINE_DEBUG=1)
 │   ├── routes/             HTTP routes (admin index, datasheet-RAG API, market-pricing row)
@@ -44,7 +44,6 @@ rochester/
 `ROCHESTER_RETRIEVAL_MODE` (or `rochester_retrieval_mode` from the widget):
 
 - `milvus_rag` (default): Zilliz / Milvus v2 hybrid (bge dense + BM25), MPN-filtered.
-- `datasheet_rag`: legacy Chroma hybrid retrieval.
 
 The OpenSearch vectorless mode was removed.
 

@@ -6,14 +6,14 @@ Commerce API → product registry → PDF → chunk → embed → **`testpack_da
 
 `output/rag/sync/product_registry.json` stores per-SKU state:
 
-`productId`, `productName`, `manufacturer`, `series`, `datasheetUrl`, `datasheetHash`, `lastSeenAt`, `lastProcessedAt`, `embeddingStatus`, `chromaCollection`, `documentId`, …
+`productId`, `productName`, `manufacturer`, `series`, `datasheetUrl`, `datasheetHash`, `lastSeenAt`, `lastProcessedAt`, `embeddingStatus`, `vectorCollection`, `documentId`, …
 
 ## Duplicate protection
 
 - Skip when `embeddingStatus=embedded` and `datasheetUrl` + on-disk PDF **SHA-256** unchanged.
 - New sitemap IDs only → full pipeline.
 - Existing SKUs: rotating reconcile batch (`ROCHESTER_SYNC_RECONCILE_SIZE`, default 200) refreshes commerce metadata and detects datasheet changes without re-scanning 200k+ every hour.
-- On datasheet change: delete Chroma chunks for old/new `documentId`, re-download, re-chunk, upsert.
+- On datasheet change: delete indexed chunks for old/new `documentId`, re-download, re-chunk, upsert.
 
 ## Manual run
 
@@ -57,7 +57,7 @@ node src/rag/sync/runIncrementalSync.js --dry-run --sitemap-limit 50
 
 ## Env
 
-Same Chroma + embedding vars as `npm run rag:ingest:testpack`. Optional:
+Same vector-index + embedding vars as `npm run rag:ingest:testpack`. Optional:
 
 - `ROCHESTER_SYNC_SITEMAP_LIMIT` — cap IDs per run (dev)
 - `ROCHESTER_SYNC_RECONCILE_SIZE` — existing SKU update checks per run

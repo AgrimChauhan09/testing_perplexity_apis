@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { registerAppDataPrefix } from "./milvusDocStore.js";
 import { ROCHESTER_CLIENT_CONFIG } from "../rochester/server/config/rochesterClientConfig.js";
 import { AE_CLIENT_CONFIG } from "../advanced-energy/server/config/aeClientConfig.js";
 import { MILLER_CLIENT_CONFIG } from "../miller/server/config/millerClientConfig.js";
@@ -7,7 +8,7 @@ import { LITTELFUSE_CLIENT_CONFIG } from "../littelfuse/server/config/lfClientCo
 
 export const DEFAULT_CLIENT_ID = "advanced-energy";
 
-/** Friendly HTML slugs → canonical MongoDB / Chroma client id */
+/** Friendly HTML slugs → canonical client id */
 export const CLIENT_ID_ALIASES = {
   littelfuse: "litt_0259c6c4",
   littlefuse: "litt_0259c6c4",
@@ -19,7 +20,7 @@ export function resolveCanonicalClientId(clientId) {
   return CLIENT_ID_ALIASES[id] || id;
 }
 
-/** Clients with live semantic cache (Chroma qa_turn + normalization). Datasheet-RAG clients excluded. */
+/** Clients with live semantic cache (qa_turn rows + normalization). Datasheet-RAG clients excluded. */
 export const SEMANTIC_CACHE_CLIENT_IDS = new Set();
 /** Cosine distance 0.12 ≈ 88% similarity for pure vector hits (see cacheNormalization.js). */
 export const SEMANTIC_CACHE_MAX_DISTANCE = 0.12;
@@ -92,6 +93,17 @@ export const CLIENTS = {
   litt_0259c6c4: LITTELFUSE_CLIENT_CONFIG,
 };
 
+// Each company's app-data collections (users / conversations / query telemetry / usage) are
+// named by its appDataPrefix; usage rows are keyed by the usage app key, so both map to it.
+for (const [id, config] of Object.entries(CLIENTS)) {
+  if (!config?.appDataPrefix) continue;
+  registerAppDataPrefix([id, config.clientId, id.includes("rochester") ? "rochester" : ""], config.appDataPrefix);
+}
+for (const [alias, id] of Object.entries(CLIENT_ID_ALIASES)) {
+  if (CLIENTS[id]?.appDataPrefix) registerAppDataPrefix([alias], CLIENTS[id].appDataPrefix);
+}
+
+
 /** Env var names per company client (credentials live in .env, not in code). */
 const ENV_COMPANY_CREDENTIAL_KEYS = {
   litt_0259c6c4: {
@@ -120,28 +132,6 @@ export function getSeparateAdminCredentials(clientId) {
   const password = env.adminPassword ?? config.adminPassword;
   if (!email || !password) return null;
   return { clientId: config.clientId, email, password: String(password) };
-}
-
-/** Chroma Cloud connection for a client with its own database (CHROMA_*_<SUFFIX> in .env). */
-export function getClientChromaOptions(clientId) {
-  let config;
-  try {
-    config = getClientConfig(clientId);
-  } catch {
-    return null;
-  }
-  const suffix = config.chromaEnvSuffix;
-  if (!suffix) return null;
-  const apiKey = process.env[`CHROMA_API_KEY_${suffix}`];
-  if (!apiKey) return null;
-  return {
-    host: process.env[`CHROMA_HOST_${suffix}`] || "api.trychroma.com",
-    apiKey,
-    tenant: process.env[`CHROMA_TENANT_${suffix}`] || undefined,
-    database: process.env[`CHROMA_DATABASE_${suffix}`] || undefined,
-    queryLogsCollection: config.chromaQueryLogs || `${config.clientId}_query_logs`,
-    sessionsCollection: config.chromaSessions || `${config.clientId}_sessions`,
-  };
 }
 
 /** Admin + widget secret for a company client, read from process.env. */
@@ -266,8 +256,6 @@ export function buildGenericClientConfig({ clientId, company, domain }) {
       url: siteUrl,
     },
     collection: slug,
-    chromaSessions: `${slug}_sessions`,
-    chromaQueryLogs: `${slug}_query_logs`,
     legacyCacheIds: false,
   };
 }

@@ -1,12 +1,12 @@
 /**
- * Per-request Rochester retrieval mode: milvus_rag (production, Zilliz v2) or
- * datasheet_rag (legacy Chroma).
+ * Per-request Rochester retrieval mode: milvus_rag (datasheet RAG on Zilliz v2) or web
+ * (Standard tier). Older client values ("datasheet_rag", "vector", "hybrid") mean the
+ * datasheet RAG, which is Milvus.
  * Request body wins over ROCHESTER_RETRIEVAL_MODE env when set from the UI.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
 
-export const ROCHESTER_RETRIEVAL_VECTOR = "datasheet_rag";
 /** Standard tier: no datasheet RAG — web search (Serper) + LLM only. */
 export const ROCHESTER_RETRIEVAL_WEB = "web";
 
@@ -29,25 +29,14 @@ export const ROCHESTER_RETRIEVAL_MILVUS = "milvus_rag";
 export function normalizeRochesterRetrievalMode(mode) {
   const m = String(mode ?? "").trim().toLowerCase();
   if (!m) return "";
-  if (m === "milvus" || m === "milvus_rag" || m === "zilliz") return ROCHESTER_RETRIEVAL_MILVUS;
-  if (
-    m === "vector" ||
-    m === "vectordb" ||
-    m === "chroma" ||
-    m === "datasheet_rag" ||
-    m === "datasheet" ||
-    m === "hybrid"
-  ) {
-    return ROCHESTER_RETRIEVAL_VECTOR;
+  if (["milvus", "milvus_rag", "zilliz", "vector", "vectordb", "datasheet_rag", "datasheet", "hybrid"].includes(m)) {
+    return ROCHESTER_RETRIEVAL_MILVUS;
   }
   return "";
 }
 
 function envRochesterRetrievalMode() {
-  const mode = String(process.env.ROCHESTER_RETRIEVAL_MODE || "").trim().toLowerCase();
-  if (mode === "milvus_rag" || mode === "milvus" || mode === "zilliz") return ROCHESTER_RETRIEVAL_MILVUS;
-  if (mode === "datasheet_rag" || mode === "chroma") return ROCHESTER_RETRIEVAL_VECTOR;
-  // Production default: Milvus / Zilliz v2.
+  // Datasheet RAG is always Milvus / Zilliz v2.
   return ROCHESTER_RETRIEVAL_MILVUS;
 }
 

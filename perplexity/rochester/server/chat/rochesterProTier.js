@@ -1,8 +1,8 @@
 import { filterOfficialCitations, getClientConfig, resolveSystemPrompt } from "../../../server/clientConfig.js";
 
 const ROCHESTER_DOMAINS = ["rocelec.com"];
+import { buildRochesterMaxPrompt } from "../prompts/rochesterMaxPrompt.js";
 import {
-  buildAgentResearchRules,
   buildFollowUpInstruction,
   buildGroundedSynthesisRules,
 } from "../prompts/rochesterPromptRules.js";
@@ -502,10 +502,13 @@ const ANSWER_REVIEW_PROMPT =
   "Review your answer above against the numbered results and the question, then fix it. Check each point:\n" +
   "1. Coverage: split the question into every item it asks (each parameter, each condition, each sub-question, yes/no parts, calculations). Every item must be answered; add any that is missing, from the results.\n" +
   "2. Full rows: for every value you quote from a table, give every limit that row states (min, typ, max) with its condition (supply, temperature, load). Call a Typ-only value typical. If the row has a separate over-temperature limit, give it too.\n" +
-  "3. Right row: the value must come from the asked part's own grade, suffix, rank and package row (see any ASKED PART GRADE / PACKAGE line), and from the row whose conditions match the question. Replace any value taken from another grade, package or condition.\n" +
-  "4. Calculations: recompute every formula from the datasheet values (check each substitution, arithmetic, units and µ/m/k prefixes). A result from a typ input is typical; a worst case uses the guaranteed limit.\n" +
-  "5. Limits and premises: for \"is it OK / within range / can I\" questions, compare the user's value with every limit in the results that applies to that pin or quantity (absolute maximum, recommended operating range, common-mode or input range, full-scale range); the strictest one decides. A register range, ADC full scale or nominal rating does not allow a voltage above the absolute maximum. If the question's premise is wrong, say so first.\n" +
-  "6. Do not add values that are not in the results, and do not remove correct content.\n" +
+  "3. Right row: the value must come from the asked part's own grade, suffix, rank and package row (see any ASKED PART GRADE / PACKAGE line), and from the row whose conditions match the question. Replace any value taken from another grade, package or condition. The row's parameter must be the asked quantity and its unit must match: a row of another parameter with the same condition text (a conversion-rate row \"CR1 = 0, CR0 = 1 → 1 Hz\" next to \"Average quiescent current, CR1 = 0, CR0 = 1 → 3.2 µA\") is not a value for it.\n" +
+  "4. Calculations: recompute every formula from the datasheet values (check each substitution, arithmetic, units and µ/m/k prefixes). A result from a typ input is typical; a worst case uses the guaranteed limit. A part's temperature rise from its own dissipation uses RθJA (junction-to-ambient) unless the question gives the board or case temperature. For a register value, rebuild it bit by bit from each field's bit positions and the chosen setting, then convert to hex.\n" +
+  "5. Limits and premises: for \"is it OK / within range / can I\" questions, compare the user's value with every limit in the results that applies to that pin or quantity (absolute maximum, recommended operating range, common-mode or input range, full-scale range); the strictest one decides. When a table gives a wider \"voltage range\" row and a narrower \"operating voltage range\" row for the same pin, the device only works (charges, regulates, converts) inside the operating row; the wider row only means the pin tolerates that voltage, and protection (OVP / UVLO) acts outside it. A register range, ADC full scale or nominal rating does not allow a voltage above the absolute maximum. If the question's premise is wrong, say so first.\n" +
+  "6. Abs max is not an operating allowance: a value above the recommended operating maximum but below the absolute maximum is outside the operating range - the answer is No / not recommended, never \"acceptable\".\n" +
+  "7. Choosing a component value against a limit: \"must never exceed X\" is met only when the MAX column of the chosen row or result is at or below X; \"must deliver X without limiting / tripping\" only when the MIN column is at or above X. Check the chosen value against that column before answering. Use the datasheet's own equation, selection table or worked example; never invent an equation or scale one worked example linearly.\n" +
+  "8. A family / device comparison table describes only the devices it lists: never give the asked part a feature (output type, threshold, option) taken from another device's row. A pin exists only if the asked part's pin-function table or description names it; a label in a block diagram or application figure is not a pin. If the question assumes a pin or feature the results do not show, say the datasheet does not list it for this part.\n" +
+  "9. Do not add values that are not in the results, and do not remove correct content.\n" +
   "If nothing needs to change, reply with exactly: OK\n" +
   "Otherwise reply with the full corrected answer only (same format and source numbers), no notes about the review.";
 
@@ -803,15 +806,16 @@ export function groundedPromptForClient(clientConfig, { agent = false } = {}) {
   if (!clientConfig) clientConfig = getClientConfig("rochester-electronics");
   const companyName = clientName(clientConfig);
   const domain = clientConfig.domains?.[0] || "the official website";
+  // Max (Agent API) browses for itself: its own prompt, not the RAG prompt built around
+  // EXTRACTED_PRODUCT_DATA (rochesterMaxPrompt.js explains why).
+  if (agent) return buildRochesterMaxPrompt({ companyName, domain });
   const catalog = usesRochesterCatalog(clientConfig);
-  const rules = agent
-    ? buildAgentResearchRules({ companyName, domain, catalog })
-    : buildGroundedSynthesisRules({
-        companyName,
-        domain,
-        catalog,
-        clientId: clientConfig.clientId,
-      });
+  const rules = buildGroundedSynthesisRules({
+    companyName,
+    domain,
+    catalog,
+    clientId: clientConfig.clientId,
+  });
   return resolveSystemPrompt(clientConfig) + rules;
 }
 
@@ -1033,6 +1037,21 @@ export function datasheetQuestionShapeRules(question = "") {
   }
   if (/\bat\s*[-−]?\d+\s*°\s*C\b/i.test(q)) {
     rules.push("For each value asked at that temperature, quote only a row printed at that temperature; when the table prints it only at another temperature (e.g. TJ = 25 °C), give it with its own temperature and say the asked temperature is not specified.");
+  }
+  if (/\befficien\w*|\bη\b/i.test(q) && /\b(?:hot|die|junction|dissipat\w*|loss(?:es)?|heat|temperature)\b/i.test(q)) {
+    rules.push("Converter loss from an efficiency: Ploss = Pout × (1/η − 1) with Pout = VOUT × IOUT (it is not VIN × IOUT × (1 − η)); then TJ = TA + Ploss × RθJA of the asked package. Sanity-check the result: a TJ far above the abs-max means a wrong formula, not a real result.");
+  }
+  if (/\btoleran\w*|\baccuracy\b|\bbudget\b|\bwindow\b|±\s?\d/i.test(q)) {
+    rules.push("A min / max pair around a nominal is a ± band of HALF the spread: 0.588 / 0.6 / 0.612 V is ±2 %, not 4 %. Worst-case output tolerance = reference ± band combined with the divider-ratio error (two ±1 % resistors move the ratio about ±1 % to ±2 %); give the resulting min and max output values.");
+  }
+  if (/\bguarantee\w*\b[^.?]{0,60}\b(?:start|turn[\s-]?on|trip|switch|reach|latch|wake)\w*|\b(?:start|turn[\s-]?on)\w*\b[^.?]{0,40}\bguarantee\w*/i.test(q)) {
+    rules.push("To GUARANTEE a threshold is reached (start-up, turn-on, trip), design for the threshold's MAX value and the current's MAX (e.g. R ≤ (VIN(min) − VSTART(max)) / ISTART(max)); the MIN threshold only gives the best case. To guarantee it is NOT reached, use the MIN threshold.");
+  }
+  if (/\b(?:h[\s-]?bridge|bridge|motor|half[\s-]?bridge)\b/i.test(q) && /\b(?:power|dissipat\w*|burn|hot|die|junction|temperature|loss)\b/i.test(q)) {
+    rules.push("An H-bridge conducts through one high-side AND one low-side FET in series: conduction loss = I² × (RDS(on),HS + RDS(on),LS), taking each value from its own row (high-side row and low-side row); do not label one FET's row as the combined value.");
+  }
+  if (/\b(?:ok(?:ay)?|fine|acceptable|safe|allowed|within|alright|good enough)\b/i.test(q) && /\d(?:\.\d+)?\s*(?:k?V|m?A|°\s?C|kHz|MHz)\b/i.test(q)) {
+    rules.push("Judge the user's value against the RECOMMENDED OPERATING range of the asked variant: above its max (or below its min) is NOT OK even when it is at or below the absolute-maximum rating - abs-max is a damage limit, not an operating allowance. Say \"No\" / \"not recommended\" in that case and give both ranges.");
   }
   return rules.length ? `\n\nAlso for this question:\n- ${rules.join("\n- ")}` : "";
 }
@@ -2839,7 +2858,7 @@ export async function streamProTierAnswer({
     }
     }
   } catch (err) {
-    // A Chroma/network failure is weak retrieval evidence, not a user-facing
+    // A vector store / network failure is weak retrieval evidence, not a user-facing
     // answer error. Let Perplexity supply evidence before the common Groq
     // synthesis step instead of ending the SSE stream here.
     const canRecoverWithPerplexity =
@@ -3426,9 +3445,14 @@ export async function streamProTierAnswer({
   let packageNote = "";
   if (isRochester && topicHint) {
     try {
-      const { orderablePackageNote, gradeSiblingNote } = await import("../rag/rochesterTableConditions.js");
+      const { orderablePackageNote, gradeSiblingNote, variantFeatureNote, operatingRangeNote } = await import("../rag/rochesterTableConditions.js");
       const evidenceText = evidence.map((r) => r?.snippet || r?.content || r?.text || "").join("\n");
-      packageNote = [orderablePackageNote(topicHint, evidenceText), gradeSiblingNote(topicHint, evidenceText)]
+      packageNote = [
+        orderablePackageNote(topicHint, evidenceText),
+        gradeSiblingNote(topicHint, evidenceText),
+        variantFeatureNote(topicHint, evidenceText),
+        operatingRangeNote(topicHint, evidenceText),
+      ]
         .filter(Boolean)
         .join("\n");
       // The catalogue maker vs the publisher of the datasheet the answer will quote.

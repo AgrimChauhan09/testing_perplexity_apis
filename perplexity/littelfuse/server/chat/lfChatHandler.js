@@ -552,22 +552,6 @@ export async function handleLittelfuseChat({ req, res, requestPayload, clientCon
                   answer: standardResult.accumulatedText,
                 }),
               }).catch(() => {});
-            } else if (standardResult?.userQuery) {
-              const turnSources = (standardResult.cites || []).map((url) => ({
-                title: url.split("/").pop()?.replace(/[-_]/g, " ") || "Littelfuse",
-                url,
-                snippet: "Official product documentation on littelfuse.com",
-              }));
-              fetch("http://127.0.0.1:8000/api/semantic/store", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  query: standardResult.userQuery,
-                  responseTimeMs: standardResult.responseTimeMs,
-                  sources: turnSources,
-                  answer: standardResult.accumulatedText,
-                }),
-              }).catch(() => {});
             }
             return;
           }

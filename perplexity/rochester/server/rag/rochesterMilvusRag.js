@@ -2,7 +2,7 @@
  * Rochester datasheet retrieval from the Milvus / Zilliz v2 collection
  * (ROCHESTER_RETRIEVAL_MODE=milvus_rag, or the widget's "RAG Milvus" picker).
  *
- * Returns the SAME pack shape as the Chroma path
+ * Returns the pack shape the rest of the RAG code expects
  * ({ query, requestedPart, results: hits[] }) so everything downstream —
  * ragHitsToSearchResults, the validator, MPN relationship / PIN LOOKUP notes,
  * datasheet links — works unchanged.
@@ -35,7 +35,7 @@ function milvusModule() {
   return modPromise;
 }
 
-/** Milvus row → hit object (same fields the Chroma vector path produces). */
+/** Milvus row → hit object (chunkId, text, page, section, datasheet, documentId, metadata). */
 export function milvusRowToHit(r) {
   const leafSection = String(r.section || r.section_path || "").trim();
   return {
@@ -565,7 +565,20 @@ const RATING_ASKS = [
   // ("Cable Ground (ISOCOM) ........±75V", MAX3158): a dot leader ending in a rated value.
   { ask: /absolute[\s-]*max|abs\.?\s*max|stress rating/i, tokens: ["........"], value: /\.{6,}\s*[-+±]?\(?[-+±]?\d[\d.]*\s*(?:k?V|m?A|°C|m?W)\b/ },
   { ask: /thermal resistance|θ\s?J[AC]|theta|R\s?th|junction[\s-]to[\s-](?:ambient|case)/i, tokens: ["Thermal Resistance", "THERMAL RESISTANCE", "Thermal resistance", "thermal resistance"], value: /°C\/W|K\/W|C\/W/ },
+  // A junction-temperature calculation needs the package's θJA even when the question only
+  // says "how hot does the die get" (DRV8871: the writer took 48 °C/W from a worked example
+  // for another board because the Thermal Information table was not retrieved).
+  { ask: /\b(?:die|junction)\s+temp|\bhow\s+hot\b|\bT\s?J\b|self[\s-]?heat|temperature\s+rise/i, tokens: ["Thermal Information", "THERMAL INFORMATION", "Thermal information", "RθJA", "Junction-to-ambient", "junction-to-ambient"], value: /°C\/W|K\/W|C\/W/ },
   { ask: /\buvlo\b|under[\s-]?voltage lock/i, tokens: ["UVLO", "Undervoltage", "undervoltage", "UNDERVOLTAGE"], value: /\d\s*m?V\b/ },
+  // "Lowest input at which it still regulates": the dropout / 100 %-duty-cycle section
+  // carries the formula (VIN(MIN) = VOUT + IOUT × (RDS(on) + RL)); the UVLO row alone made
+  // the writer call the UVLO threshold the regulation limit.
+  { ask: /dropout|head[\s-]?room|lowest\s+input|minimum\s+input|min(?:imum)?\s+vin|still\s+regulat|stays?\s+in\s+regulation|100\s?%\s*duty|battery\s+(?:sags?|droops?)/i, tokens: ["100% Duty", "100% duty", "100% Mode", "100% mode", "Dropout", "dropout", "DROPOUT"], value: /V(?:IN|OUT|\b)/ },
+  // "pin 5", "pin 6": the pin-function table says what the pin is on this package / variant.
+  // "where's the interrupt pin", "which pin is …", "pinout": the pin table says whether this
+  // package has that pin at all (a block-diagram label is not a pin).
+  { ask: /\b(?:where(?:'s|\s+is|\s+are)\b[^?]{0,40}\bpins?\b|which\s+pins?\b|pin\s*(?:out|number|location|assignment)s?\b)/i, tokens: ["Pin Functions", "PIN FUNCTIONS", "Pin Configuration", "PIN CONFIGURATION", "Pin Descriptions", "PIN DESCRIPTIONS"], value: /\|/ },
+  { ask: /\bpins?\s*#?\s*\d{1,2}\b/i, tokens: ["Pin Functions", "PIN FUNCTIONS", "Pin Configuration", "PIN CONFIGURATION", "Pin Descriptions", "PIN DESCRIPTIONS"], value: /\|/ },
   { ask: /brown[\s-]?out|\bbod\b/i, tokens: ["Brownout", "brownout", "Brown-out", "brown-out", "BOD"], value: /\d\s*V\b/ },
 ];
 
@@ -599,7 +612,7 @@ async function ratingChunks(question, documentIds, results) {
       taken++;
     }
   }
-  return out.slice(0, 4);
+  return out.slice(0, 6);
 }
 
 /**
@@ -701,6 +714,49 @@ async function formulaConstantChunks(results, documentIds) {
       seen.add(hit.chunk_id);
       out.push(hit);
     }
+  }
+  return out;
+}
+
+// "The following equations calculate …", "is calculated with Equation 3", "using the equation below".
+const EQUATION_REF_RE = /\b(?:following|these|below)\s+equations?\b|\bequations?\s+(?:below|calculates?|gives?|shows?)\b|\b(?:calculated|given|set|determined)\s+(?:by|with|using)\s+(?:the\s+)?(?:following|equation)\b/i;
+// "Table 1", "Table 7-3" referenced in prose; its caption reads "Table 1. Common RILIM …".
+const TABLE_REF_RE = /\bTable\s+(\d{1,2}(?:-\d{1,2})?)\b/g;
+
+/**
+ * A retrieved chunk often only points at the numbers: "the following equations calculate the
+ * threshold" (the equation is in the next chunk) or "see Table 1" (the selection table is a
+ * separate chunk). The TPS2561-Q1 RILIM answer invented its own formula because neither was in
+ * the evidence. Fetch, from the same verified datasheets, the chunk after an equation reference
+ * and the chunk whose caption is a referenced table.
+ */
+async function referencedChunks(results, documentIds) {
+  const docs = new Set(documentIds.slice(0, 3));
+  const head = results.slice(0, 10).filter((r) => docs.has(r.document_id));
+  if (!head.length) return [];
+  const seen = new Set(results.map((r) => r.chunk_id));
+  const have = new Set(results.map((r) => `${r.document_id}#${r.chunk_index}`));
+  const all = results.map((r) => String(r.text || "")).join("\n");
+  const pairs = [];
+  for (const r of head) {
+    if (!EQUATION_REF_RE.test(String(r.text || "")) || !Number.isInteger(r.chunk_index)) continue;
+    if (!have.has(`${r.document_id}#${r.chunk_index + 1}`)) pairs.push({ documentId: r.document_id, chunkIndex: r.chunk_index + 1 });
+  }
+  const tables = new Set();
+  for (const r of head) for (const m of String(r.text || "").matchAll(TABLE_REF_RE)) tables.add(m[1]);
+  const captionRe = (n) => new RegExp(String.raw`(?:^|\n)\s*Table\s+${n.replace("-", "\\-")}\.\s+\S`);
+  const wantTables = [...tables].filter((n) => !captionRe(n).test(all)).slice(0, 2);
+  const { loadChunksByIndexMilvus, findChunksWithTokenMilvus } = await milvusModule();
+  const out = [];
+  const add = (row) => {
+    if (!row?.chunk_id || seen.has(row.chunk_id) || out.length >= 3) return;
+    seen.add(row.chunk_id);
+    out.push(row);
+  };
+  if (pairs.length && loadChunksByIndexMilvus) for (const row of await loadChunksByIndexMilvus(pairs.slice(0, 3)).catch(() => [])) add(row);
+  for (const n of wantTables) {
+    const found = await findChunksWithTokenMilvus(`Table ${n}`, [...docs], { limit: 30 }).catch(() => []);
+    add(found.find((row) => captionRe(n).test(String(row.text || ""))));
   }
   return out;
 }
@@ -890,6 +946,21 @@ export async function searchDatasheetRagMilvus(query, topK = 5, options = {}) {
       results = [...results.slice(0, 4), ...documented, ...results.slice(4)];
     }
   }
+  let referencedAdded = 0;
+  if (scopedBy && verified.ids.length && results.length && process.env.ROCHESTER_REFERENCED_CHUNKS !== "0") {
+    const extra = await referencedChunks(results, verified.ids).catch((err) => {
+      console.warn("[Rochester RAG] referenced chunks failed:", err?.message || err);
+      return [];
+    });
+    if (extra.length) {
+      referencedAdded = extra.length;
+      const documented = extra.map((r) => {
+        const parts = [r.document_parts].flat().join(",").split(",").map((s) => s.trim()).filter(Boolean);
+        return { ...r, verified_for: requestedPart, document_parts: [...new Set([...parts, requestedPart])].join(", ") };
+      });
+      results = [...results.slice(0, 4), ...documented, ...results.slice(4)];
+    }
+  }
   let constantAdded = 0;
   if (scopedBy && verified.ids.length && results.length && process.env.ROCHESTER_FORMULA_CONSTANTS !== "0") {
     const extra = await formulaConstantChunks(results, verified.ids).catch((err) => {
@@ -909,7 +980,7 @@ export async function searchDatasheetRagMilvus(query, topK = 5, options = {}) {
   results = conditioned.rows;
   console.info(
     "[Rochester RAG] milvus retrieve",
-    JSON.stringify({ query: q.slice(0, 160), topK, mpn: mpnKey, mpnFiltered, scopedBy, hits: results.length, headAdded, idAdded, aspectAdded, ratingAdded, pinAdded, constantAdded, tableConditions: conditioned.labelled, ms: Date.now() - t0 })
+    JSON.stringify({ query: q.slice(0, 160), topK, mpn: mpnKey, mpnFiltered, scopedBy, hits: results.length, headAdded, idAdded, aspectAdded, ratingAdded, pinAdded, referencedAdded, constantAdded, tableConditions: conditioned.labelled, ms: Date.now() - t0 })
   );
   return {
     query: q,
@@ -971,7 +1042,7 @@ export async function milvusRetrieveFormatted(query, options = {}) {
   return { query, results: results.map(milvusRowToHit), route: "milvus_rag" };
 }
 
-/** Whole-datasheet pass hooks backed by Milvus (instead of Chroma). */
+/** Whole-datasheet pass hooks backed by Milvus. */
 export async function milvusDocumentStoreHooks() {
   const { loadDocumentRowsMilvus, findDocumentIdsByMpnMilvus } = await milvusModule();
   return {

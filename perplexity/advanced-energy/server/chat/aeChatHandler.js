@@ -515,17 +515,21 @@ export async function handleAdvancedEnergyChat({ req, res, requestPayload, clien
               keywordSearch: aeRagOnly ? null : resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
             });
 
-            if (standardResult?.userQuery) {
+            if (standardResult?.userQuery && standardResult.accumulatedText?.trim().length > 10) {
+              const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
               const turnSources = (standardResult.cites || []).map((url) => ({
                 title: url.split("/").pop()?.replace(/[-_]/g, " ") || "Advanced Energy",
                 url,
                 snippet: "Official product documentation on advancedenergy.com",
               }));
-              fetch("http://127.0.0.1:8000/api/semantic/store", {
+              fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
+                  ...telemetryIdentity,
                   query: standardResult.userQuery,
+                  fromCache: false,
+                  similarityScore: 0,
                   responseTimeMs: standardResult.responseTimeMs,
                   sources: turnSources,
                   answer: standardResult.accumulatedText,

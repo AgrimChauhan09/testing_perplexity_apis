@@ -2,9 +2,9 @@
  * Minimal Zilliz Cloud / Milvus REST v2 client (no native gRPC dependency).
  *
  * Credentials (perplexity/.env, loaded by ../loadEnv.js):
- *   Public_Endpoint  https://in03-….cloud.zilliz.com   (or MILVUS_URI)
- *   Token            API key / user:password            (or MILVUS_TOKEN)
- *   Cluster_ID, Region_ID are informational only.
+ *   Public_Endpoint_Adavanced_Energy  https://in03-1df450c6908d64e….zilliz.com  (the ONE serverless cluster for every manufacturer)
+ *   Token_Adavanced_Energy            API key
+ *   Collections: rochester_datasheet_chunks_extra_v2, ae_datasheet_chunks_v2, miller_/sei_/littelfuse_datasheets_chunks.
  */
 import "../loadEnv.js";
 

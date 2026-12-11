@@ -1,10 +1,9 @@
 /**
- * Rochester REI datasheet RAG — Chroma Cloud + Xenova embeddings.
+ * Rochester REI datasheet RAG — Milvus (Zilliz v2) datasheet chunks.
  * Groq synthesis uses the same Rochester prompts as streamProTierAnswer (buildProSynthesisPayload).
  */
 
-import { ChromaClient } from "chromadb";
-import { getClientChromaOptions, getClientConfig } from "../../../server/clientConfig.js";
+import { getClientConfig } from "../../../server/clientConfig.js";
 import {
   dedupeSearchResultsByUrl,
   interpretRochesterQueryRoute,
@@ -51,28 +50,9 @@ import {
   ragTopK,
 } from "./rochesterRagSynthesis.js";
 import { buildSpecRichSnippet } from "../../pipeline/src/rag/retrieval/specEnrichment.js";
-import { extractManufacturerHint } from "../commerce/rochesterCommerceIntent.js";
-import { mergeConversationConstraints } from "../intent/rochesterQueryConstraints.js";
-import { resolveComparisonPairFromThread } from "../shared/conversationEntities.js";
 import { rochesterPdfScope, rochesterSpecTablePart } from "./rochesterPdfScope.js";
 import { formatRochesterSpecComparison } from "./rochesterSpecComparison.js";
 
-const RAG_ORCHESTRATOR_URL = new URL(
-  "../../pipeline/src/rag/ragOrchestrator.js",
-  import.meta.url
-).href;
-const RAG_HYBRID_URL = new URL(
-  "../../pipeline/src/rag/hybridRetrieve.js",
-  import.meta.url
-).href;
-const RAG_PROFILES_URL = new URL(
-  "../../pipeline/src/rag/manufacturerProfiles.js",
-  import.meta.url
-).href;
-const RAG_DOCUMENT_LOADER_URL = new URL(
-  "../../pipeline/src/rag/retrieval/documentStoreLoader.js",
-  import.meta.url
-).href;
 const RAG_DOCUMENT_SCOPE_URL = new URL(
   "../../pipeline/src/rag/retrieval/documentScopedSearch.js",
   import.meta.url
@@ -87,27 +67,17 @@ async function withPartDocumentEvidence(out, query, topK, options = {}) {
   const requestedPart = out?.requestedPart || options.requestedPart || "";
   if (!requestedPart || options.comparisonParts?.length || out?.comparisonParts?.length >= 2) return out;
   try {
-    const [
-      { ensurePartDocumentEvidence },
-      { listDatasheetRagProfiles, profileChunksPath },
-      { loadDocumentRowsFromStores, findDocumentIdsMentioningInStores },
-    ] = await Promise.all([import(RAG_DOCUMENT_SCOPE_URL), import(RAG_PROFILES_URL), import(RAG_DOCUMENT_LOADER_URL)]);
-    const profiles = listDatasheetRagProfiles();
-    // Milvus mode: the whole-datasheet pass reads the SAME store (no v1 chunks.jsonl / Chroma).
-    const milvus = out?.retrievalBackend === "milvus";
-    const milvusHooks = milvus ? await (await import("./rochesterMilvusRag.js")).milvusDocumentStoreHooks() : null;
-    const chunksPaths = milvus ? [] : profiles.map((p) => profileChunksPath(p));
+    const { ensurePartDocumentEvidence } = await import(RAG_DOCUMENT_SCOPE_URL);
+    // The whole-datasheet pass reads the same Milvus collection as the retrieval.
+    const milvusHooks = await (await import("./rochesterMilvusRag.js")).milvusDocumentStoreHooks();
     const ensured = await ensurePartDocumentEvidence({
       hits: out.results || [],
       query,
       requestedPart,
-      chunksPaths,
+      chunksPaths: [],
       docTopK: Math.min(4, Math.max(2, Math.ceil(topK / 2))),
-      // No chunks.jsonl on the deployed server → read the document from Chroma.
-      loadRows: milvusHooks ? milvusHooks.loadRows : (ids) => loadDocumentRowsFromStores(ids, profiles),
-      findDocumentsMentioning: milvusHooks
-        ? milvusHooks.findDocumentsMentioning
-        : (token) => findDocumentIdsMentioningInStores(token, profiles),
+      loadRows: milvusHooks.loadRows,
+      findDocumentsMentioning: milvusHooks.findDocumentsMentioning,
     });
     if (ensured.documentScoped.triggered) {
       console.info(
@@ -151,83 +121,6 @@ async function withPartDocumentEvidence(out, query, topK, options = {}) {
     console.warn("[Rochester RAG] whole-datasheet pass skipped:", err?.message || err);
     return out;
   }
-}
-
-/** Reuse the server Transformers.js pipeline (Xenova/all-MiniLM-L6-v2) — same runtime as BGE reranker. */
-async function createPerplexityRagEmbedder() {
-  const { getEmbedding } = await import("./rochesterEmbedding.js");
-  const model = process.env.RAG_EMBEDDING_MODEL || "Xenova/all-MiniLM-L6-v2";
-  // One top-level RAG turn can invoke discovery, targeted evidence retrieval,
-  // and comparison retrieval. Reuse identical query vectors within that turn
-  // instead of repeatedly running MiniLM for the same expanded query.
-  const queryVectors = new Map();
-  const embedQuery = (text) => {
-    const key = String(text || "").trim() || "empty query";
-    if (!queryVectors.has(key)) queryVectors.set(key, getEmbedding(key));
-    return queryVectors.get(key);
-  };
-  return {
-    provider: "perplexity-server",
-    model,
-    dimension: 384,
-    embedQuery,
-    embedDocuments: async (texts) => {
-      const vectors = [];
-      for (const t of texts) {
-        vectors.push(await embedQuery(t));
-      }
-      return vectors;
-    },
-  };
-}
-
-const DEFAULT_COLLECTION =
-  process.env.RAG_CHROMA_COLLECTION || "rochester_datasheets_poc";
-
-let ragCollection = null;
-let ragClient = null;
-
-/** Chroma v3 needs an embeddingFunction; queries still use queryEmbeddings + getEmbedding. */
-const rochesterDatasheetRagEmbeddingFunction = {
-  generate: async (texts) => {
-    const { getEmbedding } = await import("./rochesterEmbedding.js");
-    const results = [];
-    for (const txt of texts) {
-      results.push(await getEmbedding(txt));
-    }
-    return results;
-  },
-};
-
-async function getDatasheetRagCollection() {
-  if (ragCollection) return ragCollection;
-
-  const opts = getClientChromaOptions("rochester-electronics");
-  if (!opts?.apiKey) {
-    throw new Error(
-      "Rochester Chroma not configured. Set CHROMA_API_KEY_ROCHESTER, CHROMA_TENANT_ROCHESTER, CHROMA_DATABASE_ROCHESTER in perplexity/.env"
-    );
-  }
-
-  ragClient = new ChromaClient({
-    host: opts.host,
-    ssl: true,
-    port: 443,
-    headers: {
-      Authorization: `Bearer ${opts.apiKey}`,
-      "x-chroma-token": opts.apiKey,
-    },
-    ...(opts.tenant ? { tenant: opts.tenant } : {}),
-    ...(opts.database ? { database: opts.database } : {}),
-  });
-
-  ragCollection = await ragClient.getOrCreateCollection({
-    name: DEFAULT_COLLECTION,
-    metadata: { source: "rochester-datasheet-rag-poc" },
-    embeddingFunction: rochesterDatasheetRagEmbeddingFunction,
-  });
-
-  return ragCollection;
 }
 
 function hitFromRow(id, text, metadata, distance) {
@@ -409,16 +302,15 @@ function verifiedDatasheetForPart(part, { catalogUrl = "", ragHits = [], extraUr
 async function enrichCatalogEntryForProductList(entry, { maxSnip, logRetrieval = false }) {
   const { part, row, catalogSnippet, pageUrl, datasheetUrl: dsFromCatalog } = entry;
   const specQ = `${part} supply voltage V recommended operating conditions absolute maximum ratings temperature package access time MHz ns`;
+  // One listed part's spec lookup failing must only cost that part's snippet.
   const pack = await (async () => {
-    const embedder = await createPerplexityRagEmbedder();
-    const { hybridRetrieveFormatted } = await import(RAG_HYBRID_URL);
-    const hybrid = await hybridRetrieveFormatted(specQ, {
-      topK: 8,
-      embedder,
-      requestedPart: part,
-    });
-    return { hits: hybrid.results, retrievalBackend: "hybrid_chroma_bge" };
-  })();
+    const { searchDatasheetRagMilvus } = await import("./rochesterMilvusRag.js");
+    const out = await searchDatasheetRagMilvus(specQ, 8, { requestedPart: part });
+    return { hits: out?.results || [], retrievalBackend: "milvus" };
+  })().catch((err) => {
+    console.warn("[Rochester product list] spec lookup failed for", part, err?.message || err);
+    return { hits: [], retrievalBackend: "none" };
+  });
   if (logRetrieval) {
     console.info(
       "[Rochester retrieval] " +
@@ -574,83 +466,8 @@ function isFamilyDesignationToken(token = "") {
 async function searchDatasheetRagCore(query, topK = 5, options = {}) {
   const q = String(query || "").trim();
   if (!q) throw new Error("query is required");
-
-  const { effectiveRochesterRetrievalMode } = await import("./rochesterRetrievalModeContext.js");
-  if (effectiveRochesterRetrievalMode(options) === "milvus_rag") {
-    const { searchDatasheetRagMilvus } = await import("./rochesterMilvusRag.js");
-    return searchDatasheetRagMilvus(query, topK, options);
-  }
-
-  console.info(
-    "[Rochester RAG] vector retrieve",
-    JSON.stringify({ query: q.slice(0, 160), topK })
-  );
-
-  const { orchestratedRetrieve } = await import(RAG_ORCHESTRATOR_URL);
-  const { filterProfilesByManufacturerHint, listDatasheetRagProfiles } = await import(
-    RAG_PROFILES_URL
-  );
-  const embedder = await createPerplexityRagEmbedder();
-  const messages = options.messages || [];
-  const constraints = mergeConversationConstraints(messages, q);
-  const conversationState =
-    options.conversationState ||
-    (messages.length ? buildRochesterConversationState(messages, q) : null);
-  const hint = options.manufacturerHint || extractManufacturerHint(q);
-  const profiles = filterProfilesByManufacturerHint(listDatasheetRagProfiles(), hint);
-  const comparison = resolveComparisonPairFromThread(messages, q);
-
-  const { logProcessMemory } = await import("../../../server/memoryDiagnostics.js");
-  logProcessMemory("RAG query start", { q: q.slice(0, 80), profiles: profiles.map((p) => p.id).join(",") });
-  const pack = await orchestratedRetrieve(q, {
-    topK: Math.min(Math.max(1, topK), 20),
-    embedder,
-    profiles,
-    constraints,
-    messages,
-    conversationState,
-    hasConversationState: messages.length > 0,
-    manufacturerFilter: conversationState?.manufacturerFilter || null,
-    manufacturerHint: hint,
-    comparisonParts: comparison.needsClarification ? null : comparison.pair,
-    forceRag: Boolean(options.forceRag),
-    requestedPart: options.requestedPart || constraints.namedPart || undefined,
-    debug: Boolean(options.debug || process.env.RAG_RETRIEVAL_DEBUG === "1"),
-  });
-  logProcessMemory("RAG query end", {
-    hits: pack.results?.length || 0,
-    rerankMode: pack.rerank?.mode || pack.results?.[0]?.rerankerMode || "",
-  });
-
-  const hits = pack.results.map((h) => ({
-    chunkId: h.chunkId,
-    text: h.text,
-    similarity: h.hybridScore ?? h.similarity,
-    distance: h.distance,
-    product: h.product,
-    series: h.series,
-    section: h.section,
-    page: h.page,
-    datasheet: h.datasheet,
-    documentId: h.documentId,
-    metadata: h.metadata,
-  }));
-
-  return {
-    query: q,
-    topK: hits.length,
-    route: pack.route,
-    intent: pack.productionIntent?.intent || pack.route,
-    productionIntent: pack.productionIntent || null,
-    requestedPart: pack.requestedPart,
-    comparisonParts: pack.comparisonParts || null,
-    extractedRequirements: pack.extractedRequirements || null,
-    numericClock: pack.numericClock,
-    ragProfiles: pack.profiles || profiles.map((p) => p.id),
-    debugReport: pack.debugReport,
-    scopeValidation: pack.scopeValidation || pack.debugReport?.validation || null,
-    results: hits,
-  };
+  const { searchDatasheetRagMilvus } = await import("./rochesterMilvusRag.js");
+  return searchDatasheetRagMilvus(query, topK, options);
 }
 
 function synthesisLlmConfig(env = process.env) {

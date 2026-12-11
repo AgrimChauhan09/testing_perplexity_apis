@@ -37,7 +37,7 @@ export const AE_CLIENT_CONFIG = {
     url: "https://www.advancedenergy.com/",
   },
   collection: "advanced-energy",
-  chromaSessions: "ae_sessions",
-  chromaQueryLogs: "ae_query_logs",
+  /** App data collections in Milvus: ae_users, ae_conversations, ae_query_telemetry, ae_usage_* … */
+  appDataPrefix: "ae",
   legacyCacheIds: true,
 };

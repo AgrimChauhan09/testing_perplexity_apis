@@ -1,7 +1,7 @@
 /**
  * Typed Milvus schema for datasheet chunks (v2).
  *
- * vs the Chroma metadata (everything flattened to strings):
+ * vs the old v1 metadata (everything flattened to strings):
  *  - page / page_end / chunk_index / token_count are Int32 → range filters, ordering,
  *    neighbour-chunk expansion (chunk_index ± 1)
  *  - mpns / chunk_mpns are Array<VarChar> of NORMALISED part keys → exact

@@ -46,8 +46,8 @@ export const SEI_CLIENT_CONFIG = {
     url: "https://www.seielect.com/",
   },
   collection: "sei-electronics",
-  chromaSessions: "sei_sessions",
-  chromaQueryLogs: "sei_query_logs",
+  /** App data collections in Milvus: sei_users, sei_conversations, sei_query_telemetry, sei_usage_* … */
+  appDataPrefix: "sei",
   legacyCacheIds: false,
   clientSecret: "sei_demo_secret_2026",
   // Temporary hardcoded admin — replace with real auth later

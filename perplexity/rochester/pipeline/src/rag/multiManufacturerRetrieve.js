@@ -16,7 +16,7 @@ import {
   resolveManufacturerProfile,
 } from "./manufacturerProfiles.js";
 
-// Chroma collection setup is stable for the lifetime of the API process.  By
+// Vector collection setup is stable for the lifetime of the API process.  By
 // retaining the initialized store we avoid an extra remote getCollection call
 // for every chat turn.  A failed initialization is never cached.
 const storeByCollection = new Map();
@@ -25,14 +25,14 @@ async function getProfileStore(profile, options = {}) {
   if (options.storesByProfileId?.[profile.id]) {
     return options.storesByProfileId[profile.id];
   }
-  const key = `${process.env.RAG_VECTOR_BACKEND || "auto"}:${profile.chromaCollection}`;
+  const key = `${process.env.RAG_VECTOR_BACKEND || "auto"}:${profile.vectorCollection}`;
   if (process.env.RAG_STORE_CACHE_DISABLED === "1") {
-    return createVectorStore({ ...process.env, RAG_CHROMA_COLLECTION: profile.chromaCollection });
+    return createVectorStore({ ...process.env, RAG_VECTOR_COLLECTION: profile.vectorCollection });
   }
   if (!storeByCollection.has(key)) {
     const pending = createVectorStore({
       ...process.env,
-      RAG_CHROMA_COLLECTION: profile.chromaCollection,
+      RAG_VECTOR_COLLECTION: profile.vectorCollection,
     }).catch((error) => {
       storeByCollection.delete(key);
       throw error;
@@ -93,7 +93,7 @@ async function enrichMergedHits(results, requestedPart) {
 
 /**
  * Run hybrid retrieval across one or more manufacturer profiles; merge by score.
- * BGE runs once on the merged pool (not once per Chroma collection).
+ * BGE runs once on the merged pool (not once per vector collection).
  */
 export async function multiManufacturerRetrieveFormatted(query, options = {}) {
   const profiles = options.profiles || listDatasheetRagProfiles(process.env);

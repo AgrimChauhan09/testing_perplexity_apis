@@ -31,7 +31,6 @@ const { getClientConfig } = await import("../../server/clientConfig.js");
 console.log("=== ENV ===");
 console.log("ROCHESTER_RETRIEVAL_MODE", process.env.ROCHESTER_RETRIEVAL_MODE);
 console.log("RAG_PARAMETRIC_PROFILES", process.env.RAG_PARAMETRIC_PROFILES);
-console.log("CHROMA_DATABASE_ROCHESTER", process.env.CHROMA_DATABASE_ROCHESTER);
 console.log("STM32 from mapping", lookupTestpackPartByDocumentId("en.DM00284211"));
 
 const structured = extractStructuredRequirements(userQuery);
@@ -40,7 +39,7 @@ console.log("\n=== structured requirements ===", structured);
 const profiles = listParametricDiscoveryProfiles();
 console.log(
   "\n=== parametric profiles ===",
-  profiles.map((p) => `${p.id}:${p.chromaCollection}`)
+  profiles.map((p) => `${p.id}:${p.vectorCollection}`)
 );
 
 const { getEmbedding } = await import("../server/rag/rochesterEmbedding.js");

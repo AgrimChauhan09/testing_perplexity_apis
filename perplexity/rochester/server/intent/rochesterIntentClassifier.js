@@ -204,6 +204,27 @@ export function isPartListingFieldQuestion(intent, userQuery = "") {
   return PART_LISTING_FIELD_RE.test(q) && !LISTING_POLICY_RE.test(q);
 }
 
+// How the device behaves electrically (sleep / wake / current / thresholds / timing …).
+const DEVICE_BEHAVIOUR_RE =
+  /\b(?:sleep\w*|wake\w*|standby|shut\s?down|quiescent|supply\s+current|current|voltage|draws?|threshold|pins?|frequency|timing|delay|propagation|rise|fall|duty|pwm|thermal|junction|dissipat\w*|resistor|capacitor|inductor|gain|offset|noise|bandwidth|slew|hysteresis|uvlo|lockout|soft[\s-]?start|enable|clamp|register|output|input|logic\s+(?:high|low)|coast|brake|decay|bridge|fet|mosfet|rds\(?on\)?)\b/i;
+// Rochester services / policies: these keep the policy route even with a part named.
+const ROCHESTER_POLICY_WORD_RE =
+  /\b(?:ship\w*|deliver\w*|lead[\s-]?times?|warrant\w*|returns?|rma|certificat\w*|c\s?of\s?c|traceab\w*|counterfeit|authori[sz]ed|quality\s+(?:system|policy|standard)|payment|invoice|terms|account|order\w*|stock|price|pricing|quote|eccn|hts|rohs|reach\b|export|tariff|lifecycle|obsolete|eol|last[\s-]time[\s-]buy|policy|policies|rocelec|rochester)\b/i;
+
+/**
+ * The classifier sometimes labels a datasheet question about a named part "policy"
+ * ("could the chip fall asleep between pulses, how fast does it wake, what does it draw
+ * asleep?" → site search → an unrelated Rochester PDF). With a part in play, device-behaviour
+ * wording and no Rochester service / policy word, the datasheet answers it.
+ */
+export function isDeviceBehaviourMisreadAsPolicy(llm, q = "", topicHint = "") {
+  if (!llm || llm.intent !== "policy") return false;
+  const part = String(llm.part || topicHint || "").trim();
+  if (!part) return false;
+  const text = String(q || "");
+  return DEVICE_BEHAVIOUR_RE.test(text) && !ROCHESTER_POLICY_WORD_RE.test(text);
+}
+
 export function requiresSiteInfo(intent, userQuery = "") {
   if (!intent?.needsSiteInfo) return false;
   if (intent.intent === "commerce" || intent.intent === "parametric") return SITE_INFO_CUES.test(String(userQuery || ""));
@@ -300,6 +321,9 @@ export async function classifyRochesterTurnWithLlm({ userQuery, messages = [], c
     // said "ECCN not specified" while the part's catalogue record lists EAR99.
     if (isPartListingFieldQuestion(parsed, q)) {
       parsed = { ...parsed, intent: "part_technical", needsSiteInfo: false, siteQuery: "", listingFieldOverride: true };
+    }
+    if (isDeviceBehaviourMisreadAsPolicy(parsed, q)) {
+      parsed = { ...parsed, intent: "part_technical", needsSiteInfo: false, siteQuery: "", deviceBehaviourOverride: true };
     }
     // Plain stock / price / quantity checks never need the website search.
     if (parsed.needsSiteInfo && !requiresSiteInfo(parsed, q)) {

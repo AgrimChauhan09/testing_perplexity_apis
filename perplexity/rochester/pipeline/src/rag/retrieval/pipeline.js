@@ -87,7 +87,7 @@ export async function runRetrievalPipeline(query, options = {}) {
   const useBm25 = cfg.bm25Enabled && corpusAvailable;
   if (cfg.bm25Enabled && chunksPath && !corpusAvailable) {
     console.info(
-      `[RAG] BM25/spec corpus unavailable at ${chunksPath} — using Chroma vector retrieval only.`
+      `[RAG] BM25/spec corpus unavailable at ${chunksPath} — using vector retrieval only.`
     );
   }
 

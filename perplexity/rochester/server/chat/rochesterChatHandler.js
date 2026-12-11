@@ -24,14 +24,11 @@ import {
 } from "../shared/llmProviderConfig.js";
 import { isRochesterPipelineDebug, logRochesterPipeline, summarizeUiMessages } from "../core/rochesterPipelineDebug.js";
 import {
-  collectPartEvidence,
   fetchPerplexitySearchResults,
-  formatEvidenceForAgent,
   groundedPromptForClient,
   streamProTierAnswer,
 } from "./rochesterProTier.js";
 import { fetchRochesterCommerceSearchResults } from "../catalog/rochesterCatalog.js";
-import { resolveGroundedSearchQuery } from "../shared/conversationContext.js";
 import { rankSearchResultsForQuery } from "../shared/groundedAnswerFinalize.js";
 import { fetchSerperSearchResults } from "../shared/serperSearch.js";
 import { fetchTavilySearchResults } from "../shared/tavilySearch.js";
@@ -102,6 +99,22 @@ function withRochesterPrompt(payload, clientConfig, options = {}) {
   }
   if (payload.instructions) payload.instructions = prompt;
   return payload;
+}
+
+/**
+ * Max answers from rocelec.com and its own knowledge; datasheets are for the RAG tiers only.
+ * The shared agent input ends "answer it as a full Deep Search report using only official
+ * Rochester Electronics documentation": a follow-up gets a focused answer instead.
+ */
+export function rochesterSiteOnly(payload, clientConfig) {
+  if (typeof payload.input === "string") {
+    payload.input = payload.input.replace(
+      /answer it as a full Deep Search report using only official (.+?) documentation\.$/m,
+      "answer only that question."
+    );
+  }
+  const tool = (payload.tools || []).find((t) => t?.type === "web_search");
+  if (tool?.filters) tool.filters.search_domain_filter = [...(clientConfig.domains || [])];
 }
 
 /** Agent API citations: verified documents first, then crawled pages that rank for the question. */
@@ -191,7 +204,8 @@ export async function handleRochesterChat({ req, res, requestPayload, clientConf
   }
 
   const selectedPdf = requestPayload.datasheet ?? requestPayload.datasheetUrl;
-  if (rochesterPdfScope(userQuery, selectedPdf) || rochesterSpecTablePart(userQuery)) {
+  // Datasheet-table / selected-PDF lookups read the RAG store; Max never uses the datasheets.
+  if (searchMode !== "agent" && (rochesterPdfScope(userQuery, selectedPdf) || rochesterSpecTablePart(userQuery))) {
     try {
       const { answerDatasheetRagWithGroq } = await import("../rag/rochesterDatasheetRag.js");
       const result = await answerDatasheetRagWithGroq(userQuery, 8, { datasheet: selectedPdf });
@@ -327,30 +341,13 @@ export async function handleRochesterChat({ req, res, requestPayload, clientConf
     return;
   }
 
-  // ── Max: Perplexity Agent API with verified part evidence ─────────────────
+  // ── Max: Perplexity Agent API, rocelec.com + model knowledge ─────────────────
   const agentKey = cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || cleanHeaderValue(apiKey);
   if (!agentKey) return writeError(res, stopHeartbeat, { error: "Deep research requires PERPLEXITY_API_KEY in .env." });
   const upstreamPayload = withRochesterPrompt(buildAgentPayload(requestPayload, clientConfig), clientConfig, { agent: true });
-  let agentEvidence = [];
-  const { searchQuery, topicHint } = resolveGroundedSearchQuery(messages, { advancedEnergy: false });
-  if (topicHint) {
-    // Verified-URL hints are optional: a slow lookup must not hold the answer (AGENT_EVIDENCE_MS).
-    const evidenceStart = Date.now();
-    const evidenceMs = Math.max(1000, Number(process.env.AGENT_EVIDENCE_MS) || 8000);
-    let evidenceTimer;
-    agentEvidence = await Promise.race([
-      collectPartEvidence({ query: searchQuery, clientConfig, keywordSearch: catalogKeywordSearch(clientConfig) }).catch(() => []),
-      new Promise((resolve) => {
-        evidenceTimer = setTimeout(() => resolve([]), evidenceMs);
-      }),
-    ]).finally(() => clearTimeout(evidenceTimer));
-    console.info(
-      "[Agent timing] evidence " +
-        JSON.stringify({ clientId: clientConfig.clientId, ms: Date.now() - evidenceStart, rows: agentEvidence.length, capMs: evidenceMs })
-    );
-    const block = formatEvidenceForAgent(agentEvidence, clientConfig.defaultSource?.title || clientConfig.clientId);
-    if (block) upstreamPayload.input = `${upstreamPayload.input}\n${block}`;
-  }
+  // No datasheet evidence for Max: it answers from rocelec.com and its own knowledge.
+  const agentEvidence = [];
+  rochesterSiteOnly(upstreamPayload, clientConfig);
 
   let pRes;
   const upstreamStart = Date.now();

@@ -1,6 +1,6 @@
 /**
- * Reads Advanced Energy chat threads from the platform ae_sessions collection.
- * server/index.js binds that collection after Chroma connects; this module does
+ * Reads Advanced Energy chat threads from the platform ae_conversations collection.
+ * server/index.js binds that collection after the app data store connects; this module does
  * not open a second client.
  */
 import { getUserByEmail, getUserById, publicUserFields } from "../../../server/userStore.js";

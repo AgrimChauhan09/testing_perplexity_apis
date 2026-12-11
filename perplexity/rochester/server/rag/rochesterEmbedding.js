@@ -1,5 +1,5 @@
 /**
- * Rochester query embeddings (MiniLM, 384-d) for the Chroma datasheet RAG and the
+ * Rochester query embeddings (MiniLM, 384-d) for parametric discovery and the
  * site index. The Transformers.js pipeline is cached in transformersShared.js, so the
  * main server and this module share ONE model instance.
  */
