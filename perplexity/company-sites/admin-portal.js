@@ -1,6 +1,6 @@
 /**
  * Company-site admin portal (Miller / SEI).
- * Same telemetry dashboard as Advanced Energy, scoped to this client's Chroma collection.
+ * Same telemetry dashboard as Advanced Energy, scoped to this client's own query-telemetry collection.
  *
  * Required window.COMPANY_ADMIN:
  *   { clientId, brand, email, password, tokenKey }
@@ -10,6 +10,14 @@
   if (!ADMIN.clientId || !ADMIN.brand) return;
 
   const TOKEN_KEY = ADMIN.tokenKey || `${ADMIN.clientId}_admin_token`;
+  // LLM usage & cost dashboard ships next to this file (company-sites/usage-dashboard.js).
+  const USAGE_SCRIPT_URL = (() => {
+    try {
+      return new URL("usage-dashboard.js", document.currentScript && document.currentScript.src ? document.currentScript.src : location.href).href;
+    } catch {
+      return "usage-dashboard.js";
+    }
+  })();
   const AWS_ORIGIN = "https://d2u9tmjlemhxqx.cloudfront.net";
 
   function apiOrigin() {
@@ -153,7 +161,54 @@ body.ae-admin-open{overflow:hidden}
     filter: "all",
     detail: null,
     inspectLoading: false,
+    view: "telemetry", // "telemetry" | "usage"
   };
+
+  // The usage dashboard keeps its own state, so its host node survives portal re-renders.
+  const usageHost = document.createElement("div");
+  let usageDash = null;
+  let usageScript = null;
+
+  function loadUsageScript() {
+    if (window.UsageDashboard) return Promise.resolve();
+    if (!usageScript) {
+      usageScript = new Promise((resolve, reject) => {
+        const el = document.createElement("script");
+        el.src = USAGE_SCRIPT_URL;
+        el.onload = () => resolve();
+        el.onerror = () => {
+          usageScript = null;
+          reject(new Error("Could not load the usage dashboard"));
+        };
+        document.head.appendChild(el);
+      });
+    }
+    return usageScript;
+  }
+
+  async function showUsage() {
+    state.view = "usage";
+    render();
+    try {
+      await loadUsageScript();
+      if (!usageDash && state.token && state.view === "usage") {
+        usageDash = window.UsageDashboard.mount(usageHost, {
+          apiOrigin: apiOrigin(),
+          token: state.token,
+          brand: ADMIN.brand,
+          onUnauthorized: () => logout(),
+        });
+      }
+    } catch (err) {
+      state.error = err.message;
+      render();
+    }
+  }
+
+  function destroyUsage() {
+    if (usageDash) usageDash.destroy();
+    usageDash = null;
+  }
 
   function openAdmin() {
     root.hidden = false;
@@ -170,6 +225,8 @@ body.ae-admin-open{overflow:hidden}
   function logout() {
     state.token = "";
     localStorage.removeItem(TOKEN_KEY);
+    destroyUsage();
+    state.view = "telemetry";
     state.stats = null;
     state.queries = [];
     render();
@@ -390,14 +447,14 @@ body.ae-admin-open{overflow:hidden}
           <div class="ae-modal-body">
             <div class="ae-detail-group"><label>User Query</label><div class="ae-detail-box">${escapeHtml(d.query)}</div></div>
             <div class="ae-detail-grid">
-              <div><label>Source Pipeline</label><div class="ae-detail-val">${d.fromCache ? "ChromaDB Cloud Semantic Cache" : "Live Perplexity API"}</div></div>
+              <div><label>Source Pipeline</label><div class="ae-detail-val">${d.fromCache ? "Semantic Cache (Milvus)" : "Live Perplexity API"}</div></div>
               <div><label>Similarity Score</label><div class="ae-detail-val">${d.fromCache ? `${((d.similarityScore || 0) * 100).toFixed(2)}%` : "N/A (Fresh Generation)"}</div></div>
               <div><label>Total Response Time</label><div class="ae-detail-val">${((d.responseTimeMs || 0) / 1000).toFixed(2)}s</div></div>
               <div><label>Query Repeat Count</label><div class="ae-detail-val">${d.repeatCount || 1} times</div></div>
             </div>
             ${
               state.inspectLoading && !d.answer
-                ? `<div class="ae-detail-group"><label>Cached / Generated Answer Preview</label><div class="ae-detail-box ae-detail-answer-box" style="color:#94a3b8;font-style:italic">Fetching full context &amp; answer from ChromaDB...</div></div>`
+                ? `<div class="ae-detail-group"><label>Cached / Generated Answer Preview</label><div class="ae-detail-box ae-detail-answer-box" style="color:#94a3b8;font-style:italic">Fetching full context &amp; answer...</div></div>`
                 : ""
             }
             ${
@@ -431,7 +488,7 @@ body.ae-admin-open{overflow:hidden}
             <div class="ae-admin-brand-icon">${ICON.sparkles}</div>
             <div>
               <h1 class="ae-admin-portal-title">${escapeHtml(ADMIN.brand)} Admin Portal</h1>
-              <p class="ae-admin-portal-subtitle">Query Telemetry &amp; Cache Analytics</p>
+              <p class="ae-admin-portal-subtitle">${state.view === "usage" ? "LLM Usage, Tokens &amp; Cost" : "Query Telemetry &amp; Cache Analytics"}</p>
             </div>
           </div>
           <div class="ae-admin-topbar-right">
@@ -439,12 +496,14 @@ body.ae-admin-open{overflow:hidden}
               <span class="${state.loading ? "ae-spin" : ""}">${ICON.refresh}</span>
               <span>${state.loading ? "Refreshing..." : "Refresh"}</span>
             </button>
+            <button type="button" class="ae-admin-btn-nav" data-admin="view">${state.view === "usage" ? "Query Telemetry" : "Usage &amp; Cost"}</button>
             <button type="button" class="ae-admin-btn-nav" data-admin="back">← Back to AI Search</button>
             <button type="button" class="ae-admin-btn-logout" data-admin="logout">Logout</button>
           </div>
         </header>
         ${state.error ? `<div class="ae-admin-error-box">${escapeHtml(state.error)}</div>` : ""}
-        <main class="ae-admin-main-container">
+        ${state.view === "usage" ? `<main class="ae-admin-main-container" data-usage-slot></main>` : ""}
+        <main class="ae-admin-main-container"${state.view === "usage" ? " hidden" : ""}>
           ${renderStats()}
           <section class="ae-admin-table-section">
             <div class="ae-admin-table-header">
@@ -474,6 +533,8 @@ body.ae-admin-open{overflow:hidden}
 
   function render() {
     root.innerHTML = state.token ? renderPortal() : renderLogin();
+    const slot = root.querySelector("[data-usage-slot]");
+    if (slot) slot.appendChild(usageHost);
   }
 
   root.addEventListener("submit", (event) => {
@@ -496,9 +557,18 @@ body.ae-admin-open{overflow:hidden}
       logout();
       return;
     }
+    const viewBtn = event.target.closest("[data-admin='view']");
+    if (viewBtn) {
+      if (state.view === "usage") {
+        state.view = "telemetry";
+        render();
+      } else showUsage();
+      return;
+    }
     const refresh = event.target.closest("[data-admin='refresh']");
     if (refresh) {
-      fetchData();
+      if (state.view === "usage" && usageDash) usageDash.refresh();
+      else fetchData();
       return;
     }
     const filterBtn = event.target.closest("[data-filter]");
@@ -539,7 +609,7 @@ body.ae-admin-open{overflow:hidden}
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !root.hidden) {
+    if (event.key === "Escape" && !root.hidden && !document.querySelector(".ud-overlay")) {
       if (state.detail) {
         state.detail = null;
         render();

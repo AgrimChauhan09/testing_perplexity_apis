@@ -1,37 +1,43 @@
-import { isWeakAeUrl } from "./aeSearchConfig.js";
+import { isWeakRootUrl } from "./searchConfig.js";
 import { splitEmbeddedRelatedQuestions } from "./answerRelatedQuestions.js";
 import { extractPartCandidates, normalizePartKey, partPrefixKey } from "./partNumbers.js";
 import { naturalizeAssistantVoice } from "./assistantVoice.js";
-import { pruneHollowDatasheetSections } from "./rochesterAnswerValidate.js";
+import { pruneHollowDatasheetSections } from "./common/answerHelpers.js";
 import { flattenRochesterResearchHeadings } from "./answerSanitizer.js";
 import {
   isDirectDatasheetPdfUrl,
   isRochesterProductPageUrl,
-  normalizeRochesterDatasheetUrl,
   sanitizeCitationUrl,
   datasheetUrlMatchesPart,
   catalogDatasheetUrlFromSnippet,
   refineDatasheetUrlForPart,
-} from "./rochesterDatasheetUrl.js";
+} from "./common/answerHelpers.js";
 import { lookupTestpackDatasheetUrl } from "./testpackDatasheetRegistry.js";
 import {
   applyVerifiedDatasheetsMarkdown,
+  consolidateDatasheetMarkdown,
   datasheetPartsForTurn,
   shouldAttachRochesterDatasheet,
   stripDatasheetSections,
-} from "./rochesterDatasheetLinkInject.js";
+} from "./common/answerHelpers.js";
 import { buildParametricDatasheetSourcesMarkdown } from "./parametricPresentation.js";
 import { rewriteMarkdownDatasheetLinksForBrowser } from "./datasheetViewRoute.js";
 import {
+  appendDatasheetSectionLinks,
+  buildDatasheetSectionLinks,
+  collectVerifiedDatasheetUrls,
+  enforceVerifiedDatasheetLinks,
+} from "./common/answerHelpers.js";
+import { pickBestDatasheetUrl } from "./common/answerHelpers.js";
+import {
   formatCommerceNumberRuns,
-  formatPriceTiersInline,
   formatPriceTiersMarkdownTable,
   parsePublishedPriceTiers,
   transformInlinePriceTierContent,
-} from "./rochesterPricingPresentation.js";
+} from "./common/answerHelpers.js";
 
 /** Remove model-written Official sources (often broken after client URL stripping). */
-export function stripOfficialSourcesSection(text = "") {
+function stripOfficialSourcesSection(text = "") {
   let out = String(text);
   const tail = /(?=\n#{0,3}\s*Related questions\b|\s*$)/i;
   out = out.replace(new RegExp(`\\n#{1,3}\\s*Official sources[\\s\\S]*?${tail.source}`, "i"), "");
@@ -64,7 +70,7 @@ export function extractProductHintsFromQuery(query = "") {
  * AE series shapes plus generic catalogue part numbers, so distributor queries
  * such as "NB6L295MMNTXG package" rank their own documents first.
  */
-export function extractSearchHints(query = "") {
+function extractSearchHints(query = "") {
   const hints = new Set(extractProductHintsFromQuery(query));
   for (const part of extractPartCandidates(query, { max: 4 })) {
     hints.add(normalizePartKey(part));
@@ -135,7 +141,7 @@ function scoreSearchResult(item = {}, hints = []) {
   if (isDatasheetResult(item)) score += 10;
   if (/\.pdf(\?|$)/i.test(url)) score += 4;
   if (/\/products?\//i.test(url)) score += 3;
-  if (isWeakAeUrl(url)) score -= 20;
+  if (isWeakRootUrl(url)) score -= 20;
 
   if (hints.some((h) => /lcm300/.test(h))) {
     if (/lcm600|lcm1000|lcm1500|lcm3000/.test(blob) && !/lcm300/.test(blob)) score -= 15;
@@ -166,6 +172,9 @@ export function datasheetUrlFromResult(item = {}) {
   if (!url || !/^https?:\/\//i.test(url) || isUnusableSourceUrl(url)) return "";
   if (!isDirectDatasheetPdfUrl(url)) return "";
   if (item.sourceType === "datasheet" || item.officialTechnicalPdf) {
+    // Rows from OUR index carry the datasheet URL from ingest metadata — that
+    // URL is authoritative for the document (no filename-vs-MPN heuristic).
+    if (item.documentId || item.metadata?.documentId) return url;
     if (mpn) {
       const refined = refineDatasheetUrlForPart(mpn, url);
       if (refined) return refined;
@@ -193,7 +202,7 @@ export function isUnusableSourceUrl(url = "") {
   return false;
 }
 
-export function isGenericRochesterSourceUrl(url = "", title = "") {
+function isGenericRochesterSourceUrl(url = "", title = "") {
   const path = String(url).toLowerCase();
   const t = String(title).toLowerCase();
   if (/^https?:\/\/(?:www\.)?rocelec\.com\/?$/i.test(String(url).trim())) return true;
@@ -228,7 +237,7 @@ const CATALOG_SNIPPET_FIELDS = [
 ];
 
 /** Turn catalogue one-liners into a readable table (and drop broken datasheet URLs). */
-export function formatCatalogKvSnippet(snippet = "") {
+function formatCatalogKvSnippet(snippet = "") {
   const text = String(snippet).replace(/\s+/g, " ").trim();
   if (!/Manufacturer OPN:/i.test(text) && !/Rochester SKU:/i.test(text)) return text;
 
@@ -278,7 +287,7 @@ export function formatCatalogKvSnippet(snippet = "") {
 }
 
 /** ## Datasheet block only when a verified PDF URL exists — never an empty or apology section. */
-export function formatDatasheetMarkdownSection(partLabel = "", pdfUrl = "") {
+function formatDatasheetMarkdownSection(partLabel = "", pdfUrl = "") {
   const part = String(partLabel || "this part").trim();
   const url = sanitizeCitationUrl(String(pdfUrl || "").trim());
   if (!url || !/^https?:\/\//i.test(url) || isUnusableSourceUrl(url)) return "";
@@ -314,7 +323,7 @@ export function selectResultsForOfficialSources(results = [], options = {}) {
   return rankSearchResultsForQuery(pool, rankQuery);
 }
 
-export function isLowValueSourceUrl(url = "", title = "") {
+function isLowValueSourceUrl(url = "", title = "") {
   const path = String(url).toLowerCase();
   const t = String(title).toLowerCase();
   if (/\/videos?\/?$/i.test(path) || t === "videos" || t === "video") return true;
@@ -384,7 +393,7 @@ function humanizeSourceTitle(item = {}, url = "", companyName = "Advanced Energy
 }
 
 /** Markdown ## Official sources from ranked search JSON (exact URLs). */
-export function buildOfficialSourcesMarkdown(results = [], options = {}) {
+function buildOfficialSourcesMarkdown(results = [], options = {}) {
   if (options.omitOfficialSources) return "";
   const maxItems = options.maxItems ?? 5;
   const query = options.query ?? "";
@@ -416,7 +425,7 @@ export function buildOfficialSourcesMarkdown(results = [], options = {}) {
 
   const usable = (item) => {
     let url = sanitizeCitationUrl(String(item.url || item.link || "").trim());
-    if (!url || isWeakAeUrl(url) || isGenericApplicationUrl(url) || isUnusableSourceUrl(url)) {
+    if (!url || isWeakRootUrl(url) || isGenericApplicationUrl(url) || isUnusableSourceUrl(url)) {
       return null;
     }
     if (isRochesterProductPageUrl(url)) return null;
@@ -426,6 +435,10 @@ export function buildOfficialSourcesMarkdown(results = [], options = {}) {
     }
     const title = humanizeSourceTitle(item, url, options.companyName);
     if (isLowValueSourceUrl(url, title) || isGenericRochesterSourceUrl(url, title)) return null;
+    // Datasheet chunk rows open on the page the evidence came from.
+    if (item.sourceType === "datasheet" && Number(item.pdfPage) > 1 && isDirectDatasheetPdfUrl(url)) {
+      url = `${url}#page=${Number(item.pdfPage)}`;
+    }
     if (seenUrl.has(normalizeSourceUrlKey(url))) return null;
     if (seenTitle.has(title.toLowerCase())) return null;
     return { url, title };
@@ -509,7 +522,7 @@ function stripUnusableBareUrls(text = "") {
 }
 
 /** Tighten Groq markdown before appending server-built sources. */
-export function polishGroundedAnswerBody(text = "", options = {}) {
+function polishGroundedAnswerBody(text = "", options = {}) {
   let out = String(text);
   out = out.replace(/\r\n/g, "\n");
   out = out.replace(/^\s*---\s*$/gm, "");
@@ -537,7 +550,7 @@ export function polishGroundedAnswerBody(text = "", options = {}) {
 }
 
 /** Follow-up facet answers: prose only — strip template sections Groq adds anyway. */
-export function condenseNarrowFollowUpAnswer(text = "") {
+function condenseNarrowFollowUpAnswer(text = "") {
   let body = stripOfficialSourcesSection(String(text));
   body = splitEmbeddedRelatedQuestions(body).answerText;
   body = polishGroundedAnswerBody(body);
@@ -552,11 +565,11 @@ export function condenseNarrowFollowUpAnswer(text = "") {
   if (!body) {
     body = polishGroundedAnswerBody(stripOfficialSourcesSection(String(text))).trim();
   }
-  if (body.length > 520) {
-    const cut = body.slice(0, 520);
-    const lastEnd = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"));
-    body = (lastEnd > 80 ? cut.slice(0, lastEnd + 1) : cut.trim()).trim();
-    if (body.length > 500) body = `${body.slice(0, 497).trim()}…`;
+  // Keep whole sentences only — a hard 500-char cut ended answers mid-word ("… detailed fe…").
+  if (body.length > 900) {
+    const cut = body.slice(0, 900);
+    const lastEnd = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf(".\n"), cut.lastIndexOf("? "), cut.lastIndexOf("?\n"));
+    if (lastEnd > 200) body = cut.slice(0, lastEnd + 1).trim();
   }
   return body;
 }
@@ -570,27 +583,16 @@ function formatRelatedQuestionsBlock(questions = []) {
 }
 
 function pdfUrlForPart(searchResults = [], part = "") {
-  const ranked = selectResultsForOfficialSources(searchResults, {
-    topicHint: part,
-    query: `${part} datasheet`,
-  });
-  for (const item of ranked) {
-    if (!(item.officialCatalogRecord || item.sourceType === "catalog")) continue;
-    const fromSnippet = catalogDatasheetUrlFromSnippet(item, part);
-    if (fromSnippet) return fromSnippet;
-  }
-  for (const item of ranked) {
-    const url = datasheetUrlFromResult(item);
-    const mpn = String(item.listProductMpn || item.title || "").trim();
-    if (
-      url &&
-      (datasheetUrlMatchesPart(url, part) ||
-        (mpn && normalizePartKey(mpn) === normalizePartKey(part)))
-    ) {
-      return url;
-    }
-  }
-  return lookupTestpackDatasheetUrl(part) || "";
+  return pickBestDatasheetUrl(searchResults, part)?.url || lookupTestpackDatasheetUrl(part) || "";
+}
+
+/** Short reply whose purpose is to ask the user which part number they mean. */
+function isPartClarificationReply(text = "") {
+  const t = String(text || "").replace(/\n#{1,3}\s*Datasheet\b[\s\S]*$/i, "").trim();
+  if (!t || t.length > 600) return false;
+  return /\b(please\s+(?:provide|share|specify|confirm|tell me)|could you (?:provide|share|specify|confirm)|which (?:exact )?(?:part|mpn|device|model))\b[^.?\n]*\b(part(?:\s+number)?|mpn|opn|model|device)\b/i.test(
+    t
+  );
 }
 
 function injectVerifiedDatasheetLinks(body = "", searchResults = [], options = {}) {
@@ -613,7 +615,23 @@ function injectVerifiedDatasheetLinks(body = "", searchResults = [], options = {
     searchResults,
     messages: options.messages || [],
   });
+  // A reply that asks the user which part they mean must not carry a PDF for
+  // some other part (the "STM32L496 datasheet under 'which MPN?'" bug).
+  if (isPartClarificationReply(out)) return stripDatasheetSections(out);
+  // Only link a datasheet for a part this turn is actually about: the active
+  // topic, a part the user named, or a part the answer itself discusses. The
+  // most-frequent MPN in retrieval hits alone is NOT evidence of relevance.
+  const bodyKey = normalizePartKey(out);
+  const groundedKeys = new Set(
+    [options.topicHint, ...extractPartCandidates(userQuery, { max: 4 })]
+      .filter(Boolean)
+      .map((p) => normalizePartKey(p))
+  );
   const entries = parts
+    .filter((part) => {
+      const key = normalizePartKey(part);
+      return key && (groundedKeys.has(key) || bodyKey.includes(key));
+    })
     .map((part) => ({ part, url: pdfUrlForPart(searchResults, part) }))
     .filter((row) => row.url);
   if (!entries.length) return out;
@@ -633,11 +651,19 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     companyName,
   } = options;
 
-  if (narrowFollowUp && !options.commerceProseTurn) {
-    return rewriteMarkdownDatasheetLinksForBrowser(
-      condenseNarrowFollowUpAnswer(rawText),
+  // Only PDFs that evidence vouches for may be links (model-written URLs 404).
+  const linkParts = [topicHint, ...extractPartCandidates(query, { max: 4 })].filter(Boolean);
+  const verifiedPdfUrls = options.enforceVerifiedPdfLinks
+    ? collectVerifiedDatasheetUrls(searchResults, linkParts)
+    : null;
+  const toBrowser = (text) =>
+    rewriteMarkdownDatasheetLinksForBrowser(
+      verifiedPdfUrls ? enforceVerifiedDatasheetLinks(text, verifiedPdfUrls) : text,
       "rochester-electronics"
     );
+
+  if (narrowFollowUp && !options.commerceProseTurn) {
+    return toBrowser(condenseNarrowFollowUpAnswer(rawText));
   }
 
   if (
@@ -661,7 +687,7 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     if (options.partIdentityConfirmTurn) {
       body = body.replace(/\n##\s*Part details[\s\S]*$/i, "").trim();
     }
-    return rewriteMarkdownDatasheetLinksForBrowser(body, "rochester-electronics");
+    return toBrowser(body);
   }
 
   const split = splitEmbeddedRelatedQuestions(String(rawText));
@@ -677,7 +703,12 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   }
   if (options.skipDatasheetInject || options.conversationalTurn) {
     body = stripDatasheetSections(body);
-  } else if (options.pruneHollowDatasheet && !options.omitOfficialSources && !options.policyInformationalTurn) {
+  } else if (
+    options.pruneHollowDatasheet &&
+    !options.datasheetOnly &&
+    !options.omitOfficialSources &&
+    !options.policyInformationalTurn
+  ) {
     body = injectVerifiedDatasheetLinks(body, searchResults, {
       query,
       topicHint,
@@ -685,10 +716,27 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
       conversationState: options.conversationState || null,
     });
   }
+  // The model may also write a PDF link itself; never under a "which part?" reply.
+  if (isPartClarificationReply(body)) body = stripDatasheetSections(body);
   body = body.replace(/\[([^\]]+)\]\(\s*\)/g, "$1");
 
   if (datasheetOnly) {
-    return rewriteMarkdownDatasheetLinksForBrowser(body.trim(), "rochester-electronics");
+    body = consolidateDatasheetMarkdown(body);
+    return toBrowser(body.trim());
+  }
+
+  // Drop unverified model-written PDF links BEFORE consolidation keeps them,
+  // then link the exact page(s) of the verified datasheet that answered the turn.
+  if (verifiedPdfUrls) {
+    body = enforceVerifiedDatasheetLinks(body, verifiedPdfUrls);
+    const sectionPart = topicHint || linkParts[0] || "";
+    const partPdf = sectionPart ? pdfUrlForPart(searchResults, sectionPart) : "";
+    if (partPdf && body.includes(partPdf)) {
+      body = appendDatasheetSectionLinks(
+        body,
+        buildDatasheetSectionLinks(searchResults, sectionPart, partPdf)
+      );
+    }
   }
 
   if (options.pruneHollowDatasheet) {
@@ -704,6 +752,9 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
     parametricResearch: Boolean(options.parametricResearch),
     omitOfficialSources: Boolean(options.omitOfficialSources),
   });
+  // "Which part do you mean?" has no subject yet — any source list (shown as
+  // Datasheet chips in the widget) would be an unrelated retrieval hit.
+  if (official && isPartClarificationReply(body)) official = "";
   // The answer body already exposes the single canonical PDF. Do not print
   // the same datasheet a second time under Official sources.
   if (/^#{1,3}\s*Datasheet\b/im.test(body) && official) {
@@ -715,10 +766,11 @@ export function finalizeGroundedSearchAnswer(rawText = "", searchResults = [], o
   const related =
     relatedQuestions.length > 0 ? relatedQuestions : split.questions;
 
+  body = consolidateDatasheetMarkdown(body);
   const parts = [body];
   if (official) parts.push("", official);
   const relatedBlock = formatRelatedQuestionsBlock(related);
   if (relatedBlock) parts.push(relatedBlock.trimStart());
 
-  return rewriteMarkdownDatasheetLinksForBrowser(parts.join("\n").trim(), "rochester-electronics");
+  return toBrowser(parts.join("\n").trim());
 }

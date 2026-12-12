@@ -1,0 +1,10 @@
+[
+  { "name": "IXFH230N10T VDSS max rating row", "sourceFileId": "littelfuse-discrete-mosfets-n-channel-trench-gate-ixfh230n10t-datasheet", "mustMatch": "V ?DSS \\| T ?J = 25°C to 175°C \\| 100 \\| V" },
+  { "name": "IXFH230N10T ID25 230 A", "sourceFileId": "littelfuse-discrete-mosfets-n-channel-trench-gate-ixfh230n10t-datasheet", "mustMatch": "I ?D25 \\| T ?C = 25°C \\| 230 \\| A" },
+  { "name": "IXFH230N10T BVDSS 100 V in the Min column (Docling)", "sourceFileId": "littelfuse-discrete-mosfets-n-channel-trench-gate-ixfh230n10t-datasheet", "mustMatch": "^BVDSS \\| VGS = 0V, ID = 1mA \\| 100 \\|\\s*\\|\\s*\\| V$" },
+  { "name": "IXFH230N10T IGSS ±200 nA in the Max column (Docling)", "sourceFileId": "littelfuse-discrete-mosfets-n-channel-trench-gate-ixfh230n10t-datasheet", "mustMatch": "^IGSS \\| VGS = ± 20V, VDS = 0V \\|\\s*\\|\\s*\\| ±200 \\| nA$" },
+  { "name": "M0280 IF(AV)M 280 A at Tsink 55 °C", "sourceFileId": "littelfuse-discrete-diodes-m0280-2-0-datasheet", "mustMatch": "IF\\(AV\\)M \\| Maximum average forward current, Tsink=55°C, \\(note 2\\) \\| 280 \\|" },
+  { "name": "M0280 IF(AV)M 123 A at Tsink 100 °C", "sourceFileId": "littelfuse-discrete-diodes-m0280-2-0-datasheet", "mustMatch": "IF\\(AV\\)M \\| Maximum average forward current\\. Tsink=100°C, \\(note 2\\) \\| 123 \\|" },
+  { "name": "3425L200/60 PPTC row", "sourceFileId": "littelfuse-pptc-3425l-datasheet", "mustMatch": "3425L200/60 \\| LF200-60 \\| 2\\.00 \\| 4\\.00 \\| 60\\.00" },
+  { "name": "SMCJ series 1500W TVS", "sourceFileId": "littelfuse-tvs-diode-smcj-datasheet", "mustMatch": "Surface Mount – 1500W > SMCJ series" }
+]

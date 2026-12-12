@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { askPerplexityApi } from "../services/perplexityApi";
 import { parseProductResults } from "../utils/parseProductResults";
 import { canAccessSearchMode, normalizeSearchMode } from "../constants/searchModes";
+import { effectiveSearchMode } from "../constants/aeDeepResearch";
 import { normalizeUserPlan, planIncludesMax, planIncludesPro } from "../constants/userPlan";
 import { createSmoothReveal } from "../utils/streamDisplay";
 
@@ -61,6 +62,28 @@ function dedupeSessionTurns(messages = []) {
   return out;
 }
 
+const LEGACY_TRUNCATION_MARK = /…\s*\[truncated\]\s*$/;
+
+/**
+ * Remote copies written by the old session compaction could hold a cut answer
+ * ("… [truncated]"). When the same turn exists locally with the full text,
+ * keep the local answer instead of overwriting it with the shorter copy.
+ */
+function keepFullerLocalAnswers(remoteMsgs = [], localMsgs = []) {
+  if (!localMsgs.length) return remoteMsgs;
+  const localById = new Map(localMsgs.filter((m) => m?.id).map((m) => [String(m.id), m]));
+  return remoteMsgs.map((r) => {
+    const l = r?.id ? localById.get(String(r.id)) : null;
+    if (!l) return r;
+    const ra = String(r.answer || "");
+    const la = String(l.answer || "");
+    if (la.length > ra.length || (LEGACY_TRUNCATION_MARK.test(ra) && la && !LEGACY_TRUNCATION_MARK.test(la))) {
+      return { ...r, answer: l.answer, sources: l.sources?.length ? l.sources : r.sources };
+    }
+    return r;
+  });
+}
+
 function normalizeSessionMessages(session) {
   if (!session || !Array.isArray(session.messages)) return session;
   return { ...session, messages: dedupeSessionTurns(session.messages) };
@@ -86,12 +109,39 @@ function loadSavedSessions() {
   }
 }
 
-function saveSessionsToStorage(sessions) {
+function saveSessionsToStorage(sessions, activeSessionId = null) {
+  const key = sessionsStorageKey();
   try {
-    localStorage.setItem(sessionsStorageKey(), JSON.stringify(sessions));
+    localStorage.setItem(key, JSON.stringify(sessions));
+    return;
   } catch (e) {
-    console.error("[useDeepSearch] Error saving sessions to localStorage:", e);
+    /* quota exceeded: retry with a slimmer local copy below */
   }
+  // Long sessions (30-40+ questions with sources) can pass the ~5 MB quota.
+  // Answers are never cut: drop sources from inactive sessions first, then keep
+  // only the newest sessions locally (signed-in users have the full copy on the server).
+  const list = Array.isArray(sessions) ? sessions : [];
+  const activeId = activeSessionId || list[0]?.id;
+  const slim = list.map((s) =>
+    s.id === activeId
+      ? s
+      : { ...s, messages: (s.messages || []).map((m) => ({ ...m, sources: [], relatedQuestions: [] })) }
+  );
+  for (let keep = slim.length; keep >= 1; keep = Math.floor(keep / 2)) {
+    try {
+      const newest = [...slim].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, keep);
+      if (keep < slim.length && !newest.some((s) => s.id === activeId)) {
+        const active = slim.find((s) => s.id === activeId);
+        if (active) newest[newest.length - 1] = active;
+      }
+      localStorage.setItem(key, JSON.stringify(newest));
+      console.warn(`[useDeepSearch] localStorage full: cached ${keep}/${slim.length} sessions locally (answers intact).`);
+      return;
+    } catch (e) {
+      if (keep === 1) break;
+    }
+  }
+  console.error("[useDeepSearch] localStorage full: could not cache sessions locally.");
 }
 
 function loadSavedProjects() {
@@ -254,8 +304,8 @@ export function usePerplexitySearch() {
 
   // Sync sessions to localStorage whenever they change
   useEffect(() => {
-    saveSessionsToStorage(sessions);
-  }, [sessions]);
+    saveSessionsToStorage(sessions, activeSessionId);
+  }, [sessions, activeSessionId]);
 
   useEffect(() => {
     saveProjectsToStorage(projects);
@@ -283,7 +333,9 @@ export function usePerplexitySearch() {
             const remoteMsgs = Array.isArray(s.messages) ? s.messages : [];
             const localMsgs = Array.isArray(local?.messages) ? local.messages : [];
             const messages = dedupeSessionTurns(
-              remoteMsgs.length >= localMsgs.length ? remoteMsgs : localMsgs
+              remoteMsgs.length >= localMsgs.length
+                ? keepFullerLocalAnswers(remoteMsgs, localMsgs)
+                : localMsgs
             );
             map.set(s.id, {
               ...local,
@@ -446,7 +498,7 @@ export function usePerplexitySearch() {
     if (!currentToken || !sessionToSave) return;
     try {
       console.log(
-        "[usePerplexitySearch] Saving session to backend ChromaDB:",
+        "[usePerplexitySearch] Saving session to backend:",
         sessionToSave.id,
         "messages:",
         sessionToSave.messages?.length
@@ -583,7 +635,7 @@ export function usePerplexitySearch() {
       setProjects(mergedProjects);
       setSessions(mergedSessions);
 
-      // Backfill missing links in ChromaDB for older records
+      // Backfill missing links in stored older records
       for (const project of mergedProjects) {
         const backendProject = backendProjects.find((p) => p.id === project.id);
         const backendSessionIds = backendProject?.sessionIds || [];
@@ -821,7 +873,8 @@ export function usePerplexitySearch() {
 
       const token = localStorage.getItem(AUTH_TOKEN_KEY);
       const isLoggedIn = !!token;
-      const activeSearchMode = normalizeSearchMode(options.searchMode || searchMode);
+      // Deep Research toggle ON → this query runs on Max (Agent API).
+      const activeSearchMode = normalizeSearchMode(options.searchMode || effectiveSearchMode(searchMode));
 
       if (!canAccessSearchMode(activeSearchMode, userPlan)) {
         setUpgradeGuestHint(!isLoggedIn);
@@ -922,6 +975,7 @@ export function usePerplexitySearch() {
             searchMode: activeSearchMode,
             toolMode: options.toolMode ?? toolMode,
             userToken: token || "",
+            sessionId: targetSessionId,
           }
         );
 
@@ -985,7 +1039,7 @@ export function usePerplexitySearch() {
 
         setStreamingTurn(null);
 
-        // Logged-in user: save to ChromaDB immediately after getting answer
+        // Logged-in user: save to the backend immediately after getting answer
         if (isLoggedIn && sessionToSave) {
           await saveSessionToBackend(sessionToSave);
           if (sessionToSave.projectId) {

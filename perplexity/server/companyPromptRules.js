@@ -1,7 +1,7 @@
 /**
  * Company-neutral versions of the Advanced Energy grounding rules.
  *
- * The AE rules in aeSearchConfig.js are written around power-supply datasheets
+ * The Advanced Energy rules (advanced-energy/server/prompts) are written around power-supply datasheets
  * (MOPP ratings, convection derating, "Models and output ratings"). Rewriting
  * that text with a regex gave other companies an answer skeleton that does not
  * fit their catalogue, so each company keeps its own prompt and gets these
@@ -15,8 +15,6 @@ const CATALOGUE_SYNTHESIS_RULES =
   "- Name the datasheet PDF in the opening paragraph and under ## Datasheet and specifications as a markdown link.\n" +
   "- Do not invent electrical ratings that are not in the catalogue snippet or datasheet snippet.\n";
 
-import { buildRochesterGroundedSynthesisRules } from "./rochesterPrompt.js";
-
 /** Accuracy rules for answers synthesised from live search snippets. */
 export function buildGroundedSynthesisRules({
   companyName,
@@ -24,9 +22,6 @@ export function buildGroundedSynthesisRules({
   catalog = false,
   clientId = "",
 } = {}) {
-  if (clientId === "rochester-electronics") {
-    return buildRochesterGroundedSynthesisRules();
-  }
   return (
     "\n\nGROUNDED SEARCH SYNTHESIS (you are reading Search API results — you are not a browsing model):\n" +
     `- The user message lists numbered results [1], [2], … each with a URL and snippet from ${domain}. Use ONLY those facts.\n` +

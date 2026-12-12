@@ -7,6 +7,7 @@ import {
 } from "./conversationEntities.js";
 import {
   extractLastUserQuery,
+  familySubjectOfAnswer,
   isCompanyFollowUp,
   pickMessageScopeForSearch,
   productOrderForFollowUp,
@@ -14,8 +15,8 @@ import {
   stripRelatedQuestionsSection,
 } from "./conversationContext.js";
 import { extractPartCandidates, normalizePartKey } from "./partNumbers.js";
-import { isRochesterCatalogDiscoveryTurn } from "./rochesterCommerceIntent.js";
-import { isPriorProductListFollowUp, isProcurementQuantityFollowUp } from "./rochesterProductMemory.js";
+import { isRochesterCatalogDiscoveryTurn } from "./common/answerHelpers.js";
+import { isPriorProductListFollowUp, isProcurementQuantityFollowUp } from "./common/answerHelpers.js";
 
 const PRONOUN_RE =
   /\b(it|its|it's|this|that|the same|same part|that part|what about it)\b/i;
@@ -131,11 +132,18 @@ export function resolveActivePartForFollowUp(messages = [], userQuery = "") {
   const scopeUserParts = collectUserIntroducedParts(scope);
   if (scopeUserParts.length === 1) return scopeUserParts[0];
 
-  if (isCompanyFollowUp(q) || PRONOUN_RE.test(q)) {
+  if (
+    isCompanyFollowUp(q) ||
+    PRONOUN_RE.test(q) ||
+    /\b(this|that|its?)\s+(part|product)\b/i.test(q)
+  ) {
     for (let i = list.length - 2; i >= 0; i--) {
       if (list[i]?.role !== "assistant") continue;
       const body = stripRelatedQuestionsSection(String(list[i].content || ""));
       const candidates = extractPartCandidates(body, { max: 5 });
+      // An answer about a family is about the family, not the longest variant listed under it.
+      const familySubject = familySubjectOfAnswer(body);
+      if (familySubject) return familySubject;
       if (candidates.length) {
         return candidates.sort(
           (a, b) => normalizePartKey(b).length - normalizePartKey(a).length
@@ -144,10 +152,14 @@ export function resolveActivePartForFollowUp(messages = [], userQuery = "") {
     }
   }
 
-  if ((isCompanyFollowUp(q) || PRONOUN_RE.test(q)) && order.length) {
+  const pronounPartFollowUp =
+    isCompanyFollowUp(q) ||
+    PRONOUN_RE.test(q) ||
+    /\b(this|that|its?)\s+(part|product)\b/i.test(q);
+  if (pronounPartFollowUp && order.length) {
     return order[order.length - 1];
   }
-  if ((isCompanyFollowUp(q) || PRONOUN_RE.test(q)) && userParts.length) {
+  if (pronounPartFollowUp && userParts.length) {
     return userParts[userParts.length - 1];
   }
   return "";

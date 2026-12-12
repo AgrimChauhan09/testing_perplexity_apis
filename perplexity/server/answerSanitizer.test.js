@@ -74,6 +74,20 @@ test("link labels drop leaked bold markers", () => {
   assert.doesNotMatch(out, /\[\*\*/);
 });
 
+test("product comparison tables with short model names stay tables", () => {
+  const raw = `| Parameter | LCM300 | LPP300 |
+| --- | --- | --- |
+| Efficiency | 91% | 90% |
+`;
+  const out = promoteParameterSpecTablesToBullets(raw);
+  assert.match(out, /^\| Parameter \| LCM300 \| LPP300 \|/m);
+  assert.doesNotMatch(out, /\*\*Efficiency:\*\*/);
+  const series = promoteParameterSpecTablesToBullets("| Parameter | LCM300 Series | LPP300 Series |\n| --- | --- | --- |\n| Efficiency | 91% | 90% |\n");
+  assert.match(series, /^\| Parameter \| LCM300 Series \| LPP300 Series \|/m);
+  const long = promoteParameterSpecTablesToBullets("| Parameter | LCM300 Variants (L, N, Q, U, W) | LPP300 Models (S12K, S24K) |\n| --- | --- | --- |\n| Current | 25 A | 24 A |\n");
+  assert.match(long, /^\| Parameter \| LCM300 Variants/m);
+});
+
 test("parameter value tables still become bullets", () => {
   const raw = `| Parameter | Value |
 | --- | --- |

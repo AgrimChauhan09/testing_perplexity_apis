@@ -6,17 +6,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { normalizePartKey } from "./partNumbers.js";
-import { isDirectDatasheetPdfUrl, refineDatasheetUrlForPart, sanitizeCitationUrl } from "./rochesterDatasheetUrl.js";
+import { isDirectDatasheetPdfUrl, refineDatasheetUrlForPart, sanitizeCitationUrl } from "./common/answerHelpers.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const DISCOVERY_MAPPING = path.resolve(
   __dirname,
-  "../../rochester-product-discovery/output/testpack-manufacturer/testpack_datasheet_mapping.json"
+  "../rochester/pipeline/output/testpack-manufacturer/testpack_datasheet_mapping.json"
 );
 
 /** Shipped with the server so Render/deploy has MPN→PDF URLs without discovery output/. */
-const BUNDLED_MAPPING = path.resolve(__dirname, "data/rochester_datasheet_mapping.json");
+const BUNDLED_MAPPING = path.resolve(__dirname, "../rochester/data/rochester_datasheet_mapping.json");
 
 let cache = null;
 
@@ -107,42 +107,3 @@ export function lookupTestpackDatasheetUrl(partOrHint = "") {
   return refineDatasheetUrlForPart(partOrHint, best?.hit?.url || "") || best?.hit?.url || "";
 }
 
-/** Best-matching testpack MPN + PDF URL for synthesis / UI (handles glued "findstm32…" hints). */
-export function resolveTestpackDatasheetForPart(...hints) {
-  for (const raw of hints) {
-    const hint = String(raw || "").trim();
-    if (!hint) continue;
-    const url = lookupTestpackDatasheetUrl(hint);
-    if (!url) continue;
-    const key = normalizePartKey(hint);
-    const reg = loadRegistry();
-    if (reg.byPart.has(key)) {
-      const row = reg.byPart.get(key);
-      return { part: row.part, url: row.url };
-    }
-    for (const [k, hit] of reg.byPart) {
-      if (k.length < 8) continue;
-      if (key.endsWith(k) || k.endsWith(key)) return { part: hit.part, url: hit.url };
-    }
-    return { part: hint, url };
-  }
-  return null;
-}
-
-export function lookupTestpackDatasheetByDocumentId(documentId = "") {
-  const id = String(documentId || "").trim().toLowerCase();
-  if (!id) return "";
-  return loadRegistry().byDocumentId.get(id)?.url || "";
-}
-
-/** Resolve ST/TI document id (e.g. en.DM00284211) to orderable MPN from bundled mapping. */
-export function lookupTestpackPartByDocumentId(documentId = "") {
-  const id = String(documentId || "").trim().toLowerCase();
-  if (!id) return "";
-  return loadRegistry().byDocumentId.get(id)?.part || "";
-}
-
-/** All testpack rows (for diagnostics / official sources backfill). */
-export function listTestpackDatasheetEntries() {
-  return [...loadRegistry().byPart.values()];
-}

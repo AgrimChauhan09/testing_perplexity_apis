@@ -1,11 +1,10 @@
+import { TOOL_MODES, buildCompanyToolPerplexityPayload, companyToolQuery, companyToolRoute, crossReferenceRagQuery, sourcePartFacts, toolPartNumber } from "./companyTools.js";
 import fs from "fs";
 import path from "path";
 import {
-  buildAePerplexityPayload,
-  buildAeAgentPayload,
   buildOpenAiChatPayload,
   normalizeSearchMode,
-} from "./aeSearchConfig.js";
+} from "./searchConfig.js";
 import {
   missingLlmKeyMessage,
   resolveChatCompletionsUrl,
@@ -24,13 +23,7 @@ import {
   validateChatCompletionsUrl,
   buildWebSearchOptions,
   validateOpenRouterWebSetup,
-  resolveRochesterSynthesisConfig,
-} from "./llmProviderConfig.js";
-import {
-  isRochesterPipelineDebug,
-  logRochesterPipeline,
-  summarizeUiMessages,
-} from "./rochesterPipelineDebug.js";
+  } from "./llmProviderConfig.js";
 import { getUserById } from "./userStore.js";
 import {
   agentAccessError,
@@ -44,10 +37,6 @@ import {
   groundedPromptForClient,
   streamProTierAnswer,
 } from "./proSearchTier.js";
-import {
-  fetchRochesterCommerceSearchResults,
-  usesRochesterCatalog,
-} from "./rochesterCatalog.js";
 import { resolveGroundedSearchQuery } from "./conversationContext.js";
 import { rankSearchResultsForQuery } from "./groundedAnswerFinalize.js";
 import { fetchSerperSearchResults } from "./serperSearch.js";
@@ -60,7 +49,7 @@ import {
   createAgentStreamState,
   parseAgentSseChunk,
   toSonarDeltaFrame,
-} from "./aeAgentStream.js";
+} from "./agentStream.js";
 import {
   buildAgentPayload,
   buildPerplexityPayload,
@@ -68,7 +57,10 @@ import {
   getClientConfig,
   sourceSnippet,
 } from "./clientConfig.js";
+import { companyModuleFor } from "./companies.js";
 export const CACHE_ENABLED = false;
+false
+false
 
 function withClientPrompt(payload, clientConfig, options = {}) {
   const prompt = groundedPromptForClient(clientConfig, options);
@@ -87,18 +79,6 @@ function withClientPrompt(payload, clientConfig, options = {}) {
  * as the fallback when its own search misses the part.
  */
 function resolveKeywordSearch(readEnvVar, initialEnv, clientConfig) {
-  if (clientConfig && usesRochesterCatalog(clientConfig)) {
-    return {
-      fetchSearchResults: (opts) =>
-        fetchRochesterCommerceSearchResults({
-          query: opts.query,
-          maxResults: opts.maxResults,
-          clientConfig,
-        }),
-      apiKey: "rochester-commerce",
-      searchUrl: clientConfig.catalog?.origin || "https://www.rocelec.com",
-    };
-  }
   const apiKey = cleanHeaderValue(resolveSerperApiKey(readEnvVar, initialEnv));
   if (!apiKey) return null;
   return {
@@ -109,9 +89,6 @@ function resolveKeywordSearch(readEnvVar, initialEnv, clientConfig) {
 }
 
 function resolveClientSynthesisConfig(clientConfig, readEnvVar, initialEnv, { tier = "standard" } = {}) {
-  if (clientConfig?.clientId === "rochester-electronics") {
-    return resolveRochesterSynthesisConfig(readEnvVar, initialEnv);
-  }
   const url = resolveStandardChatUrl(readEnvVar, initialEnv);
   const apiKey = resolveLlmApiKey(readEnvVar, initialEnv, "openai");
   const model =
@@ -182,9 +159,25 @@ const AGENT_UPSTREAM_TIMEOUT_MS = 300_000;
 
 export { sanitizeRelatedQuestions } from "./answerRelatedQuestions.js";
 
+import { installLlmUsageTracker } from "./usage/llmUsageTracker.js";
+import { appForClient, getUsageContext } from "./usage/usageContext.js";
+import { runUsageTurn } from "./usage/usageTurn.js";
+
+// Also installed here so the Vite dev middleware process records usage too.
+installLlmUsageTracker();
+
 export function createDirectLineMiddleware(initialEnv = {}) {
   return async function directLineMiddleware(req, res, next) {
     const url = req.originalUrl || req.url || "";
+
+    // One usage context per chat turn: every LLM call below is billed to it.
+    if (
+      req.method === "POST" &&
+      (url === "/api/perplexity/chat" || url.startsWith("/api/perplexity/chat?")) &&
+      !getUsageContext()
+    ) {
+      return runUsageTurn(req, res, () => directLineMiddleware(req, res, next), { route: "/api/perplexity/chat" });
+    }
 
     if (url === "/api/directline/token" || url.startsWith("/api/directline/token?")) {
       if (req.method !== "POST") {
@@ -325,7 +318,54 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           requestPayload = JSON.parse(bodyBuffer.toString("utf-8"));
         } catch (e) { }
         const clientConfig = getClientConfig(requestPayload.client_id || requestPayload.clientId);
-        const isAdvancedEnergy = clientConfig.clientId === "advanced-energy";
+        // Company assistants (Rochester, Advanced Energy, Miller, SEI, Littelfuse) run their own
+        // chat pipeline from their own folder (server/companies.js).
+        const company = companyModuleFor(clientConfig);
+        if (company) {
+          const usageCtx = getUsageContext();
+          if (usageCtx) {
+            usageCtx.clientId = clientConfig.clientId;
+            usageCtx.app = appForClient(clientConfig.clientId);
+            if (requestPayload.session_id) usageCtx.sessionId = String(requestPayload.session_id).slice(0, 120);
+            const uid = requestPayload.user_id ? String(requestPayload.user_id).slice(0, 200) : "";
+            if ((!usageCtx.userId || usageCtx.userId === "guest") && uid) {
+              usageCtx.userId = uid;
+              if (uid.includes("@")) usageCtx.userEmail = uid.toLowerCase();
+            }
+          }
+          await company.handleChat({ req, res, requestPayload, clientConfig, initialEnv, apiKey, usageCtx });
+          return;
+        }
+        // Company sites (Rochester / Miller / SEI / Littelfuse) get AE's three tool modes.
+        // "rag" route: the client's Pro pipeline with the request rephrased for the tool;
+        // "perplexity" route: brand-only cross-reference prompt (see companyTools.js).
+        const companyToolRouteName =
+          (TOOL_MODES.includes(requestPayload.tool_mode))
+            ? companyToolRoute(requestPayload.tool_mode, clientConfig)
+            : null;
+        if (companyToolRouteName === "rag" && Array.isArray(requestPayload.messages)) {
+          const last = [...requestPayload.messages].reverse().find((m) => m?.role === "user");
+          if (last) last.content = companyToolQuery(requestPayload.tool_mode, last.content, clientConfig);
+          // A cross reference / pricing lookup is self-contained. With the thread history the
+          // previous turn's part leaked in (R5F104FDAFP10 answered as "closest match
+          // AM29F400BB-55EF" — the part asked one turn earlier) and the near-miss template
+          // replaced the cross-reference finder. Only this turn's request is sent.
+          if (last && requestPayload.tool_mode !== "product_recommendation") requestPayload.messages = [last];
+          requestPayload.search_mode = "pro";
+          console.info(`[Company tool] ${clientConfig.clientId} ${requestPayload.tool_mode} → RAG: ${String(last?.content || "").slice(0, 160)}`);
+        } else if (companyToolRouteName === "rag_facts" && Array.isArray(requestPayload.messages)) {
+          const last = [...requestPayload.messages].reverse().find((m) => m?.role === "user");
+          const part = toolPartNumber(last?.content || "") || String(last?.content || "").trim();
+          const facts = await sourcePartFacts(part, cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")));
+          if (last) last.content = crossReferenceRagQuery(part, facts, clientConfig);
+          if (last) requestPayload.messages = [last];
+          requestPayload.search_mode = "pro";
+          console.info(`[Company tool] ${clientConfig.clientId} ${requestPayload.tool_mode} → web specs (${facts.length} chars) → RAG for ${part}`);
+        } else if (companyToolRouteName === "perplexity") {
+          // The Pro branch runs before the tool branch: send the turn to the tool route.
+          requestPayload.search_mode = "standard";
+          console.info(`[Company tool] ${clientConfig.clientId} ${requestPayload.tool_mode} → Perplexity tool prompt`);
+        }
         const officialUrls = (citations) =>
           filterOfficialCitations(citations, clientConfig).map((source) => source.url);
         const telemetryIdentity = {
@@ -337,10 +377,26 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
         const lastUserMessage = messages.slice().reverse().find((m) => m.role === "user");
         const userQuery = lastUserMessage ? lastUserMessage.content : "";
+        const usageCtx = getUsageContext();
+        if (usageCtx) {
+          usageCtx.clientId = clientConfig.clientId;
+          usageCtx.app = appForClient(clientConfig.clientId);
+          if (telemetryIdentity.sessionId) usageCtx.sessionId = telemetryIdentity.sessionId;
+          if ((!usageCtx.userId || usageCtx.userId === "guest") && telemetryIdentity.userId) {
+            usageCtx.userId = telemetryIdentity.userId;
+            if (telemetryIdentity.userId.includes("@")) usageCtx.userEmail = telemetryIdentity.userId.toLowerCase();
+          }
+          usageCtx.searchMode = normalizeSearchMode(requestPayload.search_mode || requestPayload.searchMode);
+          usageCtx.query = String(userQuery || "").slice(0, 500);
+        }
         res.statusCode = 200;
         res.setHeader("Content-Type", "text/event-stream");
-        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
         res.setHeader("Connection", "keep-alive");
+        // Proxies in front of the deploy (nginx / CDN) must not buffer the SSE
+        // stream: Max (Agent API) sends no text for ~30-60 s, only heartbeats.
+        res.setHeader("X-Accel-Buffering", "no");
+        if (typeof res.flushHeaders === "function") res.flushHeaders();
         res.write(": connected\n\n");
         const heartbeat = setInterval(() => {
           try { res.write(": keepalive\n\n"); } catch (_) {}
@@ -353,9 +409,10 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         const searchMode = normalizeSearchMode(
           requestPayload.search_mode || requestPayload.searchMode
         );
-        const toolMode = ["cross_reference", "product_recommendation", "market_pricing"].includes(requestPayload.tool_mode)
-          ? requestPayload.tool_mode
-          : null;
+        const toolMode =
+          TOOL_MODES.includes(requestPayload.tool_mode) && ((companyToolRouteName === "perplexity"))
+            ? requestPayload.tool_mode
+            : null;
         const jwtSecret =
           readEnvVar("JWT_SECRET") || initialEnv.JWT_SECRET || process.env.JWT_SECRET || "";
         const userPlan = await resolveRequestUserPlanForRequest(req, {
@@ -363,7 +420,17 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           getUserById,
         });
 
-        if (!toolMode && searchMode === "pro") {
+        // Advanced Energy / Miller MMIC have no paid plans: Pro and Max (Deep
+        // Research) are open to everyone, guests included. Other clients keep their plan checks.
+        // OPEN_PLAN_CLIENTS (comma list, default rochester-electronics): no paid plans either —
+        // the site shows no plan cards / locks (rocelec.html data-plans="off").
+        const openPlanClients = String(process.env.OPEN_PLAN_CLIENTS ?? "rochester-electronics")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const planGated = (!openPlanClients.includes(clientConfig.clientId));
+
+        if (planGated && !toolMode && searchMode === "pro") {
           const accessError = proAccessError(userPlan);
           if (accessError) {
             stopHeartbeat();
@@ -379,7 +446,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           }
         }
 
-        if (!toolMode && searchMode === "agent") {
+        if (planGated && !toolMode && searchMode === "agent") {
           const accessError = agentAccessError(userPlan);
           if (accessError) {
             stopHeartbeat();
@@ -412,8 +479,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             "10";
           const maxSearchResults = Math.min(20, Math.max(1, parseInt(maxSearchRaw, 10) || 10));
 
-          const rochesterCommerceSearch = usesRochesterCatalog(clientConfig);
-          if (!perplexityApiKey && !rochesterCommerceSearch) {
+          if ((!perplexityApiKey)) {
             stopHeartbeat();
             res.write(
               `data: ${JSON.stringify({
@@ -430,25 +496,12 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             res.write(
               `data: ${JSON.stringify({
                 error:
-                  clientConfig.clientId === "rochester-electronics"
-                    ? "Set OPENAI_API_KEY and LLM_STANDARD_CHAT_URL=https://api.openai.com/v1/chat/completions (GPT-5.4 mini) for Pro synthesis."
-                    : "Set SUPERDEV_API_KEY and LLM_STANDARD_CHAT_URL for OpenRouter synthesis on Pro",
+                  ("Set SUPERDEV_API_KEY and LLM_STANDARD_CHAT_URL for OpenRouter synthesis on Pro"),
               })}\n\n`
             );
             res.write("data: [DONE]\n\n");
             res.end();
             return;
-          }
-
-          if (isRochesterPipelineDebug() && clientConfig.clientId === "rochester-electronics") {
-            logRochesterPipeline("DIRECTLINE_UI", {
-              tier: "pro",
-              userQuery,
-              messageCount: messages.length,
-              uiThread: summarizeUiMessages(messages, 12),
-              synthesisModel,
-              synthesisUrl,
-            });
           }
 
           const proResult = await streamProTierAnswer({
@@ -467,7 +520,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             searchMode: "pro",
             synthesisKind: "groq",
             clientConfig,
-            keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
+            keywordSearch: (resolveKeywordSearch(readEnvVar, initialEnv, clientConfig)),
           });
 
           if (proResult?.userQuery && proResult.accumulatedText?.trim().length > 10) {
@@ -506,16 +559,12 @@ export function createDirectLineMiddleware(initialEnv = {}) {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/chat/completions";
-          upstreamPayload = isAdvancedEnergy
-            ? buildAePerplexityPayload(requestPayload)
-            : withClientPrompt(buildPerplexityPayload(requestPayload, clientConfig), clientConfig);
+          upstreamPayload = (buildCompanyToolPerplexityPayload(requestPayload, clientConfig));
         } else if (searchMode === "agent") {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/v1/agent";
-          if (isAdvancedEnergy) {
-            upstreamPayload = buildAeAgentPayload(requestPayload);
-          } else {
+          {
             upstreamPayload = withClientPrompt(
               buildAgentPayload(requestPayload, clientConfig),
               clientConfig,
@@ -525,11 +574,25 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               advancedEnergy: false,
             });
             if (topicHint) {
-              agentEvidence = await collectPartEvidence({
-                query: searchQuery,
-                clientConfig,
-                keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
-              });
+              // Verified-URL hints for the agent: optional, so a slow search /
+              // datasheet lookup must not hold the Max answer (AGENT_EVIDENCE_MS).
+              const evidenceStart = Date.now();
+              const evidenceMs = Math.max(1000, Number(process.env.AGENT_EVIDENCE_MS) || 8000);
+              let evidenceTimer;
+              agentEvidence = await Promise.race([
+                collectPartEvidence({
+                  query: searchQuery,
+                  clientConfig,
+                  keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
+                }).catch(() => []),
+                new Promise((resolve) => {
+                  evidenceTimer = setTimeout(() => resolve([]), evidenceMs);
+                }),
+              ]).finally(() => clearTimeout(evidenceTimer));
+              console.info(
+                "[Agent timing] evidence " +
+                  JSON.stringify({ clientId: clientConfig.clientId, ms: Date.now() - evidenceStart, rows: agentEvidence.length, capMs: evidenceMs })
+              );
               const block = formatEvidenceForAgent(
                 agentEvidence,
                 clientConfig.defaultSource?.title || clientConfig.clientId
@@ -569,8 +632,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   ? resolveTavilyApiKey(readEnvVar, initialEnv)
                   : resolveSerperApiKey(readEnvVar, initialEnv)
             );
-            const rochesterCommerceSearch = usesRochesterCatalog(clientConfig);
-            if (!searchApiKey && !rochesterCommerceSearch) {
+            if ((!searchApiKey)) {
               stopHeartbeat();
               res.write(
                 `data: ${JSON.stringify({
@@ -590,9 +652,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               res.write(
                 `data: ${JSON.stringify({
                   error:
-                    clientConfig.clientId === "rochester-electronics"
-                      ? "Set OPENAI_API_KEY and LLM_STANDARD_CHAT_URL for GPT-5.4 mini grounded answer synthesis."
-                      : "Set SUPERDEV_API_KEY (OpenRouter sk-or-…) and LLM_STANDARD_CHAT_URL for grounded answer synthesis.",
+                    ("Set SUPERDEV_API_KEY (OpenRouter sk-or-…) and LLM_STANDARD_CHAT_URL for grounded answer synthesis."),
                 })}\n\n`
               );
               res.write("data: [DONE]\n\n");
@@ -609,17 +669,6 @@ export function createDirectLineMiddleware(initialEnv = {}) {
               initialEnv.LLM_STANDARD_SEARCH_MAX_RESULTS ||
               "8";
             const maxSearchResults = Math.min(20, Math.max(1, parseInt(maxSearchRaw, 10) || 8));
-
-            if (isRochesterPipelineDebug() && clientConfig.clientId === "rochester-electronics") {
-              logRochesterPipeline("DIRECTLINE_UI", {
-                tier: "standard",
-                userQuery,
-                messageCount: messages.length,
-                uiThread: summarizeUiMessages(messages, 12),
-                synthesisModel,
-                synthesisUrl: resolveStandardChatUrl(readEnvVar, initialEnv),
-              });
-            }
 
             const standardResult = await streamProTierAnswer({
               res,
@@ -642,10 +691,10 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   ? fetchTavilySearchResults
                   : fetchSerperSearchResults,
               clientConfig,
-              keywordSearch: resolveKeywordSearch(readEnvVar, initialEnv, clientConfig),
+              keywordSearch: (resolveKeywordSearch(readEnvVar, initialEnv, clientConfig)),
             });
 
-            if (standardResult?.userQuery && !isAdvancedEnergy) {
+            if ((standardResult?.userQuery)) {
               const backendPort = process.env.SERVER_PORT || process.env.PORT || 3001;
               fetch(`http://127.0.0.1:${backendPort}/api/telemetry/log-query`, {
                 method: "POST",
@@ -657,22 +706,6 @@ export function createDirectLineMiddleware(initialEnv = {}) {
                   similarityScore: 0,
                   responseTimeMs: standardResult.responseTimeMs,
                   sources: (standardResult.cites || []).map((url) => ({ title: url, url })),
-                  answer: standardResult.accumulatedText,
-                }),
-              }).catch(() => {});
-            } else if (standardResult?.userQuery) {
-              const turnSources = (standardResult.cites || []).map((url) => ({
-                title: url.split("/").pop()?.replace(/[-_]/g, " ") || "Advanced Energy",
-                url,
-                snippet: "Official product documentation on advancedenergy.com",
-              }));
-              fetch("http://127.0.0.1:8000/api/semantic/store", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  query: standardResult.userQuery,
-                  responseTimeMs: standardResult.responseTimeMs,
-                  sources: turnSources,
                   answer: standardResult.accumulatedText,
                 }),
               }).catch(() => {});
@@ -691,17 +724,15 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             res.end();
             return;
           }
-          upstreamPayload = buildOpenAiChatPayload(requestPayload, synthesisModel, {
-            mode: "off",
-            promptProfile: "groq",
-          });
+          upstreamPayload = withClientPrompt(
+            buildOpenAiChatPayload(requestPayload, synthesisModel, { mode: "off", promptProfile: "groq" }),
+            clientConfig
+          );
         } else if (llmProvider === "perplexity") {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "perplexity")) || apiKey;
           upstreamUrl = "https://api.perplexity.ai/chat/completions";
-          upstreamPayload = isAdvancedEnergy
-            ? buildAePerplexityPayload(requestPayload)
-            : withClientPrompt(buildPerplexityPayload(requestPayload, clientConfig), clientConfig);
+          upstreamPayload = (withClientPrompt(buildPerplexityPayload(requestPayload, clientConfig), clientConfig));
         } else {
           routeApiKey =
             cleanHeaderValue(resolveLlmApiKey(readEnvVar, initialEnv, "openai")) || apiKey;
@@ -736,7 +767,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             res.end();
             return;
           }
-          upstreamPayload = buildOpenAiChatPayload(requestPayload, model, webOptions);
+          upstreamPayload = withClientPrompt(buildOpenAiChatPayload(requestPayload, model, webOptions), clientConfig);
         }
 
         if (!routeApiKey) {
@@ -770,6 +801,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         }
 
         let pRes;
+        const upstreamStart = Date.now();
         try {
           pRes = await fetch(upstreamUrl, {
             method: "POST",
@@ -777,6 +809,19 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             body: JSON.stringify(upstreamPayload),
             signal: AbortSignal.timeout(upstreamTimeout),
           });
+          if (searchMode === "agent") {
+            // Where Max time goes: before the call (evidence) vs Perplexity's own run.
+            console.info(
+              "[Agent timing] upstream headers " +
+                JSON.stringify({
+                  clientId: clientConfig.clientId,
+                  preset: upstreamPayload?.preset || "",
+                  status: pRes.status,
+                  sinceRequestMs: Date.now() - queryStartTime,
+                  upstreamMs: Date.now() - upstreamStart,
+                })
+            );
+          }
         } catch (fetchErr) {
           stopHeartbeat();
           const timedOut = fetchErr?.name === "TimeoutError" || fetchErr?.name === "AbortError";
@@ -851,7 +896,7 @@ export function createDirectLineMiddleware(initialEnv = {}) {
         let relatedQuestionsFromStream = [];
         let citationsFromStream = [];
         let sseLineBuffer = "";
-        const agentState = usePerplexityAgentStream ? createAgentStreamState(clientConfig) : null;
+        const agentState = usePerplexityAgentStream ? createAgentStreamState(clientConfig, { openCitations: false }) : null;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -925,13 +970,12 @@ export function createDirectLineMiddleware(initialEnv = {}) {
             related = sanitizeRelatedQuestions(split.questions);
           }
         }
+        const streamCites = citationsFromStream.length
+          ? citationsFromStream
+          : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : []);
         const cites = agentCitations(
-          officialUrls(
-            citationsFromStream.length
-              ? citationsFromStream
-              : (Array.isArray(lastParsedPayload?.citations) ? lastParsedPayload.citations : [])
-          ),
-          { searchMode, isAdvancedEnergy, userQuery, evidence: agentEvidence }
+          (officialUrls(streamCites)),
+          { searchMode, isAdvancedEnergy: false, userQuery, evidence: agentEvidence }
         );
         metaPayload.related_questions = related;
         if (cites.length) metaPayload.citations = cites;

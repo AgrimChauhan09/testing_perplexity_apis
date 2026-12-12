@@ -9,6 +9,37 @@
 
   const clientId = widget.dataset.clientId || "company";
   const storageKey = `se_tier_${clientId}`;
+  const DEEP_RESEARCH_KEY = `se_deep_research_${clientId}`;
+  // v2 key: everyone starts on the Milvus default once (old key stored "vector").
+  const RAG_STORAGE_KEY = `se_rag_retrieval_v2_${clientId}`;
+  // No retrieval picker: Pro always uses Milvus (server default), Standard = Serper, Max = Agent API.
+  const showRagPicker = false;
+  const RAG_MODES = [
+    { id: "milvus", value: "milvus_rag", label: "RAG Milvus", short: "Milvus", subtitle: "Milvus hybrid (dense + BM25)" },
+  ];
+
+  function readStoredRagUiMode() {
+    try {
+      const v = String(localStorage.getItem(RAG_STORAGE_KEY) || "").trim().toLowerCase();
+      if (v === "milvus" || v === "milvus_rag") return "milvus";
+    } catch {
+      /* ignore */
+    }
+    return "milvus";
+  }
+
+  function ragModeApiValue(uiMode = ragUiMode) {
+    const item = RAG_MODES.find((m) => m.id === uiMode) || RAG_MODES[0];
+    return item.value;
+  }
+
+  function readDeepResearchEnabled() {
+    try {
+      return localStorage.getItem(DEEP_RESEARCH_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
 
   function defaultChatUrl() {
     const host = location.hostname;
@@ -41,7 +72,13 @@
     return "standard";
   }
 
+  // data-plans="off": no paid plans (Miller MMIC, like Advanced Energy) —
+  // Standard, Pro and Max / Deep Research are open to everyone, no locks,
+  // no upgrade / sign-in footer.
+  const openTiers = /^(off|open|none|false|0)$/i.test(String(widget.dataset.plans || "").trim());
+
   function canAccess(mode, plan) {
+    if (openTiers) return true;
     const m = normalizeMode(mode);
     const p = normalizePlan(plan);
     if (m === "pro") return p === "pro" || p === "max";
@@ -56,10 +93,11 @@
     return "Standard";
   }
 
+  // Subtitles can be set per site: data-tier-standard / data-tier-pro / data-tier-max.
   const MODES = [
-    { id: "standard", label: "Standard", subtitle: "Serper live search + Groq 120B synthesis" },
-    { id: "pro", label: "Pro", subtitle: "Search API + Groq — grounded structured answers" },
-    { id: "agent", label: "Max", subtitle: "Deep Search — expert multi-step research" },
+    { id: "standard", label: "Standard", subtitle: widget.dataset.tierStandard || "Live web search + GPT-4.1 mini synthesis" },
+    { id: "pro", label: "Pro", subtitle: widget.dataset.tierPro || "Search API + Gpt — grounded structured answers" },
+    { id: "agent", label: "Max", subtitle: widget.dataset.tierMax || "Deep Search — expert multi-step research" },
   ];
 
   const domain = (widget.dataset.domains || "the catalog").split(",")[0].trim() || "the catalog";
@@ -72,7 +110,7 @@
       suffix: "",
       tagline: "Keep chatting with essential catalog coverage",
       features: [
-        `Live search on ${domain} + Groq 120B`,
+        `Live search on ${domain} + GPT-4.1 mini`,
         "Fewer sources per answer",
         "Shorter conversation memory",
         "Free for all users",
@@ -118,7 +156,7 @@
         firstName: raw.firstName || "",
         lastName: raw.lastName || "",
         plan: normalizePlan(raw.plan),
-        mode: normalizeMode(raw.mode),
+        mode: normalizeMode(raw.mode || widget.dataset.defaultMode),
       };
     } catch {
       return {
@@ -128,13 +166,19 @@
         firstName: "",
         lastName: "",
         plan: "free",
-        mode: "standard",
+        mode: normalizeMode(widget.dataset.defaultMode),
       };
     }
   }
 
   let auth = load();
   let searchMode = canAccess(auth.mode, auth.plan) ? auth.mode : "standard";
+  let deepResearchEnabled = readDeepResearchEnabled();
+  let ragUiMode = showRagPicker ? readStoredRagUiMode() : "milvus";
+
+  function effectiveSearchMode() {
+    return deepResearchEnabled ? "agent" : searchMode;
+  }
   let upgrading = null;
   let authView = "login";
   let pendingPlan = null;
@@ -181,6 +225,8 @@
   style.textContent = `
     .se-tier-foot { margin-top: auto; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
     .se-left-collapsed .se-tier-foot { display: none; }
+    .se-tier-foot[hidden] { display: none; }
+    .se-tier-upgrade[hidden] { display: none; }
     .se-tier-upgrade {
       width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;
       border: 1px solid color-mix(in srgb, var(--se-accent) 45%, #fff);
@@ -206,7 +252,28 @@
       width: 100%; height: 36px; border-radius: 8px; border: 1px solid var(--se-line);
       background: #fff; font-weight: 700; cursor: pointer;
     }
-    .se-composer .se-tier-picker { position: relative; margin-left: auto; margin-right: 6px; align-self: center; }
+    .se-composer .se-rag-picker {
+      position: relative; flex-shrink: 0; margin: 0; align-self: center;
+    }
+    .se-composer .se-rag-picker .se-tier-menu { left: 0; right: auto; width: 300px; }
+    .se-composer .se-tier-mode-cluster {
+      display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+      margin-left: auto; margin-right: 6px; align-self: center;
+    }
+    .se-composer .se-tier-picker { position: relative; margin-left: 0; margin-right: 0; align-self: center; }
+    .se-composer .se-deep-research-btn {
+      width: auto; height: 28px; display: inline-flex; align-items: center; gap: 4px;
+      border: 1px solid #e5e7eb; background: #fff; color: #1f2937; border-radius: 999px;
+      padding: 0 10px; font-size: 11px; font-weight: 700; cursor: pointer; transform: none; opacity: 1;
+      white-space: nowrap;
+    }
+    .se-composer .se-deep-research-btn:hover { border-color: var(--se-accent); transform: none; opacity: 1; }
+    .se-composer .se-deep-research-btn.active {
+      border-color: var(--se-accent);
+      background: color-mix(in srgb, var(--se-accent) 10%, #fff);
+      color: var(--se-accent);
+    }
+    .se-composer .se-deep-research-btn.locked { opacity: 0.85; }
     .se-composer .se-tier-picker .se-tier-picker-btn {
       width: auto; height: 28px; display: inline-flex; align-items: center; gap: 5px;
       border: 1px solid #e5e7eb; background: #fff; color: #1f2937; border-radius: 999px;
@@ -381,11 +448,24 @@
     <button type="button" class="se-tier-upgrade" data-tier="upgrade">✦ Upgrade plan</button>
     <div data-tier="account"></div>
   `;
+  // No plans on this site (Miller, SEI …): keep the account row (Sign in /
+  // name / Sign out) but hide the upgrade button.
+  if (openTiers) foot.querySelector("[data-tier='upgrade']").hidden = true;
   left.appendChild(foot);
+
+  const modeCluster = document.createElement("div");
+  modeCluster.className = "se-tier-mode-cluster";
+  modeCluster.dataset.tier = "picker-wrap";
+
+  const deepResearchBtn = document.createElement("button");
+  deepResearchBtn.type = "button";
+  deepResearchBtn.className = "se-deep-research-btn";
+  deepResearchBtn.dataset.tier = "deep-research";
+  deepResearchBtn.setAttribute("aria-pressed", "false");
+  deepResearchBtn.title = "Run queries with Max Deep Search (Agent API)";
 
   const tools = document.createElement("div");
   tools.className = "se-tier-picker";
-  tools.dataset.tier = "picker-wrap";
   tools.innerHTML = `
     <button type="button" class="se-tier-picker-btn" data-tier="picker" aria-haspopup="listbox">
       <span>Model</span>
@@ -394,8 +474,52 @@
     </button>
     <div class="se-tier-menu" data-tier="menu" hidden></div>
   `;
+  modeCluster.appendChild(deepResearchBtn);
+  modeCluster.appendChild(tools);
+
   const composerForm = composer.querySelector(".se-composer");
-  composerForm.insertBefore(tools, composerForm.querySelector('button[type="submit"]'));
+  composerForm.insertBefore(modeCluster, composerForm.querySelector('button[type="submit"]'));
+
+  let ragMenu = null;
+  let ragModeLabel = null;
+  if (showRagPicker) {
+    const ragPicker = document.createElement("div");
+    ragPicker.className = "se-tier-picker se-rag-picker";
+    ragPicker.innerHTML = `
+      <button type="button" class="se-tier-picker-btn" data-rag="picker" aria-haspopup="listbox">
+        <span>RAG</span>
+        <b data-rag="mode-label">Mode</b>
+        <i aria-hidden="true">▾</i>
+      </button>
+      <div class="se-tier-menu" data-rag="menu" hidden></div>
+    `;
+    composerForm.insertBefore(ragPicker, modeCluster);
+    ragMenu = ragPicker.querySelector("[data-rag='menu']");
+    ragModeLabel = ragPicker.querySelector("[data-rag='mode-label']");
+    ragPicker.querySelector("[data-rag='picker']").addEventListener("click", () => {
+      if (!ragMenu) return;
+      menu.hidden = true;
+      ragMenu.hidden = !ragMenu.hidden;
+    });
+    ragMenu.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-rag-mode]");
+      if (!btn) return;
+      ragUiMode = RAG_MODES.some((m) => m.id === btn.dataset.ragMode) ? btn.dataset.ragMode : "milvus";
+      ragMenu.hidden = true;
+      try {
+        localStorage.setItem(RAG_STORAGE_KEY, ragUiMode);
+      } catch {
+        /* ignore */
+      }
+      console.info("[Rochester RAG] UI mode switched", {
+        uiMode: ragUiMode,
+        apiMode: ragModeApiValue(),
+        label: (RAG_MODES.find((m) => m.id === ragUiMode) || RAG_MODES[0]).label,
+      });
+      render();
+    });
+  }
+
   const footNote = composer.querySelector(".se-foot");
 
   const pricing = document.createElement("div");
@@ -482,7 +606,30 @@
   function render() {
     const mode = MODES.find((item) => item.id === searchMode) || MODES[0];
     modeLabel.textContent = mode.label;
-    if (footNote) footNote.textContent = `${mode.label} — ${mode.subtitle}`;
+    if (showRagPicker && ragModeLabel && ragMenu) {
+      const rag = RAG_MODES.find((item) => item.id === ragUiMode) || RAG_MODES[0];
+      ragModeLabel.textContent = rag.short;
+      ragMenu.innerHTML = `<div class="se-tier-menu-head">Retrieval backend</div>${RAG_MODES.map((item) => {
+        const selected = item.id === ragUiMode;
+        return `<button type="button" class="se-tier-option${selected ? " active" : ""}" data-rag-mode="${item.id}">
+          <span><b>${item.label}</b><small>${item.subtitle}</small></span>
+          <i>${selected ? "✓" : ""}</i>
+        </button>`;
+      }).join("")}`;
+    }
+    const deepLocked = !canAccess("agent", auth.plan);
+    deepResearchBtn.classList.toggle("active", deepResearchEnabled);
+    deepResearchBtn.classList.toggle("locked", deepLocked);
+    deepResearchBtn.setAttribute("aria-pressed", deepResearchEnabled ? "true" : "false");
+    deepResearchBtn.title = deepLocked
+      ? "Deep Research uses the Max agent API — upgrade to enable"
+      : "Run queries with Max Deep Search (Agent API)";
+    deepResearchBtn.textContent = deepLocked ? "🔒 Deep Research" : "Deep Research";
+    if (footNote) {
+      footNote.textContent = deepResearchEnabled
+        ? "Deep search activated"
+        : `${mode.label} — ${mode.subtitle}`;
+    }
     menu.innerHTML = `<div class="se-tier-menu-head">Choose search mode</div>${MODES.map((item) => {
       const locked = !canAccess(item.id, auth.plan);
       const selected = item.id === searchMode;
@@ -540,8 +687,8 @@
     authModal.querySelector("[data-tier='auth-sub']").textContent = pendingPlan
       ? `Sign in or create an account to upgrade to ${planLabel(pendingPlan)}.`
       : signup
-        ? `Create your ${companyName} account to save your plan and unlock Pro and Max search.`
-        : `Sign in to continue with ${companyName} search and your plan.`;
+        ? `Create your ${companyName} account ${openTiers ? "to keep your chats and keep asking" : "to save your plan and unlock Pro and Max search"}.`
+        : `Sign in to continue with ${companyName} search${openTiers ? "" : " and your plan"}.`;
     const submitBtn = authModal.querySelector("[data-tier='auth-submit']");
     submitBtn.disabled = authSubmitting;
     submitBtn.textContent = authSubmitting
@@ -554,11 +701,16 @@
     passwordInput.autocomplete = signup ? "new-password" : "current-password";
     authModal.querySelector("[data-tier='form-error']").textContent = formError;
 
-    if (siteLogin) siteLogin.textContent = auth.token ? planLabel(auth.plan) : "Login";
+    if (siteLogin) {
+      siteLogin.textContent = auth.token ? (openTiers ? displayName() : planLabel(auth.plan)) : "Login";
+      siteLogin.title = auth.token ? `Signed in as ${auth.email}` : "Sign in or create an account";
+    }
     save();
   }
 
   function openPricing() {
+    // No plans on this site: the pricing cards never open.
+    if (openTiers) return;
     upgradeError = "";
     pricing.hidden = false;
     render();
@@ -573,15 +725,43 @@
     }, 60);
   }
 
+  // data-guest-limit="100": guests (not signed in) get that many questions per
+  // browser, then the sign-in modal — same rule as the Advanced Energy app.
+  const guestLimit = Number(widget.dataset.guestLimit || 0);
+  const GUEST_COUNT_KEY = `se_guest_questions_${clientId}`;
+  function guestCount() {
+    try {
+      return Number(localStorage.getItem(GUEST_COUNT_KEY) || 0) || 0;
+    } catch {
+      return 0;
+    }
+  }
+
   window.__seBeforeSearch = function () {
-    if (canAccess(searchMode, auth.plan)) return true;
+    if (guestLimit > 0 && !auth.token) {
+      const used = guestCount();
+      if (used >= guestLimit) {
+        formError = `You've used your ${guestLimit} free guest questions. Sign in or create an account to keep asking.`;
+        authModal.hidden = false;
+        render();
+        return false;
+      }
+      try {
+        localStorage.setItem(GUEST_COUNT_KEY, String(used + 1));
+      } catch {
+        /* storage blocked: no limit */
+      }
+    }
+    if (canAccess(effectiveSearchMode(), auth.plan)) return true;
     openPricing();
     return false;
   };
 
   window.__seTierState = function () {
     return {
-      mode: searchMode,
+      mode: effectiveSearchMode(),
+      ragMode: showRagPicker ? ragModeApiValue() : "",
+      ragUiMode: showRagPicker ? ragUiMode : "",
       token: auth.token || "",
       email: auth.email || "",
       userId: auth.userId || "",
@@ -598,6 +778,10 @@
   };
 
   window.__seCloseTierModal = function () {
+    if (ragMenu && !ragMenu.hidden) {
+      ragMenu.hidden = true;
+      return true;
+    }
     if (!menu.hidden) {
       menu.hidden = true;
       return true;
@@ -613,7 +797,22 @@
     return false;
   };
 
+  deepResearchBtn.addEventListener("click", () => {
+    if (!canAccess("agent", auth.plan)) {
+      openPricing();
+      return;
+    }
+    deepResearchEnabled = !deepResearchEnabled;
+    try {
+      localStorage.setItem(DEEP_RESEARCH_KEY, deepResearchEnabled ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+    render();
+  });
+
   tools.querySelector("[data-tier='picker']").addEventListener("click", () => {
+    if (ragMenu) ragMenu.hidden = true;
     menu.hidden = !menu.hidden;
   });
 
@@ -632,6 +831,7 @@
 
   document.addEventListener("click", (event) => {
     if (!event.target.closest("[data-tier='picker-wrap']")) menu.hidden = true;
+    if (ragMenu && !event.target.closest(".se-rag-picker")) ragMenu.hidden = true;
   });
 
   upgradeBtn.addEventListener("click", () => {
@@ -814,7 +1014,8 @@
   async function refreshProfile() {
     if (!auth.token) return;
     try {
-      const res = await fetch(apiPath("/api/auth/me"), {
+      // client_id: sites with their own accounts reject tokens from other sites (401 → signed out).
+      const res = await fetch(`${apiPath("/api/auth/me")}?client_id=${encodeURIComponent(clientId)}`, {
         headers: { Authorization: `Bearer ${auth.token}` },
       });
       if (res.status === 401) {
@@ -829,7 +1030,9 @@
       };
         searchMode = "standard";
         save();
-        window.dispatchEvent(new CustomEvent("se-auth-changed", { detail: { signedOut: true } }));
+        // Expired / other-site token: NOT a user sign-out, so the widget keeps
+        // this device's threads; they show (and sync) again at the next sign-in.
+        window.dispatchEvent(new CustomEvent("se-auth-changed", { detail: { signedOut: true, expired: true } }));
         render();
         return;
       }

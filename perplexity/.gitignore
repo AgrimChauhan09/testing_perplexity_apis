@@ -9,8 +9,24 @@ dist/
 server/query_logs.json
 server/qa_turns.json
 server/data/ae_users.json
-data/rochester-crawl-index/
+rochester/data/rochester-crawl-index/
 
 # Local test scripts — not needed in production
 server/test-docker-stack.js
 server/test-interfaces.js
+advanced-energy/datasheets/
+eval_reports/
+littelfuse/datasheets/
+miller/datasheets/
+sei/datasheets/
+server/data/*
+!server/data/rochester_site_index.json.gz
+!server/data/rochester_part_meta.json.gz
+!server/data/ae_eol_products.json
+!server/data/ae_site_docs.json
+!server/data/ae_product_pages.json
+datasheets_rest/
+docs/
+test/
+# Gorilla/MAX eval run outputs (local cache only)
+rochester/tests/eval/maxCache/
