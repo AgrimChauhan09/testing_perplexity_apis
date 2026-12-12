@@ -12,8 +12,7 @@
     "preview": "vite preview",
     "start": "node server/index.js",
     "rochester:site:crawl": "python rochester/scripts/rochester_site/crawl_site.py --workers 4",
-    "rochester:site:docs": "python rochester/scripts/rochester_site/download_docs.py --workers 4",
-    "rochester:site:index": "node rochester/scripts/rochester_site/buildSiteIndex.mjs"
+    "rochester:site:docs": "python rochester/scripts/rochester_site/download_docs.py --workers 4"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",

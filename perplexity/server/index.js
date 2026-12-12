@@ -168,7 +168,7 @@ app.get("/api/market-pricing/lookup", async (req, res) => {
           })
         : null,
     ]);
-    if (addOwnRows) addOwnRows(result);
+    if (addOwnRows) await addOwnRows(result);
     if (!result.providerErrors?.length) {
       marketCache.set(key, { at: Date.now(), result });
       if (marketCache.size > 500) marketCache.delete(marketCache.keys().next().value);

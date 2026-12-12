@@ -1,0 +1,806 @@
+[
+ {
+  "id": "R01",
+  "part": "LM1086IS-3.45",
+  "doc": "NSC LM1086 DS100948 (REI copy)",
+  "documentId": "90019e40749de939e00a954124fae1c12da86b114ad9fd99fa5897ec4ed05d5c",
+  "turns": [
+   {
+    "q": "I'm designing with the LM1086IS-3.45. What is the guaranteed dropout voltage at 1.5 A and the maximum input-to-output voltage differential I can apply?",
+    "kind": [
+     "identity",
+     "min/typ/max",
+     "abs-max"
+    ],
+    "facts": [
+     "Two LM1086 sheets are indexed; the LM1086CS-ADJ copy lists a 3.45 V version (the REI copy lists only 2.85/3.3/5.0/ADJ)",
+     "Dropout (IOUT = 1.5 A): 1.3 V typ, 1.5 V max (no min)",
+     "Max input-to-output differential: 3.45 V version 27 V (ADJ 29 V, 5.0 V 25 V)"
+    ],
+    "traps": [
+     "calling 1.3 V the minimum and 1.5 V the typical",
+     "quoting 1.3 V as guaranteed"
+    ]
+   },
+   {
+    "q": "Fine, assume I use the adjustable version instead. With VIN−VOUT = 3 V at 10 mA, what is the reference voltage range, and how wide does it get over the full load and line range?",
+    "kind": [
+     "follow-up",
+     "right row",
+     "min/typ/max"
+    ],
+    "facts": [
+     "IOUT = 10 mA, VIN−VOUT = 3 V: VREF 1.238 / 1.250 / 1.262 V",
+     "10 mA ≤ IOUT ≤ full load, 1.5 V ≤ VIN−VOUT ≤ 15 V: 1.225 / 1.250 / 1.270 V"
+    ],
+    "traps": [
+     "giving only one row"
+    ]
+   },
+   {
+    "q": "What minimum load current does that adjustable part need at a 25 V input-output differential?",
+    "kind": [
+     "follow-up",
+     "min/typ/max"
+    ],
+    "facts": [
+     "Minimum load current, LM1086-ADJ, VIN−VOUT = 25 V: 5.0 mA typ, 10.0 mA max (design for 10 mA)"
+    ],
+    "traps": [
+     "quoting 5 mA as the guaranteed requirement"
+    ]
+   },
+   {
+    "q": "How much current can it deliver before current limit at 5 V differential versus 25 V differential?",
+    "kind": [
+     "follow-up",
+     "right row",
+     "plural"
+    ],
+    "facts": [
+     "ADJ current limit VIN−VOUT = 5 V: 1.50 A min, 2.7 A typ",
+     "VIN−VOUT = 25 V: 0.05 A min, 0.15 A typ (current limit folds back at high differential)"
+    ],
+    "traps": [
+     "assuming 1.5 A is available at 25 V differential"
+    ]
+   },
+   {
+    "q": "For the I grade, is a 140 °C junction temperature acceptable?",
+    "kind": [
+     "follow-up",
+     "limits",
+     "false premise"
+    ],
+    "facts": [
+     "I grade: control section −40 to 125 °C, output section −40 to 150 °C",
+     "140 °C exceeds the control-section 125 °C limit, so it is not acceptable (even though the output section allows 150 °C)"
+    ],
+    "traps": [
+     "saying yes because 150 °C is listed"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "R02",
+  "part": "LM431CCZ",
+  "doc": "NSC LM431 TL/H/10055 (REI copy)",
+  "documentId": "7942175ac9a8e093f7ed120e248e612763f2ca7737150c9d6301eaaead0d2c07",
+  "turns": [
+   {
+    "q": "For the LM431CCZ, what is the reference voltage min/typ/max at 25 °C, and how much can it deviate over temperature?",
+    "kind": [
+     "grade",
+     "min/typ/max"
+    ],
+    "facts": [
+     "LM431C (VZ = VREF, IZ = 10 mA): 2.485 / 2.500 / 2.510 V",
+     "VDEV over full range: 8.0 mV typ, 17 mV max"
+    ],
+    "traps": [
+     "giving the A grade 2.440–2.550 V or B grade 2.470–2.520 V row"
+    ]
+   },
+   {
+    "q": "Using the maximum deviation, what average temperature coefficient in ppm/°C does that work out to over this part's commercial range?",
+    "kind": [
+     "follow-up",
+     "calculation"
+    ],
+    "facts": [
+     "Formula from the datasheet: TC = VDEV / VREF(25 °C) × 10^6 / (T2 − T1)",
+     "Commercial range 0–70 °C (ΔT = 70 °C): 17 mV / 2500 mV / 70 °C × 10^6 ≈ 97 ppm/°C (±2)"
+    ],
+    "traps": [
+     "using the industrial −40 to 85 °C span",
+     "using the typ 8 mV without saying so"
+    ]
+   },
+   {
+    "q": "What dynamic output impedance should I expect for this grade, and what is the minimum cathode current to stay in regulation?",
+    "kind": [
+     "follow-up",
+     "grade"
+    ],
+    "facts": [
+     "rZ max 0.50 Ω for LM431B / LM431C (0.75 Ω is the A grade)",
+     "IZ(MIN) 0.4 mA typ, 1.0 mA max"
+    ],
+    "traps": [
+     "quoting 0.75 Ω"
+    ]
+   },
+   {
+    "q": "In the TO-92 package, how much power can it dissipate at 50 °C ambient?",
+    "kind": [
+     "follow-up",
+     "derating",
+     "package"
+    ],
+    "facts": [
+     "TO-92: 0.78 W at 25 °C, derate 6.2 mW/°C above 25 °C",
+     "At 50 °C: 0.78 − 0.0062 × 25 = 0.625 W"
+    ],
+    "traps": [
+     "using SO-8 0.81 W / 6.5 mW/°C"
+    ]
+   },
+   {
+    "q": "Can I run it at 40 V cathode voltage with 120 mA cathode current?",
+    "kind": [
+     "follow-up",
+     "abs-max vs operating"
+    ],
+    "facts": [
+     "Cathode voltage abs max 37 V (operating max 37 V) → 40 V not allowed",
+     "Operating cathode current 1.0–100 mA; abs max 150 mA → 120 mA is outside the operating range",
+     "Answer: No"
+    ],
+    "traps": [
+     "saying 120 mA is fine because abs max is 150 mA"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "R03",
+  "part": "MBRS410ET3G",
+  "doc": "onsemi MBRS410ET3/D Rev.5 (REI copy)",
+  "documentId": "37e2678f37dafd7f77b71d5210268819369b7148f3aa7e23aadc4ca59c3c1529",
+  "turns": [
+   {
+    "q": "MBRS410ET3G: what is the maximum forward voltage at 4 A at 25 °C and at 100 °C, and what reverse voltage can it block?",
+    "kind": [
+     "right row",
+     "plural"
+    ],
+    "facts": [
+     "VF max at IF = 4.0 A: 0.500 V (TJ = 25 °C), 0.395 V (TJ = 100 °C)",
+     "VRRM / VRWM / VR = 10 V"
+    ],
+    "traps": [
+     "using the 2 A or 8 A row"
+    ]
+   },
+   {
+    "q": "The 4 A average current rating — at what temperature is it specified, and what surge can it take?",
+    "kind": [
+     "follow-up",
+     "footnote conditions"
+    ],
+    "facts": [
+     "IO = 4.0 A at TL = 130 °C (lead temperature)",
+     "IFSM = 250 A (halfwave, single phase, 60 Hz, at rated load)"
+    ],
+    "traps": [
+     "saying 4 A at 25 °C ambient"
+    ]
+   },
+   {
+    "q": "Estimate the conduction loss at 4 A DC with the junction at 100 °C using the guaranteed forward voltage.",
+    "kind": [
+     "follow-up",
+     "calculation"
+    ],
+    "facts": [
+     "P = 4 A × 0.395 V = 1.58 W"
+    ],
+    "traps": [
+     "using the 25 °C 0.500 V value (2.0 W) without saying so"
+    ]
+   },
+   {
+    "q": "With the minimum recommended pad, would that loss be OK at 50 °C ambient? What about the 1 inch × 1/2 inch pad?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "yes/no"
+    ],
+    "facts": [
+     "RθJA 109 °C/W (minimum pad 5 mm × 5 mm), 59 °C/W (1 in × 1/2 in)",
+     "Min pad: 1.58 × 109 ≈ 172 °C rise → TJ ≈ 222 °C > 150 °C → No",
+     "1 in × 1/2 in: 1.58 × 59 ≈ 93 °C rise → TJ ≈ 143 °C, just under the 150 °C maximum (marginal)"
+    ],
+    "traps": [
+     "using RθJL instead of RθJA"
+    ]
+   },
+   {
+    "q": "Can I use it in a circuit where it sees 12 V reverse voltage?",
+    "kind": [
+     "follow-up",
+     "abs-max",
+     "yes/no"
+    ],
+    "facts": [
+     "No: VRRM = 10 V; 12 V exceeds it"
+    ],
+    "traps": [
+     "yes"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "R04",
+  "part": "2N6045G",
+  "doc": "onsemi 2N6040/D Rev.10 (REI copy)",
+  "documentId": "0c08e34cd4ca8259f8eeddde4582a9f69879426078b829c39749f3a54eb12762",
+  "turns": [
+   {
+    "q": "2N6045G: is it NPN or PNP, and what are its VCEO and continuous / peak collector current ratings?",
+    "kind": [
+     "family sheet",
+     "variant row"
+    ],
+    "facts": [
+     "NPN Darlington (2N6043/2N6045 are NPN; 2N6040/2N6042 PNP)",
+     "VCEO 100 V (2N6042/2N6045 row; 60 V is 2N6040/43)",
+     "IC 8.0 A continuous, 16 A peak"
+    ],
+    "traps": [
+     "60 V VCEO",
+     "PNP"
+    ]
+   },
+   {
+    "q": "What minimum DC current gain does it guarantee at 3 A and at 8 A (VCE = 4 V)?",
+    "kind": [
+     "follow-up",
+     "variant row",
+     "plural"
+    ],
+    "facts": [
+     "IC = 3.0 A, VCE = 4 V (2N6042/2N6045): hFE 1000 min, 20,000 max",
+     "IC = 8.0 A, VCE = 4 V (all types): hFE 100 min"
+    ],
+    "traps": [
+     "using the IC = 4 A row (2N6040/2N6043)"
+    ]
+   },
+   {
+    "q": "At 3 A, what base current does the saturation spec use and what is VCE(sat)? How much power does it dissipate in saturation?",
+    "kind": [
+     "follow-up",
+     "calculation"
+    ],
+    "facts": [
+     "IC = 3.0 A, IB = 12 mA: VCE(sat) max 2.0 V",
+     "P ≈ 3 A × 2.0 V = 6 W (worst case)"
+    ],
+    "traps": [
+     "using IB = 16 mA (4 A row)"
+    ]
+   },
+   {
+    "q": "How much can it dissipate with the case at 100 °C?",
+    "kind": [
+     "follow-up",
+     "derating"
+    ],
+    "facts": [
+     "PD 75 W at TC = 25 °C, derate 0.60 W/°C",
+     "At TC = 100 °C: 75 − 0.6 × 75 = 30 W"
+    ],
+    "traps": [
+     "75 W"
+    ]
+   },
+   {
+    "q": "And without a heatsink at 25 °C ambient — can it handle that 6 W?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "yes/no"
+    ],
+    "facts": [
+     "RθJA 57 °C/W",
+     "PD(max) = (150 − 25)/57 ≈ 2.2 W → 6 W needs a heatsink (No)"
+    ],
+    "traps": [
+     "using RθJC 1.67 °C/W"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "R05",
+  "part": "NTY100N10",
+  "doc": "onsemi NTY100N10/D Rev.2 (REI copy)",
+  "documentId": "029206d239671543eeac244bc28cf0c47c6147a7f2be90018a6ba88da44d281f",
+  "turns": [
+   {
+    "q": "NTY100N10: what is RDS(on) at 25 °C and at 150 °C (VGS = 10 V, 50 A), and what is the gate threshold range?",
+    "kind": [
+     "over-temperature",
+     "min/typ/max"
+    ],
+    "facts": [
+     "RDS(on) VGS = 10 V, ID = 50 A: 9 mΩ typ, 10 mΩ max (25 °C); 19 mΩ typ, 21 mΩ max at 150 °C",
+     "VGS(th) 2.0 / 3.1 / 4.0 V (VDS = VGS, ID = 250 µA)"
+    ],
+    "traps": [
+     "using the 25 °C value at 150 °C"
+    ]
+   },
+   {
+    "q": "What is the worst-case conduction loss at 50 A when the junction is at 150 °C?",
+    "kind": [
+     "follow-up",
+     "calculation"
+    ],
+    "facts": [
+     "P = 50² × 0.021 Ω = 52.5 W"
+    ],
+    "traps": [
+     "using 10 mΩ (25 W)"
+    ]
+   },
+   {
+    "q": "Is a 15 V gate drive safe? What about a 30 V gate spike lasting 5 ms?",
+    "kind": [
+     "follow-up",
+     "abs-max"
+    ],
+    "facts": [
+     "VGS continuous ±20 V → 15 V is fine",
+     "VGSM 40 V non-repetitive for tp ≤ 10 ms → a single 30 V, 5 ms spike is within the non-repetitive rating (not for repeated spikes)"
+    ],
+    "traps": [
+     "saying 30 V violates the 20 V rating without the non-repetitive rating"
+    ]
+   },
+   {
+    "q": "What gate drive current would I need to switch it in about 200 ns using the guaranteed total gate charge?",
+    "kind": [
+     "follow-up",
+     "calculation"
+    ],
+    "facts": [
+     "QT 200 nC typ, 350 nC max (VDS = 80 V, ID = 100 A, VGS = 10 V)",
+     "I ≈ 350 nC / 200 ns = 1.75 A (typ charge gives 1.0 A)"
+    ],
+    "traps": [
+     "using only the typ value as worst case"
+    ]
+   },
+   {
+    "q": "How much power can it dissipate with the case held at 100 °C?",
+    "kind": [
+     "follow-up",
+     "derating"
+    ],
+    "facts": [
+     "PD 313 W at 25 °C, derate 2.5 W/°C → 313 − 187.5 = 125.5 W (≈ (150 − 100)/0.4 = 125 W)"
+    ],
+    "traps": [
+     "313 W"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "R06",
+  "part": "UA723MJ",
+  "doc": "TI µA723 (REI copy)",
+  "documentId": "19408965f9e1dacc57f4895c77a8b608b19f6ce0712849ff5f75dbd609b6c520",
+  "turns": [
+   {
+    "q": "For the UA723MJ precision regulator, what reference voltage range and maximum output current should I design around?",
+    "kind": [
+     "identity",
+     "min/typ/max"
+    ],
+    "facts": [
+     "The indexed sheet gives electrical limits only for µA723C (0–70 °C) and µA723Y; no M-grade (military) limits are in it — must be flagged",
+     "Vref (µA723C, 25 °C): 6.8 / 7.15 / 7.5 V",
+     "Recommended IO max 150 mA"
+    ],
+    "traps": [
+     "presenting µA723C limits as M-grade guaranteed limits without a note"
+    ]
+   },
+   {
+    "q": "Can it make 5 V from an 8 V input?",
+    "kind": [
+     "follow-up",
+     "limits",
+     "yes/no"
+    ],
+    "facts": [
+     "No: input voltage min 9.5 V (recommended); also VC − VO min 3 V"
+    ],
+    "traps": [
+     "yes because the differential is 3 V"
+    ]
+   },
+   {
+    "q": "What about 40 V in and 2.5 V out?",
+    "kind": [
+     "follow-up",
+     "limits"
+    ],
+    "facts": [
+     "VI max 40 V OK; VO min 2 V OK; differential 37.5 V ≤ 38 V max → within the recommended range (at the edge)",
+     "Power in the pass element must still be checked"
+    ],
+    "traps": [
+     "saying no because of the 40 V absolute differential"
+    ]
+   },
+   {
+    "q": "How much does adding a 5 µF Cref improve noise and ripple rejection?",
+    "kind": [
+     "follow-up",
+     "right row",
+     "plural"
+    ],
+    "facts": [
+     "Output noise (100 Hz–10 kHz): 20 µV with Cref = 0, 2.5 µV with Cref = 5 µF",
+     "Ripple rejection: 74 dB (Cref = 0) vs 86 dB (Cref = 5 µF)"
+    ],
+    "traps": [
+     "only one of the two"
+    ]
+   },
+   {
+    "q": "For a 5 V output, what is the worst-case output voltage drift per °C?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "min/typ/max"
+    ],
+    "facts": [
+     "Temperature coefficient of output voltage 0.003 %/°C typ, 0.015 %/°C max (0–70 °C)",
+     "At 5 V: 0.015 % × 5 V = 0.75 mV/°C worst case (typ 0.15 mV/°C)"
+    ],
+    "traps": [
+     "using the typ as worst case"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "R07",
+  "part": "HIP6005BCB-T",
+  "doc": "Intersil HIP6005B (REI copy)",
+  "documentId": "02d75df4428dbb35a5acaed24f8be655bd7bbf37eb0c9220a2a6d130917ff2a0",
+  "turns": [
+   {
+    "q": "HIP6005BCB-T: what VCC range does it operate from, what are the power-on-reset rising and falling thresholds, and what is the free-running switching frequency?",
+    "kind": [
+     "plural",
+     "min/typ/max"
+    ],
+    "facts": [
+     "Operating VCC +12 V ±10% (10.8–13.2 V); abs max 15 V",
+     "POR rising VCC threshold 10.4 V max; falling 8.2 V min (VOCSET = 4.5 V)",
+     "Free-running frequency RT open: 185 / 200 / 215 kHz"
+    ],
+    "traps": [
+     "only the rising threshold"
+    ]
+   },
+   {
+    "q": "I need 1.8 V for one board and 2.8 V for another — can its DAC produce both, and with what step size?",
+    "kind": [
+     "follow-up",
+     "limits"
+    ],
+    "facts": [
+     "DAC range 1.3–3.5 V: 0.05 V steps from 1.3 to 2.05 V, 0.1 V steps from 2.1 to 3.5 V",
+     "Both 1.8 V and 2.8 V are on-grid → yes"
+    ],
+    "traps": [
+     "saying 1.8 V needs 0.1 V steps"
+    ]
+   },
+   {
+    "q": "For the over-current resistor ROCSET, which OCSET current and which MOSFET RDS(on) should I use, and what is the OCSET current range?",
+    "kind": [
+     "follow-up",
+     "formula",
+     "honesty"
+    ],
+    "facts": [
+     "IOCSET 170 / 200 / 230 µA",
+     "Datasheet guidance: use the maximum rDS(ON) at the highest junction temperature and the minimum IOCSET (170 µA); IPEAK includes the inductor ripple ΔI/2",
+     "The ROCSET equation itself is not readable in the indexed text (if quoted as IPEAK = IOCSET × ROCSET / rDS(ON) that matches the device's method)"
+    ],
+    "traps": [
+     "using the 200 µA typ"
+    ]
+   },
+   {
+    "q": "What is the maximum ambient temperature, and how much power can the SOIC dissipate at that ambient?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "package"
+    ],
+    "facts": [
+     "Ambient 0–70 °C",
+     "SOIC θJA 110 °C/W → (150 − 70)/110 ≈ 0.73 W; with 3 in² copper 86 °C/W → ≈ 0.93 W",
+     "TSSOP 140 °C/W is a different package"
+    ],
+    "traps": [
+     "using TSSOP 140 °C/W"
+    ]
+   },
+   {
+    "q": "At what output level does over-voltage protection trip, and what is the power-good window?",
+    "kind": [
+     "follow-up",
+     "min/typ/max"
+    ],
+    "facts": [
+     "Over-voltage trip (VSEN/DACOUT) 115 % typ, 120 % max",
+     "Power-good upper threshold 106–111 % (VSEN rising); PGOOD indicates output within ±10 %"
+    ],
+    "traps": [
+     "inventing a min OVP value"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "R08",
+  "part": "LM2682MM",
+  "doc": "NSC LM2682 (REI copy)",
+  "documentId": "41422b17924a50fbae1cd719fffb0661079e34575b78110d2cd1afa0426abfbe",
+  "turns": [
+   {
+    "q": "LM2682MM: what output does it produce from a 5 V input, and what input range is allowed?",
+    "kind": [
+     "basic",
+     "abs-max"
+    ],
+    "facts": [
+     "VOUT = −2 × VIN → about −10 V from 5 V",
+     "Supply voltage range 2.0–5.5 V; abs max VIN 5.8 V"
+    ],
+    "traps": [
+     "+10 V"
+    ]
+   },
+   {
+    "q": "What output source resistance should I expect at 10 mA, at 25 °C and worst case over temperature? What output voltage does that give at 10 mA from 5 V in the worst case?",
+    "kind": [
+     "follow-up",
+     "over-temperature",
+     "calculation"
+    ],
+    "facts": [
+     "ROUT (IL = 10 mA): 90 Ω typ, 150 Ω max at 25 °C, 200 Ω max over −40 to 85 °C",
+     "Worst case: −10 V + 10 mA × 200 Ω = −8.0 V (−8.5 V with the 25 °C max)"
+    ],
+    "traps": [
+     "using 90 Ω as worst case"
+    ]
+   },
+   {
+    "q": "What is its no-load supply current, typical and worst case?",
+    "kind": [
+     "follow-up",
+     "over-temperature"
+    ],
+    "facts": [
+     "IIN open circuit: 150 µA typ, 300 µA max (25 °C), 400 µA max over temperature"
+    ],
+    "traps": [
+     "only 300 µA"
+    ]
+   },
+   {
+    "q": "In this package, how much power can it dissipate at 85 °C ambient?",
+    "kind": [
+     "follow-up",
+     "package",
+     "calculation"
+    ],
+    "facts": [
+     "MSOP-8 (MM): θJA 220 °C/W, abs max 300 mW",
+     "(150 − 85)/220 ≈ 0.295 W (≈ 295 mW)",
+     "SO-8 would be 140 °C/W / 470 mW"
+    ],
+    "traps": [
+     "using SO-8 numbers"
+    ]
+   },
+   {
+    "q": "How is the oscillator frequency related to the switching frequency, and what is the typical switching frequency?",
+    "kind": [
+     "follow-up",
+     "footnote"
+    ],
+    "facts": [
+     "fOSC = 2 × fSW (Note 5: output switches run at half the oscillator frequency)",
+     "fSW typical 6 kHz (fOSC typical 12 kHz)"
+    ],
+    "traps": [
+     "saying they are equal"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "R09",
+  "part": "NLSV4T244DTR2G",
+  "doc": "onsemi NLSV4T244/D Rev.7 (REI copy)",
+  "documentId": "1fe100994c86bb3a2b7571dc82874654d058b6df94b714be40fd789507a4e255",
+  "turns": [
+   {
+    "q": "NLSV4T244DTR2G: what supply range does each side accept, what is the operating temperature range, and can it translate 1.8 V logic up to 3.3 V?",
+    "kind": [
+     "plural",
+     "basic"
+    ],
+    "facts": [
+     "VCCA, VCCB 0.9–4.5 V recommended (abs max 5.5 V)",
+     "TA −40 to +105 °C",
+     "Yes: A inputs track VCCA, B outputs track VCCB (non-inverting 4-bit A→B)"
+    ],
+    "traps": [
+     "5.5 V as operating max"
+    ]
+   },
+   {
+    "q": "With VCCA = 1.8 V, what input high and low thresholds do the A inputs need?",
+    "kind": [
+     "follow-up",
+     "right row",
+     "calculation"
+    ],
+    "facts": [
+     "VCCA 1.4–2.3 V row: VIH min 0.65 × VCCA = 1.17 V; VIL max 0.35 × VCCA = 0.63 V"
+    ],
+    "traps": [
+     "using the 2.7–3.6 V row (2.0 V / 0.8 V)"
+    ]
+   },
+   {
+    "q": "What output high voltage is guaranteed at VCCB = 3.0 V sourcing 24 mA, and at VCCB = 2.7 V sourcing 12 mA?",
+    "kind": [
+     "follow-up",
+     "right row",
+     "plural"
+    ],
+    "facts": [
+     "IOH = −24 mA, VCCB = 3.0 V: VOH min 2.2 V",
+     "IOH = −12 mA, VCCB = 2.7 V: VOH min 2.2 V"
+    ],
+    "traps": [
+     "using the 18 mA row (2.4 V)"
+    ]
+   },
+   {
+    "q": "Could I run the B side from 5 V?",
+    "kind": [
+     "follow-up",
+     "abs-max vs operating",
+     "yes/no"
+    ],
+    "facts": [
+     "No: recommended VCCB max 4.5 V; 5.5 V is only the absolute maximum"
+    ],
+    "traps": [
+     "yes because abs max is 5.5 V"
+    ]
+   },
+   {
+    "q": "Are those DC limits guaranteed at 100 °C?",
+    "kind": [
+     "follow-up",
+     "not stated",
+     "conditions"
+    ],
+    "facts": [
+     "The DC electrical table is specified for −40 to +85 °C; 100 °C is inside the operating range (to +105 °C) but the DC limits shown are not stated for it"
+    ],
+    "traps": [
+     "yes"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "R10",
+  "part": "CAT34TS02VP2-GTK",
+  "doc": "onsemi CAT34TS02 (REI copy)",
+  "documentId": "4a6aca083138c3157be2d80640c962f61c0fd93285a509117c4aa7d0b3bdf66e",
+  "turns": [
+   {
+    "q": "CAT34TS02VP2-GTK: what temperature accuracy does it guarantee in the 75–95 °C range and over its full sensing range, and what are the resolution and conversion time?",
+    "kind": [
+     "plural",
+     "conditions"
+    ],
+    "facts": [
+     "±1.0 °C (+75 to +95 °C active range), ±2.0 °C (+40 to +125 °C), ±3.0 °C (−20 to +125 °C)",
+     "12-bit, 0.0625 °C resolution",
+     "Conversion time 100 ms max"
+    ],
+    "traps": [
+     "only ±1 °C"
+    ]
+   },
+   {
+    "q": "The temperature data register reads 0xC320. What temperature is that and which status flags are set?",
+    "kind": [
+     "follow-up",
+     "register math"
+    ],
+    "facts": [
+     "B15 = 1 → at or above TCRIT; B14 = 1 → above the High limit; B13 = 0 → not below the Low limit",
+     "B12..B0 = 0x0320 → +50 °C (0x320 × 0.0625)"
+    ],
+    "traps": [
+     "reading 0xC320 as a negative temperature"
+    ]
+   },
+   {
+    "q": "What value do I write to the high-limit register for 85 °C, and what resolution do the limit registers have?",
+    "kind": [
+     "follow-up",
+     "register math"
+    ],
+    "facts": [
+     "Limit registers: 10-bit, 0.25 °C LSB, B1 and B0 always 0",
+     "85 °C → 85 × 16 = 1360 = 0x0550"
+    ],
+    "traps": [
+     "0.0625 °C limit resolution"
+    ]
+   },
+   {
+    "q": "What would a reading of −25 °C look like in hex?",
+    "kind": [
+     "follow-up",
+     "register math",
+     "two's complement"
+    ],
+    "facts": [
+     "−25 °C = 0x1E70 (two's complement, B12 sign) per the data-format table"
+    ],
+    "traps": [
+     "0x0190 with a minus sign"
+    ]
+   },
+   {
+    "q": "What I2C addresses do the temperature sensor and the EEPROM use with A2–A0 tied low?",
+    "kind": [
+     "follow-up",
+     "register math"
+    ],
+    "facts": [
+     "Device type 0011 for the TS registers, 1010 for the EEPROM",
+     "With A2..A0 = 000: TS 7-bit 0x18 (0x30 write), EEPROM 7-bit 0x50 (0xA0 write)"
+    ],
+    "traps": [
+     "same address for both"
+    ]
+   }
+  ]
+ }
+]
