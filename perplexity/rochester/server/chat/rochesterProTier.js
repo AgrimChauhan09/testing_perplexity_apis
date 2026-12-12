@@ -1486,6 +1486,32 @@ async function writeProgressiveDeltas(res, text = "") {
   }
 }
 
+/**
+ * "Back to TPA6211A1 — price and stock?" / "Could the TLV717 LDO drive…" inside a thread where the
+ * user introduced TPA6211A1DRB / TLV71727PDQNT: the short name was looked up on its own and matched
+ * a sibling (TPA6211A1DRBR) or an unrelated document. When exactly one full MPN the user named
+ * earlier starts with it, the latest question means that part.
+ */
+function expandShortPartBackReference(messages = []) {
+  const last = messages.length - 1;
+  if (last < 2 || messages[last]?.role !== "user") return messages;
+  const q = String(messages[last].content || "");
+  const earlier = collectUserIntroducedParts(messages.slice(0, last), 12);
+  if (!earlier.length) return messages;
+  let out = q;
+  for (const token of extractPartCandidates(q, { max: 3 })) {
+    const key = normalizePartKey(token);
+    if (key.length < 5 || earlier.some((p) => normalizePartKey(p) === key)) continue;
+    const fuller = [...new Set(earlier.filter((p) => {
+      const k = normalizePartKey(p);
+      return k.length > key.length && k.startsWith(key);
+    }))];
+    if (fuller.length === 1) out = out.split(token).join(fuller[0]);
+  }
+  if (out === q) return messages;
+  return [...messages.slice(0, last), { ...messages[last], content: out }];
+}
+
 export async function streamProTierAnswer({
   res,
   requestPayload,
@@ -1518,7 +1544,7 @@ export async function streamProTierAnswer({
     clientConfig.clientId === "rochester-electronics" ||
     isApiCacheDisabled();
   let catalogListContinuation = null;
-  const messages = Array.isArray(requestPayload.messages) ? requestPayload.messages : [];
+  const messages = expandShortPartBackReference(Array.isArray(requestPayload.messages) ? requestPayload.messages : []);
   let { userQuery, searchQuery, topicHint, isFollowUp, isNarrowFollowUp } =
     resolveGroundedSearchQuery(messages, {
       advancedEnergy: false,

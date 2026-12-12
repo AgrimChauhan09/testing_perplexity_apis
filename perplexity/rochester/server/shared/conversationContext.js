@@ -362,10 +362,11 @@ export function listTopicAnchorIndices(messages = []) {
     if (isStandaloneTopicAnchor(q, list.slice(0, i + 1))) indices.push(i);
     if (isExplicitTopicSwitchRequest(q)) indices.push(i);
   }
-  if (!indices.length) {
-    const firstUser = list.findIndex((m) => m?.role === "user");
-    if (firstUser >= 0) indices.push(firstUser);
-  }
+  // The opening question always starts the first topic. A first question that is not a
+  // "standalone anchor" ("BZX84C56LT1G zener: nominal zener voltage…") was dropped once a later
+  // part opened a topic, so "back to the zener" had no earlier topic to return to.
+  const firstUser = list.findIndex((m) => m?.role === "user");
+  if (firstUser >= 0 && !(indices[0] <= firstUser)) indices.unshift(firstUser);
   return indices;
 }
 
@@ -405,6 +406,15 @@ const TOPIC_STOP_WORDS = new Set([
   "your",
 ]);
 
+const TOPIC_DESCRIPTOR_RES = [
+  /\binfineon\b/, /\b(?:ti|texas instruments)\b/, /\bonsemi\b|\bon semiconductor\b/, /\brenesas\b|\bintersil\b/,
+  /\bnxp\b/, /\bmicrochip\b/, /\banalog devices\b/, /\bst(?:microelectronics)?\b/, /\bvishay\b/, /\bnexperia\b/,
+  /\bmosfets?\b|\bcoolmos\b/, /\bigbts?\b/, /\btriacs?\b|\bthyristors?\b/, /\bzeners?\b/, /\btvs\b/,
+  /\b(?:ldo|regulators?)\b/, /\be?eproms?\b/, /\bcomparators?\b/, /\bop-?amps?\b/, /\badcs?\b/, /\bdacs?\b/,
+  /\bisolators?\b/, /\btemperature sensors?\b/, /\bcurrent sensors?\b/, /\bgate drivers?\b/, /\bmotor drivers?\b/,
+  /\bhigh[- ]side switch(?:es)?\b/, /\bpfc\b/, /\bbuck\b/, /\bamplifiers?\b/, /\bbuffers?\b/, /\blna\b/,
+];
+
 function topicBlobAt(list = [], anchorIndex = 0) {
   return sliceMessagesForTopicAt(list, anchorIndex)
     .filter((m) => m && (m.role === "user" || m.role === "assistant"))
@@ -430,6 +440,12 @@ function scoreTopicAnchorForFollowUp(messages = [], anchorIndex = 0, userQuery =
   let score = 0;
   for (const term of SEARCH_INTENT_TERMS) {
     if (q.includes(term) && blob.includes(term) && !shared(term)) score += 3;
+  }
+
+  // "the Infineon regulator", "the EPROM", "the TI part": a maker or device-class word that
+  // only this earlier topic mentions names it as the subject.
+  for (const re of TOPIC_DESCRIPTOR_RES) {
+    if (re.test(q) && re.test(blob) && !(excludeBlob && re.test(excludeBlob))) score += 4;
   }
 
   const anchorQ = String(list[anchorIndex]?.content || "").toLowerCase();
@@ -1021,7 +1037,9 @@ export function buildPartSearchQuery(userQuery = "", part = "") {
 export function resolveActiveTopicPart(messages = [], userQuery = "") {
   const named = extractRequestedCatalogPart(userQuery);
   if (named) return named;
-  const scoped = sliceMessagesForActiveTopic(messages);
+  // "Back to the CoolMOS: is it in stock?" returns to an earlier topic: the same scope the search
+  // uses, not always the latest one (it priced the part discussed just before).
+  const scoped = pickMessageScopeForSearch(messages, userQuery);
   const topicPart = resolveCompanyTopicFromMessages([
     ...scoped,
     { role: "user", content: userQuery },

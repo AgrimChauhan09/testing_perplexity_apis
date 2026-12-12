@@ -46,6 +46,8 @@ export function isEngineeringHowMuchQuestion(text = "") {
   const q = maskDesignCost(text);
   if (!/\bhow\s+much\b/i.test(q)) return false;
   if (HOW_MUCH_COMMERCE_RE.test(q)) return false;
+  // "Which package is better thermally, and by how much?" / "how much lower is …" compare specs.
+  if (/\bby\s+how\s+much\b|\bhow\s+much\s+(?:better|worse|higher|lower|more|less|larger|smaller|faster|slower|cooler|hotter)\b/i.test(q)) return true;
   for (const m of q.matchAll(/\bhow\s+much\b((?:\s+[^\s?.!,;:]+){1,7})/gi)) {
     if (ENGINEERING_HOW_MUCH_OBJECT_RE.test(m[1])) return true;
   }

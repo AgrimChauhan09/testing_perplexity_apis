@@ -136,8 +136,20 @@ function splitOversizedBlock(block, targets) {
   // Repeat the table header row in every split piece — but only a SHORT header
   // (≤25% of the budget); a long first line (glued chart text, wrapped prose)
   // plus the next line would overflow the embedding window.
-  const header =
-    block.isTable && textSize(block.lines[0].text, targets) <= targets.max * 0.25 ? block.lines[0] : null;
+  // The header may sit under a caption ("Electrical Characteristics (TA=25°C…)" then
+  // "Part Number | VR | VBR Min | VBR Max | …"): P6KE pieces lost every column name and
+  // the writer read 40.2 V standoff as breakdown. A column-name row may take up to 40%.
+  let headerLines = [];
+  if (block.isTable) {
+    const at = block.lines.slice(0, 3).findIndex((l) => isTableRow(l.text));
+    const first = block.lines[0];
+    if (at === 0 && textSize(first.text, targets) <= targets.max * 0.25) headerLines = [first];
+    else if (at > 0 && /[A-Za-z]{3,}/.test(block.lines[at].text)) {
+      const lead = block.lines.slice(0, at + 1);
+      if (linesLength(lead, targets) <= targets.max * 0.4) headerLines = lead;
+    }
+  }
+  const header = headerLines.length ? headerLines : null;
   let cur = [];
   for (const line of block.lines) {
     // A single enormous line (rare: unbroken text) is window-split.
@@ -151,7 +163,7 @@ function splitOversizedBlock(block, targets) {
     }
     if (cur.length && linesLength(cur, targets) + textSize(line.text, targets) + 1 > targets.max) {
       out.push({ lines: cur, isTable: block.isTable });
-      cur = header && line !== header ? [header] : [];
+      cur = header && !header.includes(line) ? [...header] : [];
     }
     cur.push(line);
   }
