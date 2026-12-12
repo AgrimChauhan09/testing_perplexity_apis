@@ -24,9 +24,18 @@ export function isEngineeringHowManyQuestion(text = "") {
 // it dissipate", "how much total gate charge", "how much does gain change" were read as
 // price asks ("how much") and answered by the commerce tools with invented specs.
 const ENGINEERING_HOW_MUCH_OBJECT_RE =
-  /\b(?:power|current|voltage|heat|energy|charge|gain|noise|time|margin|headroom|error|drift|ripple|dissipat\w*|load|memory|flash|ram|sram|eeprom|storage|bandwidth|resistance|capacitance|inductance|offset|leakage|temperature|rise|drop|junction|differential|isolation|attenuation|loss|swing|delay|jitter|frequency|signal|output|input|change|shift|variation|torque|force|pressure|watts?|amps?|volts?)\b/i;
+  /\b(?:power|current|voltage|heat|energy|charge|gain|noise|time|margin|headroom|error|drift|ripple|dissipat\w*|load|memory|flash|ram|sram|eeprom|storage|bandwidth|resistance|capacitance|inductance|offset|leakage|temperature|rise|drop|junction|differential|isolation|attenuation|loss|swing|delay|jitter|frequency|signal|output|input|change|shift|variation|torque|force|pressure|watts?|amps?|volts?|copper|heatsink|heat\s*sink|pcb|board\s+area|area|draws?|drawing|consumes?|consumption|sinks?|sources?)\b/i;
 const HOW_MUCH_COMMERCE_RE =
   /\b(?:price|pricing|priced|cost|costs|stock|inventory|order|buy|purchase|pay|quote|rfq|moq|units?|pieces?|pcs|usd|dollars?|lead\s+time)\b|\$/i;
+
+// Design-goal phrases that only contain the word "cost": "Cost-down: the board is now
+// single-sided … how much heatsink copper?" was routed to live pricing and answered without
+// the datasheet. Neutralised before any commerce keyword test.
+const DESIGN_COST_RE = /\b(?:cost[-\s]?(?:down|reduc\w*|optimi[sz]\w*|sensitive|effective)|(?:low|lower)[-\s]cost)\b/gi;
+// "What nominal load current does the datasheet quote?" — the datasheet states a value, not an RFQ.
+const DATASHEET_QUOTE_RE = /\b((?:datasheet|data\s+sheet|spec(?:ification)?s?|table|manufacturer)\s+(?:\w+\s+){0,2})quot(?:e|es|ed|ing)\b|\bquoted\s+(?=(?:in|by)\s+the\s+(?:datasheet|data\s+sheet|spec))/gi;
+const maskDesignCost = (text = "") =>
+  String(text || "").replace(DESIGN_COST_RE, "design change").replace(DATASHEET_QUOTE_RE, (m, lead) => (lead ? `${lead}state` : "stated "));
 
 /**
  * "How much <engineering quantity> …" — a datasheet question, not a price ask.
@@ -34,7 +43,7 @@ const HOW_MUCH_COMMERCE_RE =
  * also name a commerce term ("how much does 500 units cost" stays commerce).
  */
 export function isEngineeringHowMuchQuestion(text = "") {
-  const q = String(text || "");
+  const q = maskDesignCost(text);
   if (!/\bhow\s+much\b/i.test(q)) return false;
   if (HOW_MUCH_COMMERCE_RE.test(q)) return false;
   for (const m of q.matchAll(/\bhow\s+much\b((?:\s+[^\s?.!,;:]+){1,7})/gi)) {
@@ -45,7 +54,7 @@ export function isEngineeringHowMuchQuestion(text = "") {
 
 /** Neutralise an engineering "how much" so commerce keyword tests do not fire on it. */
 export function maskEngineeringHowMuch(text = "") {
-  const q = String(text || "");
+  const q = maskDesignCost(text);
   return isEngineeringHowMuchQuestion(q) ? q.replace(/\bhow\s+much\b/gi, "what amount of") : q;
 }
 

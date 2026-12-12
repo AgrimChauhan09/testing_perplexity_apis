@@ -711,13 +711,25 @@ export function orderablePackageNote(part = "", evidenceText = "") {
   const esc = mpn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const lines = String(evidenceText || "").split("\n");
   const rowRe = new RegExp(`^\\s*${esc}(?:\\s*\\(\\d\\))?\\s*\\|`, "i");
-  const row = lines.find((l) => rowRe.test(l));
-  if (!row) return "";
+  // Type tables often list the base type without the ordering suffix ("TLE4254GA | PG-DSO-8"
+  // for TLE4254GAXUMA1): fall back to the longest first cell the ordering code starts with.
+  const flat = (c) => String(c || "").toUpperCase().replace(/[^A-Z0-9-]/g, "");
+  const prefixRow = () =>
+    lines
+      .filter((l) => l.includes("|"))
+      .map((l) => ({ l, label: flat(l.split("|")[0]) }))
+      .filter(({ label }) => label.length >= 6 && flat(mpn).startsWith(label))
+      .sort((a, b) => b.label.length - a.label.length)
+      .find(({ l }) => packageOf(l.split("|").map((c) => c.trim())))?.l;
   const PKG_TYPE_RE =
     /^(?:[A-Z]*(?:SOIC|SOP|SSOP|TSSOP|HTSSOP|MSOP|QFN|VQFN|WQFN|DFN|SON|WSON|VSON|PDIP|DIP|SOT-?\d*|TO-?\d+\w*|BGA|LGA|LQFP|TQFP|QFP|PLCC|DPAK|D2PAK|SC-?\d+|CDIP|CFP|LCCC|CSP|WCSP|DSBGA))$/i;
+  // Vendor package names: "PG-DSO-8 exposed pad", "PG-TO263-3", "PG-TSDSO-14", "SOT363", "SC74".
+  const VENDOR_PKG_RE =
+    /^(?:P-|PG-)?(?:DSO|TSDSO|SSOP|TSSOP|TSNP|TSON|VQFN|TDSON|SOT|SC|TO|DIP|LQFP|TQFP|QFN|DFN|HSOF|SON)[A-Z0-9-]*(?:\s+exposed\s+pad)?$/i;
+  const isPackageCell = (c) => PKG_TYPE_RE.test(c) || VENDOR_PKG_RE.test(c);
   // "TSSOP | PW | 16": package type, then the vendor package code, then the pin count.
   const packageOf = (rowCells) => {
-    const i = rowCells.findIndex((c, k) => k > 0 && PKG_TYPE_RE.test(c));
+    const i = rowCells.findIndex((c, k) => k > 0 && isPackageCell(c));
     if (i < 0) return null;
     return {
       type: rowCells[i],
@@ -725,23 +737,24 @@ export function orderablePackageNote(part = "", evidenceText = "") {
       pins: /^\d{1,3}$/.test(rowCells[i + 2] || "") ? rowCells[i + 2] : "",
     };
   };
+  const row = lines.find((l) => rowRe.test(l)) || prefixRow();
+  if (!row) return "";
   const own = packageOf(row.split("|").map((c) => c.trim()));
   if (!own) return "";
   const { type: pkgType, code: drawing, pins } = own;
   const others = new Set();
-  if (drawing) {
-    const stem = mpn.slice(0, 4).toUpperCase();
-    for (const l of lines) {
-      if (l === row || !l.includes("|")) continue;
-      const c = l.split("|").map((x) => x.trim());
-      if (c[0].slice(0, 4).toUpperCase() !== stem) continue;
-      const p = packageOf(c);
-      if (p?.code && p.code !== drawing) others.add(p.code);
-    }
+  const stem = mpn.slice(0, 4).toUpperCase();
+  for (const l of lines) {
+    if (l === row || !l.includes("|")) continue;
+    const c = l.split("|").map((x) => x.trim());
+    if (c[0].slice(0, 4).toUpperCase() !== stem) continue;
+    const p = packageOf(c);
+    // Package code when the table has one (PW vs PWP), else the package name (PG-DSO-8 vs exposed pad).
+    if (drawing ? p?.code && p.code !== drawing : p?.type && p.type.toUpperCase() !== pkgType.toUpperCase()) others.add(drawing ? p.code : p.type);
   }
   const pkg = `${pkgType}${drawing ? ` (package code ${drawing})` : ""}${pins ? `, ${pins} pins` : ""}`;
   const otherNote = others.size
-    ? ` Ratings, currents or thermal values the datasheet labels for the other package codes (${[...others].join(", ")}) do NOT apply to ${mpn}; use the figure stated for ${drawing}${drawing ? "" : " this package"}.`
+    ? ` Ratings, currents or thermal values the datasheet labels for the other package${drawing ? " codes" : "s"} (${[...others].join(", ")}) do NOT apply to ${mpn}; use the figure stated for ${drawing || pkgType}.`
     : ` When the datasheet states different ratings per package, use only the figure for ${drawing || pkgType}.`;
   return `ASKED PART PACKAGE (from the datasheet's orderable-device table): ${mpn} = ${pkg}.${otherNote}`;
 }
