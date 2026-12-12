@@ -207,8 +207,12 @@ export function productListCountFromQuery(query = "") {
   if (/\b(a few|several)\s+(products?|parts?)\b/i.test(q)) return { count: 5, explicit: true };
   if (/\bsome\s+(products?|parts?|examples?)\b/i.test(q)) return { count: 6, explicit: true };
 
+  // "Two more things: …" / "one more question" is a list of questions, not of products.
   const more = q.match(
-    new RegExp(`\\b${PRODUCT_COUNT_TOKEN}\\s+more\\b`, "i")
+    new RegExp(
+      `\\b${PRODUCT_COUNT_TOKEN}\\s+more\\b(?!\\s+(?:things?|questions?|points?|details?|checks?|items?|issues?|asks?|follow[- ]?ups?|specs?|parameters?|values?|numbers?)\\b)`,
+      "i"
+    )
   );
   if (more) return { count: parseCountToken(more[1]), explicit: true };
 

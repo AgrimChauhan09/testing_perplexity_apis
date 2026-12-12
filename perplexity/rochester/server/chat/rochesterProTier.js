@@ -1523,6 +1523,7 @@ export async function streamProTierAnswer({
     resolveGroundedSearchQuery(messages, {
       advancedEnergy: false,
     });
+
   let rochesterConversationalAnswer = null;
   let rochesterRagRequestOpts = null;
   if (clientConfig.clientId === "rochester-electronics") {
@@ -1897,6 +1898,20 @@ export async function streamProTierAnswer({
         isStockOrPriceFollowUp(userQuery) ||
         Boolean(pendingQtyForNamedMpn);
       isNarrowFollowUp = !wideMemoryAnswer && !commerceMemoryAnswer;
+    }
+    // "Assuming it's the BC846 family…" inside a BC846-QR thread named the family, not a new
+    // part: every later turn was answered from another BC846 datasheet. Keep the full MPN the
+    // user introduced when the resolved part is only its prefix.
+    if (topicHint) {
+      const key = normalizePartKey(topicHint);
+      const fuller = key.length >= 4 && collectUserIntroducedParts(messages).find((p) => {
+        const k = normalizePartKey(p);
+        return k.length > key.length && k.startsWith(key);
+      });
+      if (fuller) {
+        searchQuery = String(searchQuery || "").split(topicHint).join(fuller);
+        topicHint = fuller;
+      }
     }
     if (isRochesterPipelineDebug()) {
       logRochesterPipeline("FOLLOWUP_RESOLVED", {
@@ -2945,7 +2960,9 @@ export async function streamProTierAnswer({
       if (scoped.length) {
         const seen = new Set();
         searchResults = scoped.filter((row) => {
-          const key = String(row.chunkId || row.id || row.url || row.title || row.snippet || "");
+          // Datasheet chunks carry no id or url and share a title per page ("5.3 Reset Function
+          // (p.21)"): keying on the title dropped the table chunk holding the asked row.
+          const key = String(row.chunkId || row.id || `${row.url || ""}|${row.title || ""}|${String(row.snippet || "").slice(0, 300)}`);
           if (seen.has(key)) return false;
           seen.add(key);
           return true;
