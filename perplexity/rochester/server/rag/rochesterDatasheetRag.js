@@ -206,13 +206,17 @@ export function ragHitsToSearchResults(hits = []) {
       `REI datasheet ${idx + 1}`;
     const section = h.section ? ` — ${h.section}` : "";
     const page = h.page != null ? ` (p.${h.page})` : "";
-    const verified =
-      pickVerifiedDatasheetUrl([h.datasheet, h.metadata?.datasheetUrl, h.url], part) ||
-      lookupTestpackDatasheetUrl(part);
     // A verified family datasheet is filed under one catalogue MPN ("LPC1769FBD100K",
     // "OP492GP"): titling its chunks with that MPN made the writer treat them as another
     // part's data and skip them. Name the asked part and the document it comes from.
     const verifiedFor = String(h.metadata?.verifiedFor || "").trim();
+    // Family URLs ("ti.com/lit/gpn/opa2171-ep", "RE_DSHEET_AM27C256-CIM-A_REI.pdf") never name the
+    // orderable MPN, so the name check dropped the link and every source on those turns. A
+    // document verified for the asked part (MPN lists, see verifiedPartDocumentIds) keeps its own URL.
+    const verified =
+      pickVerifiedDatasheetUrl([h.datasheet, h.metadata?.datasheetUrl, h.url], part) ||
+      lookupTestpackDatasheetUrl(part) ||
+      (verifiedFor ? sanitizeCitationUrl(h.datasheet || h.metadata?.datasheetUrl || "") : "");
     const shown =
       verifiedFor && normalizePartKey(verifiedFor) !== normalizePartKey(part)
         ? `${verifiedFor} datasheet (document filed as ${part})`
