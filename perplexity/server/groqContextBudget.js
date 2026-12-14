@@ -1,4 +1,4 @@
-/** Keep Groq 120B synthesis requests under on-demand input limits (~8k tokens). */
+/** Keep grounded synthesis requests (GPT-4.1 mini) under the input budget. Env names keep the historic GROQ_ prefix. */
 
 import { stripRelatedQuestionsSection } from "./conversationContext.js";
 
@@ -54,7 +54,7 @@ export function trimHistoryForGroq(history = [], budget = {}) {
   });
 }
 
-export function estimatePayloadChars(payload = {}) {
+function estimatePayloadChars(payload = {}) {
   const messages = Array.isArray(payload.messages) ? payload.messages : [];
   return messages.reduce((sum, m) => sum + String(m?.content || "").length, 0);
 }
@@ -95,8 +95,11 @@ export function fitGroqSynthesisPayload(payload = {}, budget = {}) {
   let current = build();
   let chars = estimatePayloadChars(current);
 
-  while (chars > maxInput && middle.length > 0) {
-    middle = middle.slice(2);
+  // Drop the oldest turns first, but keep the latest exchange: it is what
+  // follow-ups ("its", "that one", "what about the price?") refer to.
+  const KEEP_RECENT = 2;
+  while (chars > maxInput && middle.length > KEEP_RECENT) {
+    middle = middle.slice(middle.length - KEEP_RECENT >= 2 ? 2 : 1);
     current = build();
     chars = estimatePayloadChars(current);
   }
@@ -107,6 +110,18 @@ export function fitGroqSynthesisPayload(payload = {}, budget = {}) {
       content: shrinkSearchInUserContent(last.content, Math.max(1200, maxSearch - 800)),
     };
     current = { ...payload, messages: [system, ...middle, last] };
+    chars = estimatePayloadChars(current);
+  }
+
+  // Still over: shorten (not delete) the latest exchange before giving it up.
+  if (chars > maxInput && middle.length) {
+    middle = middle.map((m) => ({ ...m, content: truncateText(String(m.content || ""), 500) }));
+    current = build();
+    chars = estimatePayloadChars(current);
+  }
+  while (chars > maxInput && middle.length) {
+    middle = middle.slice(1);
+    current = build();
     chars = estimatePayloadChars(current);
   }
 

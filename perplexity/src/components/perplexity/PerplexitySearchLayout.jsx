@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import SessionListPanel from "./SessionListPanel";
 import ConversationPanel from "./ConversationPanel";
 import SourcesListPanel from "./SourcesListPanel";
@@ -66,6 +66,8 @@ export default function PerplexitySearchLayout({ searchState }) {
   const [mobileTab, setMobileTab] = useState("chat");
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
+  // Turn whose "Sources" pill was clicked (null = whole conversation).
+  const [sourcesFocusTurn, setSourcesFocusTurn] = useState(null);
 
   const showProjectView = Boolean(activeProjectId) && !activeSessionId;
   const centerMobileLabel = showProjectView ? "Project" : "Conversation";
@@ -79,9 +81,13 @@ export default function PerplexitySearchLayout({ searchState }) {
   ].filter(Boolean).join(" ");
 
   const activeMessages = activeSession?.messages || [];
-  const latestSources = activeMessages.length > 0
-    ? activeMessages[activeMessages.length - 1]?.sources || []
-    : [];
+  const conversationSourceCount = new Set(
+    activeMessages.flatMap((t) => (t.sources || []).map((src) => src.url)).filter(Boolean)
+  ).size;
+  // A new question or another session shows the whole conversation again.
+  useEffect(() => {
+    setSourcesFocusTurn(null);
+  }, [activeSessionId, activeMessages.length]);
 
   return (
     <div className="ae-perplexity-container">
@@ -131,7 +137,7 @@ export default function PerplexitySearchLayout({ searchState }) {
           onClick={() => setMobileTab("sources")}
         >
           <AeIcon name="datasheet" size={14} />
-          <span>Sources ({latestSources.length})</span>
+          <span>Sources ({conversationSourceCount})</span>
         </button>
         )}
       </div>
@@ -222,7 +228,8 @@ export default function PerplexitySearchLayout({ searchState }) {
           onClearError={clearError}
           onFeedback={setTurnFeedback}
           getShareUrl={getShareUrl}
-          onOpenSourcesPanel={() => {
+          onOpenSourcesPanel={(turnIndex) => {
+            setSourcesFocusTurn(Number.isInteger(turnIndex) ? turnIndex : null);
             setRightCollapsed(false);
             setMobileTab("sources");
           }}
@@ -238,8 +245,9 @@ export default function PerplexitySearchLayout({ searchState }) {
           />
         ) : (
         <SourcesListPanel
-          sources={latestSources}
           messages={activeMessages}
+          focusTurn={sourcesFocusTurn}
+          onClearFocus={() => setSourcesFocusTurn(null)}
           collapsed={rightCollapsed}
           onToggleCollapse={() => setRightCollapsed((v) => !v)}
         />

@@ -1,7 +1,7 @@
 /** Parse ## Related questions block from model answer (Groq / Standard tier). */
 
 /** Model sometimes emits several questions in one bullet separated by " - ". */
-export function expandRelatedQuestionChunks(text = "") {
+function expandRelatedQuestionChunks(text = "") {
   let chunk = String(text || "").trim();
   if (!chunk) return [];
   chunk = chunk.replace(/^[-*•]\s+/, "").replace(/\*\*/g, "").trim();

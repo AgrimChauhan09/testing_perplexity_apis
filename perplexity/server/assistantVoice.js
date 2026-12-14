@@ -2,7 +2,7 @@
  * Post-process model output so answers read like a direct assistant, not a search summary.
  */
 import { cleanThirdPartyPhrasing } from "./clientConfig.js";
-import { NOT_VERIFIED_IN_SOURCES } from "./rochesterEvidenceValidation.js";
+import { NOT_VERIFIED_IN_SOURCES } from "./common/answerHelpers.js";
 
 const REPLACEMENTS = [
   [
@@ -22,19 +22,19 @@ const REPLACEMENTS = [
     "I couldn't find a datasheet for this part.",
   ],
   [
-    /\bI couldn't find further specifications([\s\S]*?)\s+on [^.]+\./gi,
+    /\bI couldn't find further specifications([^\n]*?)\s+on [^.\n]+\./gi,
     "I couldn't find further specifications$1.",
   ],
   [
-    /\bI could not find further specifications([\s\S]*?)\s+on [^.]+\./gi,
+    /\bI could not find further specifications([^\n]*?)\s+on [^.\n]+\./gi,
     "I could not find further specifications$1.",
   ],
   [
-    /\bNo additional ([^.]+?) (?:are |is )?provided on (?:the )?[^.]+\./gi,
+    /\bNo additional ([^.\n]+?) (?:are |is )?provided on (?:the )?[^.\n]+\./gi,
     "I could not find additional $1.",
   ],
   [
-    /\bNot specified in available [^.]+\.?/gi,
+    /\bNot specified in available (?:[^.(|\n]|\.(?=\d))+\.?/gi,
     `${NOT_VERIFIED_IN_SOURCES}.`,
   ],
   [
@@ -46,7 +46,8 @@ const REPLACEMENTS = [
     `${NOT_VERIFIED_IN_SOURCES}.`,
   ],
   [
-    /\bnot (?:stated|specified|published|listed) in (?:the )?(?:retrieved |available )?(?:snippets?|search results?|catalogue|documentation|excerpts?|datasheet)[^.]*\.?/gi,
+    // stop at "(" and never at a decimal point ("34.5 dBm" must stay whole)
+    /\bnot (?:stated|specified|published|listed) in (?:the )?(?:retrieved |available )?(?:snippets?|search results?|catalogue|documentation|excerpts?|datasheet)(?:[^.(|\n]|\.(?=\d))*\.?/gi,
     `${NOT_VERIFIED_IN_SOURCES}.`,
   ],
   [
@@ -69,15 +70,22 @@ const REPLACEMENTS = [
     /\b(?:on|from) the (?:Rochester )?(?:product|source) page[,.]?\s*/gi,
     "",
   ],
+  // "X is listed in Rochester Electronics's catalogue. The part is a …" → "X is a …"
   [
-    /\bis listed in Rochester Electronics'?s? [^.]+\.\s*(?=The part|It is|It'?s|[A-Z]{2,}\d)/gi,
+    /\bis listed in Rochester Electronics'?s? [^.\n]+\.\s*The part is\b/gi,
+    "is",
+  ],
+  [
+    /\bis listed in Rochester Electronics'?s? [^.\n]+\.\s*(?=It is|It'?s|[A-Z]{2,}\d)/gi,
     "",
   ],
   [
-    /\blisted in (?:the )?[^.]+\s+catalog[,.]?\s*/gi,
-    "",
+    // Whole word ("catalogue" used to leave "ue."), only at the end of a clause, period kept:
+    // "… with available stock listed in the Rochester Electronics catalogue." → "… with available stock."
+    /\s*\blisted in (?:the )?[^.\n]+?\s+catalog(?:ue)?\b(?=\s*[,.;]|\s*$)/gi,
+    // "X is listed in … catalog, and …" is the sentence's verb — keep it.
+    (match, offset, whole) => (/\b(?:is|are|was|were|be|been|being)\s*$/i.test(whole.slice(Math.max(0, offset - 10), offset)) ? match : ""),
   ],
-  [/\bThe part is\b/gi, "is"],
   [
     /\band the listed price is\b/gi,
     "and is listed at",

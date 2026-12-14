@@ -66,20 +66,12 @@ def load_config(config_path: str | Path | None = None) -> ComparisonConfig:
         or env_groq_judge_model is not None
     ):
         provider = (env_judge_provider or config.judge_provider).strip().lower()
+        # Groq is no longer used anywhere: a "groq" setting falls back to Perplexity.
         if provider == "groq":
-            judge_model = (env_groq_judge_model or "").strip()
-            if not judge_model:
-                judge_model = (
-                    config.judge_model
-                    if config.judge_provider == "groq"
-                    else "openai/gpt-oss-120b"
-                )
-        else:
-            judge_model = (
-                (env_perplexity_judge_model or "").strip()
-                or config.judge_model
-                or "sonar"
-            )
+            provider = "perplexity"
+        judge_model = (env_perplexity_judge_model or "").strip() or (
+            config.judge_model if config.judge_provider != "groq" else ""
+        ) or "sonar"
 
         config = ComparisonConfig(
             threshold=float(env_threshold) if env_threshold is not None else config.threshold,

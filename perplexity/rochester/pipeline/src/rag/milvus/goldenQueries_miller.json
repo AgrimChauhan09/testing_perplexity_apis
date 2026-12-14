@@ -1,0 +1,9 @@
+[
+  { "name": "MM3014 small signal gain min/typ/max", "query": "What is the small signal gain of MM3014?", "sourceFileId": "MILLER_MM3014_datasheet", "mustMatch": "Small Signal Gain \\| 14\\.5 \\| 15 \\| 15\\.5", "maxRank": 3 },
+  { "name": "MMD016 isolation", "query": "MMD016 power divider isolation", "sourceFileId": "MILLER_MMD016_datasheet", "mustMatch": "Isolation \\| 19 \\| 24", "maxRank": 3 },
+  { "name": "MMP145 operating current", "query": "MMP145 operating current at Vdd 4V", "sourceFileId": "MILLER_MMP145_datasheet", "mustMatch": "180", "maxRank": 3 },
+  { "name": "MMP157 recommended Vg", "query": "What gate voltage Vg is recommended for MMP157?", "sourceFileId": "MILLER_MMP157_datasheet", "mustMatch": "-0\\.9V", "maxRank": 3 },
+  { "name": "MFA1001 fixed attenuator spec (family table)", "query": "MFA1001 fixed attenuator frequency range and power handling", "mustMatch": "MFA1001 Fixed Attenuator \\| DC-50", "maxRank": 5 },
+  { "name": "MML165 noise figure", "query": "MML165 low noise amplifier noise figure", "sourceFileId": "MILLER_MML165_datasheet", "mustMatch": "Noise Figure \\| \\| 1\\.0", "maxRank": 3 },
+  { "name": "MM3011 frequency range is 2-20 GHz (no hidden template 0.5-18)", "query": "MM3011 frequency range", "sourceFileId": "MILLER_MM3011_datasheet", "mustMatch": "2-20GHz", "maxRank": 3 }
+]

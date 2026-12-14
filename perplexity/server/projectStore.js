@@ -1,6 +1,6 @@
-/** @typedef {import("chromadb").Collection} ChromaCollection */
+/** @typedef {import("./milvusDocStore.js").MilvusDocCollection} ProjectCollection */
 
-/** @type {ChromaCollection | null} */
+/** @type {ProjectCollection | null} */
 let projectsCollection = null;
 
 /** @type {Map<string, Map<string, object>>} userId -> projectId -> project */
@@ -61,7 +61,7 @@ export async function getUserProjects(userId) {
         return items;
       }
     } catch (e) {
-      console.warn("[projectStore] Chroma get projects warning:", e.message);
+      console.warn("[projectStore] get projects warning:", e.message);
     }
   }
 
@@ -126,9 +126,9 @@ export async function saveProject(userId, projectData, getEmbedding) {
         ],
         documents: [payload],
       });
-      console.log(`[projectStore] Saved project ${projectId} to ChromaDB.`);
+      console.log(`[projectStore] Saved project ${projectId}.`);
     } catch (e) {
-      console.error("[projectStore] Chroma upsert project error:", e.message);
+      console.error("[projectStore] upsert project error:", e.message);
     }
   }
 
@@ -145,7 +145,7 @@ export async function deleteUserProject(userId, projectId) {
     try {
       await projectsCollection.delete({ ids: [projectId] });
     } catch (e) {
-      console.error("[projectStore] Chroma delete project error:", e.message);
+      console.error("[projectStore] delete project error:", e.message);
     }
   }
 }

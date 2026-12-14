@@ -5,6 +5,17 @@ export function appendStreamingChunk(accumulated, chunk) {
   if (chunk === accumulated) return accumulated;
   if (chunk.startsWith(accumulated)) return chunk;
   if (accumulated.endsWith(chunk)) return accumulated;
+  // Server may send a full draft then a finalized rewrite (e.g. datasheet proxy URLs).
+  const accHead = accumulated.slice(0, 120).replace(/\s+/g, " ").trim();
+  const chunkHead = chunk.slice(0, 120).replace(/\s+/g, " ").trim();
+  if (
+    accHead &&
+    chunkHead &&
+    accHead === chunkHead &&
+    Math.abs(chunk.length - accumulated.length) < accumulated.length * 0.35
+  ) {
+    return chunk;
+  }
   return accumulated + chunk;
 }
 

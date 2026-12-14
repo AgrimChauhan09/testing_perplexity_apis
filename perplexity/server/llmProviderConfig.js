@@ -9,16 +9,7 @@ const OPENAI_KEY_ENV_KEYS = [
   "VITE_LLM_API_KEY",
 ];
 
-/** Rochester widget + datasheet RAG — OpenAI GPT-5.4 mini (not OpenRouter / Groq 120B). */
-const ROCHESTER_SYNTHESIS_KEY_ENV_KEYS = [
-  "OPENAI_API_KEY",
-  "LLM_API_KEY",
-  "SUPERDEV_API_KEY",
-  "OPENROUTER_API_KEY",
-  "VITE_LLM_API_KEY",
-];
-
-const ROCHESTER_SYNTHESIS_MODEL = "gpt-5.4-mini";
+const ROCHESTER_SYNTHESIS_MODEL = "gpt-4.1-mini";
 const ROCHESTER_SYNTHESIS_CHAT_URL = "https://api.openai.com/v1";
 
 const PERPLEXITY_KEY_ENV_KEYS = ["VITE_PERPLEXITY_API_KEY", "PERPLEXITY_API_KEY"];
@@ -57,39 +48,24 @@ export function resolveStandardModel(readEnvVar, initialEnv = {}, { clientId = "
     initialEnv.LLM_MODEL ||
     "";
   if (fromEnv) return fromEnv;
-  if (clientId === "rochester-electronics") return ROCHESTER_SYNTHESIS_MODEL;
-  return "openai/gpt-oss-120b";
+  // GPT-4.1 mini everywhere (Groq / gpt-oss models are no longer used).
+  return ROCHESTER_SYNTHESIS_MODEL;
 }
 
-/** Chat URL + API key + model for Rochester Electronics (Standard / Pro / datasheet RAG). */
-export function resolveRochesterSynthesisConfig(readEnvVar, initialEnv = {}) {
-  const url =
-    resolveStandardChatUrl(readEnvVar, initialEnv) ||
-    normalizeOpenAiChatCompletionsUrl(ROCHESTER_SYNTHESIS_CHAT_URL);
-  const apiKey = firstEnv(readEnvVar, ROCHESTER_SYNTHESIS_KEY_ENV_KEYS, initialEnv);
-  const model = resolveStandardModel(readEnvVar, initialEnv, { clientId: "rochester-electronics" });
-  return { url, apiKey, model };
-}
-
-/** Optional Groq (or other) synthesis when OpenRouter returns 402 / no credits. */
+/**
+ * Optional second OpenAI-compatible endpoint when the primary returns 402 /
+ * no credits. Only an explicitly configured fallback is used — Groq is never a
+ * default (GROQ_API_KEY / GROQ_CHAT_URL are ignored).
+ */
 export function resolveSynthesisFallback(readEnvVar, initialEnv = {}) {
-  const apiKey = firstEnv(
-    readEnvVar,
-    [
-      "LLM_SYNTHESIS_FALLBACK_API_KEY",
-      "GROQ_API_KEY",
-      "LLM_FALLBACK_API_KEY",
-    ],
-    initialEnv
-  );
+  const apiKey = firstEnv(readEnvVar, ["LLM_SYNTHESIS_FALLBACK_API_KEY", "LLM_FALLBACK_API_KEY"], initialEnv);
   if (!apiKey) return null;
   const url = normalizeOpenAiChatCompletionsUrl(
     readEnvVar("LLM_SYNTHESIS_FALLBACK_CHAT_URL") ||
       initialEnv.LLM_SYNTHESIS_FALLBACK_CHAT_URL ||
-      readEnvVar("GROQ_CHAT_URL") ||
-      initialEnv.GROQ_CHAT_URL ||
-      "https://api.groq.com/openai/v1"
+      ROCHESTER_SYNTHESIS_CHAT_URL
   );
+  if (/groq\.com/i.test(url)) return null;
   const model =
     readEnvVar("LLM_SYNTHESIS_FALLBACK_MODEL") ||
     initialEnv.LLM_SYNTHESIS_FALLBACK_MODEL ||
@@ -108,7 +84,7 @@ export function formatSynthesisHttpError(status = 0, bodyText = "") {
     return (
       "OpenRouter has no credits on this account (HTTP 402). " +
       "Add prepaid credits at https://openrouter.ai/settings/credits — " +
-      "or set GROQ_API_KEY in perplexity/.env to use Groq as automatic fallback when OpenRouter billing fails."
+      "or point LLM_STANDARD_CHAT_URL at OpenAI (gpt-4.1-mini) with an OpenAI key."
     );
   }
   let detail = "";
@@ -123,7 +99,7 @@ export function formatSynthesisHttpError(status = 0, bodyText = "") {
     : `Synthesis error (${status})`;
 }
 
-/** OpenAI-compatible chat URL — accepts OpenRouter/Groq base …/v1 or full …/chat/completions. */
+/** OpenAI-compatible chat URL — accepts a base …/v1 or the full …/chat/completions. */
 export function normalizeOpenAiChatCompletionsUrl(url = "") {
   const trimmed = String(url || "").trim();
   if (!trimmed) return "";
@@ -179,7 +155,7 @@ export function resolveTavilySearchUrl(readEnvVar, initialEnv = {}) {
   ).trim();
 }
 
-/** serper (default) | perplexity | tavily | groq-only — Standard tier search before Groq synthesis */
+/** serper (default) | perplexity | tavily | groq-only (legacy name: no web search, GPT synthesis only) — Standard tier search before GPT-4.1 mini synthesis */
 export function resolveStandardSearchProvider(readEnvVar, initialEnv = {}) {
   const raw = String(
     readEnvVar("LLM_STANDARD_SEARCH_PROVIDER") ||
@@ -202,7 +178,7 @@ export function resolveProSearchUrl(readEnvVar, initialEnv = {}) {
   ).trim();
 }
 
-/** Optional Groq model override for Pro (same Search API + synthesis pipeline as Standard). */
+/** Optional synthesis model override for Pro (same Search API + synthesis pipeline as Standard). */
 export function resolveProSynthesisModel(readEnvVar, initialEnv = {}) {
   return (
     readEnvVar("LLM_PRO_SYNTHESIS_MODEL") ||
@@ -223,10 +199,10 @@ export function resolveLlmModel(readEnvVar, initialEnv = {}, searchMode = "stand
       initialEnv.LLM_AGENT_MODEL ||
       readEnvVar("LLM_MODEL") ||
       initialEnv.LLM_MODEL ||
-      "gpt-4o-mini"
+      "gpt-4.1-mini"
     );
   }
-  return readEnvVar("LLM_MODEL") || initialEnv.LLM_MODEL || "gpt-4o-mini";
+  return readEnvVar("LLM_MODEL") || initialEnv.LLM_MODEL || "gpt-4.1-mini";
 }
 
 export function resolveChatCompletionsUrl(readEnvVar, initialEnv = {}, searchMode = "standard") {
@@ -270,7 +246,14 @@ export function buildSynthesisRequestHeaders(apiKey, chatUrl = "", extra = {}) {
 }
 
 /** GPT-5+ on api.openai.com reject `max_tokens` (use `max_completion_tokens`). */
-export function openAiChatUsesMaxCompletionTokens({ chatUrl = "", model = "" } = {}) {
+function openAiChatUsesMaxCompletionTokens({ chatUrl = "", model = "" } = {}) {
+  if (!/api\.openai\.com/i.test(String(chatUrl || ""))) return false;
+  const m = String(model || "").toLowerCase();
+  return /^gpt-5/.test(m) || /^o\d/.test(m);
+}
+
+/** gpt-5-nano and similar only accept default temperature (omit param — do not send 0.2). */
+function openAiModelOmitsTemperature({ chatUrl = "", model = "" } = {}) {
   if (!/api\.openai\.com/i.test(String(chatUrl || ""))) return false;
   const m = String(model || "").toLowerCase();
   return /^gpt-5/.test(m) || /^o\d/.test(m);
@@ -278,17 +261,16 @@ export function openAiChatUsesMaxCompletionTokens({ chatUrl = "", model = "" } =
 
 export function normalizeOpenAiChatCompletionsPayload(payload = {}, { chatUrl = "", model } = {}) {
   const resolvedModel = model || payload.model || "";
-  if (!openAiChatUsesMaxCompletionTokens({ chatUrl, model: resolvedModel })) {
-    return payload;
-  }
-  if (payload.max_tokens == null && payload.max_completion_tokens != null) {
-    return payload;
-  }
   const out = { ...payload };
-  if (out.max_tokens != null) {
-    const limit = out.max_tokens;
-    delete out.max_tokens;
-    out.max_completion_tokens = out.max_completion_tokens ?? limit;
+  if (openAiChatUsesMaxCompletionTokens({ chatUrl, model: resolvedModel })) {
+    if (out.max_tokens != null) {
+      const limit = out.max_tokens;
+      delete out.max_tokens;
+      out.max_completion_tokens = out.max_completion_tokens ?? limit;
+    }
+  }
+  if (openAiModelOmitsTemperature({ chatUrl, model: resolvedModel })) {
+    delete out.temperature;
   }
   return out;
 }
@@ -305,17 +287,20 @@ export function validateChatCompletionsUrl(url) {
     return "LLM_CHAT_URL is not a valid URL";
   }
   const hostPath = `${parsed.hostname}${parsed.pathname}`.toLowerCase();
+  if (hostPath.includes("groq.com")) {
+    return "Groq is no longer used — set LLM_STANDARD_CHAT_URL=https://api.openai.com/v1/chat/completions and LLM_STANDARD_MODEL=gpt-4.1-mini.";
+  }
   if (hostPath.includes("serper.dev")) {
     return (
       "LLM_STANDARD_CHAT_URL points to Serper (/search), not an LLM. " +
-      "Set SERPER_API_KEY for Standard search and keep LLM_STANDARD_CHAT_URL as OpenRouter/Groq …/v1 (or …/chat/completions)."
+      "Set SERPER_API_KEY for Standard search and keep LLM_STANDARD_CHAT_URL as https://api.openai.com/v1/chat/completions."
     );
   }
   if (hostPath.includes("tavily.com")) {
     return (
       "LLM_STANDARD_CHAT_URL points to Tavily (/search), which is a web search API — not an LLM. " +
       "Set TAVILY_API_KEY=tvly-… and LLM_STANDARD_SEARCH_PROVIDER=tavily for search, " +
-      "and keep LLM_STANDARD_CHAT_URL as Groq/OpenRouter …/v1/chat/completions for answer synthesis."
+      "and keep LLM_STANDARD_CHAT_URL as https://api.openai.com/v1/chat/completions for answer synthesis."
     );
   }
   if (!/\/chat\/completions\/?$/i.test(parsed.pathname) && !/\/v1\/responses\/?$/i.test(parsed.pathname)) {
@@ -327,7 +312,7 @@ export function validateChatCompletionsUrl(url) {
   return "";
 }
 
-export function resolveSearchIncludeDomains(readEnvVar, initialEnv = {}) {
+function resolveSearchIncludeDomains(readEnvVar, initialEnv = {}) {
   const raw =
     readEnvVar("LLM_SEARCH_INCLUDE_DOMAINS") ||
     initialEnv.LLM_SEARCH_INCLUDE_DOMAINS ||
@@ -338,17 +323,16 @@ export function resolveSearchIncludeDomains(readEnvVar, initialEnv = {}) {
     .filter(Boolean);
 }
 
-/** auto | groq | openrouter | off */
-export function resolveWebSearchMode(readEnvVar, initialEnv = {}, { model = "", chatUrl = "" } = {}) {
+/** auto | openrouter | off */
+function resolveWebSearchMode(readEnvVar, initialEnv = {}, { model = "", chatUrl = "" } = {}) {
   const raw = String(
     readEnvVar("LLM_WEB_SEARCH") || initialEnv.LLM_WEB_SEARCH || "auto"
   )
     .trim()
     .toLowerCase();
   if (raw === "off" || raw === "false" || raw === "0" || raw === "none") return "off";
-  if (raw === "groq" || raw === "compound") return "groq";
+  // Groq Compound web search is no longer supported ("groq" / "compound" → off).
   if (raw === "openrouter" || raw === "or") return "openrouter";
-  if (/^groq\/compound/i.test(model)) return "groq";
   if (/openrouter\.ai/i.test(chatUrl)) return "openrouter";
   return "off";
 }
@@ -378,7 +362,7 @@ export function buildWebSearchOptions(readEnvVar, initialEnv = {}, { model = "",
     maxResults,
     maxTotalResults,
     isOpenRouterUrl: /openrouter\.ai/i.test(chatUrl),
-    isGroqCompound: /^groq\/compound/i.test(model),
+    isGroqCompound: false,
   };
 }
 

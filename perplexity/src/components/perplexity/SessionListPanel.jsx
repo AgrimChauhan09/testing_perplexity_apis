@@ -1,10 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import {
-  normalizeUserPlan,
-  planDisplayLabel,
-  userDisplayName,
-  userInitials,
-} from "../../constants/userPlan";
+import { userDisplayName, userInitials } from "../../constants/userPlan";
 import AeIcon from "../AeIcon";
 import AddToProjectModal from "./AddToProjectModal";
 import CreateProjectModal from "./CreateProjectModal";
@@ -661,33 +656,8 @@ export default function SessionListPanel({
         </div>
       )}
 
-      {/* Plan / Upgrade banner */}
-      <div className="ae-sidebar-upgrade-wrap">
-        {(() => {
-          const plan = normalizeUserPlan(userPlan);
-          return plan === "pro" || plan === "max";
-        })() ? (
-          /* <div className="ae-premium-status-banner">
-            <button
-              type="button"
-              className="ae-manage-subscription-btn"
-              onClick={() => onRequestUpgrade?.(false)}
-            >
-              Manage subscription
-            </button>
-          </div> */
-          null
-        ) : (
-          <button
-            type="button"
-            className="ae-upgrade-sidebar-btn"
-            onClick={() => (token ? onRequestUpgrade?.(false) : onOpenAuth?.())}
-          >
-            <AeIcon name="sparkles" size={16} />
-            <span>Upgrade plan</span>
-          </button>
-        )}
-      </div>
+      {/* No plans for Advanced Energy: every model and Deep Research is open to
+          everyone (guests included), so there is no "Upgrade plan" card. */}
 
       {/* User Auth Footer Banner */}
       <div className="ae-sidebar-auth-footer">
@@ -700,9 +670,6 @@ export default function SessionListPanel({
               <div className="ae-user-profile-text">
                 <span className="ae-user-display-name" title={userDisplayName(userFirstName, userLastName, userEmail)}>
                   {userDisplayName(userFirstName, userLastName, userEmail)}
-                </span>
-                <span className="ae-user-plan-label">
-                  {planDisplayLabel(normalizeUserPlan(userPlan))}
                 </span>
               </div>
             </div>

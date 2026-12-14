@@ -1,0 +1,51 @@
+[
+  {
+    "name": "STM32L151VC memory (Flash / data EEPROM / RAM)",
+    "query": "What Flash, data EEPROM and RAM does the STM32L151VC have?",
+    "sourceFileId": "20a905d0e6b26a8ed013906e707a8dc222f29cab0ae6ea2d3b71b17b9d4cd54b",
+    "mustMatch": "Data EEPROM \\(Kbytes\\) \\| \\| 8|8 Kbytes of true EEPROM",
+    "maxRank": 3
+  },
+  {
+    "name": "STM32L151VC orderable part numbers",
+    "query": "Which orderable part numbers exist for STM32L151VC?",
+    "sourceFileId": "20a905d0e6b26a8ed013906e707a8dc222f29cab0ae6ea2d3b71b17b9d4cd54b",
+    "mustMatch": "^STM32L151VC \\(1\\) \\| STM32L151VCT6, STM32L151VCH6$",
+    "maxRank": 3
+  },
+  {
+    "name": "PSMN4R3-40MLH on-resistance",
+    "query": "What is the RDSon of PSMN4R3-40MLH at VGS 10 V?",
+    "sourceFileId": "c6d7e76cbd5f44048e5ff22ec83496469fa92cbb11d8ea134ecedd4dbdb7d281",
+    "mustMatch": "^RDSon \\| drain-source on-state resistance",
+    "maxRank": 3
+  },
+  {
+    "name": "OPA333 input offset voltage",
+    "query": "What is the input offset voltage of the OPA333?",
+    "sourceFileId": "a1bf35835dd67760f0244549273b0aeb53230286f2cd5923cec467cc69e28a3b",
+    "mustMatch": "^VOS \\| Input offset voltage",
+    "maxRank": 3
+  },
+  {
+    "name": "MC14528B supply voltage range",
+    "query": "What is the maximum DC supply voltage of the MC14528B?",
+    "sourceFileId": "4bf310d180ed65a254a01d22b253b2971a084bb00dd2899b1dade055d3025187",
+    "mustMatch": "DC Supply Voltage Range \\| VDD",
+    "maxRank": 3
+  },
+  {
+    "name": "ICM7170 crystal frequencies",
+    "query": "Which crystal frequencies does the ICM7170 support?",
+    "sourceFileId": "05239454f6dda14f795b6c4b90ab44b87a79ce3cd983e483e7b16bc97a3ac49b",
+    "mustMatch": "32\\.768 ?kHz",
+    "maxRank": 5
+  },
+  {
+    "name": "ADS5560 pin 42 function",
+    "query": "What function does pin 42 of the ADS5560 have?",
+    "sourceFileId": "1ce1ed5f3480ce2edb460efdad6fc7641306f7f41a77510a1655dbf93162be03",
+    "mustMatch": "^42 \\| D8_D9_P",
+    "maxRank": 5
+  }
+]

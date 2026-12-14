@@ -1,0 +1,9 @@
+[
+  { "name": "MM3014 spec row intact after reversed-text Docling fix (Min/Typ/Max)", "sourceFileId": "MILLER_MM3014_datasheet", "mustMatch": "^Small Signal Gain \\| 14\\.5 \\| 15 \\| 15\\.5 \\| dB$" },
+  { "name": "MMD016 Isolation: Min 19, Typ 24, Max empty (Docling)", "sourceFileId": "MILLER_MMD016_datasheet", "mustMatch": "^Isolation \\| 19 \\| 24 \\| \\| dB$" },
+  { "name": "MML165 Gain typ 28 dB in Typ column", "sourceFileId": "MILLER_MML165_datasheet", "mustMatch": "^Gain \\| \\| 28 \\| \\| dB$" },
+  { "name": "MMP145 operating current 180 mA (split-glyph number repaired)", "sourceFileId": "MILLER_MMP145_datasheet", "mustMatch": "^Operating Current \\(@Vdd = 4V\\) \\| \\| 180 \\| \\| mA$" },
+  { "name": "MMP157 footnote Vg -0.9V kept (numeric Docling guard)", "sourceFileId": "MILLER_MMP157_datasheet", "mustMatch": "expected to be -0\\.9V" },
+  { "name": "MFA fixed-attenuator family table kept (not boilerplate)", "sourceFileId": "MILLER_MFA1014_datasheet", "mustMatch": "^MFA1001 Fixed Attenuator \\| DC-50 \\| 0 \\| 27 \\| ±0\\.3 \\| 15$" },
+  { "name": "MM3011 gain feature (hidden MM241PD template removed)", "sourceFileId": "MILLER_MM3011_datasheet", "mustMatch": "Small Signal Gain: 19\\.5dB" }
+]

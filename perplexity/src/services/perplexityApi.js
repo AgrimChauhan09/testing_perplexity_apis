@@ -1,5 +1,6 @@
 // src/services/perplexityApi.js
 // Client service — proxies to server; optional direct OpenAI-compatible fallback
+import { readAeRagMode } from "../constants/aeRagMode";
 
 const CHAT_PROXY_URL = "/api/perplexity/chat";
 const REQUEST_TIMEOUT_MS = 120_000;
@@ -306,6 +307,12 @@ export async function askPerplexityApi(
 
   const payload = {
     search_mode: searchMode,
+    // Conversation id for admin usage/cost tracking (per-conversation cost).
+    ...(options.sessionId ? { session_id: String(options.sessionId) } : {}),
+    // Composer "RAG" picker: milvus_rag (AE datasheets in Milvus) or web.
+    ae_retrieval_mode: options.aeRetrievalMode || readAeRagMode(),
+    // Same value under a company-neutral name (company folders read this one).
+    retrieval_mode: options.aeRetrievalMode || readAeRagMode(),
     tool_mode: ["cross_reference", "product_recommendation", "market_pricing"].includes(options.toolMode)
       ? options.toolMode
       : null,
@@ -422,6 +429,12 @@ export async function askPerplexityApi(
     });
   }
 
+  // Labels written in "## Official sources" ("LCM300 series product page") are
+  // better card titles than ones derived from the URL path.
+  const markdownTitles = new Map(extractMarkdownLinkSources(rawAnswer).map((s) => [s.url, s.title]));
+  for (const s of turnSources) {
+    if (markdownTitles.has(s.url)) s.title = markdownTitles.get(s.url);
+  }
   for (const s of extractMarkdownLinkSources(rawAnswer)) {
     if (!existingUrls.has(s.url)) {
       turnSources.push(s);

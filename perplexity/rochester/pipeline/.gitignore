@@ -1,0 +1,28 @@
+output/
+data/opensearch/*
+!data/opensearch/.gitkeep
+datasheets/
+rochester_datasheets/
+Texus_datasheets/
+National_Semiconductor/
+onsemi_datasheets/
+*.ocr.txt
+node_modules/
+other_product_datasheets/
+data/
+backup
+texus_datasheets_duplicates
+docs/
+# Advanced Energy local test / verification files (not needed in production)
+src/rag/milvus/goldenQueries_ae.json
+src/rag/v2/goldenChecks_ae.json
+src/advancedEnergy/verifyAeExtraction.js
+
+# Local-only datasheets + REI ingest/recrawl tools
+datasheets_rei_new/
+datasheets_single/
+tools/rei_new/
+tools/recrawlRochesterDatasheets.mjs
+
+# Downloaded datasheet PDFs / HTML of every ingest batch (hundreds of MB, re-downloadable)
+datasheets_*/

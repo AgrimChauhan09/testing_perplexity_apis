@@ -8,7 +8,7 @@ export const PRICING_PLANS = [
     priceSuffix: "",
     tagline: "Keep chatting with essential AE coverage",
     features: [
-      "Serper live search on advancedenergy.com + Groq 120B",
+      "Live search on advancedenergy.com + GPT-4.1 mini",
       "Fewer sources per answer",
       "Shorter conversation memory",
       "Free for all users",

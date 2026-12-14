@@ -378,6 +378,24 @@
   font-size: 12px;
 }
 
+.se-project-toggle {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #6b7280;
+  cursor: pointer;
+  font-size: 17px;
+  line-height: 1;
+  transition: transform .18s ease, background .18s ease;
+}
+
+.se-project-toggle:hover { background: #fff; color: #111827; }
+.se-project-toggle[aria-expanded="true"] { transform: rotate(180deg); }
+
 .se-del {
   border: 0;
   background: none;
@@ -1233,8 +1251,118 @@
       body { font-family: Roboto, Arial, Helvetica, sans-serif; color: var(--black); background: var(--white); }
       a { color: inherit; text-decoration: none; }
       .header {
-        position: sticky; top: 0; z-index: 20; display: flex; align-items: center;
+        position: sticky; top: 0; z-index: 100000; display: flex; align-items: center;
         gap: 32px; min-height: 72px; padding: 0 36px; background: var(--black); color: var(--white);
+        border-top: 4px solid var(--orange);
+      }
+      .header .admin-btn {
+        display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 6px;
+        border: 1px solid var(--orange); background: rgba(241, 90, 36, .16); color: #ffc2a8;
+        font: 600 13px Roboto, Arial, sans-serif; cursor: pointer; white-space: nowrap;
+      }
+      .header .admin-btn:hover { background: rgba(241, 90, 36, .34); color: #fff; }
+      /* Header sign-in (plans.js fills in the user's name once signed in) */
+      .header .site-login-btn {
+        display: inline-flex; align-items: center; height: 30px; padding: 0 14px; border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, .45); background: transparent; color: #fff;
+        font: 600 13px Roboto, Arial, sans-serif; cursor: pointer; white-space: nowrap; max-width: 180px;
+        overflow: hidden; text-overflow: ellipsis;
+      }
+      .header .site-login-btn:hover { border-color: var(--orange); color: #ffc2a8; }
+
+      /* Search overlay — Advanced Energy / Rochester card layout under the site header */
+      .se-overlay.se-ae-layout { top: var(--site-header-h, 76px); background: #eef0f4; }
+      .se-ae-layout .se-top { display: none; }
+      .se-ae-layout .se-grid,
+      .se-ae-layout .se-grid.se-left-collapsed,
+      .se-ae-layout .se-grid.se-right-collapsed,
+      .se-ae-layout .se-grid.se-left-collapsed.se-right-collapsed {
+        gap: 14px; padding: 16px 18px 18px;
+      }
+      .se-ae-layout .se-grid { grid-template-columns: 250px 1fr 270px; }
+      .se-ae-layout .se-grid.se-left-collapsed { grid-template-columns: 60px 1fr 270px; }
+      .se-ae-layout .se-grid.se-right-collapsed { grid-template-columns: 250px 1fr 60px; }
+      .se-ae-layout .se-grid.se-left-collapsed.se-right-collapsed { grid-template-columns: 60px 1fr 60px; }
+      .se-ae-layout .se-left,
+      .se-ae-layout .se-center,
+      .se-ae-layout .se-right {
+        background: #fff; border: 1px solid #e3e6eb; border-radius: 14px;
+        box-shadow: 0 2px 10px rgba(16, 24, 40, .05);
+      }
+      .se-ae-layout .se-left { padding: 12px 10px; }
+      .se-ae-layout .se-left-top { justify-content: space-between; }
+      .se-ae-layout .se-new {
+        flex: 0 0 34px; width: 34px; height: 34px; padding: 0; border-radius: 8px;
+        font-size: 0; display: grid; place-items: center;
+        box-shadow: 0 4px 12px rgba(241, 90, 36, .32);
+      }
+      .se-ae-layout .se-new::before { content: "+"; font-size: 22px; line-height: 1; font-weight: 500; }
+      .se-ae-layout .se-collapse {
+        width: 28px; height: 28px; border-radius: 7px; font-size: 12px; color: #6b7280;
+      }
+      .se-ae-layout .se-left-collapsed .se-left-top { flex-direction: column; }
+      .se-ae-layout .se-left-collapsed .se-new { display: grid; }
+      .se-ae-layout .se-projects-label {
+        display: flex; align-items: center; justify-content: space-between;
+        margin: 18px 8px 8px; font-size: 11px; font-weight: 700; letter-spacing: .08em; color: #4b5563;
+      }
+      .se-ae-layout .se-sessions-toggle {
+        width: calc(100% - 16px); border: 0; background: transparent; cursor: pointer; text-align: left;
+      }
+      .se-ae-layout .se-sessions-toggle > span:first-child { margin-right: auto; }
+      .se-ae-layout .se-sessions-toggle > b { margin-left: 9px; color: #70839d; font-size: 17px; line-height: 1; transition: transform .18s ease; }
+      .se-ae-layout .se-sessions-toggle[aria-expanded="false"] > b { transform: rotate(180deg); }
+      .se-ae-layout .se-projects-label [data-se="project-count"] {
+        min-width: 22px; padding: 1px 7px; border-radius: 999px; background: #eef0f4;
+        text-align: center; font-size: 11px; color: #374151;
+      }
+      .se-ae-layout .se-project { border-radius: 10px; margin-bottom: 6px; }
+      .se-ae-layout .se-project.active { background: #fff4ee; border-color: #fbd3c1; }
+      .se-ae-layout .se-project-main b { font-size: 13px; line-height: 1.25; }
+      .se-ae-layout .se-project-main span { font-size: 11px; }
+      .se-ae-layout .se-project-toggle { color: var(--orange); }
+      .se-ae-layout .se-queries { margin: 7px 0 1px 3px; padding-left: 5px; max-height: 232px; overflow: auto; }
+      .se-ae-layout .se-query { font-size: 12px; line-height: 1.28; padding: 7px 8px; }
+      .se-ae-layout .se-query.active { background: #fff4ee; border-left-color: var(--se-accent); }
+      .se-ae-layout .se-center { background: #fff; }
+      .se-ae-layout .se-center-head { display: none; }
+      .se-ae-layout .se-stream { padding: 18px 22px 12px; }
+      .se-ae-layout .se-hero { margin-top: 28px; }
+      .se-ae-layout .se-hero h1 { font-size: 30px; }
+      .se-ae-layout .se-chips { box-shadow: none; border: 1px solid #eceef2; }
+      .se-ae-layout .se-composer-wrap { max-width: none; padding: 10px 14px 0; border-top: 1px solid #eef0f3; }
+      .se-ae-layout .se-composer {
+        flex-wrap: wrap; align-items: flex-end; padding: 10px 10px 10px 14px;
+        border: 1px solid #e3e6eb; border-radius: 12px; background: #f9fafb; box-shadow: none;
+      }
+      .se-ae-layout .se-composer:focus-within { border-color: #f6ad8d; background: #fff; }
+      .se-ae-layout .se-composer input { flex: 1 1 100%; height: 34px; background: transparent; font-size: 14px; }
+      .se-ae-layout .se-composer > button[type="submit"] {
+        width: 34px; height: 34px; border-radius: 8px; font-size: 14px;
+        background: #eceef2; color: #6b7280;
+      }
+      .se-ae-layout .se-composer:focus-within > button[type="submit"] { background: var(--se-accent); color: #fff; }
+      .se-ae-layout .se-foot { padding: 8px 12px 10px; font-size: 11px; color: #9aa0a8; }
+      .se-ae-layout .se-right { background: #fff; }
+      .se-ae-layout .se-right-head { padding: 14px 14px 10px; border-bottom: 1px solid #f0f1f4; }
+      .se-ae-layout .se-right-head h3 { display: flex; align-items: center; gap: 4px; font-weight: 700; color: #374151; }
+      .se-ae-layout .se-right-head h3::before { content: "▤"; color: var(--se-accent); font-size: 13px; margin-right: 4px; }
+      .se-ae-layout .se-right-collapsed .se-right-head h3 { display: none; }
+      .se-ae-layout .se-sources { padding: 12px 12px 18px; }
+      .se-ae-layout .se-source-card {
+        border: 1px solid #e8eaee; border-radius: 10px; padding: 12px; box-shadow: none;
+      }
+      .se-ae-layout .se-source-card:hover { border-color: #f6ad8d; box-shadow: 0 6px 16px rgba(241, 90, 36, .08); }
+      .se-ae-layout .se-source-domain {
+        padding: 1px 7px; border-radius: 999px; background: #f1f2f5; color: #6b7280; font-size: 11px;
+      }
+      .se-ae-layout .se-source-title { font-size: 13px; }
+      .se-ae-layout .se-source-snippet { font-size: 12px; color: #6b7280; }
+      .se-ae-layout .se-source-open { font-size: 12px; }
+      @media (max-width: 980px) {
+        .se-ae-layout .se-grid,
+        .se-ae-layout .se-grid.se-left-collapsed,
+        .se-ae-layout .se-grid.se-right-collapsed { grid-template-columns: 1fr; padding: 10px; }
       }
       .logo { display: flex; align-items: center; gap: 10px; }
       .logo-mark {
@@ -1310,6 +1438,8 @@
           <path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" fill="none" />
         </svg>
       </label>
+      <button type="button" id="site-login" class="site-login-btn">Login</button>
+      <button type="button" class="admin-btn" data-open-admin>⚙ Admin Portal</button>
     </header>
 
     <section class="hero" id="home">
@@ -1407,11 +1537,39 @@
       data-company="MILLER MMIC"
       data-open="#open-search"
       data-accent="#f15a24"
+      data-tiers="1"
+      data-plans="off"
+      data-default-mode="pro"
+      data-guest-limit="100"
+      data-tier-standard="Live search on millermmic.com + GPT synthesis"
+      data-tier-pro="Milvus datasheet RAG — every value with its datasheet and page"
+      data-tier-max="Deep Research — multi-step agent research"
       data-hero-title="Where knowledge meets power"
       data-hero-subtitle="Search official Miller MMIC products, RF semiconductors, datasheets, and microwave documentation."
       data-placeholder="Ask anything about Miller MMIC products, specs, datasheets…"
-      data-suggestions="Tell me about Miller MMIC GaN power amplifiers|What are the specifications of the MML011?|give me 5 products of miller mmic|What are the package options for Miller MMIC components"
+      data-suggestions="What are the noise figure and gain of the MML011?|Compare MM3014 and MM3011 gain and P1dB|Suggest a Miller MMIC low noise amplifier for 2-18 GHz|Give me the datasheet of MMP145"
     ></script>
+    <script>
+      // Same card layout as Rochester / Advanced Energy: the search opens under
+      // the site header (which stays visible) instead of a full-screen overlay.
+      (function () {
+        const overlay = document.querySelector(".se-overlay");
+        const header = document.querySelector(".header");
+        if (!overlay || !header) return;
+        overlay.classList.add("se-ae-layout");
+        const syncHeight = () => {
+          document.documentElement.style.setProperty("--site-header-h", `${header.offsetHeight}px`);
+        };
+        syncHeight();
+        window.addEventListener("resize", syncHeight);
+        header.addEventListener("click", (event) => {
+          if (overlay.hidden) return;
+          const link = event.target.closest(".logo, .nav a");
+          if (link) overlay.querySelector('[data-se="close"]')?.click();
+        });
+      })();
+    </script>
+    <script src="plans.js"></script>
     <script>
       window.COMPANY_ADMIN = {
         clientId: "miller-mmic",

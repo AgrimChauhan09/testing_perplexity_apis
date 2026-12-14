@@ -1,6 +1,30 @@
 /** Bounded in-process TTL cache for live search + crawl results. */
 
-export function createTtlCache({ ttlMs = 300_000, maxEntries = 200 } = {}) {
+export function isApiCacheDisabled() {
+  const v =
+    process.env.DISABLE_API_CACHE ??
+    process.env.ROCHESTER_DISABLE_CACHE ??
+    "";
+  return String(v).trim() === "1" || /^true$/i.test(String(v));
+}
+
+const NOOP_CACHE = {
+  get() {
+    return undefined;
+  },
+  set(_key, value) {
+    return value;
+  },
+  async resolve(_key, loader) {
+    return loader();
+  },
+  clear() {},
+  get size() {
+    return 0;
+  },
+};
+
+function createBackingTtlCache({ ttlMs, maxEntries }) {
   const store = new Map();
 
   const evictExpired = (now) => {
@@ -55,6 +79,34 @@ export function createTtlCache({ ttlMs = 300_000, maxEntries = 200 } = {}) {
     },
     get size() {
       return store.size;
+    },
+  };
+}
+
+/** Re-checks DISABLE_API_CACHE on each call (dotenv loads after ESM imports). */
+export function createTtlCache({ ttlMs = 300_000, maxEntries = 200 } = {}) {
+  let backing = null;
+  const active = () => {
+    if (isApiCacheDisabled() || ttlMs <= 0) return NOOP_CACHE;
+    if (!backing) backing = createBackingTtlCache({ ttlMs, maxEntries });
+    return backing;
+  };
+  return {
+    get(key) {
+      return active().get(key);
+    },
+    set(key, value) {
+      return active().set(key, value);
+    },
+    async resolve(key, loader) {
+      return active().resolve(key, loader);
+    },
+    clear() {
+      active().clear();
+      backing = null;
+    },
+    get size() {
+      return active().size;
     },
   };
 }

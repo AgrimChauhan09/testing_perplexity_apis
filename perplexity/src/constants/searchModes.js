@@ -32,11 +32,12 @@ export function searchModeRequiresPremium(mode) {
   return normalized === "pro" || normalized === "agent";
 }
 
+/**
+ * Advanced Energy has no paid plans: Standard, Pro and Max (Deep Research) are
+ * open to everyone, signed in or not. Kept as a function so callers stay simple.
+ */
+// eslint-disable-next-line no-unused-vars
 export function canAccessSearchMode(mode, userPlan) {
-  const normalized = normalizeSearchMode(mode);
-  if (normalized === "standard") return true;
-  if (normalized === "pro") return planIncludesPro(userPlan);
-  if (normalized === "agent") return planIncludesMax(userPlan);
   return true;
 }
 
@@ -52,37 +53,32 @@ export function searchModeDisplayLabel(mode) {
   return "Standard";
 }
 
-/** Composer picker label while Standard is hidden from the menu. */
+/** Composer picker label (Standard is shown again in the menu). */
 export function searchModePickerDisplayLabel(mode) {
-  const normalized = normalizeSearchMode(mode);
-  if (normalized === "standard") return "Pro";
   return searchModeDisplayLabel(mode);
 }
 
 export function isSearchModePickerOptionSelected(optionId, activeMode) {
-  const normalized = normalizeSearchMode(activeMode);
-  if (normalized === "standard" && optionId === "pro") return true;
-  return optionId === normalized;
+  return optionId === normalizeSearchMode(activeMode);
 }
 
 export const SEARCH_TIER_OPTIONS = [
-  // Standard hidden from the mode picker UI for now. Uncomment to show it again.
-  // {
-  //   id: "standard",
-  //   label: "Standard",
-  //   subtitle: "Serper live search + Groq 120B synthesis",
-  //   minPlan: "free",
-  // },
+  {
+    id: "standard",
+    label: "Standard",
+    subtitle: "Web search API (advancedenergy.com) + ChatGPT",
+    minPlan: "free",
+  },
   {
     id: "pro",
     label: "Pro",
-    subtitle: "Search API + Groq — grounded structured answers",
-    minPlan: "pro",
+    subtitle: "Milvus datasheet RAG + ChatGPT, web search fallback",
+    minPlan: "free",
   },
   {
     id: "agent",
     label: "Max",
-    subtitle: "Deep Search — expert multi-step research",
-    minPlan: "max",
+    subtitle: "Deep Search — Perplexity Agent API, multi-step research",
+    minPlan: "free",
   },
 ];

@@ -1462,7 +1462,9 @@ main { overflow: visible; }
   color: #d94400;
 }
 
-.ae-stream-md .smd-list-item::marker { color: #0f172a; }
+/* list markers: brand accent at the top level, muted for nested levels */
+.ae-stream-md .smd-list-item::marker { color: #fe5000; font-weight: 700; }
+.ae-stream-md .smd-list-item .smd-list-item::marker { color: #64748b; font-weight: 600; }
 .ae-bubble-bot .stream-md {
   --smd-text: var(--ae-text);
   --smd-heading: var(--ae-main-900);
@@ -2696,7 +2698,7 @@ main { overflow: visible; }
   max-width: 1440px;
   width: 100%;
   margin: 0 auto;
-  padding: 150px 24px 48px;
+  padding: calc(var(--ae-header-h, 133px) + 16px) 24px 48px;
   box-sizing: border-box;
   min-height: 0;
 }
@@ -4100,10 +4102,12 @@ main { overflow: visible; }
   font-weight: 700;
 }
 
+/* Bullet labels ("**Output Power:** …") flow inline with their value. A fixed
+   min-width column left a wide gap after short labels and pushed long ones
+   onto a misaligned grid. */
 .ae-stream-md li strong,
 .ae-turn-ai-body li strong {
-  display: inline-block;
-  min-width: 9.5em;
+  display: inline;
   color: #1e3a5f;
   font-weight: 700;
   letter-spacing: 0.01em;
@@ -4115,15 +4119,48 @@ main { overflow: visible; }
   color: #0f172a;
 }
 
+/* Answer lists: no side rules; each nesting level gets its own marker so
+   structure reads at a glance.
+     bullets:  •  ->  a. b. c.  ->  i. ii. iii.
+     numbered: 1. 2. 3.  ->  a. b. c.  ->  i. ii. iii.               */
 .ae-stream-md ul,
 .ae-stream-md ol {
-  border-left: 3px solid #cbd5e1;
-  padding-left: 1.1rem;
-  margin-left: 0.15rem;
-  background: linear-gradient(90deg, #f8fafc 0%, transparent 100%);
-  border-radius: 0 6px 6px 0;
-  padding-top: 0.35rem;
-  padding-bottom: 0.35rem;
+  border: 0;
+  background: none;
+  border-radius: 0;
+  margin: 6px 0 14px;
+  padding: 0 0 0 1.6rem;
+}
+.ae-stream-md ul ul,
+.ae-stream-md ul ol,
+.ae-stream-md ol ul,
+.ae-stream-md ol ol {
+  margin: 6px 0 4px;
+  padding-left: 1.5rem;
+}
+
+.ae-stream-md ul,
+.ae-stream-md .smd-list-ul { list-style-type: disc; }
+.ae-stream-md ol,
+.ae-stream-md .smd-list-ol { list-style-type: decimal; }
+
+/* second level */
+.ae-stream-md :is(ul, ol) > li > ul,
+.ae-stream-md :is(ul, ol) > li > ol,
+.ae-stream-md :is(ul, ol) > li > .smd-list-ul,
+.ae-stream-md :is(ul, ol) > li > .smd-list-ol { list-style-type: lower-alpha; }
+
+/* third level and deeper */
+.ae-stream-md :is(ul, ol) > li > :is(ul, ol) > li > ul,
+.ae-stream-md :is(ul, ol) > li > :is(ul, ol) > li > ol,
+.ae-stream-md :is(ul, ol) > li > :is(ul, ol) > li > .smd-list-ul,
+.ae-stream-md :is(ul, ol) > li > :is(ul, ol) > li > .smd-list-ol { list-style-type: lower-roman; }
+
+.ae-stream-md li {
+  padding-left: 0.2rem;
+}
+.ae-stream-md li > :is(ul, ol) > li {
+  margin-bottom: 4px;
 }
 
 /* Styled Tables inside AI Markdown Answers */
@@ -4165,6 +4202,38 @@ main { overflow: visible; }
   color: #334155;
 }
 
+/* Wide tables (requirement-match tables with 3-4 product columns): the answer body's
+   overflow-wrap:anywhere let every cell shrink to one character, so columns turned
+   into vertical letter strips. Cells wrap only at word boundaries, keep a readable
+   minimum width, and the table scrolls sideways instead of squeezing. */
+.ae-turn-ai-body table,
+.ae-stream-md table {
+  display: block;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.ae-turn-ai-body .smd-table-wrapper,
+.ae-stream-md .smd-table-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.ae-turn-ai-body th,
+.ae-turn-ai-body td,
+.ae-stream-md th,
+.ae-stream-md td {
+  overflow-wrap: normal;
+  word-break: normal;
+  min-width: 110px;
+  max-width: 320px;
+  vertical-align: top;
+}
+.ae-turn-ai-body th:first-child,
+.ae-turn-ai-body td:first-child,
+.ae-stream-md th:first-child,
+.ae-stream-md td:first-child {
+  min-width: 150px;
+}
+
 .ae-turn-ai-body td:last-child,
 .ae-stream-md td:last-child {
   border-right: none;
@@ -4178,6 +4247,40 @@ main { overflow: visible; }
 .ae-turn-ai-body tr:nth-child(even),
 .ae-stream-md tr:nth-child(even) {
   background: #fafafa;
+}
+
+.ae-spec-comparison .smd-table-wrapper {
+  margin: 10px 0 24px;
+}
+
+.ae-spec-comparison table {
+  display: table;
+  width: 100%;
+  min-width: 620px;
+  margin: 0;
+}
+
+.ae-spec-comparison th,
+.ae-spec-comparison td {
+  min-width: 0;
+  padding: 7px 10px;
+}
+
+.ae-spec-comparison :is(th, td):first-child {
+  min-width: 88px;
+}
+
+.ae-spec-comparison :is(th, td):nth-child(2) {
+  min-width: 180px;
+}
+
+.ae-spec-comparison :is(th, td):nth-child(n + 3) {
+  white-space: nowrap;
+}
+
+.ae-spec-comparison :is(th, td):nth-child(n + 4):nth-child(-n + 6) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Code & Pre Blocks inside AI Answers */
@@ -7644,3 +7747,147 @@ main { overflow: visible; }
 
 
 
+
+/* Composer "RAG Milvus" retrieval picker (Advanced Energy datasheet RAG). */
+.ae-rag-picker .ae-model-picker-btn.ae-rag-picker-btn-milvus {
+  border-color: var(--ae-accent);
+  background: rgba(255, 102, 0, 0.08);
+  color: var(--ae-accent-dark);
+}
+.ae-rag-picker .ae-model-picker-menu {
+  min-width: 280px;
+}
+
+/* Deep Research toggle (composer) — same pill style as the tool-mode button. */
+.ae-deep-research-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--ae-gray-200);
+  background: #fff;
+  color: var(--ae-main-800);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ae-deep-research-btn:hover:not(:disabled) {
+  border-color: var(--ae-accent);
+}
+.ae-deep-research-btn-active {
+  border-color: var(--ae-accent);
+  background: var(--ae-accent);
+  color: #fff;
+}
+.ae-deep-research-btn-locked {
+  opacity: 0.85;
+}
+.ae-deep-research-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Right side of the composer tools: Deep Research toggle + Model picker (Rochester layout). */
+.ae-composer-tools-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* Sources panel list: the generic .ae-sources-list (inline answer sources) adds a
+   24px left indent + decimal numbering, which pushed the panel cards right and
+   clipped them against the panel's overflow:hidden. */
+.ae-perplexity-sources-panel .ae-sources-list {
+  padding: 2px 0 8px;
+  margin: 0;
+  border-top: 0;
+  list-style: none;
+  align-items: stretch;
+}
+.ae-perplexity-sources-panel .ae-source-card {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+}
+.ae-perplexity-sources-panel .ae-source-card-title {
+  overflow-wrap: anywhere;
+}
+.ae-sources-focus-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -6px 0 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--ae-gray-50);
+  font-size: 12px;
+  color: var(--ae-main-800);
+}
+.ae-sources-focus-bar button {
+  border: 0;
+  background: transparent;
+  color: var(--ae-accent);
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0;
+}
+.ae-source-card-kind {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ae-accent);
+}
+
+/* Market pricing widget: one row per supplier; suppliers without the part are muted. */
+.ae-market-widget .ae-market-breaks { white-space: normal; min-width: 220px; max-width: 360px; }
+.ae-market-widget tr.ae-market-row-na td { color: #94a3b8; }
+.ae-market-widget tr.ae-market-row-na td:first-child a { color: #c2410c; opacity: 0.8; }
+.ae-market-widget p.ae-market-note { margin: 6px 0 0; }
+
+/* ══════════════════════════════════════════════════════════════════
+   COMPACT LAPTOP VIEWPORTS
+   A 1280×670 window (100% zoom on a 2x-scaled laptop screen) used to get a
+   133px header, a horizontal scrollbar from the nav and a ~470px chat area.
+   ══════════════════════════════════════════════════════════════════ */
+.ae-search-active .ae-perplexity-container { padding-bottom: 20px; }
+
+@media (max-width: 1440px) {
+  .ae-logo { margin-left: 0; }
+  .ae-main-nav-inner { gap: 1.75rem; }
+  .ae-nav-links { margin-right: 0; }
+  .ae-nav-link { padding: 8px 9px; }
+}
+
+@media (min-width: 1101px) and (max-width: 1300px) {
+  .ae-main-nav-inner { gap: 1.25rem; }
+  .ae-logo-img { height: 40px; }
+  .ae-nav-link { padding: 8px 6px; font-size: 13px; }
+  .ae-search-bar { width: 11.5rem; min-width: 11.5rem; }
+  .ae-perplexity-container { padding-left: 16px; padding-right: 16px; }
+  .ae-perplexity-grid { grid-template-columns: 236px minmax(0, 1fr) 252px; gap: 12px; }
+  .ae-perplexity-grid.ae-left-collapsed { grid-template-columns: 56px minmax(0, 1fr) 252px; }
+  .ae-perplexity-grid.ae-right-collapsed { grid-template-columns: 236px minmax(0, 1fr) 56px; }
+  .ae-perplexity-grid.ae-left-collapsed.ae-right-collapsed { grid-template-columns: 56px minmax(0, 1fr) 56px; }
+}
+
+@media (max-height: 820px) {
+  .ae-utility-bar,
+  .ae-utility-links a,
+  .ae-util-link { font-size: 13px; }
+  .ae-utility-inner { min-height: 34px; }
+  .ae-main-nav-inner { min-height: 64px; }
+  .ae-logo-img { height: 40px; }
+  .ae-search-bar { height: 38px; }
+  .ae-search-active .ae-perplexity-container {
+    padding-top: calc(var(--ae-header-h, 98px) + 12px);
+    padding-bottom: 12px;
+  }
+}

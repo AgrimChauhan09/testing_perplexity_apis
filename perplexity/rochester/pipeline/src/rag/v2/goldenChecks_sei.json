@@ -1,0 +1,7 @@
+[
+  { "name": "RMCF0402 first TCR sub-row stays with RMCF0402 (row-span, Docling)", "sourceFileId": "SEI-RMCF_RMCP", "mustMatch": "^RMCF0402 \\| 0\\.063 \\| 50 \\| 100 \\| 1 \\| ± 200 \\| 1 - 9\\.76 \\| 1 - 9\\.76$" },
+  { "name": "RMCF0402 high-value range row", "sourceFileId": "SEI-RMCF_RMCP", "mustMatch": "^RMCF0402 \\| 0\\.063 \\| 50 \\| 100 \\| 1 \\| ± 200 \\| 1\\.02M - 22\\.1M \\| 1\\.1M - 22M$" },
+  { "name": "RMCF0201 ±400 ppm row", "sourceFileId": "SEI-RMCF_RMCP", "mustMatch": "^RMCF0201 \\| 0\\.05 \\| 25 \\| 50 \\| 0\\.5 \\| ± 400 \\| 1 - 9\\.76 \\| 1 - 9\\.76$" },
+  { "name": "CSR0201 current-sense row (pdf.js after Docling label-consistency reject)", "sourceFileId": "SEI-CSR_CSRN", "mustMatch": "^CSR0201 \\| 0\\.05 \\| ± 600 \\| 0\\.15 - 0\\.5$" },
+  { "name": "CSR1206 is ±100 ppm (Docling had shifted it to ±200)", "sourceFileId": "SEI-CSR_CSRN", "mustMatch": "^CSR1206 \\| 0\\.5 \\| ± 100 \\(2\\) \\| 0\\.01 - 1$" }
+]

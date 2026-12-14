@@ -1,4 +1,4 @@
-/** User persistence shared by Express routes and the Perplexity proxy. */
+/** Shared (Advanced Energy) accounts: Milvus ae_users, plus a local disk copy for restarts. */
 
 import fs from "fs/promises";
 import path from "path";
@@ -15,7 +15,7 @@ export function initUserStore(collection) {
   usersCollection = collection || null;
 }
 
-/** Load disk-backed users so auth works when Chroma is down or after a restart. */
+/** Load disk-backed users so auth works when the store is down or after a restart. */
 export async function bootstrapUserStore() {
   try {
     const raw = await fs.readFile(USERS_FILE, "utf8");
@@ -77,7 +77,7 @@ export function publicUserFields(user) {
   };
 }
 
-function userFromChromaRecord(id, meta = {}) {
+function userFromRecord(id, meta = {}) {
   return {
     id,
     email: meta.email,
@@ -97,10 +97,10 @@ export async function getUserByEmail(email) {
         where: { email: normalizedEmail },
       });
       if (res?.ids?.length) {
-        return userFromChromaRecord(res.ids[0], res.metadatas[0]);
+        return userFromRecord(res.ids[0], res.metadatas[0]);
       }
     } catch (e) {
-      console.warn("[userStore] Chroma query user warning:", e.message);
+      console.warn("[userStore] query user warning:", e.message);
     }
   }
   return inMemoryUsers.get(normalizedEmail) || null;
@@ -112,10 +112,10 @@ export async function getUserById(userId) {
     try {
       const res = await usersCollection.get({ ids: [userId] });
       if (res?.ids?.length) {
-        return userFromChromaRecord(res.ids[0], res.metadatas[0]);
+        return userFromRecord(res.ids[0], res.metadatas[0]);
       }
     } catch (e) {
-      console.warn("[userStore] Chroma get user by id warning:", e.message);
+      console.warn("[userStore] get user by id warning:", e.message);
     }
   }
   for (const user of inMemoryUsers.values()) {
@@ -139,7 +139,7 @@ export async function saveUser(user, getEmbedding) {
       const userEmbedding = await getEmbedding(normalizedEmail);
       if (!Array.isArray(userEmbedding) || userEmbedding.length !== 384) {
         throw new Error(
-          `[ChromaDB Validation Error] Expected 384 dimensions, got ${userEmbedding ? userEmbedding.length : 0}`
+          `[userStore] Expected 384 dimensions, got ${userEmbedding ? userEmbedding.length : 0}`
         );
       }
       await usersCollection.upsert({
@@ -159,7 +159,7 @@ export async function saveUser(user, getEmbedding) {
         documents: [normalizedEmail],
       });
     } catch (e) {
-      console.error("[userStore] Chroma upsert user error:", e.message);
+      console.error("[userStore] upsert user error:", e.message);
     }
   }
 

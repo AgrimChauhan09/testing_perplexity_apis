@@ -2,6 +2,7 @@ import { useState, memo } from "react";
 import { parseMessageSources } from "../utils/parseMessageSources";
 import { parseMessageSections, shouldUseSectionedLayout } from "../utils/parseMessageSections";
 import { StreamingMarkdown } from "./StreamingMarkdown";
+import { hasSpecComparisonTable } from "../utils/cleanAiResponseText";
 
 function StreamStatus({ label }) {
   return (
@@ -105,6 +106,12 @@ function SectionedMarkdown({ sections }) {
           );
         }
 
+        let sectionBody = section.content;
+        if (section.title?.toLowerCase() === "datasheet") {
+          sectionBody = String(sectionBody || "")
+            .replace(/^#{1,4}\s*Datasheet\s*\n?/im, "")
+            .trim();
+        }
         return (
           <SectionBlock
             key={`${section.title}-${idx}`}
@@ -112,7 +119,7 @@ function SectionedMarkdown({ sections }) {
             badges={section.badges}
             defaultOpen={section.defaultOpen}
           >
-            <StreamingMarkdown text={section.content} />
+            <StreamingMarkdown text={sectionBody} />
           </SectionBlock>
         );
       })}
@@ -129,7 +136,7 @@ export const BotMessageContent = memo(function BotMessageContent({ msg }) {
     return <StreamStatus label={msg.statusLabel || "Searching knowledge sources…"} />;
   }
 
-  const sections = msg.streaming ? [] : parseMessageSections(displayText);
+  const sections = msg.streaming || hasSpecComparisonTable(displayText) ? [] : parseMessageSections(displayText);
   const useSections = !msg.streaming && shouldUseSectionedLayout(sections);
 
   return (

@@ -14,5 +14,13 @@ RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY server ./server
 COPY company-sites ./company-sites
+# Company modules (server code + data). Rochester also carries the RAG pipeline it imports at runtime.
+COPY rochester ./rochester
+COPY advanced-energy ./advanced-energy
+COPY miller ./miller
+COPY sei ./sei
+COPY littelfuse ./littelfuse
+COPY scripts/install-discovery-deps.mjs ./scripts/install-discovery-deps.mjs
+RUN node scripts/install-discovery-deps.mjs
 EXPOSE 3001
 CMD ["node", "server/index.js"]

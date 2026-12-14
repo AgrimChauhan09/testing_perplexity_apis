@@ -194,6 +194,3 @@ export function withDeadline(promise, ms, fallback) {
   ]);
 }
 
-export function resetDatasheetCache() {
-  datasheetCache.clear();
-}

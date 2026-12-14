@@ -1,4 +1,3 @@
-import { AE_DOMAINS } from "./aeSearchConfig.js";
 import { isAllowedDomain } from "./clientConfig.js";
 
 const DEFAULT_TAVILY_SEARCH_URL = "https://api.tavily.com/search";
@@ -8,7 +7,7 @@ export async function fetchTavilySearchResults({
   query,
   apiKey,
   searchUrl = DEFAULT_TAVILY_SEARCH_URL,
-  domains = AE_DOMAINS,
+  domains = [],
   maxResults = 10,
   fetchImpl = fetch,
 }) {
@@ -51,29 +50,3 @@ export async function fetchTavilySearchResults({
     .filter((item) => item.url && (!domains?.length || isAllowedDomain(item.url, domains)));
 }
 
-/**
- * Discovery-only helper for the Rochester product pipeline.  It deliberately
- * returns URLs rather than snippets so callers cannot accidentally elevate
- * search-result text into product evidence.
- */
-export async function discoverCandidates(options = {}) {
-  const results = await fetchTavilySearchResults({
-    ...options,
-    domains: ["rocelec.com"],
-    maxResults: options.maxResults || 12,
-  });
-  const seen = new Set();
-  const urls = [];
-  for (const result of results) {
-    const url = String(result.url || "").trim();
-    if (!/^https?:\/\/(?:www\.)?rocelec\.com\/part\//i.test(url)) continue;
-    const key = url.replace(/[?#].*$/, "").replace(/\/$/, "").toLowerCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    urls.push(url);
-  }
-  console.info("[Rochester discovery] " + JSON.stringify({ candidates: urls }));
-  return urls;
-}
-
-export { DEFAULT_TAVILY_SEARCH_URL };

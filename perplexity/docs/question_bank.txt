@@ -1,0 +1,295 @@
+1. Circuit protection for an EV traction inverter
+Q: What Littelfuse circuit-protection and semiconductor components are recommended for an EV traction-inverter application, and what role does each component play?
+
+Follow-ups:
+
+Which of those components specifically address transient overvoltage rather than overcurrent?
+
+For the TVS diode arrays you mentioned, what automotive qualifications or environmental constraints should I verify before selecting one?
+
+If my traction inverter operates at 800 V DC, which recommended components change and why?
+
+2. High-voltage fuse selection
+Q: I need a high-voltage fuse for a 400 V EV battery-disconnect application. Which Littelfuse fuse families are relevant, and what electrical and mechanical parameters should I compare?
+
+Follow-ups:
+
+Which parameters differ most between a high-voltage automotive fuse and a standard blade fuse?
+
+Can you identify whether Littelfuse provides a matching fuse holder or fuse block for the recommended fuse family?
+
+What documentation—datasheet, application note, or selection guide—should I consult before finalizing the part?
+
+3. Industrial motor-control protection
+Q: For a three-phase industrial motor-control panel, which Littelfuse products can provide overcurrent protection, phase-loss protection, and surge protection?
+
+Follow-ups:
+
+Which product is intended to detect voltage or phase anomalies rather than interrupt fault current?
+
+How would the protection strategy change for a pump application with frequent starts?
+
+Which Littelfuse technical resources explain coordination between the protection relay and downstream fuse?
+
+4. Data-center surge protection
+Q: What Littelfuse surge-protection solutions are suitable for data-center power distribution, and how should I choose between them based on installation location and protection level?
+
+Follow-ups:
+
+What is the difference between surge protection at the service entrance and protection closer to sensitive electronic loads?
+
+Which Littelfuse product categories support both AC power protection and DC power protection?
+
+What installation or standards information should I look for in the product documentation?
+
+5. Automotive blade versus cartridge fuses
+Q: Compare Littelfuse automotive blade fuses and cartridge fuses for a 12 V passenger-vehicle wiring harness. What are the appropriate use cases, current ranges, and packaging differences?
+
+Follow-ups:
+
+Which type is more suitable for a compact, high-density electronic control unit?
+
+Which type is more appropriate for a high-current battery or power-distribution application?
+
+What fuse-holder compatibility issues should an engineer check before selecting either type?
+
+6. Surface-mount fuse selection
+Q: I am designing a compact consumer-electronics board and need a surface-mount fuse. What Littelfuse fuse options exist, and what parameters determine the correct choice?
+
+Follow-ups:
+
+How do voltage rating, current rating, breaking capacity, and time-current characteristics affect selection?
+
+Which Littelfuse documentation provides the time-current curves needed for a 2 A nominal-load design?
+
+If the board must survive automotive temperature conditions, which product families or qualifications should be considered?
+
+7. Switch family mapping
+Q: List the major Littelfuse switch product families and map each to a typical industrial, automotive, or consumer-electronics use case.
+
+Follow-ups:
+
+Which switch families are most appropriate for a sealed outdoor industrial control panel?
+
+Which switch types are typically used for user-interface input rather than power switching?
+
+For a vehicle ignition application, which specialized Littelfuse switch types are relevant?
+
+8. Cross-category eMobility solution
+Q: For an electric commercial vehicle, identify Littelfuse products across fuses, protection relays, sensors, switches, and power semiconductors that could appear in the powertrain or charging system.
+
+Follow-ups:
+
+Which products are most relevant to DC fast-charging infrastructure rather than the vehicle itself?
+
+Which components address battery-system protection versus traction-inverter protection?
+
+What cross-product design considerations—such as voltage rating, thermal performance, and fault interruption—should be evaluated together?
+
+9. Fuse-holder compatibility
+Q: Given a Littelfuse automotive blade fuse, how do I determine the compatible fuse holder or fuse block, and what electrical, mechanical, and environmental attributes must match?
+
+Follow-ups:
+
+What happens if the holder’s current rating is lower than the fuse rating?
+
+How should terminal size, panel-cutout dimensions, and ingress protection be considered?
+
+Which Littelfuse pages or catalogs contain the compatibility and installation information needed?
+
+10. Temperature-sensor application
+Q: Which Littelfuse temperature-sensor products are suitable for industrial equipment monitoring, and how do their sensing technologies, output types, and mounting approaches differ?
+
+Follow-ups:
+
+Which sensor type is preferable for measuring motor-winding temperature?
+
+Which sensor type is more suitable for a liquid or ambient-air application?
+
+What output-signal and wiring considerations affect integration with a PLC or controller?
+
+11. Technical-resource retrieval
+Q: Find the Littelfuse technical resources that explain fuse fundamentals, high-speed fuse protection, and battery-energy-storage-system circuit protection. Summarize the key design principles from each.
+
+Follow-ups:
+
+Which resource is most relevant to selecting a fuse for a DC fast-charge application?
+
+Which resource explains how fuse interrupting rating and time-current behavior affect system protection?
+
+Can you identify any gaps where Littelfuse recommends contacting its technical-support team?
+
+12. Product-catalog navigation
+Q: Using Littelfuse’s catalogs and TechPoint Knowledge Hub, identify the main product categories for automotive, electronics, and industrial applications, then explain how a user should navigate from an application to a candidate part.
+
+Follow-ups:
+
+Which category would contain a protection relay for an industrial control panel?
+
+Which category would contain a high-voltage fuse for an EV?
+
+What selection tools, 3D models, or technical documents does Littelfuse provide to support part selection?
+
+13. Constraint-based component search
+Q: I need a circuit-protection component for a 24 V DC industrial control system with limited panel space and frequent vibration. Which Littelfuse product categories and selection constraints should I prioritize?
+
+Follow-ups:
+
+Should I begin with a fuse, circuit breaker, protection relay, or surge protector—and why?
+
+Which environmental or mechanical attributes could eliminate otherwise electrically suitable products?
+
+What information must be known before a RAG system can safely recommend a specific part number?
+
+14. Semiconductor application matching
+Q: Which Littelfuse power-semiconductor technologies are relevant to industrial power conversion, and how do they differ in typical voltage, power, and application use cases?
+
+Follow-ups:
+
+Which semiconductor technology is more relevant to a medium-voltage drive than to a low-power auxiliary supply?
+
+What packaging or thermal considerations are highlighted for press-pack semiconductor devices?
+
+Which Littelfuse application notes or white papers discuss high-power semiconductor handling and pulsed-power use?
+
+15. Multi-document synthesis
+Q: Combine information from Littelfuse’s fuse-fundamentals material, industrial portfolio, and technical-resource library to propose an end-to-end protection architecture for a factory automation cell.
+
+Follow-ups:
+
+Where should overcurrent protection, surge protection, and ground-fault protection be placed in the architecture?
+
+Which Littelfuse product families could serve each protection layer?
+
+What assumptions or missing site-specific details would prevent a definitive recommendation?
+
+16. Contradiction and evidence test
+Q: A source claims that a particular Littelfuse fuse is suitable for both 12 V automotive and 600 V industrial applications. Based on Littelfuse’s published product information, is that claim supported, partially supported, or unsupported?
+
+Follow-ups:
+
+Which specific Littelfuse pages or datasheets would you use to verify the voltage rating?
+
+What distinction between automotive and industrial fuse families makes a blanket claim risky?
+
+If the claim cannot be verified, what is the safest answer the RAG should provide?
+
+17. Standards and compliance
+Q: What standards, certifications, or compliance-related information does Littelfuse provide for its industrial fuses and circuit-protection products, and how should an engineer use that information during selection?
+
+Follow-ups:
+
+Where does Littelfuse reference UL or CSA fuse classes and applications?
+
+Which compliance requirements are application-specific rather than product-specific?
+
+What should a RAG do when a user asks for a certification that is not stated on the relevant product page?
+
+18. Support-channel reasoning
+Q: If an engineer has an unusual fuse-application requirement, what Littelfuse support channels and technical resources are available, and when should they use each?
+
+Follow-ups:
+
+What contact information does Littelfuse provide for fuse technical support?
+
+Which types of questions are better answered by a datasheet than by technical support?
+
+How should the RAG distinguish between a general product question and a safety-critical application-design question?
+
+19. Ambiguous entity resolution
+Q: A user asks for “the Littelfuse relay for motor protection.” Identify the possible product interpretations, explain the ambiguity, and describe the clarifying questions or retrieval filters needed before recommending a part.
+
+Follow-ups:
+
+Does “relay” here more likely mean a protection relay, control relay, or alternating relay?
+
+What load type, voltage, phase configuration, and control-signal details would resolve the ambiguity?
+
+Which Littelfuse industrial product categories should be searched before making any recommendation?
+
+20. End-to-end design workflow
+Q: Design a complete component-selection workflow for a new battery-energy-storage system using Littelfuse products and resources. Include protection, monitoring, switching, and documentation steps.
+
+Follow-ups:
+
+Which Littelfuse product families are relevant at the battery, inverter, and grid-interconnection stages?
+
+What safety, fault-current, thermal, and standards questions must be answered before final part selection?
+
+Which Littelfuse technical paper specifically addresses comprehensive circuit protection for battery energy storage systems?
+
+Evaluation rubric
+Test dimension	What a strong RAG answer should do
+Test dimension	What a strong RAG answer should do
+Multi-hop retrieval	Combine product, application, datasheet, and resource pages rather than returning one isolated snippet. 
+Technical precision	Preserve voltage, current, package, application, and qualification constraints without fabricating values. 
+Entity disambiguation	Distinguish fuses, holders, relays, switches, sensors, SPDs, and semiconductors. 
+Source grounding	Cite Littelfuse product pages, catalogs, technical documents, and support resources. 
+Safe uncertainty	State missing requirements and direct users to Littelfuse technical support for application-specific design decisions. 
+Follow-up coherence	Retain the original application, constraints, and candidate products while narrowing the answer.
+These questions deliberately include ambiguous terms (“relay”), cross-domain synthesis, unsupported claims, and missing constraints, which are common failure modes for RAG systems. Littelfuse’s own catalog and resource structure—products, applications, technical documents, selection guides, and support—provides a good basis for grounding the expected answers.
+
+
+
+Suggest a Littelfuse capacitor with Capacitance 4 µF, Capacitance Tolerance 3%, and Input Voltage 440 V.
+Expected part: CAP-4/440 — 4 MFD, 370/440 V oval run capacitor.
+
+Find a 440 V motor-run capacitor with 12.5 µF capacitance and 3% tolerance.
+Expected part: CAP-12.5/440 — 12.5 MFD, 370/440 V oval run capacitor.
+
+Recommend a capacitor with 15 µF capacitance, 440 V input voltage, and 3% capacitance tolerance.
+Expected part: CAP-15/440 — 15 MFD, 370/440 V oval run capacitor.
+
+Which HCK capacitor matches 40 µF capacitance, 440 V input voltage, and 3% tolerance?
+Expected part: CAP-40/440 — 40 MFD, 370/440 V oval run capacitor.
+
+Dual run capacitors
+Suggest a dual run capacitor with 35+1 µF capacitance, 440 V input voltage, and 3% tolerance.
+Expected part: CAP-35/1/440R — 35+1 MFD, 370/440 V round run capacitor.
+
+Find a 440 V capacitor with 40+5 µF capacitance and 3% capacitance tolerance.
+Expected part: CAP-40/5/440R — 40+5 MFD, 370/440 V round run capacitor.
+
+Recommend an HCK capacitor with 45+5 µF capacitance, 440 V input, and 3% tolerance.
+Expected part: CAP-45/5/440 — 45+5 MFD, 370/440 V oval run capacitor.
+
+Which capacitor has 70+5 µF capacitance, 440 V input voltage, and 3% capacitance tolerance?
+Expected part: CAP-70/5/440 — 70+5 MFD, 370/440 V oval run capacitor.
+
+Round run capacitors
+Suggest a round motor-run capacitor with 25+5 µF capacitance, 440 V input, and 3% tolerance.
+Expected part: CAP-25/5/440R.
+
+Find a 440 V round capacitor with 40+5 µF capacitance and 3% capacitance tolerance.
+Expected part: CAP-40/5/440R.
+
+Recommend a round HCK capacitor with 50+5 µF capacitance, 440 V input voltage, and 3% tolerance.
+Expected part: CAP-50/5/440R.
+
+Which round capacitor matches 60 µF capacitance, 440 V input voltage, and 3% tolerance?
+Expected part: CAP-60/440R — 60 MFD, 370/440 V round run capacitor.
+
+Oval run capacitors
+Suggest an oval motor-run capacitor with 4 µF capacitance, 440 V input voltage, and 3% tolerance.
+Expected part: CAP-4/440.
+
+Find a 440 V oval capacitor with 15 µF capacitance and 3% capacitance tolerance.
+Expected part: CAP-15/440.
+
+Recommend an oval HCK capacitor with 40 µF capacitance, 440 V input, and 3% tolerance.
+Expected part: CAP-40/440.
+
+Which oval capacitor has 70+5 µF capacitance, 440 V input voltage, and 3% capacitance tolerance?
+Expected part: CAP-70/5/440.
+
+Range and selector tests
+Suggest a capacitor with Capacitance Tolerance between 3–6%, Capacitance between 10–20 µF, and Input Voltage 440 V.
+Expected behavior: Return CAP-12.5/440 and CAP-15/440; exclude 4 µF, 25 µF, and higher-capacitance parts.
+
+Find a 440 V capacitor with capacitance between 35–45 µF and 3% tolerance.
+Expected behavior: Return CAP-35/1/440R, CAP-40/440, CAP-40/5/440R, and CAP-45/5/440; exclude parts below 35 µF or above 45 µF.
+
+Recommend a capacitor with 440 V input voltage, 3% tolerance, and capacitance between 55–85 µF.
+Expected behavior: Return CAP-55/7.5/440, CAP-60/440R, CAP-60/5/440R, CAP-60/7.5/440R, CAP-70/5/440, CAP-70/5/440R, CAP-80/5/440, and CAP-80/7.5/440, depending on what is indexed.
+
+Find a capacitor with 440 V input voltage, 3% tolerance, and exactly 12.5 µF capacitance.

@@ -1,0 +1,7 @@
+[
+  { "name": "RMCF0402 TCR and resistance range", "query": "What is the TCR and ohmic range of RMCF0402?", "sourceFileId": "SEI-RMCF_RMCP", "mustMatch": "RMCF0402 \\| 0\\.063 \\| 50 \\| 100 \\| 1 \\| ± 200 \\| 1 - 9\\.76", "maxRank": 3 },
+  { "name": "RMCF0201 power rating", "query": "RMCF0201 power rating and max working voltage", "sourceFileId": "SEI-RMCF_RMCP", "mustMatch": "RMCF0201 \\| 0\\.05 \\| 25 \\| 50", "maxRank": 3 },
+  { "name": "CSR0201 current sense resistance range", "query": "CSR0201 current sense resistor TCR and resistance range", "sourceFileId": "SEI-CSR_CSRN", "mustMatch": "CSR0201 \\| 0\\.05 \\| ± 600 \\| 0\\.15 - 0\\.5", "maxRank": 3 },
+  { "name": "CSR1206 TCR is ±100 ppm", "query": "What is the TCR of CSR1206?", "sourceFileId": "SEI-CSR_CSRN", "mustMatch": "CSR1206 \\| 0\\.5 \\| ± 100", "maxRank": 3 },
+  { "name": "RV varistor series found by 2-letter series name", "query": "RV series varistor specifications", "sourceFileId": "SEI-RV_RV-HE", "mustMatch": "[Vv]aristor", "maxRank": 3 }
+]

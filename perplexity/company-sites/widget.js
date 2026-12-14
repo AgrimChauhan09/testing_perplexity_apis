@@ -43,6 +43,40 @@
     tiers: script?.dataset.tiers === "1" || script?.dataset.tiers === "true",
   };
 
+  function looksLikeHtmlErrorPage(text) {
+    const s = String(text || "").trim().slice(0, 2048);
+    if (!s) return false;
+    if (/^<!DOCTYPE\s+html/i.test(s)) return true;
+    if (/<html[\s>]/i.test(s) && /bad\s+gateway|502|503|504|service\s+unavailable/i.test(s)) return true;
+    return false;
+  }
+
+  function friendlyFetchError(status, body) {
+    const code = Number(status) || 0;
+    const raw = String(body || "").trim();
+    if (looksLikeHtmlErrorPage(raw) || code === 502 || code === 503 || code === 504) {
+      if (code === 502) {
+        return "The search service is temporarily unavailable (502). The server may still be starting or under heavy load — wait a moment and try again.";
+      }
+      if (code === 503) {
+        return "The search service is temporarily unavailable (503). Please retry shortly.";
+      }
+      if (code === 504) {
+        return "The search request timed out (504). Try a shorter question or a lighter search tier.";
+      }
+      return "The search service returned an error page instead of an answer. Please retry shortly.";
+    }
+    if (raw.length > 500) return `Search failed (${code || "error"}).`;
+    return raw || `Search failed (${code || "unknown"})`;
+  }
+
+  function sanitizeTurnAnswer(text) {
+    if (looksLikeHtmlErrorPage(text)) {
+      return "The search service returned an error page instead of an answer. The backend may be restarting or overloaded — please retry.";
+    }
+    return String(text || "");
+  }
+
   function escapeHtml(text) {
     return String(text || "")
       .replace(/&/g, "&amp;")
@@ -61,8 +95,9 @@
 
   function isCompanySource(url) {
     if (!cfg.domains.length) return true;
-    const host = hostname(url);
     const u = String(url || "");
+    if (/\/api\/datasheet\/view/i.test(u)) return true;
+    const host = hostname(url);
     if (
       /\.pdf(\?|$)/i.test(u) &&
       /(?:^|\.)st\.com$|(?:^|\.)ti\.com$|(?:^|\.)onsemi\.com$|(?:^|\.)nxp\.com$|(?:^|\.)microchip\.com$|(?:^|\.)analog\.com$|(?:^|\.)nexperia\.com$/i.test(
@@ -86,17 +121,37 @@
     return cfg.domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
   }
 
+  /** The real document behind a server viewer link (/api/datasheet/view?url=…), else the URL itself. */
+  function documentUrl(url) {
+    try {
+      const parsed = new URL(url, location.origin);
+      if (/\/api\/datasheet\/view$/i.test(parsed.pathname)) {
+        const inner = parsed.searchParams.get("url");
+        if (inner && /^https?:\/\//i.test(inner)) return inner;
+      }
+    } catch {
+      /* not a URL */
+    }
+    return url;
+  }
+
   function sourceLabel(item, url) {
     const given = typeof item === "object" ? item?.title : "";
     if (given && given !== url && !/^https?:\/\//i.test(given)) return given;
     try {
-      const path = new URL(url).pathname.replace(/\/$/, "");
+      const doc = documentUrl(url);
+      const path = new URL(doc).pathname.replace(/\/$/, "");
       const last = path.split("/").filter(Boolean).pop();
-      if (last) return decodeURIComponent(last).replace(/[-_]+/g, " ");
+      if (last) {
+        const name = decodeURIComponent(last);
+        // "MM3014.pdf" → "MM3014 datasheet (PDF)" (viewer links used to show "view").
+        if (/\.pdf$/i.test(name)) return `${name.replace(/\.pdf$/i, "").replace(/[-_]+/g, " ")} datasheet (PDF)`;
+        return name.replace(/[-_]+/g, " ");
+      }
     } catch {
       /* use host */
     }
-    return hostname(url) || url;
+    return hostname(documentUrl(url)) || url;
   }
 
   const ICON_COPY = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
@@ -213,14 +268,42 @@
       .join("")}</span>`;
   }
 
+  function datasheetViewHref(url = "") {
+    const u = String(url || "").trim();
+    if (!u) return "";
+    if (u.startsWith("/api/datasheet/view")) return u;
+    try {
+      const parsed = new URL(u, location.origin);
+      if (
+        /\.pdf(\?|$)/i.test(parsed.pathname) ||
+        /widen\.net|widencdn\.net/i.test(parsed.hostname) ||
+        (/(?:^|\.)ti\.com$/i.test(parsed.hostname) && /\/lit\/(ds|pdf)\//i.test(parsed.pathname)) ||
+        (/(?:^|\.)st\.com$/i.test(parsed.hostname) &&
+          (/\/resource\/[^/]+\/datasheet\//i.test(parsed.pathname) ||
+            /\/document\/datasheet\//i.test(parsed.pathname)))
+      ) {
+        return `/api/datasheet/view?url=${encodeURIComponent(u)}`;
+      }
+    } catch {
+      /* ignore */
+    }
+    return u;
+  }
+
   function sourceFromItem(item) {
-    const url = typeof item === "string" ? item : item?.url;
+    let url = typeof item === "string" ? item : item?.url;
     if (!url || !isCompanySource(url)) return null;
+  if (url.startsWith("/api/datasheet/view")) {
+    url = `${location.origin}${url}`;
+  } else {
+    const proxied = datasheetViewHref(url);
+    url = proxied.startsWith("/") ? `${location.origin}${proxied}` : proxied;
+  }
     return {
       url,
       title: sourceLabel(item, url),
       snippet: (typeof item === "object" && item?.snippet) || "Official product documentation",
-      domain: hostname(url),
+      domain: hostname(documentUrl(url)),
     };
   }
 
@@ -255,6 +338,14 @@
           <button type="submit" aria-label="Search">⌕</button>
         </form>
         <div class="se-top-actions">
+          <div class="se-feature-menu" data-se="feature-menu">
+            <button type="button" class="se-feature-btn" data-se="feature-btn" aria-haspopup="menu" aria-expanded="false">New Feature <span class="se-feature-caret">▾</span></button>
+            <div class="se-feature-list" data-se="feature-list" role="menu" aria-label="New features" hidden>
+              <button type="button" role="menuitemcheckbox" data-tool="product_recommendation"><span><b>Product recommendation</b><small>Get ${escapeHtml(cfg.company)} products matched to your requirements</small></span><i>✓</i></button>
+              <button type="button" role="menuitemcheckbox" data-tool="cross_reference"><span><b>Cross reference</b><small>Find ${escapeHtml(cfg.company)} equivalents for competitor parts</small></span><i>✓</i></button>
+              <button type="button" role="menuitemcheckbox" data-tool="market_pricing"><span><b>Market-based pricing</b><small>Find cross references with live supplier pricing</small></span><i>✓</i></button>
+            </div>
+          </div>
           <button type="button" class="se-admin" data-open-admin>Admin Portal</button>
           <button type="button" class="se-back" data-se="close">Back to site</button>
         </div>
@@ -293,6 +384,7 @@
             <div class="se-turns" data-se="turns" hidden></div>
           </div>
           <div class="se-composer-wrap">
+            <div class="se-tool-pill" data-se="tool-pill" hidden></div>
             <form class="se-composer" data-se="form">
               <input data-se="input" type="text" placeholder="${escapeHtml(cfg.placeholder)}" autocomplete="off" />
               <button type="submit">➤</button>
@@ -330,6 +422,163 @@
 
   const $ = (name) => root.querySelector(`[data-se="${name}"]`);
   const input = $("input");
+
+  // ---- Tool modes (same three tools as Advanced Energy): sent as tool_mode with the next question.
+  const TOOL_PLACEHOLDERS = {
+    product_recommendation: "Describe your requirements (device type, specs, package)…",
+    cross_reference: "Enter a competitor part number…",
+    market_pricing: "Enter a part number for cross references + live pricing…",
+  };
+  let toolMode = null;
+  if (!document.getElementById("se-tools-style")) {
+    const st = document.createElement("style");
+    st.id = "se-tools-style";
+    st.textContent = `.se-feature-menu{position:relative;display:inline-flex;align-items:center}
+.se-feature-in-nav .se-feature-btn{background:none;border:0;padding:0 4px;color:inherit;font:inherit;font-weight:inherit;border-radius:0}
+.se-feature-in-nav .se-feature-btn.active{color:inherit;text-decoration:underline;text-underline-offset:4px}
+.se-feature-in-nav .se-feature-list{left:0;right:auto;text-transform:none;letter-spacing:normal;font-weight:400}
+.se-feature-btn{border:1px solid #d0d5dd;background:#fff;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer;color:#1d2939;white-space:nowrap}
+.se-feature-btn.active{border-color:#1d4ed8;color:#1d4ed8}
+.se-feature-caret{font-size:10px;margin-left:4px}
+.se-feature-list{position:absolute;right:0;top:calc(100% + 6px);z-index:100000;width:300px;background:#fff;border:1px solid #e4e7ec;border-radius:10px;box-shadow:0 10px 30px rgba(16,24,40,.14);padding:6px}
+.se-feature-list button{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;border:0;background:none;border-radius:8px;padding:9px 10px;cursor:pointer;color:#1d2939}
+.se-feature-list button:hover{background:#f2f4f7}
+.se-feature-list button.active{background:#eff4ff}
+.se-feature-list b{display:block;font-size:13px}
+.se-feature-list small{display:block;font-size:12px;color:#667085;margin-top:2px}
+.se-feature-list i{font-style:normal;color:#1d4ed8;visibility:hidden}
+.se-feature-list button.active i{visibility:visible}
+.se-tool-pill{display:inline-flex;align-items:center;gap:6px;margin:0 0 8px;background:#eff4ff;color:#1d4ed8;border-radius:999px;padding:4px 10px;font-size:12.5px;font-weight:600}
+.se-tool-pill button{border:0;background:none;color:#1d4ed8;cursor:pointer;font-size:13px;padding:0}
+.se-tool-pill.se-tool-pill-inline{margin:0 0 0 8px;align-self:center;flex:0 0 auto;height:auto;line-height:1.3;white-space:nowrap;padding:5px 10px;font-size:12.5px;border:1px solid #c7d7fe}
+.se-tool-pill[hidden]{display:none!important}
+.se-tool-pill.se-tool-pill-left{margin:0 auto 0 0}
+.se-composer .se-tool-pill button{width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;padding:0 0 0 4px!important;margin:0!important;background:none!important;border:0!important;border-radius:0!important;box-shadow:none!important;color:#1d4ed8!important;font-size:12px!important;line-height:1!important}
+.se-market{margin-top:12px;border:1px solid #e4e7ec;border-radius:10px;padding:10px 12px;font-size:13px}
+.se-market table{width:100%;border-collapse:collapse;margin-top:6px}
+.se-market th,.se-market td{text-align:left;padding:4px 6px;border-bottom:1px solid #f0f1f3}
+.se-market small{color:#667085}`;
+    document.head.appendChild(st);
+  }
+  // Header "New Feature" menu (as on the Advanced Energy site); the chosen tool shows as a
+  // pill above the composer and applies to the next questions until cleared.
+  const TOOL_LABELS = { product_recommendation: "Product recommendation", cross_reference: "Cross reference", market_pricing: "Market-based pricing" };
+  const featureMenu = $("feature-menu");
+  const featureBtn = $("feature-btn");
+  const featureList = $("feature-list");
+  const toolPill = $("tool-pill");
+  // The page's own header is what users see (the widget header is hidden in the site
+  // layouts): mount "New Feature" as the first item of the page nav, like the AE site.
+  // data-feature-nav on the script tag overrides the target selector.
+  const featureMount = document.querySelector(
+    script?.dataset.featureNav || "[data-se-feature-nav], header nav.nav, header nav, header .nav-tools"
+  );
+  if (featureMount) {
+    featureMount.insertBefore(featureMenu, featureMount.firstChild);
+    featureMenu.classList.add("se-feature-in-nav");
+  }
+  const toolButtons = () => featureMenu.querySelectorAll("[data-tool]");
+  const setFeatureMenu = (open) => {
+    featureList.hidden = !open;
+    featureBtn.setAttribute("aria-expanded", String(open));
+  };
+  function setTool(mode) {
+    toolMode = mode || null;
+    toolButtons().forEach((b) => {
+      b.classList.toggle("active", b.dataset.tool === toolMode);
+      b.setAttribute("aria-checked", String(b.dataset.tool === toolMode));
+    });
+    featureBtn.classList.toggle("active", Boolean(toolMode));
+    // Sit inside the composer toolbar, right of the "RAG Milvus" picker (plans.js adds it
+    // after this script runs, so it is located on each change).
+    // Sites without the RAG picker (Miller / SEI / Littelfuse): the same toolbar row, left of
+    // the Deep Research / Model cluster.
+    const ragPicker = root.querySelector(".se-composer .se-rag-picker");
+    const modeCluster = root.querySelector(".se-composer .se-tier-mode-cluster");
+    if (ragPicker) {
+      if (ragPicker.nextElementSibling !== toolPill) ragPicker.after(toolPill);
+    } else if (modeCluster && modeCluster.previousElementSibling !== toolPill) {
+      modeCluster.before(toolPill);
+    }
+    toolPill.classList.toggle("se-tool-pill-inline", Boolean(ragPicker || modeCluster));
+    toolPill.classList.toggle("se-tool-pill-left", Boolean(!ragPicker && modeCluster));
+    toolPill.hidden = !toolMode;
+    toolPill.innerHTML = toolMode ? `${escapeHtml(TOOL_LABELS[toolMode])}<button type="button" title="Turn off" aria-label="Turn off ${escapeHtml(TOOL_LABELS[toolMode])}">✕</button>` : "";
+    input.placeholder = toolMode ? TOOL_PLACEHOLDERS[toolMode] : cfg.placeholder;
+  }
+  featureBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setFeatureMenu(featureList.hidden);
+  });
+  toolButtons().forEach((btn) =>
+    btn.addEventListener("click", () => {
+      setTool(toolMode === btn.dataset.tool ? null : btn.dataset.tool);
+      setFeatureMenu(false);
+      // Picked from the site header while the search is closed: open it on that tool.
+      if (toolMode && root.hidden) openSearch();
+      input.focus();
+    })
+  );
+  toolPill.addEventListener("click", (e) => {
+    if (e.target.closest("button")) setTool(null);
+  });
+  document.addEventListener("click", (e) => {
+    if (!featureList.hidden && !e.target.closest('[data-se="feature-menu"]')) setFeatureMenu(false);
+  });
+  const marketUrl = () => String(cfg.apiUrl || "/api/perplexity/chat").replace(/\/api\/perplexity\/chat.*$/, "/api/market-pricing/lookup");
+  async function loadMarketPricing(turn) {
+    turn.market = { loading: true };
+    renderChat({ keepScroll: true });
+    try {
+      const r = await fetch(`${marketUrl()}?query=${encodeURIComponent(turn.query)}&client_id=${encodeURIComponent(cfg.clientId)}`);
+      const data = await r.json();
+      turn.market = r.ok ? data : { error: data?.error || `HTTP ${r.status}` };
+    } catch (err) {
+      turn.market = { error: err?.message || "lookup failed" };
+    }
+    saveProjects();
+    renderChat({ keepScroll: true });
+  }
+  function renderMarket(mk) {
+    if (!mk) return "";
+    if (mk.loading) return `<div class="se-market"><small>Checking live supplier price and stock…</small></div>`;
+    if (mk.error) return `<div class="se-market"><small>Live price/stock unavailable: ${escapeHtml(mk.error)}</small></div>`;
+    if (Array.isArray(mk.suppliers) && mk.suppliers.length) {
+      // Fixed schema: one row per supplier, "No exact MPN match" instead of an unrelated part.
+      const cellLink = (s) => (s.url ? `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">View</a>` : "—");
+      // Main table: the exact requested MPN only; variants in their own section below.
+      const trs = mk.suppliers
+        .map((s) =>
+          s.matchStatus === "Exact"
+            ? `<tr><td>${escapeHtml(s.supplier)}</td><td>${escapeHtml(s.mpn || "—")}</td><td>${escapeHtml(s.stockText || "Not available")}</td><td>${escapeHtml(s.unitPrice || "Not available")}</td><td>${escapeHtml(s.priceBreaks || "Not available")}</td><td>${escapeHtml(s.leadTime || "Not available")}</td><td>${cellLink(s)}</td><td>Exact</td></tr>`
+            : `<tr><td>${escapeHtml(s.supplier)}</td><td>No exact MPN match</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>${escapeHtml(s.matchStatus || "No exact MPN match")}</td></tr>`
+        )
+        .join("");
+      const variants = mk.suppliers.flatMap((s) => (Array.isArray(s.variants) ? s.variants.filter((v) => v && typeof v === "object") : []));
+      const variantTable = variants.length
+        ? `<strong style="display:block;margin-top:10px">Closest variant pricing — not exact requested MPN</strong><div style="overflow-x:auto"><table><thead><tr><th>Supplier</th><th>Variant MPN</th><th>Stock</th><th>Unit price</th><th>Price breaks</th><th>Version / suffix difference</th><th>Link</th></tr></thead><tbody>${variants
+            .map(
+              (v) =>
+                `<tr><td>${escapeHtml(v.supplier)}</td><td>${escapeHtml(v.mpn || "—")}</td><td>${escapeHtml(v.stockText || "Not available")}</td><td>${escapeHtml(v.unitPrice || "Not available")}</td><td>${escapeHtml(v.priceBreaks || "Not available")}</td><td>${escapeHtml(v.difference || "")}</td><td>${cellLink(v)}</td></tr>`
+            )
+            .join("")}</tbody></table></div>`
+        : "";
+      const checked = mk.checkedAt ? new Date(mk.checkedAt).toLocaleString() : "";
+      return `<div class="se-market"><strong>Live sourcing — exact MPN only: ${escapeHtml(mk.partNumber || "")}</strong>${checked ? ` <small>· live data checked ${escapeHtml(checked)}${mk.cached ? " (cached)" : ""}</small>` : ""}<div style="overflow-x:auto"><table><thead><tr><th>Supplier</th><th>Exact MPN matched</th><th>Stock</th><th>Unit price</th><th>Price breaks</th><th>Lead time</th><th>Link</th><th>Match status</th></tr></thead><tbody>${trs}</tbody></table></div>${variantTable}<small>Only listings of this exact MPN (or a packaging / RoHS suffix of it) are shown. Supplier pricing and inventory change frequently.</small></div>`;
+    }
+    const rows = [...(mk.stock || []), ...(mk.offers || [])];
+    const price = (r) => (Number.isFinite(r.price) ? `${r.currency || "USD"} ${r.price.toFixed(r.price < 1 ? 4 : 2)}` : r.unitPrice || "—");
+    const body = rows.length
+      ? `<table><thead><tr><th>Supplier</th><th>MPN</th><th>Stock</th><th>Unit price</th><th>Qty break</th></tr></thead><tbody>${rows
+          .slice(0, 20)
+          .map(
+            (r) =>
+              `<tr><td>${r.url ? `<a href="${escapeHtml(r.url)}" target="_blank" rel="noopener">${escapeHtml(r.distributor)}</a>` : escapeHtml(r.distributor)}</td><td>${escapeHtml(r.manufacturerPartNumber || "")}</td><td>${escapeHtml(r.availability || "Not published")}</td><td>${escapeHtml(price(r))}</td><td>${escapeHtml(String(r.quantity || "—"))}</td></tr>`
+          )
+          .join("")}</tbody></table>`
+      : `<p><small>No live listing found for ${escapeHtml(mk.partNumber || "this part")} (${escapeHtml((mk.enabledProviders || []).join(", ") || "no supplier configured")}).</small></p>`;
+    return `<div class="se-market"><strong>Live price & stock — ${escapeHtml(mk.partNumber || "")}</strong>${body}<small>Supplier pricing and inventory change frequently; validate electrical, mechanical and compliance fit before ordering.</small></div>`;
+  }
   const headerInput = $("header-input");
   const hero = $("hero");
   const turnsEl = $("turns");
@@ -371,7 +620,7 @@
   const expandedProjectIds = new Set();
   let sessionsSectionOpen = true;
 
-  // Keep company-site conversations comfortably below the Groq input window.
+  // Keep company-site conversations comfortably below the model input window.
   // The backend performs a second budget pass; this prevents oversized raw
   // browser history from reaching search/query construction in the first place.
   function compactHistoryText(value, maxChars) {
@@ -493,7 +742,37 @@
   }
 
   function saveProjects() {
-    localStorage.setItem(getStorageKey(), JSON.stringify(projects));
+    // Long threads (30-40+ questions, 12 sources each) can exceed the ~5 MB
+    // localStorage quota. Never cut answers: first drop sources/related from
+    // inactive threads in the local copy (the server keeps the full thread for
+    // signed-in users), then keep only the newest threads locally.
+    const key = getStorageKey();
+    try {
+      localStorage.setItem(key, JSON.stringify(projects));
+      return;
+    } catch {
+      /* quota exceeded: fall through to the slimmer local copy */
+    }
+    const slim = projects.map((p) =>
+      p.id === activeId
+        ? p
+        : { ...p, messages: (p.messages || []).map((m) => ({ ...m, sources: [], related: [] })) }
+    );
+    for (let keep = slim.length; keep >= 1; keep = Math.floor(keep / 2)) {
+      try {
+        const newest = [...slim].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, keep);
+        if (keep < slim.length && !newest.some((p) => p.id === activeId)) {
+          const active = slim.find((p) => p.id === activeId);
+          if (active) newest[newest.length - 1] = active;
+        }
+        localStorage.setItem(key, JSON.stringify(newest));
+        console.warn(`[widget] localStorage full: stored ${keep}/${slim.length} threads locally (answers intact).`);
+        return;
+      } catch {
+        if (keep === 1) break;
+      }
+    }
+    console.warn("[widget] localStorage full: could not cache threads locally.");
   }
 
   function migrateGuestProjectsToUserStorage() {
@@ -595,6 +874,14 @@
   function handleAuthChanged(event) {
     const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
     if (event?.detail?.signedOut || !tier?.token) {
+      if (event?.detail?.expired) {
+        // Session expired: switch to the guest view but keep the account's
+        // threads on this device (se_projects_<client>_u_<id>) for re-login.
+        loadProjects();
+        renderProjects();
+        renderChat();
+        return;
+      }
       if (event?.detail?.signedOut) resetSessionStateAfterSignOut();
       return;
     }
@@ -609,7 +896,7 @@
     const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
     if (!tier?.token || !project) return;
     try {
-      await fetch(apiPath("/api/company/sessions/save"), {
+      const res = await fetch(apiPath("/api/company/sessions/save"), {
         method: "POST",
         headers: {
           Authorization: `Bearer ${tier.token}`,
@@ -633,6 +920,10 @@
           },
         }),
       });
+      if (!res.ok) {
+        // Visible in DevTools: a thread that is not saved disappears at sign-out.
+        console.warn(`[widget] chat thread not saved to your account (HTTP ${res.status}).`, await res.text().catch(() => ""));
+      }
     } catch {
       /* localStorage remains source of truth offline */
     }
@@ -649,7 +940,19 @@
       if (!res.ok) return;
       const data = await res.json();
       const remote = Array.isArray(data.sessions) ? data.sessions : [];
-      if (!remote.length) return;
+      // Threads only on this device (chatted as guest before signing in, or saved
+      // while the server could not store them) go to the account now — sign-out
+      // clears this device, and the server copy is what comes back at next login.
+      const remoteLen = new Map(remote.filter((s) => s?.id).map((s) => [s.id, (s.messages || []).length]));
+      const pushLocalOnly = () => {
+        projects
+          .filter((p) => (p.messages || []).length && (!remoteLen.has(p.id) || p.messages.length > remoteLen.get(p.id)))
+          .forEach((p) => syncSessionToBackend(p));
+      };
+      if (!remote.length) {
+        pushLocalOnly();
+        return;
+      }
       const tomb = loadDeletedSessionIds();
       const byId = new Map(projects.map((p) => [p.id, p]));
       remote.forEach((s) => {
@@ -675,15 +978,24 @@
         }
         const localMsgs = local.messages || [];
         if (remoteMsgs.length >= localMsgs.length && remoteMsgs.length > 0) {
+          // Older server copies could hold a cut answer; never let a shorter
+          // remote answer replace the full one already shown for the same turn.
+          const localById = new Map(localMsgs.filter((m) => m && m.id).map((m) => [String(m.id), m]));
           local.messages = dedupeSessionTurns(
-            remoteMsgs.map((m) => ({
-              id: m.id || `t_${m.timestamp || Date.now()}`,
-              query: m.query || "",
-              answer: m.answer || "",
-              sources: m.sources || [],
-              related: m.related || [],
-              timestamp: m.timestamp || Date.now(),
-            }))
+            remoteMsgs.map((m) => {
+              const id = m.id || `t_${m.timestamp || Date.now()}`;
+              const prev = localById.get(String(id));
+              const remoteAnswer = String(m.answer || "");
+              const keepLocal = prev && String(prev.answer || "").length > remoteAnswer.length;
+              return {
+                id,
+                query: m.query || "",
+                answer: keepLocal ? prev.answer : remoteAnswer,
+                sources: keepLocal && prev.sources?.length ? prev.sources : m.sources || [],
+                related: m.related || [],
+                timestamp: m.timestamp || Date.now(),
+              };
+            })
           );
           local.title = s.title || local.title;
         } else if (localMsgs.length) {
@@ -695,6 +1007,7 @@
       saveProjects();
       renderProjects();
       renderChat();
+      pushLocalOnly();
     } catch {
       /* ignore */
     }
@@ -733,22 +1046,35 @@
 
     // Server rewrites PDF links to /api/datasheet/view?url=… (relative), not only https://
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, rawUrl) => {
+      // "[Open the Check Stock table](#check-stock=P0720FNL)": the host page opens
+      // its distributor stock table (event "se-check-stock").
+      const stockPart = /^#check-stock=([A-Za-z0-9%#/._-]{2,80})$/.exec(String(rawUrl))?.[1];
+      if (stockPart) {
+        let part = stockPart;
+        try { part = decodeURIComponent(stockPart); } catch {}
+        return stash(`<a class="se-inline-link se-stock-link" href="#check-stock" data-stock-part="${escapeHtml(part)}">${label}</a>`);
+      }
       const href = resolveMarkdownHref(rawUrl);
       if (!/^https?:\/\//i.test(href)) return `[${label}](${rawUrl})`;
+      // renderMarkdown already HTML-escaped the text ("&" → "&amp;"); escaping the href
+      // again gave "&amp;amp;" and a broken "…&amp;itemid=…" link.
       return stash(
-        `<a class="se-inline-link" href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${label}</a>`
+        `<a class="se-inline-link" href="${href.replace(/"/g, "&quot;")}" target="_blank" rel="noreferrer">${label}</a>`
       );
     });
     s = s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
     s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
     s = s.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<em>$2</em>$3");
     s = s.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, "$1<em>$2</em>$3");
-    s = unstash(s);
-    s = s.replace(/(^|[^"'>=])(https?:\/\/[^\s<]+)/g, (_, pre, url) => {
+    // Bare URLs are linked while the markdown links are still stashed: linking after
+    // unstash matched the nested "https://…" inside an href (web.archive.org/web/…/https://…)
+    // and printed the raw URL plus `" target="_blank" rel="noreferrer">` as text.
+    s = s.replace(/(^|[^"'>=\w/])(https?:\/\/[^\s<]+)/g, (_, pre, url) => {
       const clean = url.replace(/[),.;]+$/, "");
       const tail = url.slice(clean.length);
-      return `${pre}<a class="se-inline-link" href="${clean}" target="_blank" rel="noreferrer">${clean}</a>${tail}`;
+      return `${pre}${stash(`<a class="se-inline-link" href="${clean}" target="_blank" rel="noreferrer">${clean}</a>`)}${tail}`;
     });
+    s = unstash(s);
     return s;
   }
 
@@ -1165,7 +1491,7 @@
           <div class="se-q"><p>${escapeHtml(m.query)}</p><span class="se-avatar se-avatar-user">☺</span></div>
           <div class="se-a-wrap">
             <span class="se-avatar se-avatar-ai">✦</span>
-            <div class="se-a">${body}${timeBadge}${footer}</div>
+            <div class="se-a">${body}${m.toolMode === "market_pricing" && !m.streaming ? renderMarket(m.market) : ""}${timeBadge}${footer}</div>
           </div>
           ${related}
         </article>`;
@@ -1245,6 +1571,7 @@
       related: [],
       timestamp: Date.now(),
       streaming: true,
+      ...(toolMode ? { toolMode } : {}),
     };
     project.messages.push(turn);
     activeTurnId = turn.id;
@@ -1267,6 +1594,17 @@
       });
       messages.push({ role: "user", content: query });
 
+      const ragMode = tier?.ragMode ? String(tier.ragMode) : "";
+      if (ragMode) {
+        console.info("[Rochester RAG] client request", {
+          retrieval_mode: ragMode,
+          search_mode: tier?.mode || "standard",
+          query: String(query).slice(0, 160),
+          session_id: project.id,
+          turn: project.messages.length,
+          history_messages: messages.length,
+        });
+      }
       const response = await fetch(cfg.apiUrl, {
         method: "POST",
         headers: {
@@ -1282,9 +1620,14 @@
           stream: true,
           skip_cache: true,
           ...(tier?.mode ? { search_mode: tier.mode } : {}),
+          ...(ragMode ? { rochester_retrieval_mode: ragMode } : {}),
+          ...(turn.toolMode ? { tool_mode: turn.toolMode } : {}),
         }),
       });
-      if (!response.ok) throw new Error((await response.text()) || `Search failed (${response.status})`);
+      if (!response.ok) {
+        const errBody = await response.text();
+        throw new Error(friendlyFetchError(response.status, errBody));
+      }
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -1349,7 +1692,13 @@
       // that final frame so a completed answer can never be saved as blank.
       consumeFrame(buffer);
       const split = splitRelatedSection(rawAnswer);
-      if (rawAnswer) turn.answer = stripInlineCitations(split.answer);
+      if (rawAnswer) {
+        if (looksLikeHtmlErrorPage(rawAnswer)) {
+          turn.answer = sanitizeTurnAnswer(rawAnswer);
+        } else {
+          turn.answer = stripInlineCitations(split.answer);
+        }
+      }
       if (!turn.answer.trim()) {
         turn.answer = "The search service completed without returning answer text. Please retry this question.";
       }
@@ -1361,8 +1710,9 @@
       saveProjects();
       renderChat();
       syncSessionToBackend(project);
+      if (turn.toolMode === "market_pricing") loadMarketPricing(turn);
     } catch (err) {
-      turn.answer = err.message || "Search failed.";
+      turn.answer = sanitizeTurnAnswer(err.message) || "Search failed.";
       turn.streaming = false;
       turn.responseTimeMs = Date.now() - startedAt;
       saveProjects();
@@ -1569,6 +1919,24 @@
   });
 
   window.addEventListener("se-auth-changed", handleAuthChanged);
+
+  // Small public API for the host page (e.g. Littelfuse "Check Stock" table →
+  // "Ask AI about this part"), and the stock links inside answers.
+  window.SEWidget = {
+    open: openSearch,
+    close: closeSearch,
+    ask(query) {
+      openSearch();
+      submitQuery(String(query || ""));
+    },
+  };
+  root.addEventListener("click", (event) => {
+    const link = event.target.closest(".se-stock-link");
+    if (!link) return;
+    event.preventDefault();
+    window.dispatchEvent(new CustomEvent("se-check-stock", { detail: { partNumber: link.dataset.stockPart || "" } }));
+  });
+
   function bootChatStorage() {
     const tier = typeof window.__seTierState === "function" ? window.__seTierState() : null;
     if (tier?.token) migrateGuestProjectsToUserStorage();

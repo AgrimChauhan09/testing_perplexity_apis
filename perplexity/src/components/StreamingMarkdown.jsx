@@ -2,7 +2,7 @@ import { memo } from "react";
 import { StreamMD } from "stream-md";
 import "stream-md/styles.css";
 import { stripCopilotStatusText } from "../utils/streamDisplay";
-import { cleanAiResponseText, promoteFactLinesToLists } from "../utils/cleanAiResponseText";
+import { cleanAiResponseText, hasSpecComparisonTable, promoteFactLinesToLists } from "../utils/cleanAiResponseText";
 
 export const StreamingMarkdown = memo(function StreamingMarkdown({ text }) {
   const stripped = stripCopilotStatusText(text ?? "");
@@ -18,7 +18,7 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({ text }) {
       text={body}
       theme="light"
       showCursor={false}
-      className="ae-stream-md"
+      className={hasSpecComparisonTable(body) ? "ae-stream-md ae-spec-comparison" : "ae-stream-md"}
     />
   );
 });
