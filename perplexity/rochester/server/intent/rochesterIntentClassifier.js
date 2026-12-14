@@ -225,6 +225,18 @@ export function isDeviceBehaviourMisreadAsPolicy(llm, q = "", topicHint = "") {
   return DEVICE_BEHAVIOUR_RE.test(text) && !ROCHESTER_POLICY_WORD_RE.test(text);
 }
 
+/**
+ * "At power-up the bulk cap draws 2 A for 5 ms. OK?" on a part thread is a rating question, not an order:
+ * no commerce / replacement word, and it names device behaviour or an electrical value.
+ */
+export function isDeviceBehaviourMisreadAsCommerce(llm, q = "", topicHint = "") {
+  if (!llm || llm.intent !== "commerce") return false;
+  if (!String(llm.part || topicHint || "").trim()) return false;
+  const text = String(q || "");
+  if (ROCHESTER_POLICY_WORD_RE.test(text) || /\b(?:replace\w*|cross|equivalent|alternative|substitut\w*|buy|cost|quantity|qty|pcs|units?|available|availability)\b|\$/i.test(text)) return false;
+  return DEVICE_BEHAVIOUR_RE.test(text) || /\d\s*(?:[mµuk]?[AVW]|m?s|[kM]?Hz|°C)\b/.test(text);
+}
+
 export function requiresSiteInfo(intent, userQuery = "") {
   if (!intent?.needsSiteInfo) return false;
   if (intent.intent === "commerce" || intent.intent === "parametric") return SITE_INFO_CUES.test(String(userQuery || ""));

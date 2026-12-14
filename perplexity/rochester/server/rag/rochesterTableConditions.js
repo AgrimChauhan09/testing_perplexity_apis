@@ -195,7 +195,7 @@ export function labelTableColumns(text = "") {
       out.push(line);
       continue;
     }
-    const cells = splitCells(line);
+    let cells = splitCells(line);
     // Docling flattens a two-level header into "H SUFFIX - MAX" / "AD534J - Min"
     const named = cells
       .map((c, k) => {
@@ -231,6 +231,20 @@ export function labelTableColumns(text = "") {
       out.push(line);
       continue;
     }
+    if (header && cells.length >= 3 && cells.length < header.count && header.unit === header.count - 1) {
+      const lastCell = cells[cells.length - 1];
+      if (/^[^\d\s|=;]{1,6}$/.test(lastCell) && !/^[-−–—]+$/.test(lastCell)) {
+        // continuation row ("resistance | VGS=4.5V… | - | - | 18 | mΩ") lost its leading Symbol / Parameter
+        // cells: the values sit right-aligned under Min / Typ / Max / Unit
+        cells = [...Array(header.count - cells.length).fill(""), ...cells];
+      } else if (cells.length === header.count - 1) {
+        cells = [...cells, ""]; // the row dropped its trailing (empty) unit cell
+      } else if (cells.length >= header.count - 3 && /^[-+±]?\d[\d.,]*$/.test(lastCell) && !/^[-+±]?\d/.test(cells[0])) {
+        // "Total Gate Charge | QG(TOT) | | | | 8.4": its trailing empty Max / Unit cells were trimmed,
+        // so the cells stay left-aligned under the header
+        cells = [...cells, ...Array(header.count - cells.length).fill("")];
+      }
+    }
     if (!header || cells.length !== header.count) {
       out.push(line);
       continue;
@@ -253,7 +267,11 @@ export function labelTableColumns(text = "") {
         return header.groups.length ? `${header.groups[s]}: ${body}` : body;
       })
       .join("; ");
-    out.push(`${line} [${label}${unit ? ` ${unit}` : ""}]`);
+    // "ISET Source Current | 7.0 | 13 | 18 | A", "Quiescent Current | 0.5 | 0.9 | A": the PDF text lost the µ sign
+    const lostMu = unit === "A"
+      && /\b(?:quiescent|bias|leakage|standby|shutdown|ground|supply|pull[\s-]?(?:up|down)|set|source|sink|input|operating)\s+current\b|\bI\s?SET\b/i.test(line)
+      && !/\b(?:short|output|drain|forward|surge|peak|pulsed|continuous|load|limit|driver|collector)\b/i.test(line);
+    out.push(`${line} [${label}${lostMu ? " µA - the µ sign is lost in the PDF text, read A as µA" : unit ? ` ${unit}` : ""}]`);
   }
   return out.join("\n");
 }
@@ -842,7 +860,7 @@ export function gradeSiblingNote(part = "", evidenceText = "") {
     // A grade column header names two grades; a grade row carries a condition or spec.
     if (found.length < 2 && !/\b(?:PARAMETER|TEST CONDITIONS?)\b|°\s?C|\d\s*(?:[pnuµμmk]?[VAW]|%|ppm)\b/i.test(line)) continue;
     // A grade label is a short cell of its own: a header group or the first cells of a row.
-    const cells = line.split("|").map((c) => c.trim().toUpperCase());
+    const cells = line.toUpperCase().split("|").flatMap((c) => c.replace(/,/g, "/").split("/")).map((c) => c.trim());
     for (const f of found) if (cells.includes(f)) labels.add(f);
   }
   if (!labels.size) return "";
@@ -854,7 +872,9 @@ export function gradeSiblingNote(part = "", evidenceText = "") {
   if (mine) {
     return `ASKED PART GRADE: ${part} is the ${mine} grade. In tables that give separate columns or rows for ${[mine, ...others].join(" / ")}, quote ONLY the ${mine} values; the ${others.join(" / ")} values belong to a different grade and must not be given for ${part}.`;
   }
-  return `ASKED PART GRADE: ${part} is none of ${others.join(" / ")}: rows or columns labelled with those grade names do NOT apply to ${part}; use the unlabelled / base rows.`;
+  const gm = mpn.match(new RegExp(`^${stem}([A-Z])`));
+  const own = gm ? ` Its ordering code makes it the ${gm[1]} grade (${stem}${gm[1]}): rows marked "${gm[1]}-grade" or "${gm[1]} Grade" are its own.` : "";
+  return `ASKED PART GRADE: ${part} is none of ${others.join(" / ")}: rows or columns labelled with those grade names do NOT apply to ${part}; use the unlabelled / base rows.${own}`;
 }
 
 /**

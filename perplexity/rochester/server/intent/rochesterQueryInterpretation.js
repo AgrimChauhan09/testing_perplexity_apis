@@ -24,7 +24,7 @@ import { isRochesterParametricEngineeringQuery } from "../prompts/rochesterPromp
 import { buildMergedParametricUserQuery } from "./rochesterQueryConstraints.js";
 import { sliceMessagesForActiveTopicWindow } from "../shared/conversationContext.js";
 import { pendingCommerceQuantityAwaitingMpn } from "../shared/conversationEntities.js";
-import { getRochesterLlmIntent, isDeviceBehaviourMisreadAsPolicy } from "./rochesterIntentClassifier.js";
+import { getRochesterLlmIntent, isDeviceBehaviourMisreadAsCommerce, isDeviceBehaviourMisreadAsPolicy } from "./rochesterIntentClassifier.js";
 import {
   collectRecommendedMpnsFromThread,
   isCompareClosestMatchesQuery,
@@ -140,6 +140,15 @@ export function routeFromLlmIntent(llm, q = "", topicHint = "", messages = []) {
   const base = { llmIntent: llm, reason: `llm_${llm.intent}` };
   switch (llm.intent) {
     case "commerce":
+      if (isDeviceBehaviourMisreadAsCommerce(llm, q, topicHint)) {
+        return {
+          ...base,
+          reason: "llm_commerce_device_behaviour",
+          route: ROCHESTER_QUERY_ROUTE.DATASHEET_RAG,
+          kind: "product",
+          evidenceNeed: classifyRochesterEvidenceNeed(q, topicHint, messages),
+        };
+      }
       return { ...base, route: ROCHESTER_QUERY_ROUTE.COMMERCE_LIVE, kind: "commercial" };
     case "policy":
       if (isDeviceBehaviourMisreadAsPolicy(llm, q, topicHint)) {
