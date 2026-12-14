@@ -1171,7 +1171,7 @@ export function buildProSynthesisPayload(
       "\nDATASHEET ANSWER CHECKLIST: " +
       "(1) Table rows end with their column labels, e.g. [Min —, Typ 10, Max 40 mA] or [H SUFFIX: Min —, Typ 0.75, Max 1.2 mA]: take min / typ / max only from those labels, give every limit the row states for each asked item, and call a Typ-only value typical, never guaranteed. " +
       "(2) Use only the table whose conditions (supply voltage, temperature range, grade or suffix, package) match the question, and keep using that same table in follow-ups. \"Worst case\", \"over temperature\" or \"full range\" means the row specified over the full temperature range. " +
-      "(3) Calculations: write the formula, substitute the datasheet values, compute, then check units and magnitude (µ/m/k prefixes, hours vs years). Drift is referenced to 25 °C; a %-of-full-scale error uses the full-scale value; a variant code that encodes a value (frequency, voltage) must be decoded from the datasheet's own naming pattern. " +
+      "(3) Calculations: write the formula, substitute the datasheet values, compute, then check units and magnitude (µ/m/k prefixes, hours vs years). Drift is referenced to 25 °C; a %-of-full-scale error uses the full-scale value; a variant code that encodes a value (frequency, voltage) must be decoded from the datasheet's own naming pattern. A switching converter's on-time is duty × period (buck D = VOUT / VIN), never the period minus the minimum off-time. An estimate built from limits keeps one column throughout (min with min, typ with typ) and is labelled with that column. " +
       "(4) A yes / no answer must agree with the numbers you give (inside the allowed range → yes). " +
       "(5) A chunk marked \"NOT the … supply asked about\" is another supply's table: never quote it for the asked supply. A line \"(… row has merged cells; its group prints them in adjacent rows - …)\" gives that row's values; prefer it over another document's selector table. " +
       "(6) PDF text can garble a stacked formula in a table cell (\"(X 1 − X 10 2)(VY 1 −Y 2 ) + Z 2\" is (X1−X2)(Y1−Y2)/10 V + Z2): when the same formula is printed plainly elsewhere, use the plain one, and reject a result outside the device's own input / output range. " +
@@ -1185,7 +1185,8 @@ export function buildProSynthesisPayload(
       "(14) A value belongs to the asked condition only when its row's own or carried condition (\"[condition carried from row above: …]\") matches every asked number (supply AND load / current AND temperature); a row at another load (ISINK = 5 mA when 50 mA is asked) is not that value - state the condition it is specified at, or say the datasheet gives no value for the asked combination. " +
       "(15) An \"ASKED PART GRADE\" or \"ASKED PART PACKAGE\" line above the results is decoded from the datasheet and is binding: quote only that grade's / package's columns, rows and thermal data; a TO-92 or A-grade value is never given for a SOT-23 or B-grade part. Only mention pins, address bits or options the asked part's own pin table lists. " +
       "(16) Work the circuit before quoting a minimum: a current set by the user's components (supply minus output over the series resistor, divider current = VREF / R) is computed and used in power and error results, and the datasheet minimum is only the floor it must stay above. When a result depends on a value that itself depends on the result (RDS(on) at the junction temperature the dissipation produces), use the datasheet value at the resulting temperature and say so. " +
-      "(17) A register code, address or count is computed from the datasheet's LSB, bit layout or page size (value / LSB → integer → hex, two's complement for negatives); never say the datasheet does not give it when the LSB or layout is in the excerpts.\n";
+      "(17) A register code, address or count is computed from the datasheet's LSB, bit layout or page size (value / LSB → integer → hex, two's complement for negatives); never say the datasheet does not give it when the LSB or layout is in the excerpts." +
+      " (18) A setting the user proposes (\"I'll set R to the minimum\", \"rated to 28 V so 12 V is fine\") is checked, not echoed: compute what it produces with the datasheet formula (min / typ / max) and compare with every limit in the excerpts (peak / continuous rating, protection or OVP threshold, recommended range); say plainly when the premise is wrong and what happens instead. (19) When the excerpts describe several variants (a table of device options, \"only the … version has …\", per-variant pin or output behaviour), state only the asked variant's behaviour and name it; another variant's feature is never the asked part's. A row qualified by an option or grade (\"(A option only)\", \"ADuM3223A/ADuM4223A\", \"NCP3020B\", \"H-Grade\") belongs only to that option: decode the asked part's option / grade letter from its ordering code, use the unqualified row for any other grade, and say plainly when the asked part lacks the feature. When the asked ordering code encodes a value (output voltage, frequency) that has no table of its own, say that first, then give the nearest listed version's values labelled with that version. (20) A usable range or limit is the tightest of every stated constraint (input range vs PGA / common-mode headroom, output swing, recommended vs abs-max): name the binding one. (21) A formula input that the excerpts do not give is not a reason to stop: use a value the excerpts give for it (another table, a design example), otherwise state one clearly labelled assumption (e.g. a bus standard's value) and still compute the result. (22) Answer every part of a multi-part message (each \"?\", each \"and … what\"): every asked quantity gets its value with conditions, or an explicit \"not in the excerpts\" - never stop after the first one. (24) PDF text often drops the µ sign: a pin bias / source / quiescent current printed as \"13 A\" or \"440 mA\" (or a test condition \"ID = 250 A\") is µA when amps would be impossible for that pin - use µA and say so, never compute with the impossible value. (23) Before writing that a value is not specified, search every excerpt for its symbol (VF, IFSM, Vuvd, tto): a matching row must be quoted. A footnote or condition attached to a row (\"specified for VIN ≥ 7 V\", \"PT version only\", pulse test) travels with the value and can turn the yes / no. When the datasheet prints an equation for the asked quantity (gate-drive power, bootstrap capacitor, dynamic power (CPD + CL) × VCC² × f), use that equation with every term. A part's dissipation is every current through it times its own drop (collector + base drive, (VIN − VOUT) × I + quiescent), checked against the asked package's θJA; between two specified temperatures or currents, interpolate linearly and label it an estimate.\n";
   }
   // Placed after the question, where gpt-4.1-mini weighs it most: the same rule in the
   // system prompt and in the checklist above did not stop "the datasheet does not state
@@ -1471,18 +1472,17 @@ export { answerLines as splitAnswerLinesForStream };
 /**
  * Stream a finalized answer to the UI line by line so the user sees it flow.
  * The text is final (validated, links fixed), so nothing changes afterwards.
- * Pace: ~120 ms per line (blank lines are instant), total capped near 6 s.
+ * Pace: word by word, the whole answer in about 1.5-6 s.
  */
 async function writeProgressiveDeltas(res, text = "") {
-  const lines = answerLines(text);
-  const visible = lines.filter((l) => l.trim()).length || 1;
-  // The answer is already complete here: the typing effect only adds wait time (a long
-  // cross reference took ~7 s at 6 s total) — keep it short.
-  const delayMs = Math.max(10, Math.min(60, Math.floor(1500 / visible)));
-  for (const line of lines) {
+  // Word by word, paced so a whole answer types out in ~1.5-6 s (about 400 chars/s), never cut mid-word.
+  const words = String(text || "").match(/\S+\s*|\s+/g) || [];
+  const tickMs = 30;
+  const perTick = Math.max(1, Math.round(words.length / (Math.min(6, Math.max(1.5, String(text || "").length / 400)) * 1000 / tickMs)));
+  for (let i = 0; i < words.length; i += perTick) {
     if (res.writableEnded || res.destroyed) return;
-    res.write(`data: ${JSON.stringify(toSonarDeltaFrame(line))}\n\n`);
-    if (line.trim()) await new Promise((r) => setTimeout(r, delayMs));
+    res.write(`data: ${JSON.stringify(toSonarDeltaFrame(words.slice(i, i + perTick).join("")))}\n\n`);
+    await new Promise((r) => setTimeout(r, tickMs));
   }
 }
 

@@ -149,6 +149,10 @@ export function normalizeFinderResolution(res = {}, userQuery = "") {
   // no longer qualifies (3.3 V 8-bit MCU request listed 32-bit LM3S parts).
   r.strictGroups = Boolean((isMcu && bits) || (r.technologyGroups || []).some((g) => g === "OTP/EPROMs/UVPROMs" || g === "SRAM"));
   r.specRequirements = normalizeSpecRequirements(r.specRequirements, [r.deviceType, ...(r.technologyGroups || [])].join(" | "));
+  // "-5 V" rail: keep the sign the descriptions use
+  if (/\bnegative\b|(?:^|[\s(])[-−]\s?\d+(?:\.\d+)?\s?V\b/i.test(q)) {
+    r.specRequirements = r.specRequirements.map((x) => (x._descField === "vout" && Number(x.value) ? { ...x, value: -Math.abs(Number(x.value)) } : x));
+  }
   return r;
 }
 
@@ -344,7 +348,8 @@ export function descriptionSpecCheck(reqs = []) {
   const fn = (p) => {
     const d = String(p?.description || "");
     const adjustable = /\badj(?:ustable)?\b/i.test(d);
-    let volts = [...d.matchAll(/(?:^|[\s,(/-])(\d+(?:\.\d+)?)\s?-?\s?V(?:olts?)?(?![a-z])/gi)].map((m) => Number(m[1]));
+    // " -3.3V" is a negative rail (not 3.3 V); "1.2-3.3V" stays a range.
+    let volts = [...d.matchAll(/(?:^|(?<=[\s,(/])|(?<=\d-))([-−]?)(\d+(?:\.\d+)?)\s?-?\s?V(?:olts?)?(?![a-z])/gi)].map((m) => Number(m[2]) * (m[1] ? -1 : 1));
     // Fixed-output regulators carry the voltage in the part number: LP5907QMFX-3.3Q1, TLV1117-33.
     if (!volts.length && vout) {
       const v = mpnFixedVoltage(p?.mpn);
@@ -357,7 +362,7 @@ export function descriptionSpecCheck(reqs = []) {
     // "5V (Max) 30V" = 5 V working, 30 V clamp), else the highest stated (supply range max).
     let vetoConfirmed = false;
     if (vetoV != null && volts.length) {
-      const rating = /\b(?:tvs|esd)\b/i.test(d) ? volts[0] : Math.max(...volts);
+      const rating = /\b(?:tvs|esd)\b/i.test(d) ? Math.abs(volts[0]) : Math.max(...volts.map(Math.abs));
       if (rating < vetoV * 0.95) return false;
       vetoConfirmed = true;
     } else if (vetoV != null) {
@@ -374,7 +379,7 @@ export function descriptionSpecCheck(reqs = []) {
     }
     if (wantV != null) {
       if (volts.length && !adjustable) {
-        if (!volts.some((v) => Math.abs(v - wantV) <= wantV * 0.015)) return false;
+        if (!volts.some((v) => Math.abs(v - wantV) <= Math.abs(wantV) * 0.015)) return false;
       } else unknown = true;
     }
     if (wantA != null) {
@@ -389,7 +394,7 @@ export function descriptionSpecCheck(reqs = []) {
   };
   fn.describe = (p) => {
     const d = String(p?.description || "");
-    const v = (d.match(/(?:^|[\s,(/-])(\d+(?:\.\d+)?\s?V)(?![a-z])/i) || [])[1];
+    const v = (d.match(/(?:^|(?<=[\s,(/])|(?<=\d-))([-−]?\d+(?:\.\d+)?\s?V)(?![a-z])/i) || [])[1];
     const a = (d.match(/(?:^|[\s,(/-])(\d+(?:\.\d+)?\s?m?A)(?![a-z])/i) || [])[1];
     const adj = /\badj(?:ustable)?\b/i.test(d);
     const bits = cap ? descriptionBits(d) : [];
@@ -1006,6 +1011,11 @@ const PACKAGE_FAMILIES = [
   ["BGA", /\b(?:f|p|l|v)?bga\b/i, /bga/i],
   ["TO-92", /\bto[-\s]?92\b/i, /to[-\s]?92|to-226/i],
   ["SOT-23", /\bsot[-\s]?23\b/i, /sot[-\s]?23|sc-74/i],
+  ["SOT-223", /\bsot[-\s]?223\b/i, /sot[-\s]?223|to[-\s]?261/i],
+  ["SOT-89", /\bsot[-\s]?89\b/i, /sot[-\s]?89|to[-\s]?243/i],
+  ["TO-220", /\bto[-\s]?220\b/i, /to[-\s]?220/i],
+  ["D2PAK", /\bd2[-\s]?pak\b|\bto[-\s]?263\b/i, /d2[-\s]?pak|to[-\s]?263/i],
+  ["DPAK", /\bdpak\b|\bto[-\s]?252\b/i, /\bdpak|to[-\s]?252/i],
 ];
 
 /**

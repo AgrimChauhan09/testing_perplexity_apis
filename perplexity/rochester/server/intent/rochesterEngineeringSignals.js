@@ -3,12 +3,14 @@
  */
 
 const ENGINEERING_HOW_MANY_OBJECT_RE =
-  /\b(?:timers?|peripherals?|pins?|gpio|uart|spi|i2c|iic|adc|dac|channels?|ports?|cores?|cpus?|interrupts?|pwm|dma|buses|can|usb|ethernet|serial|memory|banks?|registers?|comparators?|op[- ]?amps?|mosfets?|transistors?|gates?|flip[- ]?flops?|bits?|levels?|stages?|filters?|coefficients?)\b/i;
+  /\b(?:timers?|peripherals?|pins?|gpio|uart|spi|i2c|iic|adc|dac|channels?|ports?|cores?|cpus?|interrupts?|pwm|dma|buses|can|usb|ethernet|serial|memory|banks?|registers?|comparators?|op[- ]?amps?|mosfets?|transistors?|gates?|flip[- ]?flops?|bits?|levels?|stages?|filters?|coefficients?|lsbs?|codes?|counts?|steps?|taps?|years?|hours?|days?|cycles?|writes?|erases?|bytes?|pages?|seconds?)\b/i;
 
 /** "How many timers?" — technical enumeration, not stock/units commerce. */
 export function isEngineeringHowManyQuestion(text = "") {
   const q = String(text || "").trim();
   if (!q || !/\bhow many\b/i.test(q)) return false;
+  // "how many LSBs / ppm / codes does that cost" counts a technical quantity, even with the verb "cost".
+  if (/\bhow many\s+(?:more\s+|extra\s+)?(?:lsbs?|bits?|codes?|counts?|steps?|taps?|ppm|db|degrees?|ohms?|ns|µs|us|ms|cycles?|pulses?|samples?|turns?|nodes?|devices?\s+(?:can|on)|loads?)\b/i.test(q)) return true;
   if (
     /\b(?:units?|pieces?|pcs|qty|quantity|in\s+stock|available|inventory|on\s+hand)\b/i.test(q)
   ) {
@@ -24,7 +26,7 @@ export function isEngineeringHowManyQuestion(text = "") {
 // it dissipate", "how much total gate charge", "how much does gain change" were read as
 // price asks ("how much") and answered by the commerce tools with invented specs.
 const ENGINEERING_HOW_MUCH_OBJECT_RE =
-  /\b(?:power|current|voltage|heat|energy|charge|gain|noise|time|margin|headroom|error|drift|ripple|dissipat\w*|load|memory|flash|ram|sram|eeprom|storage|bandwidth|resistance|capacitance|inductance|offset|leakage|temperature|rise|drop|junction|differential|isolation|attenuation|loss|swing|delay|jitter|frequency|signal|output|input|change|shift|variation|torque|force|pressure|watts?|amps?|volts?|copper|heatsink|heat\s*sink|pcb|board\s+area|area|draws?|drawing|consumes?|consumption|sinks?|sources?)\b/i;
+  /\b(?:power|current|voltage|heat|energy|charge|gain|noise|time|margin|headroom|error|drift|ripple|dissipat\w*|load|memory|flash|ram|sram|eeprom|storage|bandwidth|resistance|capacitance|inductance|offset|leakage|temperature|rise|drop|junction|differential|isolation|attenuation|loss|swing|delay|jitter|frequency|signal|output|input|change|shift|variation|torque|force|pressure|watts?|amps?|volts?|copper|heatsink|heat\s*sink|pcb|board\s+area|area|draws?|drawing|consumes?|consumption|sinks?|sources?|esd|surge|transient|overvoltage|avalanche|stress|abuse|shock|take|takes|handle|withstand|survive|tolerate|absorb|deliver|consume|require|need)\b/i;
 const HOW_MUCH_COMMERCE_RE =
   /\b(?:price|pricing|priced|cost|costs|stock|inventory|order|buy|purchase|pay|quote|rfq|moq|units?|pieces?|pcs|usd|dollars?|lead\s+time)\b|\$/i;
 

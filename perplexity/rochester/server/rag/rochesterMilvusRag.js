@@ -569,7 +569,7 @@ const RATING_ASKS = [
   // says "how hot does the die get" (DRV8871: the writer took 48 °C/W from a worked example
   // for another board because the Thermal Information table was not retrieved).
   { ask: /\b(?:die|junction)\s+temp|\bhow\s+hot\b|\bT\s?J\b|self[\s-]?heat|temperature\s+rise/i, tokens: ["Thermal Information", "THERMAL INFORMATION", "Thermal information", "RθJA", "Junction-to-ambient", "junction-to-ambient"], value: /°C\/W|K\/W|C\/W/ },
-  { ask: /\buvlo\b|under[\s-]?voltage lock/i, tokens: ["UVLO", "Undervoltage", "undervoltage", "UNDERVOLTAGE"], value: /\d\s*m?V\b/ },
+  { ask: /\buvlo\b|under[\s-]?voltage lock/i, tokens: ["UVLO", "Undervoltage", "undervoltage", "UNDERVOLTAGE", "Turn-on threshold", "Turn-off threshold", "turn-on threshold", "Lockout", "lockout"], value: /\d(?:\s*\|)*\s*m?V\b/ },
   // "Lowest input at which it still regulates": the dropout / 100 %-duty-cycle section
   // carries the formula (VIN(MIN) = VOUT + IOUT × (RDS(on) + RL)); the UVLO row alone made
   // the writer call the UVLO threshold the regulation limit.
@@ -579,6 +579,11 @@ const RATING_ASKS = [
   // package has that pin at all (a block-diagram label is not a pin).
   { ask: /\b(?:where(?:'s|\s+is|\s+are)\b[^?]{0,40}\bpins?\b|which\s+pins?\b|pin\s*(?:out|number|location|assignment)s?\b)/i, tokens: ["Pin Functions", "PIN FUNCTIONS", "Pin Configuration", "PIN CONFIGURATION", "Pin Descriptions", "PIN DESCRIPTIONS"], value: /\|/ },
   { ask: /\bpins?\s*#?\s*\d{1,2}\b/i, tokens: ["Pin Functions", "PIN FUNCTIONS", "Pin Configuration", "PIN CONFIGURATION", "Pin Descriptions", "PIN DESCRIPTIONS"], value: /\|/ },
+  // Mains / working-voltage questions on isolators need the insulation table, not only the 1-minute VISO line.
+  { ask: /\b(?:mains|working\s+voltage|reinforced|basic\s+insulation|VIORM|VIOTM|creepage|clearance|installation\s+class|isolation\s+(?:ratings?|voltage)|\d{3}\s*V\s*(?:rms|ac|drive|mains|line|bus)\b)/i,
+    tokens: ["VIORM", "Working Insulation", "Insulation Characteristics", "INSULATION CHARACTERISTICS", "Installation", "Creepage", "creepage"], value: /V\s*(?:peak|pk|RMS|rms)|\bmm\b/ },
+  { ask: /over[\s-]?heat|thermal\s+(?:shut\s?down|protection|limit)|over[\s-]?temperature|too\s+hot|\bTSD\b|\bOTP\b/i,
+    tokens: ["Thermal shutdown", "thermal shutdown", "THERMAL SHUTDOWN", "Thermal Shutdown", "overtemperature", "Overtemperature", "Tth(", "TSD"], value: /\d(?:\s*\|)*\s*°\s*C/ },
   { ask: /brown[\s-]?out|\bbod\b/i, tokens: ["Brownout", "brownout", "Brown-out", "brown-out", "BOD"], value: /\d\s*V\b/ },
 ];
 

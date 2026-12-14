@@ -75,7 +75,9 @@ export function isRochesterFulfillmentGuaranteeQuery(userQuery = "") {
   const q = String(userQuery || "").trim();
   return (
     /\b(guarantee|guaranteed|promise|same[- ]?day|next[- ]?day)\b/i.test(q) &&
-    /\b(deliver|ship|shipping|lead time|fulfill|allocation)\b/i.test(q)
+    /\b(deliver|ship|shipping|lead time|fulfill|allocation)\b/i.test(q) &&
+    // "how much gate current can it deliver - is 1 A guaranteed?" is an electrical ask, not fulfilment
+    !/\b(current|voltage|power|torque|output|drive|gate|load)\b|\d\s*(?:m|µ|u)?[AVW]\b/i.test(q)
   );
 }
 
@@ -1186,7 +1188,9 @@ export function buildRochesterNearMissEvidenceAnswer(
 /** Official datasheet rows (local datasheet RAG, or the datasheet web fallback). */
 export function hasOfficialDatasheetEvidence(results = []) {
   return (Array.isArray(results) ? results : []).some(
-    (r) => r?.ragPerplexityFallback || (r?.sourceType === "datasheet" && r?.officialTechnicalPdf)
+    // A Milvus chunk (page / section of the indexed sheet) is datasheet text even when its link is the maker's
+    // HTML product page (st.com/…/stps160.html) rather than a PDF: technical turns are answered from it.
+    (r) => r?.ragPerplexityFallback || (r?.sourceType === "datasheet" && (r?.officialTechnicalPdf || r?.pdfPage != null || r?.pdfSection))
   );
 }
 

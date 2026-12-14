@@ -155,7 +155,7 @@ export function sanitizeDisplayMpn(token = "") {
 /** Part numbers, series, and program codes named in free text, newest first. */
 // Package designators are not part numbers ("available in TO-220 package" answered
 // "We do not list TO-220 exactly").
-const PACKAGE_DESIGNATOR_RE = /^(?:TO|SOT|SOD|SC|DO|SMA|SMB|SMC|SOIC|SOP|SSOP|TSSOP|MSOP|QSOP|DIP|PDIP|CDIP|SDIP|PLCC|QFN|DFN|QFP|LQFP|TQFP|BGA|LGA|CSP|WLCSP|DPAK|D2PAK|TSOP|CERDIP|LCC|CLCC|SIP|ZIP)-?\d{1,3}[A-Z]{0,3}(?:-\d{1,3})?$/i;
+const PACKAGE_DESIGNATOR_RE = /^(?:TO|SOT|SOD|SC|DO|SMA|SMB|SMC|SO|SOIC|SOP|SSOP|TSSOP|HTSSOP|MSOP|VSSOP|QSOP|SON|VSON|WSON|HVSON|DIP|PDIP|CDIP|SDIP|POWERDIP|POWERSO|HSOP|PLCC|QFN|VQFN|DFN|QFP|LQFP|TQFP|BGA|LGA|CSP|WLCSP|DPAK|D2PAK|TSOP|TSOT|CERDIP|LCC|CLCC|SIP|ZIP)-?\d{1,3}[A-Z]{0,3}(?:-\d{1,3})?$/i;
 // Vendor package codes with a pin count (TI "DBQ-16", "DWW-16", "DW-16") are only
 // packages when the text itself says so: "DBQ-16 (16-pin SSOP)", "the DWW-16
 // package". Treating them as parts turned a follow-up into a part comparison.
@@ -193,12 +193,14 @@ export function isStandardDesignator(token = "") {
 // Register values / addresses ("0xF380", "0x0100", "0b1010", "3Fh") are not parts: a
 // TMP117 register question made 0xF380 the active part for the rest of the thread.
 const NUMERIC_LITERAL_RE = /^(?:0x[0-9a-f]+|0b[01]+|[0-9a-f]{1,8}h)$/i;
+// Component values ("100k", "4.7kΩ", "2R2", "4K7", "10uF", "100nF") are values, not parts.
+const COMPONENT_VALUE_RE = /^\d+(?:[.,]\d+)?(?:[kKMGmunpµμ]|meg)?(?:Ω|ohms?|F|H|Hz)?$|^\d+[RKkM]\d+$|^\d+(?:[.,]\d+)?[munpµμ]?[FH]$/;
 
 function pushPartToken(found, seen, token, max) {
   if (!isPartLikeToken(token)) return;
   if (PACKAGE_DESIGNATOR_RE.test(String(token || "").trim())) return;
   if (isStandardDesignator(token)) return;
-  if (NUMERIC_LITERAL_RE.test(String(token || "").trim())) return;
+  if (NUMERIC_LITERAL_RE.test(String(token || "").trim()) || COMPONENT_VALUE_RE.test(String(token || "").trim())) return;
   const key = normalizePartKey(token);
   if (seen.has(key)) return;
   seen.add(key);
