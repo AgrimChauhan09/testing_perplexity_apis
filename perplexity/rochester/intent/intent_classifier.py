@@ -171,6 +171,19 @@ def is_device_behaviour_misread_as_policy(llm, q: str = "", topic_hint: str = ""
     return bool(DEVICE_BEHAVIOUR_RE.search(text)) and not ROCHESTER_POLICY_WORD_RE.search(text)
 
 
+def is_device_behaviour_misread_as_commerce(llm, q: str = "", topic_hint: str = "") -> bool:
+    """"At power-up the bulk cap draws 2 A for 5 ms. OK?" on a part thread is a rating question, not an order:
+    no commerce / replacement word, and it names device behaviour or an electrical value."""
+    if not llm or llm.get("intent") != "commerce":
+        return False
+    if not str(llm.get("part") or topic_hint or "").strip():
+        return False
+    text = str(q or "")
+    if ROCHESTER_POLICY_WORD_RE.search(text) or test(r"\b(?:replace\w*|cross|equivalent|alternative|substitut\w*|buy|cost|quantity|qty|pcs|units?|available|availability)\b|\$", text, "i"):
+        return False
+    return bool(DEVICE_BEHAVIOUR_RE.search(text) or test(r"\d\s*(?:[mµuk]?[AVW]|m?s|[kM]?Hz|°C)\b", text))
+
+
 def requires_site_info(intent, user_query: str = "") -> bool:
     if not (intent or {}).get("needsSiteInfo"):
         return False

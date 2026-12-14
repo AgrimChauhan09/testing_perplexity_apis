@@ -1,14 +1,3 @@
-"""Deterministic helpers that compute what the writer (gpt-4.1-mini) tends to get wrong, from the evidence only.
-
-register_code_note(question, results)
-    Temperature-register encode / decode. The scale (codes per °C) and the two's-complement width come from the
-    datasheet's own data-format table ("0 0011 0010 0000 | 320 | +50°C", "1E70 | −25°C", "0x1900 = 25 °C"), so
-    the result is right for any sensor whose table is in the excerpts (TMP102, LM75, CAT34TS02, ADT7410 …).
-    - "write … for 85 °C" → hex code (rounded to the limit registers' resolution when the excerpts state it)
-    - "reads 0xC320" → temperature from the data bits + which bits above the data field are set
-verify_arithmetic(text)
-    Recomputes "a × b = c", "a / b = c", "a + b = c", "a − b = c" lines and fixes c when it is wrong by > 1 %.
-"""
 from __future__ import annotations
 
 import re
@@ -197,10 +186,16 @@ def grade_coverage_note(part: str, results: list[dict]) -> str:
     if len(pk) < 5:
         return ""
     text = "\n".join(str(r.get("snippet") or r.get("text") or "") for r in results or [])
+    m0 = re.match(r"^[A-Z]{1,4}\d+", pk)
+    if m0 and any(len(k) > m0.end() + 1 and pk.startswith(k) for line in text.splitlines() if "|" in line
+                  for k in map(_key, line.split("|")[:2])):
+        return ""  # the sheet's own ordering / package table lists the asked code: its letter is a package, not a grade
     norm = re.sub(r"[µμΜ]", "U", text).upper()
     norm = re.sub(r"\S*(?:/|\.PDF)\S*", " ", norm)            # URLs / file names carry the asked code itself
     norm = re.sub(rf"\b{re.escape(pk)}\w*", " ", norm)          # and so do titles: the grade must be stated by the sheet
-    toks = {t for t in _VARIANT_TOKEN.findall(norm) if 5 <= len(t) <= len(pk) + 1}
+    limit_lines = "\n".join(ln for ln in norm.splitlines()  # a grade has limits; a pin-diagram label (PCA9555D) does not
+                            if re.search(r"\b(?:MIN|TYP|MAX|UNIT)\b|\d\s*(?:[MUNKP]?(?:V|A|W|HZ|S)|°C|%)(?![A-Z])", ln))
+    toks = {t for t in _VARIANT_TOKEN.findall(limit_lines) if 5 <= len(t) <= len(pk) + 1}
     m = re.match(r"^[A-Z]{1,4}\d+", pk)            # grade letter = first letter after the family's numeric core
     if not m or m.end() >= len(pk) or not pk[m.end()].isalpha():
         return ""

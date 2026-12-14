@@ -140,6 +140,9 @@ def normalize_finder_resolution(res=None, user_query: str = "") -> dict:
         r["technologyGroups"] = ["SRAM"]
     r["strictGroups"] = bool((is_mcu and bits) or any(g in ("OTP/EPROMs/UVPROMs", "SRAM") for g in r["technologyGroups"]))
     r["specRequirements"] = normalize_spec_requirements(r.get("specRequirements"), " | ".join(_s(x) for x in [r.get("deviceType"), *r["technologyGroups"]]))
+    if test(r"\bnegative\b|(?:^|[\s(])[-−]\s?\d+(?:\.\d+)?\s?V\b", q, "i"):  # "-5 V" rail: keep the sign the descriptions use
+        r["specRequirements"] = [{**x, "value": -abs(num(x.get("value")))} if x.get("_descField") == "vout" and num(x.get("value")) else x
+                                 for x in r["specRequirements"]]
     return r
 
 
@@ -318,7 +321,9 @@ class DescriptionSpecCheck:
     def __call__(self, p):
         d = str((p or {}).get("description") or "")
         adjustable = test(r"\badj(?:ustable)?\b", d, "i")
-        volts = [float(m.group(1)) for m in match_all(r"(?:^|[\s,(/-])(\d+(?:\.\d+)?)\s?-?\s?V(?:olts?)?(?![a-z])", d, "gi")]
+        # " -3.3V" is a negative rail (not 3.3 V); "1.2-3.3V" stays a range.
+        volts = [float(m.group(2)) * (-1 if m.group(1) else 1)
+                 for m in match_all(r"(?:^|(?<=[\s,(/])|(?<=\d-))([-−]?)(\d+(?:\.\d+)?)\s?-?\s?V(?:olts?)?(?![a-z])", d, "gi")]
         if not volts and self.vout:
             v = mpn_fixed_voltage((p or {}).get("mpn"))
             if v:
@@ -328,7 +333,7 @@ class DescriptionSpecCheck:
         unknown = False
         veto_ok = False
         if self.veto_v is not None and volts:
-            rating = volts[0] if test(r"\b(?:tvs|esd)\b", d, "i") else max(volts)
+            rating = abs(volts[0]) if test(r"\b(?:tvs|esd)\b", d, "i") else max(abs(v) for v in volts)
             if rating < self.veto_v * 0.95:
                 return False
             veto_ok = True
@@ -343,7 +348,7 @@ class DescriptionSpecCheck:
                 unknown = True
         if self.want_v is not None:
             if volts and not adjustable:
-                if not any(abs(v - self.want_v) <= self.want_v * 0.015 for v in volts):
+                if not any(abs(v - self.want_v) <= abs(self.want_v) * 0.015 for v in volts):
                     return False
             else:
                 unknown = True
@@ -359,7 +364,7 @@ class DescriptionSpecCheck:
 
     def describe(self, p) -> str:
         d = str((p or {}).get("description") or "")
-        v = search(r"(?:^|[\s,(/-])(\d+(?:\.\d+)?\s?V)(?![a-z])", d, "i")
+        v = search(r"(?:^|(?<=[\s,(/])|(?<=\d-))([-−]?\d+(?:\.\d+)?\s?V)(?![a-z])", d, "i")
         a = search(r"(?:^|[\s,(/-])(\d+(?:\.\d+)?\s?m?A)(?![a-z])", d, "i")
         adj = test(r"\badj(?:ustable)?\b", d, "i")
         bits = description_bits(d) if self.cap else []
@@ -818,6 +823,11 @@ PACKAGE_FAMILIES = [
     ("BGA", r"\b(?:f|p|l|v)?bga\b", r"bga"),
     ("TO-92", r"\bto[-\s]?92\b", r"to[-\s]?92|to-226"),
     ("SOT-23", r"\bsot[-\s]?23\b", r"sot[-\s]?23|sc-74"),
+    ("SOT-223", r"\bsot[-\s]?223\b", r"sot[-\s]?223|to[-\s]?261"),
+    ("SOT-89", r"\bsot[-\s]?89\b", r"sot[-\s]?89|to[-\s]?243"),
+    ("TO-220", r"\bto[-\s]?220\b", r"to[-\s]?220"),
+    ("D2PAK", r"\bd2[-\s]?pak\b|\bto[-\s]?263\b", r"d2[-\s]?pak|to[-\s]?263"),
+    ("DPAK", r"\bdpak\b|\bto[-\s]?252\b", r"\bdpak|to[-\s]?252"),
 ]
 
 

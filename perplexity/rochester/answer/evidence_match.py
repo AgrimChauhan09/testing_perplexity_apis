@@ -469,8 +469,11 @@ def build_rochester_near_miss_evidence_answer(results=None, requested_part: str 
 
 
 def has_official_datasheet_evidence(results=None) -> bool:
-    return any(r and (r.get("ragPerplexityFallback") or (r.get("sourceType") == "datasheet" and r.get("officialTechnicalPdf")))
-               for r in (results if isinstance(results, list) else []))
+    # A Milvus chunk (page / section of the indexed sheet) is datasheet text even when its link is the maker's
+    # HTML product page (st.com/…/stps160.html) rather than a PDF: technical turns are answered from it.
+    return any(r and (r.get("ragPerplexityFallback") or (r.get("sourceType") == "datasheet" and (
+        r.get("officialTechnicalPdf") or r.get("pdfPage") is not None or r.get("pdfSection"))))
+        for r in (results if isinstance(results, list) else []))
 
 
 def is_technical_datasheet_answer(text: str = "", results=None, user_query: str = "") -> bool:

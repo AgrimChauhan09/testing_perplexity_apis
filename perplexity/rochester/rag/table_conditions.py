@@ -265,8 +265,18 @@ def label_table_columns(text: str = "") -> str:
             header = {"count": len(cells), "sets": sets, "unit": unit, "groups": groups}
             out.append(line)
             continue
-        if header and len(cells) == header["count"] - 1 and header["unit"] == header["count"] - 1:
-            cells = [*cells, ""]  # the row dropped its trailing (empty) unit cell
+        if header and 3 <= len(cells) < header["count"] and header["unit"] == header["count"] - 1:
+            if test(r"^[^\d\s|=;]{1,6}$", cells[-1]) and not test(r"^[-−–—]+$", cells[-1]):
+                # continuation row ("resistance | VGS=4.5V… | - | - | 18 | mΩ") lost its leading Symbol / Parameter
+                # cells: the values sit right-aligned under Min / Typ / Max / Unit
+                cells = [""] * (header["count"] - len(cells)) + cells
+            elif len(cells) == header["count"] - 1:
+                cells = [*cells, ""]  # the row dropped its trailing (empty) unit cell
+            elif (len(cells) >= header["count"] - 3 and test(r"^[-+±]?\d[\d.,]*$", cells[-1])
+                  and not test(r"^[-+±]?\d", cells[0])):
+                # "Total Gate Charge | QG(TOT) | | | | 8.4": its trailing empty Max / Unit cells were trimmed,
+                # so the cells stay left-aligned under the header
+                cells = [*cells, *[""] * (header["count"] - len(cells))]
         if not header or len(cells) != header["count"]:
             out.append(line)
             continue
@@ -286,7 +296,10 @@ def label_table_columns(text: str = "") -> str:
             body = ", ".join(f"{n['name']} {_dual_limit(cells[n['k']], n['name']) or cells[n['k']] or '—'}" for n in s)
             parts.append(f"{header['groups'][si]}: {body}" if header["groups"] else body)
         label = "; ".join(parts)
-        out.append(f"{line} [{label}{' ' + unit if unit else ''}]")
+        # "ISET Source Current | 7.0 | 13 | 18 | A", "Quiescent Current | 0.5 | 0.9 | A": the PDF text lost the µ sign
+        lost_mu = (unit == "A" and test(r"\b(?:quiescent|bias|leakage|standby|shutdown|ground|supply|pull[\s-]?(?:up|down)|set|source|sink|input|operating)\s+current\b|\bI\s?SET\b", line, "i")
+                   and not test(r"\b(?:short|output|drain|forward|surge|peak|pulsed|continuous|load|limit|driver|collector)\b", line, "i"))
+        out.append(f"{line} [{label}{' µA - the µ sign is lost in the PDF text, read A as µA' if lost_mu else (' ' + unit if unit else '')}]")
     return "\n".join(out)
 
 
@@ -930,7 +943,7 @@ def grade_sibling_note(part: str = "", evidence_text: str = "") -> str:
         found = list(dict.fromkeys(find_all(label_re, line.upper())))
         if len(found) < 2 and not test(r"\b(?:PARAMETER|TEST CONDITIONS?)\b|°\s?C|\d\s*(?:[pnuµμmk]?[VAW]|%|ppm)\b", line, "i"):
             continue
-        cells = [c.strip().upper() for c in line.split("|")]
+        cells = [x.strip() for c in line.upper().split("|") for x in c.replace(",", "/").split("/")]
         for f in found:
             if f in cells and f not in labels:
                 labels.append(f)
@@ -949,8 +962,11 @@ def grade_sibling_note(part: str = "", evidence_text: str = "") -> str:
         return (f"ASKED PART GRADE: {part} is the {mine} grade. In tables that give separate columns or rows for "
                 f"{' / '.join([mine] + others)}, quote ONLY the {mine} values; the {' / '.join(others)} values belong "
                 f"to a different grade and must not be given for {part}.")
+    gm = search(rf"^{stem}([A-Z])", mpn)
+    own = (f" Its ordering code makes it the {gm.group(1)} grade ({stem}{gm.group(1)}): rows marked "
+           f"\"{gm.group(1)}-grade\" or \"{gm.group(1)} Grade\" are its own.") if gm else ""
     return (f"ASKED PART GRADE: {part} is none of {' / '.join(others)}: rows or columns labelled with those grade names "
-            f"do NOT apply to {part}; use the unlabelled / base rows.")
+            f"do NOT apply to {part}; use the unlabelled / base rows.{own}")
 
 
 _REPEAT_WORD_RE = rx(r"(?<![A-Za-z])((?=[A-Za-z.()]{0,15}[a-z.])[A-Za-z][A-Za-z.()]{2,14}?)\1{1,3}(?![a-z])", "g")

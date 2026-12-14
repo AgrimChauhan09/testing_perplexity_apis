@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from typing import AsyncIterator
 
@@ -117,10 +118,15 @@ def _plan_error(search_mode: str, plan: str) -> dict | None:
 
 async def _progressive(text: str) -> AsyncIterator[str]:
     """Typing effect from the final text (Node writeProgressiveDeltas): what is shown never changes."""
-    step = 48
-    for i in range(0, len(text), step):
-        yield _frame(to_sonar_delta_frame(text[i:i + step]))
-        await asyncio.sleep(0.008)
+    # Word by word, paced so a whole answer types out in ~1.5-6 s (about 400 chars/s), never cut mid-word.
+    words = re.findall(r"\S+\s*|\s+", text)
+    if not words:
+        return
+    tick = 0.03
+    per_tick = max(1, round(len(words) / (min(6.0, max(1.5, len(text) / 400)) / tick)))
+    for i in range(0, len(words), per_tick):
+        yield _frame(to_sonar_delta_frame("".join(words[i:i + per_tick])))
+        await asyncio.sleep(tick)
 
 
 async def handle_rochester_chat(request_payload: dict, client_config: dict, user_plan: str = "") -> AsyncIterator[str]:

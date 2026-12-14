@@ -14,7 +14,7 @@ from .pin_lookup import extract_pin_rows_from_text
 from .rag_synthesis import rag_snippet_chars
 
 SPEC_SECTION_RE = rx(r"electrical|operating|rating|characteristic|timing|absolute maximum|recommended|switching|thermal|package information|ordering", "i")
-NUMERIC_LINE = rx(r"[+-]?\d+(?:\.\d+)?\s*(?:v|mv|ma|ua|a|mhz|khz|ghz|°c|c\b|ns|ms|us|w|mw|pf|nf|µf|uf|uh|Ω|kΩ|kb|mb|bit)|\b\d+(?:\.\d+)?\s*-\s*\d+(?:\.\d+)?\s*v", "i")
+NUMERIC_LINE = rx(r"[+-]?\d+(?:\.\d+)?\s*(?:\|\s*)*(?:v|mv|[µμu]v|nv|ma|ua|[µμ]a|na|pa|a|mhz|khz|ghz|hz|db|°c|c\b|ns|ms|us|[µμ]s|w|mw|pf|nf|[µμ]f|uf|uh|Ω|kΩ|kb|mb|bit)|\b\d+(?:\.\d+)?\s*-\s*\d+(?:\.\d+)?\s*v", "i")
 
 
 def line_has_spec_value(line: str = "") -> bool:

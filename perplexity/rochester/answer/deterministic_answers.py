@@ -146,7 +146,9 @@ def is_rochester_product_list_turn(user_query: str = "", messages=None) -> bool:
 def is_rochester_fulfillment_guarantee_query(user_query: str = "") -> bool:
     q = str(user_query or "").strip()
     return (test(r"\b(guarantee|guaranteed|promise|same[- ]?day|next[- ]?day)\b", q, "i")
-            and test(r"\b(deliver|ship|shipping|lead time|fulfill|allocation)\b", q, "i"))
+            and test(r"\b(deliver|ship|shipping|lead time|fulfill|allocation)\b", q, "i")
+            # "how much gate current can it deliver - is 1 A guaranteed?" is an electrical ask, not fulfilment
+            and not test(r"\b(current|voltage|power|torque|output|drive|gate|load)\b|\d\s*(?:m|µ|u)?[AVW]\b", q, "i"))
 
 
 def build_rochester_fulfillment_answer() -> str:

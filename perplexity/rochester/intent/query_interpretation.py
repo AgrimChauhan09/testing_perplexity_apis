@@ -19,7 +19,7 @@ from ..shared.part_numbers import extract_part_candidates, extract_requested_cat
 from ..util.jsre import replace, test
 from .claim_context import is_sourcing_documentation_follow_up
 from .engineering_signals import mask_engineering_how_much
-from .intent_classifier import get_rochester_llm_intent, is_device_behaviour_misread_as_policy
+from .intent_classifier import get_rochester_llm_intent, is_device_behaviour_misread_as_commerce, is_device_behaviour_misread_as_policy
 from .product_memory import (is_prior_product_list_follow_up, is_procurement_quantity_follow_up, is_stock_or_price_follow_up,
                              requires_fresh_catalog_search)
 from .query_constraints import build_merged_parametric_user_query
@@ -96,6 +96,9 @@ def route_from_llm_intent(llm, q: str = "", topic_hint: str = "", messages=None)
     base = {"llmIntent": llm, "reason": f"llm_{llm.get('intent')}"}
     it = llm.get("intent")
     if it == "commerce":
+        if is_device_behaviour_misread_as_commerce(llm, q, topic_hint):
+            return {**base, "reason": "llm_commerce_device_behaviour", "route": DATASHEET_RAG, "kind": "product",
+                    "evidenceNeed": classify_rochester_evidence_need(q, topic_hint, messages)}
         return {**base, "route": COMMERCE_LIVE, "kind": "commercial"}
     if it == "policy":
         if is_device_behaviour_misread_as_policy(llm, q, topic_hint):

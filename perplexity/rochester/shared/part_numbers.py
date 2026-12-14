@@ -130,7 +130,7 @@ def sanitize_display_mpn(token: str = "") -> str:
 
 # Package designators are not part numbers ("available in TO-220 package").
 PACKAGE_DESIGNATOR_RE = rx(
-    r"^(?:TO|SOT|SOD|SC|DO|SMA|SMB|SMC|SOIC|SOP|SSOP|TSSOP|MSOP|QSOP|DIP|PDIP|CDIP|SDIP|PLCC|QFN|DFN|QFP|LQFP|TQFP|BGA|LGA|CSP|WLCSP|DPAK|D2PAK|TSOP|CERDIP|LCC|CLCC|SIP|ZIP)-?\d{1,3}[A-Z]{0,3}(?:-\d{1,3})?$",
+    r"^(?:TO|SOT|SOD|SC|DO|SMA|SMB|SMC|SO|SOIC|SOP|SSOP|TSSOP|HTSSOP|MSOP|VSSOP|QSOP|SON|VSON|WSON|HVSON|DIP|PDIP|CDIP|SDIP|POWERDIP|POWERSO|HSOP|PLCC|QFN|VQFN|DFN|QFP|LQFP|TQFP|BGA|LGA|CSP|WLCSP|DPAK|D2PAK|TSOP|TSOT|CERDIP|LCC|CLCC|SIP|ZIP)-?\d{1,3}[A-Z]{0,3}(?:-\d{1,3})?$",
     "i",
 )
 # Vendor package codes with a pin count (TI "DBQ-16") are packages only when the text says so.
@@ -171,6 +171,8 @@ def is_standard_designator(token: str = "") -> bool:
 
 # Register values / addresses ("0xF380", "0b1010", "3Fh") are not parts.
 NUMERIC_LITERAL_RE = rx(r"^(?:0x[0-9a-f]+|0b[01]+|[0-9a-f]{1,8}h)$", "i")
+# Component values ("100k", "4.7kΩ", "2R2", "4K7", "10uF", "100nF") are values, not parts.
+COMPONENT_VALUE_RE = rx(r"^\d+(?:[.,]\d+)?(?:[kKMGmunpµμ]|meg)?(?:Ω|ohms?|F|H|Hz)?$|^\d+[RKkM]\d+$|^\d+(?:[.,]\d+)?[munpµμ]?[FH]$")
 # Pin / bit ranges ("A2-A0", "D7-D0", "B15-B13", "VID4-VID0", "P1.0-P1.7") name pins or bits, not parts.
 PIN_RANGE_RE = rx(r"^([A-Z]{1,4})(\d{1,2})[-–−:/]\1(\d{1,2})$", "i")
 
@@ -183,7 +185,7 @@ def _push_part_token(found: list, seen: set, token: str) -> None:
         return
     if is_standard_designator(token):
         return
-    if test(NUMERIC_LITERAL_RE, t) or test(PIN_RANGE_RE, t):
+    if test(NUMERIC_LITERAL_RE, t) or test(PIN_RANGE_RE, t) or test(COMPONENT_VALUE_RE, t):
         return
     key = normalize_part_key(token)
     if key in seen:

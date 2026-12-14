@@ -3,13 +3,16 @@ from __future__ import annotations
 
 from ..util.jsre import match_all, replace, rx, test
 
-ENGINEERING_HOW_MANY_OBJECT_RE = rx(r"\b(?:timers?|peripherals?|pins?|gpio|uart|spi|i2c|iic|adc|dac|channels?|ports?|cores?|cpus?|interrupts?|pwm|dma|buses|can|usb|ethernet|serial|memory|banks?|registers?|comparators?|op[- ]?amps?|mosfets?|transistors?|gates?|flip[- ]?flops?|bits?|levels?|stages?|filters?|coefficients?)\b", "i")
+ENGINEERING_HOW_MANY_OBJECT_RE = rx(r"\b(?:timers?|peripherals?|pins?|gpio|uart|spi|i2c|iic|adc|dac|channels?|ports?|cores?|cpus?|interrupts?|pwm|dma|buses|can|usb|ethernet|serial|memory|banks?|registers?|comparators?|op[- ]?amps?|mosfets?|transistors?|gates?|flip[- ]?flops?|bits?|levels?|stages?|filters?|coefficients?|lsbs?|codes?|counts?|steps?|taps?|years?|hours?|days?|cycles?|writes?|erases?|bytes?|pages?|seconds?)\b", "i")
 
 
 def is_engineering_how_many_question(text: str = "") -> bool:
     q = str(text or "").strip()
     if not q or not test(r"\bhow many\b", q, "i"):
         return False
+    # "how many LSBs / ppm / codes does that cost" counts a technical quantity, even with the verb "cost".
+    if test(r"\bhow many\s+(?:more\s+|extra\s+)?(?:lsbs?|bits?|codes?|counts?|steps?|taps?|ppm|db|degrees?|ohms?|ns|µs|us|ms|cycles?|pulses?|samples?|turns?|nodes?|devices?\s+(?:can|on)|loads?)\b", q, "i"):
+        return True
     if test(r"\b(?:units?|pieces?|pcs|qty|quantity|in\s+stock|available|inventory|on\s+hand)\b", q, "i"):
         return False
     if test(r"\b(?:stock|price|pricing|cost|inventory|availability)\b", q, "i"):
@@ -21,7 +24,7 @@ def is_engineering_how_many_question(text: str = "") -> bool:
     return test(r"\bhow many\s+(?:does|do)\s+(?:it|this|that|the)\s+have\b", q, "i")
 
 
-ENGINEERING_HOW_MUCH_OBJECT_RE = rx(r"\b(?:power|current|voltage|heat|energy|charge|gain|noise|time|margin|headroom|error|drift|ripple|dissipat\w*|load|memory|flash|ram|sram|eeprom|storage|bandwidth|resistance|capacitance|inductance|offset|leakage|temperature|rise|drop|junction|differential|isolation|attenuation|loss|swing|delay|jitter|frequency|signal|output|input|change|shift|variation|torque|force|pressure|watts?|amps?|volts?|improv\w*|reduc\w*|increas\w*|decreas\w*|lower\w*|rais\w*|affect\w*|degrad\w*|rejection|accuracy|precision|efficiency|speed|range)\b", "i")
+ENGINEERING_HOW_MUCH_OBJECT_RE = rx(r"\b(?:power|current|voltage|heat|energy|charge|gain|noise|time|margin|headroom|error|drift|ripple|dissipat\w*|load|memory|flash|ram|sram|eeprom|storage|bandwidth|resistance|capacitance|inductance|offset|leakage|temperature|rise|drop|junction|differential|isolation|attenuation|loss|swing|delay|jitter|frequency|signal|output|input|change|shift|variation|torque|force|pressure|watts?|amps?|volts?|improv\w*|reduc\w*|increas\w*|decreas\w*|lower\w*|rais\w*|affect\w*|degrad\w*|rejection|accuracy|precision|efficiency|speed|range|esd|surge|transient|overvoltage|avalanche|stress|abuse|shock|take|takes|handle|withstand|survive|tolerate|sink|source|absorb|deliver|draw|draws|consume|require|need)\b", "i")
 HOW_MUCH_COMMERCE_RE = rx(r"\b(?:price|pricing|priced|cost|costs|stock|inventory|order|buy|purchase|pay|quote|rfq|moq|units?|pieces?|pcs|usd|dollars?|lead\s+time)\b|\$", "i")
 
 
