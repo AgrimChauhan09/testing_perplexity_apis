@@ -135,7 +135,12 @@ async def handle_rochester_chat(request_payload: dict, client_config: dict, user
     if rp.get("tool_mode") in TOOL_MODES and isinstance(rp.get("messages"), list):
         last = next((m for m in reversed(rp["messages"]) if (m or {}).get("role") == "user"), None)
         follow_up = rp["tool_mode"] == "product_recommendation" and any((m or {}).get("role") == "assistant" for m in rp["messages"])
-        if last and not follow_up:  # a follow-up ("what's the dropout of the first one?") is asked as written, not as a new "Find …" search
+        # casual turns (greeting, thanks, small talk, "ok") stay as written so the conversational step answers them; a
+        # follow-up ("what's the dropout of the first one?") is asked as written too, not as a new "Find …" search
+        from ..intent.conversational_intent import classify_rochester_user_turn
+        casual = bool(last) and (lambda t: bool(t.get("skipRetrieval") and t.get("reply")))(
+            classify_rochester_user_turn(str(last.get("content") or ""), [m for m in rp["messages"] if m is not last]))
+        if last and not follow_up and not casual:
             last["content"] = company_tool_query(rp["tool_mode"], last.get("content"), client_config)
             if rp["tool_mode"] != "product_recommendation":
                 rp["messages"] = [last]
