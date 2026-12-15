@@ -22,3 +22,25 @@ services:
       - key: ROCHESTER_PY_INTERNAL_TOKEN   # send as header x-internal-token (with x-user-plan: pro) for Pro answers
         generateValue: true
       - fromGroup: prodrec-env
+
+  # Website (rocelec.html UI + login, chat history, datasheet links). Chat answers are proxied to the Python service above.
+  - type: web
+    name: perplexity-prodrec
+    runtime: docker
+    branch: fix/product-recommendation
+    rootDir: perplexity
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    region: oregon
+    healthCheckPath: /company-sites/rocelec.html
+    autoDeploy: true
+    envVars:
+      - key: ROCHESTER_PY_URL
+        value: https://rochester-py-prodrec.onrender.com
+      - key: ROCHESTER_PY_INTERNAL_TOKEN
+        fromService:
+          type: web
+          name: rochester-py-prodrec
+          envVarKey: ROCHESTER_PY_INTERNAL_TOKEN
+      - fromGroup: prodrec-env
