@@ -8,7 +8,7 @@ services:
     runtime: python
     branch: fix/product-recommendation
     rootDir: perplexity
-    plan: standard            # ~2 GB RAM: part meta (307k parts) + ONNX embedder
+    plan: free                # free: 512 MB RAM, sleeps after 15 min idle (first request then takes ~1 min)
     region: oregon
     buildCommand: pip install -r rochester/requirements.txt
     startCommand: python -m uvicorn rochester.main:app --host 0.0.0.0 --port $PORT
