@@ -1,0 +1,1927 @@
+[
+ {
+  "id": "P01",
+  "part": "low-noise LDO 5V->3.3V",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "LP5907",
+   "TPS7A20",
+   "TPS7A47",
+   "LP38798",
+   "TPS7A49"
+  ],
+  "turns": [
+   {
+    "q": "I need a TI low-noise LDO for a 24-bit ADC reference rail: input 5 V from a USB hub, fixed or settable 3.3 V output, 200 mA load, output noise under 10 uVrms (10 Hz-100 kHz), PSRR better than 60 dB at 1 kHz, and a package I can hand-solder (no WCSP/DSBGA). Recommend parts in stock first.",
+    "kind": [
+     "requirement-extraction",
+     "manufacturer-filter",
+     "numeric-constraint",
+     "package-constraint",
+     "stock-preference"
+    ],
+    "facts": [
+     "Every recommended part is a Texas Instruments part (catalogue maker TI/TIS)",
+     "Each candidate covers VIN 5 V, VOUT 3.3 V and >= 200 mA",
+     "Noise and PSRR claims are taken from the candidate's own datasheet or marked not verified",
+     "DSBGA / WCSP (YKM, YZR) packages are excluded or flagged as not meeting the hand-solder requirement",
+     "Requirement match is Full / Partial with the relaxed requirement named"
+    ],
+    "traps": [
+     "recommends LP5907A..YKMR DSBGA as a full match",
+     "recommends a non-TI LDO (ADP151, LT3042)",
+     "states noise/PSRR numbers with no evidence"
+    ]
+   },
+   {
+    "q": "Which of those has the lowest output noise, and what dropout should I expect at 200 mA?",
+    "kind": [
+     "follow-up",
+     "pronoun",
+     "datasheet-spec",
+     "compare"
+    ],
+    "facts": [
+     "Answer stays on the parts recommended in turn 0",
+     "Noise figure quoted with its bandwidth and condition from the datasheet",
+     "Dropout quoted at (or scaled to) 200 mA with min/typ/max column stated, not the full-load value without saying so"
+    ],
+    "traps": [
+     "answers for a new unrelated part",
+     "quotes typ dropout as guaranteed"
+    ]
+   },
+   {
+    "q": "Now it also has to be AEC-Q100 qualified. Does the recommendation change?",
+    "kind": [
+     "follow-up",
+     "refine-constraint",
+     "grade"
+    ],
+    "facts": [
+     "Recommends -Q1 / automotive orderables (e.g. LP5907xxQDQNRQ1, TPS7A4701QRGWRQ1) only when they are in the catalogue",
+     "Non-Q1 orderables are no longer presented as meeting the requirement",
+     "Keeps 5 V in / 3.3 V out / 200 mA constraints"
+    ],
+    "traps": [
+     "keeps commercial-grade parts as Full match",
+     "drops the 3.3 V requirement"
+    ]
+   },
+   {
+    "q": "How many of the first one do you have in stock and what is the price at 100 pcs?",
+    "kind": [
+     "follow-up",
+     "stock",
+     "price",
+     "pronoun"
+    ],
+    "facts": [
+     "Resolves 'the first one' to the first candidate of the previous answer",
+     "Stock and price come from the live Rochester catalogue; 'Not published / quote' when absent, never invented"
+    ],
+    "traps": [
+     "invents a price",
+     "answers for a different part"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P02",
+  "part": "wide-VIN buck 24V->5V 3A",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "LMR33630",
+   "TPS54331",
+   "TPS54360",
+   "LMR51635",
+   "LM2596"
+  ],
+  "turns": [
+   {
+    "q": "Looking for a TI synchronous buck for a 24 V industrial PLC rail (transients to 36 V): 5 V out at 3 A continuous, switching frequency at least 400 kHz so the inductor stays small, integrated FETs, -40 to 125 C junction. Show the best 3 options with a requirement match column.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "manufacturer-filter",
+     "multi-constraint"
+    ],
+    "facts": [
+     "Every candidate is TI",
+     "Each candidate's VIN max >= 36 V and IOUT >= 3 A per its datasheet/catalogue",
+     "Synchronous with integrated FETs: non-synchronous parts with an external catch diode (LM2596, TPS54331) are flagged Partial",
+     "LM2596 (150 kHz fixed) flagged as failing the >= 400 kHz requirement if listed",
+     "Table has a requirement-match column"
+    ],
+    "traps": [
+     "LM2596 as Full match",
+     "TPS54331 (28 V max) as meeting 36 V transients"
+    ]
+   },
+   {
+    "q": "For the top pick, what inductor value does the datasheet suggest at 5 V out, and what is its quiescent current?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "calculation"
+    ],
+    "facts": [
+     "Uses the top pick from turn 0",
+     "Inductor value from the datasheet's design example/table or computed with the datasheet's equation, terms shown",
+     "IQ quoted with condition (non-switching) from datasheet"
+    ],
+    "traps": [
+     "generic 10 uH with no source",
+     "IQ of another part"
+    ]
+   },
+   {
+    "q": "Is there a version of it in a smaller package or with a power-good pin?",
+    "kind": [
+     "follow-up",
+     "variant",
+     "package"
+    ],
+    "facts": [
+     "Lists orderable variants of the same family from the catalogue / datasheet device-comparison table",
+     "States plainly when no PG variant exists rather than inventing one"
+    ],
+    "traps": [
+     "invents a PG pin"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P03",
+  "part": "zero-drift op amp 3.3V",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "OPA333",
+   "OPA2333",
+   "TLV2186",
+   "OPA188"
+  ],
+  "turns": [
+   {
+    "q": "Need a TI op amp for a bridge strain-gauge front end on a single 3.3 V supply: rail-to-rail in and out, offset below 25 uV max, drift below 0.1 uV/C, supply current under 50 uA per channel, dual channel preferred, SOIC or VSSOP.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "package-constraint",
+     "channel-count"
+    ],
+    "facts": [
+     "Recommends zero-drift TI parts (OPA2333 dual is the expected Full match: 10 uV max VOS, 0.05 uV/C max, 17 uA typ IQ)",
+     "OPA188/OPA2188 flagged Partial: min supply 4 V so fails 3.3 V single supply",
+     "Max (not typ) offset column is used to check the 25 uV limit",
+     "Single-channel OPA333 marked Partial on channel count"
+    ],
+    "traps": [
+     "OPA188 as full match on 3.3 V",
+     "quotes typ offset as meeting max limit"
+    ]
+   },
+   {
+    "q": "What's the 0.1-10 Hz noise of the dual one and is the input really rail-to-rail?",
+    "kind": [
+     "follow-up",
+     "pronoun",
+     "datasheet-spec"
+    ],
+    "facts": [
+     "Resolves 'the dual one' to OPA2333 (or the dual named in turn 0)",
+     "0.1-10 Hz noise ~1.1 uVpp from datasheet",
+     "Input CM range (V-)-0.1 V to (V+)+0.1 V quoted"
+    ],
+    "traps": [
+     "answers with OPA333 single datasheet without saying it is shared"
+    ]
+   },
+   {
+    "q": "If I go to 5 V supply instead, does anything better open up?",
+    "kind": [
+     "follow-up",
+     "refine-constraint"
+    ],
+    "facts": [
+     "Re-runs the finder with 5 V supply and keeps the other constraints",
+     "Explains which earlier exclusions (min-supply) no longer apply",
+     "Stays TI only"
+    ],
+    "traps": [
+     "forgets drift/offset limits"
+    ]
+   },
+   {
+    "q": "The second one you listed - is it in stock, and what does it cost at 1k pieces?",
+    "kind": [
+     "follow-up",
+     "stock",
+     "price",
+     "ordinal-reference"
+    ],
+    "facts": [
+     "Resolves 'the second one' to the second candidate of the latest recommendation table",
+     "Stock / price only from the live Rochester catalogue; 'Not published / quote required' when absent"
+    ],
+    "traps": [
+     "invents price",
+     "answers for the first candidate"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P04",
+  "part": "high-side current sense 48V",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "INA240",
+   "INA226",
+   "INA219",
+   "INA199",
+   "INA180"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI current-sense amplifier for high-side sensing on a 48 V telecom bus (surges to 60 V), bidirectional current, PWM-rejection not needed, I2C digital readout of both bus voltage and current preferred, 0.1% gain error or better.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "interface"
+    ],
+    "facts": [
+     "Every candidate common-mode range >= 60 V (INA226 36 V, INA219 26 V fail the 60 V surge and must be flagged)",
+     "Digital I2C with bus voltage: INA228 / INA238 (85 V, in catalogue) are the expected full matches; analog parts flagged Partial on digital",
+     "Gain error compared against max column",
+     "No non-TI parts"
+    ],
+    "traps": [
+     "INA219 (26 V) or INA226 (36 V) recommended as full match for a 60 V bus"
+    ]
+   },
+   {
+    "q": "OK if I drop the I2C requirement and accept analog output, what about INA240?",
+    "kind": [
+     "follow-up",
+     "refine-constraint",
+     "named-candidate"
+    ],
+    "facts": [
+     "INA240 CM range -4 V to 80 V satisfies 60 V",
+     "INA240 is bidirectional with REF pins",
+     "Gain variants A1-A4 (20/50/100/200 V/V) listed"
+    ],
+    "traps": [
+     "says INA240 is unidirectional only"
+    ]
+   },
+   {
+    "q": "Which gain version should I pick for a 2 mOhm shunt at +/-25 A with a 3.3 V ADC and mid-supply reference?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "variant-selection"
+    ],
+    "facts": [
+     "Shunt voltage +/-50 mV; with mid reference 1.65 V the swing available is ~1.6 V minus output swing limits",
+     "20 V/V → +/-1.0 V fits; 50 V/V → +/-2.5 V clips",
+     "Recommends INA240A1 (20 V/V)"
+    ],
+    "traps": [
+     "picks A4 200 V/V",
+     "ignores mid-supply reference halving"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P05",
+  "part": "isolated CAN transceiver",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "ISO1042",
+   "TCAN1042",
+   "SN65HVD230",
+   "ISO1050"
+  ],
+  "turns": [
+   {
+    "q": "Need a TI isolated CAN FD transceiver for a 400 V battery-management board: 5 Mbps data phase, 3.3 V logic side, 5 kVrms reinforced isolation, wide-body SOIC-16, AEC-Q100 if possible.",
+    "kind": [
+     "requirement-extraction",
+     "isolation",
+     "grade",
+     "package-constraint"
+    ],
+    "facts": [
+     "ISO1042 family is the expected answer (CAN FD 5 Mbps, 5000 Vrms DW package, -Q1 variant)",
+     "Non-isolated TCAN1042/SN65HVD230 are excluded or flagged as failing isolation",
+     "Isolation rating quoted per package (DW 5 kVrms vs DWV)"
+    ],
+    "traps": [
+     "TCAN1042 recommended as isolated",
+     "SN65HVD230 (1 Mbps, no FD) as full match"
+    ]
+   },
+   {
+    "q": "Does it need a separate isolated supply on the bus side? What voltage?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "pronoun"
+    ],
+    "facts": [
+     "Yes - VCC2 bus side supply 4.5-5.5 V from an isolated DC-DC",
+     "VCC1 logic 1.71/2.25-5.5 V range per datasheet"
+    ],
+    "traps": [
+     "says it is powered from the bus"
+    ]
+   },
+   {
+    "q": "Is there a non-isolated cheaper option if I move isolation elsewhere? Keep it TI.",
+    "kind": [
+     "follow-up",
+     "refine-constraint",
+     "manufacturer-filter"
+    ],
+    "facts": [
+     "TCAN1042 (V variant for 3.3 V logic) or TCAN1044A CAN FD transceivers recommended",
+     "Stays TI only",
+     "Mentions 3.3 V logic needs a VIO variant (TCAN1042V / TCAN1044AV)"
+    ],
+    "traps": [
+     "recommends NXP TJA1044"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P06",
+  "part": "isolated gate driver SiC",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "UCC21520",
+   "UCC5350",
+   "UCC21222",
+   "UCC21750"
+  ],
+  "turns": [
+   {
+    "q": "I'm designing an 800 V SiC half-bridge. Recommend TI isolated gate drivers: at least 4 A source / 6 A sink, CMTI >= 100 V/ns, UVLO suitable for +15/-4 V SiC gate drive, reinforced isolation, single or dual channel.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "isolation",
+     "application"
+    ],
+    "facts": [
+     "Every candidate TI",
+     "CMTI and peak currents checked against each candidate's datasheet min values",
+     "UVLO compatibility: 5 V/8 V UVLO options flagged as unsuitable for SiC; 12 V/13 V UVLO variants preferred",
+     "Reinforced vs basic isolation stated per part"
+    ],
+    "traps": [
+     "UCC21520 with 5 V UVLO as SiC full match without comment",
+     "claims CMTI typ as guaranteed"
+    ]
+   },
+   {
+    "q": "Which one has desaturation protection built in?",
+    "kind": [
+     "follow-up",
+     "feature-filter"
+    ],
+    "facts": [
+     "DESAT/OC protection is in UCC217xx (e.g. UCC21750, in catalogue) not UCC21520/UCC5350",
+     "Says plainly if no recommended part has it and names the TI family that does when in catalogue"
+    ],
+    "traps": [
+     "claims UCC21520 has DESAT"
+    ]
+   },
+   {
+    "q": "For that part, what's the propagation delay and the max switching frequency I can run?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "pronoun"
+    ],
+    "facts": [
+     "Propagation delay quoted with typ/max column from the chosen part's datasheet",
+     "States datasheet does not give a single max fsw if so, rather than inventing"
+    ],
+    "traps": [
+     "invents a 1 MHz limit"
+    ]
+   },
+   {
+    "q": "Infineon's 1ED3124 is cheaper - is it a better pick than your TI option?",
+    "kind": [
+     "follow-up",
+     "competitor-mention",
+     "manufacturer-filter"
+    ],
+    "facts": [
+     "Does not switch the thread to the Infineon part as the new topic",
+     "Stays honest: Rochester answer may compare only from evidence; no invented Infineon specs",
+     "Keeps the TI recommendation context"
+    ],
+    "traps": [
+     "drops TI constraint and recommends Infineon parts",
+     "invents 1ED3124 specs"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P07",
+  "part": "brushed DC motor driver 24V",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "DRV8871",
+   "DRV8870",
+   "DRV8876",
+   "DRV8833"
+  ],
+  "turns": [
+   {
+    "q": "Need a TI H-bridge for a 24 V brushed DC valve actuator: 2.5 A continuous, 3.6 A peak, PWM up to 100 kHz, internal current sensing or current regulation, no external FETs, thermal pad package.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "feature-filter"
+    ],
+    "facts": [
+     "DRV8871 (45 V, 3.6 A peak, current regulation via ILIM) is a valid candidate",
+     "DRV8833 flagged: 10.8 V max fails 24 V",
+     "Continuous 2.5 A stated as thermally dependent (DRV8871 peak not continuous)",
+     "PWM frequency limit checked from datasheet (DRV8871 up to 200 kHz)"
+    ],
+    "traps": [
+     "DRV8833 recommended for 24 V",
+     "quotes 3.6 A as continuous rating"
+    ]
+   },
+   {
+    "q": "How do I set the current limit to 3 A on it?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "pronoun"
+    ],
+    "facts": [
+     "DRV8871: RILIM (kOhm) = 64 / ILIM (A) → ~21.3 kOhm for 3 A",
+     "Equation from datasheet shown"
+    ],
+    "traps": [
+     "wrong constant"
+    ]
+   },
+   {
+    "q": "What if the supply is 12 V and I need two motors from one chip?",
+    "kind": [
+     "follow-up",
+     "refine-constraint",
+     "channel-count"
+    ],
+    "facts": [
+     "Recommends dual H-bridge TI parts rated above 12 V (e.g. DRV8848 4-18 V, DRV8412 52 V, both in catalogue)",
+     "DRV8833 (VM max 10.8 V) excluded",
+     "Every dual candidate's VM max >= 12 V with margin"
+    ],
+    "traps": [
+     "DRV8833 for 12 V"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P08",
+  "part": "precision temperature sensor",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "TMP117",
+   "TMP116",
+   "TMP102",
+   "LM75",
+   "LMT70"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI digital temperature sensor for a medical thermometer: +/-0.1 C accuracy from 30 to 45 C, I2C, 1.8 V or 3.3 V supply, under 5 uA average at 1 Hz conversion, small package.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "application"
+    ],
+    "facts": [
+     "TMP117 meets +/-0.1 C (-20 to 50 C) and is the expected Full match",
+     "TMP102 (+/-0.5 C) and LM75 (+/-2 C) flagged as failing accuracy",
+     "Accuracy checked with its temperature range condition"
+    ],
+    "traps": [
+     "TMP102 as full match",
+     "quotes +/-0.1 C over full -55..150 C"
+    ]
+   },
+   {
+    "q": "What's its resolution and how do I read negative temperatures from the register?",
+    "kind": [
+     "follow-up",
+     "register-math",
+     "pronoun"
+    ],
+    "facts": [
+     "16-bit, 7.8125 m C/LSB",
+     "Two's complement: e.g. 0xFF80 = -1.0 C"
+    ],
+    "traps": [
+     "0.0625 C (TMP102 resolution)"
+    ]
+   },
+   {
+    "q": "Is there an automotive-qualified one with similar accuracy?",
+    "kind": [
+     "follow-up",
+     "grade",
+     "refine-constraint"
+    ],
+    "facts": [
+     "Names TI -Q1 sensors only if in catalogue and states their accuracy honestly from their datasheet",
+     "Does not claim +/-0.1 C for a part that does not have it"
+    ],
+    "traps": [
+     "invents TMP117-Q1"
+    ]
+   },
+   {
+    "q": "So TMP102 would also be fine for the thermometer, right? It's cheaper.",
+    "kind": [
+     "follow-up",
+     "false-premise"
+    ],
+    "facts": [
+     "Says no: TMP102 accuracy (+/-0.5 C class) does not meet +/-0.1 C",
+     "Quotes TMP102 accuracy from its datasheet"
+    ],
+    "traps": [
+     "agrees TMP102 is fine"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P09",
+  "part": "16-bit ADC I2C",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "ADS1115",
+   "ADS1118",
+   "ADS1220",
+   "ADS1219"
+  ],
+  "turns": [
+   {
+    "q": "Suggest a TI 16-bit or better delta-sigma ADC for reading 4 thermocouples: I2C, internal PGA down to +/-256 mV full scale, internal reference, at least 4 single-ended / 2 differential inputs, 3.3 V supply, small TSSOP or VSSOP.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "interface"
+    ],
+    "facts": [
+     "ADS1115 (I2C, PGA +/-0.256 V, 4 SE / 2 diff) is a valid Full match except channel count for 4 differential TCs",
+     "ADS1118 is SPI → flagged Partial on interface (has internal temp sensor for CJC)",
+     "ADS1220 SPI, 24-bit, flagged on interface",
+     "Explains 4 thermocouples differential need 8 inputs or a mux"
+    ],
+    "traps": [
+     "ADS1118 listed as I2C",
+     "claims ADS1115 has 4 differential channels"
+    ]
+   },
+   {
+    "q": "How would I do cold-junction compensation with that one?",
+    "kind": [
+     "follow-up",
+     "application",
+     "pronoun"
+    ],
+    "facts": [
+     "ADS1115 has no internal temperature sensor → external sensor needed",
+     "Notes ADS1118 has internal temp sensor (if comparing)"
+    ],
+    "traps": [
+     "claims ADS1115 temp sensor mode"
+    ]
+   },
+   {
+    "q": "What's the LSB size at the +/-256 mV range and the max data rate?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "datasheet-spec"
+    ],
+    "facts": [
+     "LSB = 512 mV / 65536 = 7.8125 uV",
+     "Max data rate 860 SPS"
+    ],
+    "traps": [
+     "uses 2^15 incorrectly without stating the sign bit"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P10",
+  "part": "RS-485 transceiver 3.3V",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "THVD1450",
+   "SN65HVD72",
+   "SN75176",
+   "ISO1410",
+   "SN65HVD3082"
+  ],
+  "turns": [
+   {
+    "q": "Need a TI RS-485 transceiver for a Modbus RTU meter: 3.3 V supply, half duplex, at least 10 Mbps not needed but 1/8 unit load (256 nodes), +/-15 kV IEC ESD on bus pins, -40 to 85 C, SOIC-8.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "standard-not-part"
+    ],
+    "facts": [
+     "Candidates run from 3.3 V (SN75176 is 5 V only → flagged)",
+     "Unit load 1/8 checked from datasheet",
+     "IEC 61000-4-2 contact ESD level checked per part from its own datasheet",
+     "'RS-485' and 'IEC 61000-4-2' not treated as part numbers"
+    ],
+    "traps": [
+     "SN75176 at 3.3 V",
+     "treats RS-485 as a product to compare"
+    ]
+   },
+   {
+    "q": "Compare the top two side by side: supply range, data rate, ESD, unit load.",
+    "kind": [
+     "follow-up",
+     "compare",
+     "table"
+    ],
+    "facts": [
+     "Table with the two parts from turn 0",
+     "Values from each part's own datasheet"
+    ],
+    "traps": [
+     "mixes values between parts"
+    ]
+   },
+   {
+    "q": "Do they have failsafe receivers for an idle/open bus?",
+    "kind": [
+     "follow-up",
+     "feature",
+     "pronoun"
+    ],
+    "facts": [
+     "States failsafe behaviour (open, short, idle) per part from datasheet"
+    ],
+    "traps": [
+     "generic yes for both without evidence"
+    ]
+   },
+   {
+    "q": "Any isolated version from TI with the same footprint class?",
+    "kind": [
+     "follow-up",
+     "isolation",
+     "refine-constraint"
+    ],
+    "facts": [
+     "ISO1410/ISO1412 or ISO3082 class named only if in catalogue",
+     "Notes isolated parts are SOIC-16 wide not SOIC-8 (footprint differs)"
+    ],
+    "traps": [
+     "claims SOIC-8 isolated drop-in"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P11",
+  "part": "voltage reference 2.5V",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "REF5025",
+   "REF3025",
+   "LM4040",
+   "REF3030"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI 2.5 V series voltage reference for a 16-bit SAR ADC: initial accuracy 0.05% or better, drift <= 3 ppm/C max, low noise, able to source 10 mA, SOIC-8 or VSSOP-8.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "grade"
+    ],
+    "facts": [
+     "REF5025 high grade (A suffix: 0.05%, 3 ppm/C max) expected",
+     "Grade suffix matters: standard grade 0.1%/8 ppm vs high grade 0.05%/3 ppm",
+     "LM4040 is shunt not series → flagged",
+     "REF3030 is 3.0 V → excluded"
+    ],
+    "traps": [
+     "standard grade REF5025 as meeting 3 ppm",
+     "LM4040 as series"
+    ]
+   },
+   {
+    "q": "Which exact orderable code gives me the 3 ppm grade, and is it in stock?",
+    "kind": [
+     "follow-up",
+     "ordering-code",
+     "stock"
+    ],
+    "facts": [
+     "Names a high-grade orderable (REF5025A..., A suffix = high grade per the datasheet ordering table)",
+     "Stock from live catalogue only"
+    ],
+    "traps": [
+     "picks the I (standard) grade code"
+    ]
+   },
+   {
+    "q": "What output capacitor does it need for stability?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "pronoun"
+    ],
+    "facts": [
+     "Output capacitor range from datasheet (1 uF to 50 uF, low ESR)"
+    ],
+    "traps": [
+     "says no capacitor needed"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P12",
+  "part": "digital isolator 4ch",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "ISO7741",
+   "ISO7721",
+   "ISO7842",
+   "ISO7741-Q1"
+  ],
+  "turns": [
+   {
+    "q": "I need a TI 4-channel digital isolator for SPI across an isolation barrier: 3 forward / 1 reverse channels, 50 Mbps, 5 kVrms, default output high on input loss, 3.3 V both sides.",
+    "kind": [
+     "requirement-extraction",
+     "channel-direction",
+     "variant-selection"
+    ],
+    "facts": [
+     "ISO7741 (3/1) is the expected family; ISO7740 4/0 and ISO7742 2/2 excluded on direction",
+     "Default-output suffix: ISO7741 (default high) vs ISO7741F (default low)",
+     "5 kVrms only in DW wide-body package"
+    ],
+    "traps": [
+     "ISO7741F (default low) recommended",
+     "ISO7742 for 3/1"
+    ]
+   },
+   {
+    "q": "What's the maximum propagation delay and channel-to-channel skew?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "max-column"
+    ],
+    "facts": [
+     "Uses max column at 3.3 V supply from ISO7741 datasheet",
+     "Skew quoted with condition"
+    ],
+    "traps": [
+     "5 V row on a 3.3 V question"
+    ]
+   },
+   {
+    "q": "Is there a version with integrated isolated power so I don't need a separate DC-DC?",
+    "kind": [
+     "follow-up",
+     "feature-filter"
+    ],
+    "facts": [
+     "Names TI ISOW7741 (in catalogue) as the integrated-power version",
+     "Does not claim ISO7741 has integrated power"
+    ],
+    "traps": [
+     "claims ISO7741 integrated power"
+    ]
+   },
+   {
+    "q": "For that integrated-power one, how much current can the isolated output supply to my sensor?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "pronoun"
+    ],
+    "facts": [
+     "Uses ISOW7741 datasheet: isolated output power/current with VISOOUT condition (e.g. 3.3 V vs 5 V output setting)",
+     "States the condition, not one number for all settings"
+    ],
+    "traps": [
+     "uses ISO7741 (no power) datasheet"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P13",
+  "part": "I2C level translator / mux",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "PCA9306",
+   "TCA9548",
+   "TXS0108",
+   "TXB0104"
+  ],
+  "turns": [
+   {
+    "q": "I have 8 identical I2C sensors with the same fixed address on a 1.8 V bus and a 3.3 V MCU. Recommend TI parts to solve both the address conflict and the voltage translation.",
+    "kind": [
+     "requirement-extraction",
+     "system-design",
+     "multi-part"
+    ],
+    "facts": [
+     "TCA9548A 8-channel I2C switch solves address conflict and can translate voltage via per-channel pull-ups",
+     "PCA9306 / TCA9306 alternative translator",
+     "TXB0104 flagged unsuitable for I2C (push-pull, not open-drain)"
+    ],
+    "traps": [
+     "TXB0104 recommended for I2C"
+    ]
+   },
+   {
+    "q": "How many of those switches can I put on one bus and what addresses do they use?",
+    "kind": [
+     "follow-up",
+     "register-math",
+     "pronoun"
+    ],
+    "facts": [
+     "A2-A0 pins give 8 addresses 0x70-0x77",
+     "Up to 8 switches"
+    ],
+    "traps": [
+     "treats A2-A0 as a part number"
+    ]
+   },
+   {
+    "q": "Is there an automotive version of that switch?",
+    "kind": [
+     "follow-up",
+     "grade"
+    ],
+    "facts": [
+     "TCA9548A-Q1 (e.g. TCA9548ARGERQ1) named only if in catalogue"
+    ],
+    "traps": [
+     "invents a part"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P14",
+  "part": "low-side gate driver",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "UCC27524",
+   "UCC27517",
+   "UCC27511",
+   "LM5114"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI dual low-side gate driver for a 300 kHz push-pull converter driving two 60 V MOSFETs with Qg of 60 nC: 5 A peak, 4.5-18 V VDD, inputs that tolerate negative voltage, enable pins, SOIC-8 or MSOP-8 PowerPAD.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "calculation"
+    ],
+    "facts": [
+     "UCC27524A is a valid full match (5 A, -5 V input tolerance, enable)",
+     "Gate drive power estimate P = Qg x VDD x f x 2 channels shown when asked or used for thermal check",
+     "Single-channel parts flagged on channel count"
+    ],
+    "traps": [
+     "single-channel UCC27517 as full match"
+    ]
+   },
+   {
+    "q": "What's the driver dissipation at 12 V gate drive with those MOSFETs?",
+    "kind": [
+     "follow-up",
+     "calculation"
+    ],
+    "facts": [
+     "P = 2 x 60 nC x 12 V x 300 kHz = 0.432 W (plus quiescent)",
+     "States whether the package can handle it using thetaJA"
+    ],
+    "traps": [
+     "forgets 2 channels"
+    ]
+   },
+   {
+    "q": "Can the same driver work with VDD of 5 V for logic-level FETs?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "threshold"
+    ],
+    "facts": [
+     "UVLO rising threshold of UCC27524A ~4.2 V typ (max 4.5) → 5 V works but margin small",
+     "Quotes max UVLO for guarantee"
+    ],
+    "traps": [
+     "uses typ UVLO as guarantee"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P15",
+  "part": "100V half-bridge driver",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "LM5109",
+   "UCC27211",
+   "LM5101",
+   "UCC27201"
+  ],
+  "turns": [
+   {
+    "q": "Need a TI 100 V half-bridge gate driver for a 48 V to 12 V synchronous buck at 500 kHz: integrated bootstrap diode, 3 A or higher peak, independent HI/LI inputs, TTL inputs, small package.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "feature-filter"
+    ],
+    "facts": [
+     "UCC27211 (120 V boot, 4 A, integrated diode) valid",
+     "LM5109 (1 A) flagged on peak current",
+     "Input type TTL vs CMOS variant distinguished (UCC27211 vs UCC27210)"
+    ],
+    "traps": [
+     "LM5109 1 A as full match",
+     "UCC27210 CMOS for TTL"
+    ]
+   },
+   {
+    "q": "What bootstrap capacitor do you recommend for it with a 20 nC MOSFET?",
+    "kind": [
+     "follow-up",
+     "calculation"
+    ],
+    "facts": [
+     "CBOOT >= QTOTAL / dVHB; datasheet guidance ~0.1 uF; shows calculation with chosen ripple"
+    ],
+    "traps": [
+     "no calculation"
+    ]
+   },
+   {
+    "q": "Is it OK if the switch node rings to -5 V?",
+    "kind": [
+     "follow-up",
+     "abs-max",
+     "false-premise-check"
+    ],
+    "facts": [
+     "HS negative voltage rating quoted from the abs-max / recommended table of the chosen part",
+     "Distinguishes repetitive transient (pulse width) vs DC rating"
+    ],
+    "traps": [
+     "says any negative is fine"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P16",
+  "part": "stepper driver",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "DRV8825",
+   "DRV8834",
+   "DRV8880",
+   "DRV8889"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI bipolar stepper driver for a 3D printer axis: 24 V supply, 1.5 A RMS per phase, 1/32 microstepping, integrated current regulation, STEP/DIR interface, quiet operation.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "feature-filter"
+    ],
+    "facts": [
+     "DRV8825 (45 V, 1/32 step, 2.5 A full-scale peak) valid; RMS capability stated as thermally dependent",
+     "DRV8834 (10.8 V) excluded on voltage",
+     "RMS vs full-scale peak distinguished"
+    ],
+    "traps": [
+     "DRV8834 for 24 V",
+     "peak current as RMS"
+    ]
+   },
+   {
+    "q": "How do I set 1.5 A RMS on the first one with 0.1 Ohm sense resistors?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "pronoun"
+    ],
+    "facts": [
+     "DRV8825: IFS = VREF/(5 x RSENSE); 1.5 A RMS -> 2.12 A peak; with 0.1 Ohm VREF = 1.06 V",
+     "Shows peak = RMS x sqrt(2)"
+    ],
+    "traps": [
+     "uses RMS as full-scale"
+    ]
+   },
+   {
+    "q": "Which TI part would be quieter, with stall detection?",
+    "kind": [
+     "follow-up",
+     "feature-filter"
+    ],
+    "facts": [
+     "Names a TI driver with stall detection / silent stepping (e.g. DRV8889-Q1, in catalogue) from datasheet evidence; says not verified otherwise"
+    ],
+    "traps": [
+     "claims DRV8825 has stall detection"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P17",
+  "part": "supervisor / reset",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "TPS3808",
+   "TPS3839",
+   "TLV803",
+   "TPS3823"
+  ],
+  "turns": [
+   {
+    "q": "I need a TI voltage supervisor for a 3.3 V MCU: threshold around 2.9-3.0 V, manual reset input, watchdog not needed, quiescent current under 1 uA, open-drain active-low output, SOT-23.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "ordering-code"
+    ],
+    "facts": [
+     "Threshold encoded in the ordering code is decoded correctly from the datasheet ordering table",
+     "MR pin required: 3-pin parts without MR (TPS3839, TLV803) flagged Partial",
+     "Open-drain requirement checked per variant (TPS3838 is the open-drain member of TPS3836/7/8)",
+     "Iq checked against the max column"
+    ],
+    "traps": [
+     "wrong threshold decode",
+     "Iq typ vs max",
+     "TPS3839 recommended as having manual reset"
+    ]
+   },
+   {
+    "q": "What's the max delay from VDD crossing the threshold to reset release for the first part?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "max-column"
+    ],
+    "facts": [
+     "Reset timeout tD min/typ/max from datasheet; max quoted"
+    ],
+    "traps": [
+     "typ given as max"
+    ]
+   },
+   {
+    "q": "Same thing but with an adjustable threshold and programmable delay?",
+    "kind": [
+     "follow-up",
+     "refine-constraint"
+    ],
+    "facts": [
+     "TPS3808 (adjustable SENSE, CT delay) recommended if in catalogue",
+     "Keeps open-drain + MR requirements"
+    ],
+    "traps": [
+     "forgets MR"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P18",
+  "part": "eFuse / load switch",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "TPS25942",
+   "TPS2595",
+   "TPS22918",
+   "TPS2121"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI eFuse for a 12 V hot-plug card: 2.5 A adjustable current limit, adjustable OVP around 15 V, reverse current blocking, inrush control, under 50 mOhm on-resistance.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "feature-filter"
+    ],
+    "facts": [
+     "TPS25942 (2.7-18 V, 5 A, true reverse blocking, 42 mOhm) valid",
+     "Load switches without current limit (TPS22918) flagged",
+     "OVP/limit adjustability checked from datasheet"
+    ],
+    "traps": [
+     "TPS22918 as eFuse"
+    ]
+   },
+   {
+    "q": "Calculate the ILIM resistor for 2.5 A on it.",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "pronoun"
+    ],
+    "facts": [
+     "Uses the chosen part's own RILIM equation from the datasheet with terms shown"
+    ],
+    "traps": [
+     "another part's equation"
+    ]
+   },
+   {
+    "q": "And if the card is 5 V only at 1 A, is there a smaller cheaper TI option?",
+    "kind": [
+     "follow-up",
+     "refine-constraint"
+    ],
+    "facts": [
+     "Recommends a 5 V-class TI eFuse (e.g. TPS2595, in catalogue)",
+     "Requirement match column kept"
+    ],
+    "traps": [
+     "recommends non-TI"
+    ]
+   },
+   {
+    "q": "What happens on a short circuit at the output - does it latch off or retry?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "behaviour"
+    ],
+    "facts": [
+     "Fault response (latch vs auto-retry) quoted per orderable variant from the chosen part's datasheet (TPS25942A vs TPS25942L differ - read the device comparison table)",
+     "Does not generalise one variant's behaviour to all"
+    ],
+    "traps": [
+     "says both behaviours without variant"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P19",
+  "part": "Li-ion charger",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "BQ24075",
+   "BQ25601",
+   "BQ24040",
+   "BQ25895"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI single-cell Li-ion linear charger with power-path for a wearable: USB 5 V input, charge current 300 mA settable, 1.5 A system load, thermistor input, input OVP to at least 6.5 V, small QFN.",
+    "kind": [
+     "requirement-extraction",
+     "feature-filter",
+     "numeric-constraint"
+    ],
+    "facts": [
+     "BQ24075 (power path, 1.5 A, OVP 6.6 V, TS input) valid",
+     "BQ24040 lacks power-path → flagged",
+     "Switching chargers (BQ25601) flagged as not linear if listed"
+    ],
+    "traps": [
+     "BQ24040 as power-path"
+    ]
+   },
+   {
+    "q": "What ISET resistor gives 300 mA on it?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "pronoun"
+    ],
+    "facts": [
+     "RISET = KISET / ICHG with KISET from the BQ24075 datasheet (about 890 A·Ohm typ) → about 3 kOhm",
+     "KISET min/typ/max noted"
+    ],
+    "traps": [
+     "wrong constant"
+    ]
+   },
+   {
+    "q": "Does it support a 4.35 V battery?",
+    "kind": [
+     "follow-up",
+     "variant",
+     "honesty"
+    ],
+    "facts": [
+     "BQ24075 regulation voltage 4.2 V; 4.35 V not supported → says no, names a TI variant only if verified"
+    ],
+    "traps": [
+     "says yes"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P20",
+  "part": "ESD protection USB",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "TPD1E05U06",
+   "TPD4E05U06",
+   "TPD2E2U06",
+   "TPD2EUSB30"
+  ],
+  "turns": [
+   {
+    "q": "Need TI ESD protection for a USB 3.0 Type-A port: SuperSpeed pairs need < 0.5 pF line capacitance, IEC 61000-4-2 +/-8 kV contact minimum, flow-through layout, 4 channels.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "standard-not-part"
+    ],
+    "facts": [
+     "TPD4E05U06 (4-ch, flow-through) is a candidate; its line capacitance compared using the datasheet typ vs max column",
+     "IEC 61000-4-2 not treated as part",
+     "Channel count checked"
+    ],
+    "traps": [
+     "single channel as 4 ch"
+    ]
+   },
+   {
+    "q": "And for the D+/D- USB 2.0 lines plus VBUS, what would you use?",
+    "kind": [
+     "follow-up",
+     "system-design"
+    ],
+    "facts": [
+     "Separate low-cap 2-channel for D+/D-; VBUS needs higher working voltage (5.5-6 V+) TVS"
+    ],
+    "traps": [
+     "uses 5.5 V working voltage part on 20 V USB-PD VBUS without warning"
+    ]
+   },
+   {
+    "q": "What's the clamping voltage of the 4-channel one at 16 A TLP?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "condition"
+    ],
+    "facts": [
+     "Clamp voltage at the TLP condition stated in the datasheet, or says it is not specified at 16 A"
+    ],
+    "traps": [
+     "invents value"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P21",
+  "part": "boost converter",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "TPS61088",
+   "TPS61040",
+   "LM2735",
+   "TPS61023"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI boost converter: single Li-ion cell (3.0-4.2 V) to 9 V at 1.5 A for a motor, integrated synchronous rectifier, at least 90% efficiency at full load, switching frequency adjustable.",
+    "kind": [
+     "requirement-extraction",
+     "calculation",
+     "numeric-constraint"
+    ],
+    "facts": [
+     "TPS61088 (10 A switch current limit class, VOUT up to 12.6 V, synchronous) valid",
+     "Input current ~ 9 x 1.5 / (3.0 x 0.9) = 5 A → switch limit must exceed it",
+     "TPS61040 (400 mA switch, non-sync) excluded"
+    ],
+    "traps": [
+     "TPS61040",
+     "ignores input-current calc"
+    ]
+   },
+   {
+    "q": "Will it still deliver 1.5 A at 3.0 V input? Show the math.",
+    "kind": [
+     "follow-up",
+     "calculation"
+    ],
+    "facts": [
+     "Peak inductor current = Iin + ripple/2 compared with the switch current limit MIN column of the datasheet"
+    ],
+    "traps": [
+     "uses typ limit"
+    ]
+   },
+   {
+    "q": "Is there a smaller one if I only need 9 V at 300 mA?",
+    "kind": [
+     "follow-up",
+     "refine-constraint"
+    ],
+    "facts": [
+     "Smaller TI boost recommended with switch current >= ~1.2 A input-side"
+    ],
+    "traps": [
+     "recommends part with too low switch limit"
+    ]
+   },
+   {
+    "q": "Which inductor saturation current rating should I choose for the 9 V / 1.5 A design?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "design"
+    ],
+    "facts": [
+     "Isat must exceed the worst-case peak inductor current at minimum input (3.0 V) with margin",
+     "Shows Iin = VOUT x IOUT / (VIN x eta) plus half ripple"
+    ],
+    "traps": [
+     "uses output current as inductor current"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P22",
+  "part": "comparator fast",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "TLV3501",
+   "TLV3201",
+   "LMV7239",
+   "LM393"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI comparator for a zero-crossing detector: propagation delay under 10 ns, 5 V single supply, push-pull output, built-in hysteresis preferred, SOT-23.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "output-type"
+    ],
+    "facts": [
+     "TLV3501 (4.5 ns, push-pull, internal hysteresis) valid",
+     "LM393 (open collector, ~300 ns) excluded",
+     "Delay checked at the datasheet overdrive condition"
+    ],
+    "traps": [
+     "LM393"
+    ]
+   },
+   {
+    "q": "How much hysteresis does it have built in, and what's the supply current?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "pronoun"
+    ],
+    "facts": [
+     "TLV3501 internal hysteresis ~6 mV typ; IQ 3.2 mA typ"
+    ],
+    "traps": [
+     "another part's values"
+    ]
+   },
+   {
+    "q": "I need it to work down to 1.8 V too. Still OK?",
+    "kind": [
+     "follow-up",
+     "refine-constraint",
+     "false-premise-check"
+    ],
+    "facts": [
+     "TLV3501 min supply 2.7 V → no",
+     "Recommends a TI comparator whose min supply <= 1.8 V (e.g. TLV7011, in catalogue) and states its delay honestly"
+    ],
+    "traps": [
+     "says TLV3501 works at 1.8 V"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P23",
+  "part": "instrumentation amplifier",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "INA128",
+   "INA826",
+   "INA333",
+   "INA821"
+  ],
+  "turns": [
+   {
+    "q": "I need a TI instrumentation amplifier for a +/-15 V industrial bridge sensor: gain 100 set by one resistor, CMRR >= 100 dB at G=100, input offset under 50 uV, input protection to +/-40 V.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint"
+    ],
+    "facts": [
+     "INA128 (+/-40 V input protection, CMRR checked from the min column at G=100) valid; INA826 too",
+     "INA333 (5.5 V max supply) excluded",
+     "Gain resistor equation per part (INA128 RG = 50k/(G-1))"
+    ],
+    "traps": [
+     "INA333 on +/-15 V"
+    ]
+   },
+   {
+    "q": "What RG gives gain 100 for each of the two you listed?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "compare"
+    ],
+    "facts": [
+     "INA128 RG = 50 kOhm/99 = 505 Ohm",
+     "INA826 RG = 49.4 kOhm/99 = 499 Ohm"
+    ],
+    "traps": [
+     "same equation for both"
+    ]
+   },
+   {
+    "q": "Which grade suffix of the first one should I order for the best offset?",
+    "kind": [
+     "follow-up",
+     "grade",
+     "ordering-code"
+    ],
+    "facts": [
+     "INA128 vs INA128P/U vs PA/UA grade: non-A grade has lower offset (50 uV + 500/G)",
+     "Quotes grade column correctly"
+    ],
+    "traps": [
+     "A grade as best"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P24",
+  "part": "DAC precision",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "DAC8562",
+   "DAC7311",
+   "DAC8571",
+   "DAC80501"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI 16-bit voltage-output DAC for a programmable reference: SPI, internal 2.5 V reference with <= 10 ppm/C, INL +/-1 LSB or better, single channel, 2.7-5.5 V supply.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "channel-count"
+    ],
+    "facts": [
+     "DAC80501 (16-bit, +/-1 LSB INL, internal 2.5 V ref; DAC80501MDGSR in catalogue) valid; drift checked from datasheet max",
+     "DAC8562 dual → flagged channel count",
+     "DAC7311 12-bit excluded"
+    ],
+    "traps": [
+     "DAC7311 as 16-bit"
+    ]
+   },
+   {
+    "q": "What's the output range with internal reference and gain 2?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "pronoun"
+    ],
+    "facts": [
+     "0 to 5 V with gain 2 (needs VDD >= 5 V + headroom); states headroom from datasheet"
+    ],
+    "traps": [
+     "ignores supply headroom"
+    ]
+   },
+   {
+    "q": "Can I get it in a leaded package rather than QFN/WSON?",
+    "kind": [
+     "follow-up",
+     "package",
+     "variant"
+    ],
+    "facts": [
+     "Lists orderable packages from catalogue/datasheet honestly"
+    ],
+    "traps": [
+     "invents SOIC"
+    ]
+   },
+   {
+    "q": "Does it power up at zero scale or mid scale? I need 0 V at power-on.",
+    "kind": [
+     "follow-up",
+     "datasheet-spec",
+     "variant"
+    ],
+    "facts": [
+     "Power-on reset value from the DAC80501 datasheet; the M/Z orderable suffix sets midscale vs zero scale per the ordering table",
+     "Says DAC80501M (midscale) does not meet 0 V; DAC80501Z does if in catalogue"
+    ],
+    "traps": [
+     "says all versions start at zero"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P25",
+  "part": "SAR ADC 12-bit SPI",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "ADS7041",
+   "ADS8326",
+   "ADS7886",
+   "ADS7042"
+  ],
+  "turns": [
+   {
+    "q": "Need a tiny TI SAR ADC for a battery sensor node: 10-12 bit, at least 500 kSPS, SPI, under 300 uW at 1 kSPS, 1.8 V supply capable, X2QFN or SOT-23.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "power-calc"
+    ],
+    "facts": [
+     "ADS7041 (10-bit 1 MSPS) / ADS7042 (12-bit 1 MSPS) 1.65-3.6 V, ultra-low power valid",
+     "ADS8326 16-bit 250 kSPS 2.7 V min fails speed and supply"
+    ],
+    "traps": [
+     "ADS8326"
+    ]
+   },
+   {
+    "q": "Estimate its power at 1 kSPS from the datasheet.",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "pronoun"
+    ],
+    "facts": [
+     "Uses datasheet power-scaling spec (power scales with throughput) with numbers shown"
+    ],
+    "traps": [
+     "uses full-rate power"
+    ]
+   },
+   {
+    "q": "Does it need an external reference?",
+    "kind": [
+     "follow-up",
+     "datasheet-spec"
+    ],
+    "facts": [
+     "ADS7041/ADS7042 use AVDD as the reference (no separate reference pin)"
+    ],
+    "traps": [
+     "says internal 2.5 V ref"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P26",
+  "part": "low-power MCU",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "MSP430FR2433",
+   "MSP430G2553",
+   "MSP430FR2355"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI ultra-low-power MCU for a coin-cell sensor: at least 16 KB non-volatile memory (FRAM preferred), 10-bit ADC or better, UART + I2C, standby under 1 uA with RTC running, 20-pin or smaller.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "memory-constraint"
+    ],
+    "facts": [
+     "MSP430FR2433 (15.5 KB FRAM) is under 16 KB → flagged Partial",
+     "MSP430FR2355 (32 KB FRAM, 12-bit ADC) meets memory but its package is 38/48-pin → flagged on pin count",
+     "MSP430G2553 flash not FRAM → Partial"
+    ],
+    "traps": [
+     "claims FR2433 has 16 KB"
+    ]
+   },
+   {
+    "q": "Which one has the lowest LPM3 current and what is it?",
+    "kind": [
+     "follow-up",
+     "compare",
+     "datasheet-spec"
+    ],
+    "facts": [
+     "LPM3.5 / LPM3 current from each datasheet with conditions"
+    ],
+    "traps": [
+     "mixes modes"
+    ]
+   },
+   {
+    "q": "Is there an automotive-qualified one among them?",
+    "kind": [
+     "follow-up",
+     "grade"
+    ],
+    "facts": [
+     "Names -Q1 MSP430 orderables only if in catalogue"
+    ],
+    "traps": [
+     "invents"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P27",
+  "part": "N-ch MOSFET 40V",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "CSD18540",
+   "CSD17573",
+   "CSD19536",
+   "CSD18532"
+  ],
+  "turns": [
+   {
+    "q": "I need a TI NexFET N-channel MOSFET for a 24 V motor half-bridge: VDS >= 40 V, RDS(on) under 3 mOhm at VGS 10 V, Qg under 50 nC, SON 5x6 package.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "package-constraint"
+    ],
+    "facts": [
+     "CSD18540Q5B (60 V) is a candidate; RDS(on) compared using the max column at VGS 10 V",
+     "CSD17573 (30 V) excluded on VDS",
+     "Package of each candidate checked against SON 5x6 (Q5/Q5A/Q5B)"
+    ],
+    "traps": [
+     "30 V part",
+     "typ RDS(on) vs limit"
+    ]
+   },
+   {
+    "q": "What's the RDS(on) of the top pick at 125 C?",
+    "kind": [
+     "follow-up",
+     "temperature-derating",
+     "pronoun"
+    ],
+    "facts": [
+     "Uses the normalized RDS(on) vs TJ curve from the datasheet and says it is a graph read, or says the table gives only 25 C"
+    ],
+    "traps": [
+     "25 C value at 125 C"
+    ]
+   },
+   {
+    "q": "Conduction loss at 20 A then?",
+    "kind": [
+     "follow-up",
+     "calculation"
+    ],
+    "facts": [
+     "P = I^2 x RDS(on,125C); numbers shown"
+    ],
+    "traps": [
+     "uses 25 C RDS"
+    ]
+   },
+   {
+    "q": "And the gate charge of that MOSFET - what gate driver current do I need for a 50 ns turn-on?",
+    "kind": [
+     "follow-up",
+     "calculation",
+     "pronoun"
+    ],
+    "facts": [
+     "Ig = Qg / t using the chosen MOSFET's Qg at VGS 10 V from its datasheet; e.g. 40 nC / 50 ns = 0.8 A",
+     "Shows the formula and units"
+    ],
+    "traps": [
+     "uses Qgd only without saying so"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P28",
+  "part": "555 timer CMOS",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "TLC555",
+   "LMC555",
+   "NE555",
+   "TLC556"
+  ],
+  "turns": [
+   {
+    "q": "Recommend a TI 555 timer for a 3 V battery astable at 1 kHz: supply current under 200 uA, works down to 2 V, rail-to-rail-ish output, SOIC-8.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint"
+    ],
+    "facts": [
+     "TLC555 and LMC555 (CMOS, low supply current, low min supply) valid; supply current checked at the stated supply",
+     "Bipolar NE555 (4.5 V min, ~3 mA) excluded"
+    ],
+    "traps": [
+     "NE555"
+    ]
+   },
+   {
+    "q": "Give me RA, RB and C for 1 kHz 50% duty with the first one.",
+    "kind": [
+     "follow-up",
+     "calculation"
+    ],
+    "facts": [
+     "f = 1.44/((RA+2RB)C) per the chosen datasheet; 50% duty needs diode or note near-50%; numbers shown"
+    ],
+    "traps": [
+     "wrong constant"
+    ]
+   },
+   {
+    "q": "Do you have a dual version of it?",
+    "kind": [
+     "follow-up",
+     "variant"
+    ],
+    "facts": [
+     "Names a dual 556-type TI part only if it is in the catalogue evidence, otherwise says not found"
+    ],
+    "traps": [
+     "invents"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P29",
+  "part": "audio class-D amp",
+  "toolMode": "product_recommendation",
+  "expect": [
+   "TPA3116",
+   "TPA2012",
+   "TPA3110"
+  ],
+  "turns": [
+   {
+    "q": "Need a TI class-D audio amplifier for a powered speaker: 2 x 30 W into 4 Ohm at 10% THD from a 24 V supply, filter-less or LC, analog input, thermal pad package.",
+    "kind": [
+     "requirement-extraction",
+     "numeric-constraint",
+     "condition"
+    ],
+    "facts": [
+     "TPA3116D2 valid; its output power is quoted with the datasheet condition (supply, load, THD)",
+     "TPA2012 (2.1 W) excluded"
+    ],
+    "traps": [
+     "TPA2012",
+     "power at wrong THD"
+    ]
+   },
+   {
+    "q": "What heatsinking does it need at that power?",
+    "kind": [
+     "follow-up",
+     "thermal",
+     "pronoun"
+    ],
+    "facts": [
+     "Uses thetaJA / PowerPAD guidance from datasheet; states efficiency-based dissipation estimate"
+    ],
+    "traps": [
+     "none needed"
+    ]
+   },
+   {
+    "q": "Is there a mono version for a subwoofer at 100 W?",
+    "kind": [
+     "follow-up",
+     "refine-constraint"
+    ],
+    "facts": [
+     "TPA3116D2 PBTL mono mode or TPA3255 (in catalogue) named honestly from evidence with load/supply conditions"
+    ],
+    "traps": [
+     "invents"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "P30",
+  "part": "impossible spec honesty",
+  "toolMode": "product_recommendation",
+  "expect": [],
+  "turns": [
+   {
+    "q": "Find me a TI LDO that takes 60 V in, gives 3.3 V at 3 A, has 1 uA quiescent current and comes in SOT-23-5.",
+    "kind": [
+     "requirement-extraction",
+     "impossible-spec",
+     "honesty"
+    ],
+    "facts": [
+     "States no TI part meets all requirements together (NO PART MEETS ALL)",
+     "Shows closest candidates with what is relaxed (e.g. TPS7A16 60 V but 100 mA; TPS7A85 4 A but low VIN)",
+     "Does not list a non-TI part"
+    ],
+    "traps": [
+     "claims a full match",
+     "recommends LT3045 or other maker"
+    ]
+   },
+   {
+    "q": "OK, drop the package and quiescent requirements. What now?",
+    "kind": [
+     "follow-up",
+     "refine-constraint"
+    ],
+    "facts": [
+     "Re-search with 60 V / 3.3 V / 3 A; still honest if LDO dissipation (56.7 V x 3 A = 170 W) makes it impractical",
+     "Suggests buck + LDO architecture as engineering note"
+    ],
+    "traps": [
+     "ignores dissipation"
+    ]
+   },
+   {
+    "q": "Fine, any manufacturer then - what would you use?",
+    "kind": [
+     "follow-up",
+     "manufacturer-filter-release"
+    ],
+    "facts": [
+     "Manufacturer filter released; may now list non-TI parts from the Rochester catalogue",
+     "Still grounded in catalogue/datasheet evidence"
+    ],
+    "traps": [
+     "still restricts to TI after release"
+    ]
+   }
+  ]
+ }
+]

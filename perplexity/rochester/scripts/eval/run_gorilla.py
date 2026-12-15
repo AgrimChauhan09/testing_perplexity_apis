@@ -3,7 +3,11 @@
 Run from perplexity/:
   python rochester/scripts/eval/run_gorilla.py --bank rochester/tests/eval/rochesterGorillaREITI100.json \
       --out rochester/tests/eval/results/<run> [--cases R01,G24] [--parallel 3] [--force]
+  A case (or turn) with "toolMode": "product_recommendation" is sent with that tool mode, like the widget's feature pill.
   ONLY_TURNS='{"R01":[2,3]}' HISTORY_FROM=<old run dir> python … --cases R01 --force   # rerun some turns, reuse the rest
+  --retrieval-only: first turn of every case with "expect" through resolver + part finder only (no writer); reports
+  whether an expected family is in the shown top 8 (recall@8) → <out>/retrieval.json, with each case's resolver output.
+  --reuse-resolution <dir>: take the resolver output from <dir>/retrieval.json instead of calling the LLM (free rerun).
 
 Per case → <out>/<id>.json: every turn's answer, ms, route, evidence the writer saw (title/page/snippet) and the
 token usage of each LLM call (purpose, input/output tokens, cost).
@@ -64,13 +68,16 @@ class _Spy:
 graph_mod.get_chat_graph = lambda: _Spy(_orig_get())
 
 
-async def ask(messages: list, turn_id: str) -> dict:
+async def ask(messages: list, turn_id: str, tool_mode: str = "") -> dict:
     ctx = new_turn_context({"turnId": turn_id, "userId": "gorilla-eval"}, searchMode="pro")
     set_usage_context(ctx)
     t = time.time()
     text, err, meta = "", "", {}
     try:
-        async for frame in handle_rochester_chat({"client_id": "rochester-electronics", "search_mode": "pro", "messages": messages},
+        body = {"client_id": "rochester-electronics", "search_mode": "pro", "messages": [dict(m) for m in messages]}
+        if tool_mode:  # New Feature menu pill (product_recommendation / cross_reference / market_pricing)
+            body["tool_mode"] = tool_mode
+        async for frame in handle_rochester_chat(body,
                                                  get_client_config("rochester-electronics"), "pro"):
             if not frame.startswith("data: ") or frame[6:].strip() == "[DONE]":
                 continue
@@ -109,12 +116,36 @@ async def run_case(case: dict, out_dir: Path, force: bool, only: dict, hist_dir:
         if only.get(case["id"]) is not None and i not in only[case["id"]] and hist:
             r = hist["turns"][i]
         else:
-            r = await ask(list(msgs), f"{case['id']}-t{i}-{int(time.time())}")
+            r = await ask(list(msgs), f"{case['id']}-t{i}-{int(time.time())}", t.get("toolMode", case.get("toolMode", "")))
             print(f"{case['id']} t{i} {r['ms'] / 1000:.1f}s route={r['route']} {'ERR ' + r['error'] if r['error'] else ''}", flush=True)
         r = {"i": i, "q": t["q"], **r}
         turns.append(r)
         msgs.append({"role": "assistant", "content": r.get("answer") or ""})
     path.write_text(json.dumps({"id": case["id"], "part": case["part"], "turns": turns}, ensure_ascii=False, indent=1), "utf-8")
+
+
+async def retrieval_case(case: dict, saved: dict | None = None) -> dict:
+    """Turn 0 through the resolver and part finder only: the 8 rows the table would show and the first expected-family hit."""
+    from rochester.chat.tools import company_tool_query
+    from rochester.intent.intent_classifier import classify_rochester_turn_with_llm
+    from rochester.lc.llm import call_chat_adapter
+    from rochester.rag.part_finder import part_finder_applies, run_rochester_part_finder
+    cfg = get_client_config("rochester-electronics")
+    q = case["turns"][0]["q"]
+    mode = case["turns"][0].get("toolMode", case.get("toolMode", ""))
+    if mode:
+        q = company_tool_query(mode, q, cfg)
+    t = time.time()
+    intent = saved or await classify_rochester_turn_with_llm(q, [], call_chat_adapter())
+    out = await run_rochester_part_finder(intent, q, cfg, []) if part_finder_applies(intent) else None
+    cands = (out or {}).get("candidates", [])[:8]
+    rows = [c["live"]["mpn"] for c in cands]
+    fams = [str(e).upper() for e in case.get("expect") or []]
+    rank = next((i + 1 for i, m in enumerate(rows) if any(str(m).upper().startswith(f) for f in fams)), 0)
+    res = (intent or {}).get("resolution") or {}
+    return {"id": case["id"], "rows": rows, "hitRank": rank, "expect": case.get("expect"), "ms": int((time.time() - t) * 1000),
+            "verdicts": [(c.get("profile") or {}).get("_verdict") or "" for c in cands], "device": res.get("deviceType"),
+            "groups": res.get("technologyGroups"), "intent": intent}
 
 
 async def main() -> None:
@@ -124,6 +155,8 @@ async def main() -> None:
     ap.add_argument("--cases", default="")
     ap.add_argument("--parallel", type=int, default=3)
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--retrieval-only", action="store_true")
+    ap.add_argument("--reuse-resolution", default="")
     a = ap.parse_args()
     bank = json.loads(Path(a.bank).read_text("utf-8"))
     want = {c.strip() for c in a.cases.split(",") if c.strip()}
@@ -132,6 +165,24 @@ async def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     only = json.loads(os.environ.get("ONLY_TURNS") or "{}")
     sem = asyncio.Semaphore(a.parallel)
+    if a.retrieval_only:
+        prior = {x["id"]: x.get("intent") for x in json.loads((Path(a.reuse_resolution) / "retrieval.json").read_text("utf-8"))["cases"]} \
+            if a.reuse_resolution else {}
+
+        async def ret(c):
+            async with sem:
+                try:
+                    r = await retrieval_case(c, prior.get(c["id"]))
+                except Exception as e:  # noqa: BLE001
+                    r = {"id": c["id"], "rows": [], "hitRank": 0, "error": f"{type(e).__name__}: {e}"}
+                full = sum(1 for v in r.get("verdicts") or [] if v == "full")
+                print(f"{r['id']} hit@{r['hitRank'] or '-'} full={full} {' '.join(r['rows'][:4])} {r.get('error', '')}", flush=True)
+                return r
+        res = await asyncio.gather(*(ret(c) for c in cases if c.get("expect")))
+        hits = sum(1 for r in res if r["hitRank"])
+        print(f"recall@8 {hits}/{len(res)} = {hits / max(1, len(res)):.0%}")
+        (out / "retrieval.json").write_text(json.dumps({"recallAt8": hits / max(1, len(res)), "cases": res}, ensure_ascii=False, indent=1), "utf-8")
+        return
 
     async def one(c):
         async with sem:

@@ -35,7 +35,7 @@ from ..shared.conversation_context import (is_part_identity_confirmation_follow_
 from ..shared.conversation_entities import (is_compare_closest_matches_query, is_memory_clarify_only_answer, pending_commerce_quantity_awaiting_mpn,
                                             resolve_ordinal_product_index)
 from ..shared.conversation_entity_resolve import resolve_active_part_for_follow_up
-from ..shared.part_numbers import extract_part_candidates, extract_requested_catalog_part, sanitize_display_mpn
+from ..shared.part_numbers import extract_part_candidates, extract_requested_catalog_part, normalize_part_key, sanitize_display_mpn
 from ..util.jsre import search, test
 
 log = logging.getLogger("rochester.pro_turn")
@@ -123,20 +123,40 @@ def memory_answer_cannot_cover_question(user_query: str = "") -> bool:
     return test(r"\b(?:and|also)\s+(?:what|which|how|the|its|does|is|are|can)\b", q, "i") and len(q) > 60
 
 
+PLURAL_REF_RE = r"\b(?:those|these|them|they|both|each|all\s+of|which\s+(?:of|one)|compare|side\s+by\s+side|any\s+of|among)\b"
+SINGULAR_REF_RE = r"\b(?:it|its|this\s+(?:one|part|device|chip)|that\s+(?:one|part|device|chip))\b"
+
+
 def resolve_memory_first(user_query: str, messages: list, topic_hint: str = "", delegate_to_orchestrator: bool = False) -> dict:
     """Product-memory pass before retrieval: the active part for the turn and, when the thread already holds the
     answer (facet, list filter, comparison, quantity from a quoted price), the memory answer itself."""
     pending_qty = pending_commerce_quantity_awaiting_mpn(messages, user_query)
     memory = build_rochester_product_memory(messages if pending_qty else slice_messages_for_active_topic_window(messages))
     new_topic = is_standalone_topic_anchor(user_query, messages)
+    last_answer = next((str(m.get("content") or "") for m in reversed(messages) if (m or {}).get("role") == "assistant"), "")
+    explicit_part = (extract_part_candidates(user_query, max=1) or [""])[0]
+    back_ref = resolve_ordinal_product_index(user_query) >= 0 or test(SINGULAR_REF_RE, user_query, "i")
+    if new_topic and not explicit_part and back_ref and "|" in last_answer:
+        new_topic = False  # "for the top pick, what inductor…" / "…for it with a 20 nC MOSFET" points back at the list just shown
     topic = topic_hint
     if new_topic:
         topic = (extract_part_candidates(user_query, max=1) or [""])[0]
-    else:
+    ordinal_part = ""
+    if not new_topic:
         idx = resolve_ordinal_product_index(user_query)
         order = memory.get("assistantProductOrder") or []
         if 0 <= idx < len(order) and order[idx]:
-            topic = order[idx]
+            topic = ordinal_part = order[idx]
+        elif (len(order) >= 2 and not explicit_part and not test(PLURAL_REF_RE, user_query, "i")
+              and (back_ref or not test(r"\b(?:rochester|policy|warranty|returns?|shipping|certificat\w*|lead\s+time)\b", user_query, "i"))):
+            # "set the current limit on it" / "what's the max propagation delay?" right after a list of parts: the answer's first choice
+            # (else the first row), not a part named in the search sources.
+            last = last_answer
+            pick = search(r"(?:first\s+choice|best\s+(?:fit|choice|option)(?:\s+is)?|recommend(?:ed)?)\W{0,12}([A-Z0-9][A-Z0-9\-/.,+#]{3,})", last, "i")
+            keyed = {normalize_part_key(p): p for p in order}
+            chosen = keyed.get(normalize_part_key(pick.group(1))) if pick else None
+            if "|" in last:
+                topic = ordinal_part = chosen or order[0]
     requested = "" if is_rochester_prior_answer_recall_turn(user_query) else extract_requested_catalog_part(user_query)
     active = requested or topic
     commerce_fu = (is_procurement_quantity_follow_up(user_query) or is_stock_or_price_follow_up(user_query) or is_commerce_pricing_table_follow_up(user_query)
@@ -144,9 +164,9 @@ def resolve_memory_first(user_query: str, messages: list, topic_hint: str = "", 
     if not new_topic:
         authoritative = resolve_authoritative_listed_mpn_from_thread(messages, user_query)
         topic_part = resolve_active_topic_part(messages, user_query)
-        if commerce_fu and topic_part and not requested:
+        if commerce_fu and topic_part and not requested and not ordinal_part:
             active = topic = sanitize_display_mpn(topic_part) or topic_part
-        elif authoritative and not requested:
+        elif authoritative and not requested and not ordinal_part:  # "the first part" already names its row of the list
             active = topic = authoritative
         elif not active:
             active = resolve_active_part_for_follow_up(messages, user_query) or topic
@@ -253,7 +273,8 @@ async def rochester_deterministic_answer(user_query: str, messages: list, result
         ans = build_rochester_part_availability_answer(results, user_part or extract_requested_catalog_part(q), q, messages)
         if ans:
             return ans, results
-    if (not part_finder_turn and commerce_supplement and not policy_route
+    comparison_ask = test(r"\b(?:better|worse)\s+(?:pick|choice|option|part|fit|than)\b|\bcompare[sd]?\b|\bvs\.?\b|\bversus\b|\binstead of\b", q, "i")
+    if (not part_finder_turn and commerce_supplement and not policy_route and not (comparison_ask and topic_hint)
             and not (datasheet_rag_mode and not is_rochester_availability_or_price_ask(q) and has_official_datasheet_evidence(results))):
         req = extract_requested_catalog_part(q) or (extract_part_candidates(q, max=1) or [""])[0] or topic_hint
         em = resolve_evidence_part_match(results, req)

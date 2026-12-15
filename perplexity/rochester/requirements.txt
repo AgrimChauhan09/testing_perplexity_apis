@@ -7,3 +7,7 @@ onnxruntime>=1.20
 tokenizers>=0.20
 pymongo>=4.8
 regex>=2024.0
+openai>=1.40
+langchain-core>=0.3
+langchain-openai>=0.2
+langgraph>=0.2

@@ -8,8 +8,8 @@ def is_rochester_compliance_policy_query(query: str = "") -> bool:
     q = str(query or "").strip()
     if not q:
         return False
-    if test(r"\baec[- ]?q100\b", q, "i"):
-        return True
+    if test(r"\baec[- ]?q100\b", q, "i") and test(r"\b(?:all|every|your|rochester|catalog(?:ue)?|products|do you (?:sell|carry|stock|offer))\b", q, "i"):
+        return True  # a catalogue-wide question; "AEC-Q100 if possible" inside a product request is a requirement, not policy
     if test(r"\bautomotive[- ]?grade\b", q, "i") and test(r"\b(qualified|qualification|all products?)\b", q, "i"):
         return True
     if test(r"\bare all\b", q, "i") and test(r"\brochester\b", q, "i") and test(r"\b(qualified|automotive|aec|rohs)\b", q, "i"):

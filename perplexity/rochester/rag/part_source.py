@@ -18,7 +18,7 @@ import os
 from typing import Any
 
 from ..env import DATA_DIR
-from ..util.jsre import replace
+from ..util.jsre import replace, search
 
 log = logging.getLogger("rochester.part_source")
 META_FILE = DATA_DIR / "rochester_part_meta.json.gz"
@@ -219,6 +219,19 @@ def _rx(pattern: str) -> dict:
     return {"$regex": pattern, "$options": flags} if flags else {"$regex": pattern}
 
 
+def package_filter(q: dict) -> list:
+    """The package the user asked for, on the catalogue's package field (exact for every part): q['packageRegex'] (family)
+    and q['packagePins']. A part with no package recorded stays, to be shown as not verified."""
+    if not q.get("packageRegex"):
+        return []
+    empty = {"package": {"$in": [None, ""]}}
+    out = [{"$or": [{"package": {"$regex": q["packageRegex"], "$options": "i"}}, empty]}]
+    if q.get("packagePins"):
+        n = int(q["packagePins"])
+        out.append({"$or": [{"pins": n}, {"pins": str(n)}, {"package": {"$regex": rf"(?<!\d){n}(?!\d)"}}, empty]})
+    return out
+
+
 async def _mongo_requirement_pool(q: dict) -> list:
     from ..catalog.part_index import is_identifier_term, manufacturer_codes_for_name
     col = await parts_collection()
@@ -234,12 +247,14 @@ async def _mongo_requirement_pool(q: dict) -> list:
 
     terms = [t for t in q.get("mustTerms") or [] if t]
     id_res = [r for r in (_phrase_regex(replace(str(t), r"x+$", "", "i")) for t in terms if is_identifier_term(t)) if r]
-    must = [{"$or": fields_or(r)} for r in (_phrase_regex(t) for t in terms if not is_identifier_term(t)) if r]
-    if id_res:
-        must.append({"$or": [f for r in id_res for f in fields_or(r)]})
+    words = [{"$or": fields_or(r)} for r in (_phrase_regex(t) for t in terms if not is_identifier_term(t)) if r]
+    must = [{"$or": [f for r in id_res for f in fields_or(r)]}] if id_res else []  # a part-number stem the user typed is hard
+    if words:  # catalogue words decide only for parts without a datasheet; a part with one is checked against its datasheet
+        must.append({"$or": [{"hasDocs": True}, {"$and": words}]})
+    must += package_filter(q)
     if must:
         base["$and"] = must
-    sort = [("inStock", -1), ("onHandSnapshot", -1)]
+    sort = [("hasDocs", -1), ("inStock", -1), ("onHandSnapshot", -1)]  # datasheet-backed parts first; stock only breaks ties
     lim = _pool_limit()
     jobs = []
     if q.get("groups"):
@@ -249,12 +264,27 @@ async def _mongo_requirement_pool(q: dict) -> list:
     for d in [d for d in q.get("deviceTerms") or [] if d][:3]:
         phrase = str(d).replace(chr(34), "")
         jobs.append(col.find({**base, "$text": {"$search": f'"{phrase}"'}}, projection=PROJECTION).sort(sort).limit(lim).to_list())
+    if q.get("queryText"):
+        # The user's own words (OR-search ranked by text score): finds the right family when the resolver's device type / group missed it.
+        jobs.append(col.find({**base, "$text": {"$search": str(q["queryText"])[:300]}}, projection={**PROJECTION, "score": {"$meta": "textScore"}})
+                    .sort([("score", {"$meta": "textScore"})]).limit(150).to_list())
+    n_plain = len(jobs)
+    for iface in [t for t in q.get("interfaceTerms") or [] if t][:2]:
+        # An interface the user requires ("I2C"): the phrase must be in the description, ranked by the user's other words - finds
+        # parts filed under an unexpected catalogue group (an I2C current monitor under Supervisors).
+        jobs.append(col.find({**{k: v for k, v in base.items() if k != "hasDocs"}, "$text": {"$search": f'"{iface}" {str(q.get("queryText") or "")[:250]}'}},
+                             projection={**PROJECTION, "score": {"$meta": "textScore"}}).sort([("score", {"$meta": "textScore"})]).limit(100).to_list())
+    from ..catalog.part_index import text_tokens
+    words = set(str(q.get("queryText") or "").split())
     seen, out = set(), []
-    for lst in await asyncio.gather(*jobs):
+    for i, lst in enumerate(await asyncio.gather(*jobs)):
+        text_job = bool(words) and i == n_plain - 1 and q.get("queryText")
         for d in lst:
+            if text_job and not words & set(text_tokens(f"{d.get('description') or ''} {d.get('group') or ''}")):
+                continue  # a text-score hit must share one of the user's distinctive words in its own description
             if d["_id"] not in seen:
                 seen.add(d["_id"])
-                out.append(from_mongo(d))
+                out.append({**from_mongo(d), **({"_ifaceHit": True} if i >= n_plain else {})})  # kept through ranking below
     return out
 
 
@@ -420,7 +450,8 @@ async def _query_doc_relevance(q: dict, pool: list):
     t0 = time.monotonic()
     try:
         gated = find_parts_by_requirement({**q, "profiles": pool, "limit": 100_000, "perFamily": 1_000, "docRelevance": None})
-        docs = list(dict.fromkeys(d for p in gated for d in p.get("documentIds") or []))
+        # only the best catalogue matches' datasheets are ranked (ranking orders the pool; unranked parts stay in it and are verified)
+        docs = list(dict.fromkeys(d for p in gated for d in p.get("documentIds") or []))[:int(os.environ.get("ROCHESTER_RELEVANCE_DOCS", "40"))]
         if not docs:
             return None
         from ..rag_lib.search_milvus import rank_documents_by_query_milvus
@@ -437,12 +468,81 @@ async def _requirement_candidates_once(q: dict, client_config) -> PartList:
     if part_source_mode() == "file":
         out = PartList(find_parts_by_requirement(q))
         return out
+    discovery = asyncio.ensure_future(_safe_discovery(q))  # datasheet discovery runs while the catalogue pool is built
     pool = await _with_fallback("requirement pool", lambda: _mongo_requirement_pool(q), lambda: _live_requirement_pool(q, client_config))
     doc_rel = q.get("docRelevance") or await _query_doc_relevance(q, pool)
     out = PartList(find_parts_by_requirement({**q, "profiles": pool, "docRelevance": doc_rel}))
-    out._pool = len(pool)
+    have = {part_key(p.get("mpn")) for p in out}
+    from ..catalog.part_index import text_tokens
+    words = set(str(q.get("queryAll") or "").split())
+    hits = sorted((p for p in pool if p.get("_ifaceHit") and part_key(p.get("mpn")) not in have),
+                  key=lambda p: -len(words & set(text_tokens(f"{p.get('description') or ''} {p.get('group') or ''}"))))
+    out.extend(hits[:12])  # required-interface hits closest to the whole request survive the rank cut
+    have = {part_key(p.get("mpn")) for p in out}
+    found = [p for p in await discovery if part_key(p.get("mpn")) not in have]
+    out.extend(found)  # datasheets whose own opening pages match the request: discovery beyond the catalogue description
+    out._pool = len(pool) + len(found)
     out._docRelevance = doc_rel
     return out
+
+
+_doc_products: dict[str, list[str]] | None = None
+
+
+def _products_by_document() -> dict[str, list[str]]:
+    """documentId → catalogue productIds (reverse of the meta docs map written by scripts/mark_milvus_docs.py)."""
+    global _doc_products
+    if _doc_products is None:
+        rev: dict[str, list[str]] = {}
+        for pid, docs in (load_part_meta().get("docs") or {}).items():
+            for d in docs or []:
+                rev.setdefault(d, []).append(pid)
+        _doc_products = rev
+    return _doc_products
+
+
+async def discovered_parts(q: dict, max_docs: int = 40, per_doc: int = 3) -> list:
+    """Parts whose datasheet's opening pages match the request (Milvus hybrid search over title / features / description /
+    applications, manufacturer filter): found even when the catalogue's one-line description never states the requirement.
+    Datasheet order is kept; a few orderables per datasheet, in-stock first. Marked _docHit (rank)."""
+    from ..catalog.part_index import manufacturer_codes_for_name
+    from ..rag_lib.search_milvus import discover_documents_milvus
+    query = str(q.get("discoveryQuery") or "").strip()
+    if not query or part_source_mode() != "mongo":
+        return []
+    codes = manufacturer_codes_for_name(q["manufacturer"]) if q.get("manufacturer") else []
+    docs = await discover_documents_milvus(query, codes, target="rochester", limit=max_docs)
+    rev = _products_by_document()
+    pids = list(dict.fromkeys(pid for d in docs for pid in rev.get(d, [])))
+    if not pids:
+        return []
+    col = await parts_collection()
+    flt: dict = {"_id": {"$in": pids[:2000]}}
+    if codes:
+        flt["manufacturer"] = {"$regex": f"(?:^|;)(?:{'|'.join(codes)})(?:;|$)"}
+    if package_filter(q):
+        flt["$and"] = package_filter(q)
+    rows = [from_mongo(d) for d in await col.find(flt, projection=PROJECTION).to_list(length=None)]
+    exclude = {part_key(k) for k in q.get("excludeKeys") or []}
+    rows = [p for p in rows if part_key(p.get("mpn")) not in exclude]
+    rank = {d: i for i, d in enumerate(docs)}
+    best = lambda p: min((rank[d] for d in p.get("documentIds") or [] if d in rank), default=len(rank))  # noqa: E731
+    rows.sort(key=lambda p: (best(p), -(1 if str(p.get("onHandSnapshot") or "0") not in ("0", "") else 0)))
+    out, per = [], {}
+    for p in rows:
+        b = best(p)
+        if per.get(b, 0) < per_doc:
+            per[b] = per.get(b, 0) + 1
+            out.append({**p, "_docHit": b + 1})
+    return out
+
+
+async def _safe_discovery(q: dict) -> list:
+    try:
+        return await discovered_parts(q)
+    except Exception as err:  # noqa: BLE001
+        log.warning("[part source] datasheet discovery skipped: %s", err)
+        return []
 
 
 def _min_strict() -> int:
@@ -497,3 +597,22 @@ async def replacement_candidates(part: str = "", opts: dict | None = None, *, cl
     out = find_replacement_candidates(part, **{**kw, "original_profile": orig}, profiles=pool)
     log.info("[part source] %s replacement pool %s → %s (%s ms)", part_source_mode(), len(pool), len(out["candidates"]), int((time.monotonic() - t0) * 1000))
     return out
+
+
+async def keep_manufacturer_hits(hits: list, manufacturer: str = "") -> list:
+    """Unscoped datasheet hits (no part named) restricted to the manufacturer the user required (a TI-only request must not
+    answer from an Infineon datasheet). The hit's part is looked up in the part index; unchanged when none matches."""
+    from ..catalog.part_index import manufacturer_codes_for_name
+    codes = manufacturer_codes_for_name(manufacturer) if manufacturer else []
+    mpns = list(dict.fromkeys(str(h.get("product") or "") for h in hits or [] if h.get("product")))
+    if not codes or not mpns:
+        return hits
+    try:
+        col = await parts_collection()
+        docs = await col.find({"mpn": {"$in": mpns}}, projection={"mpn": 1, "manufacturer": 1}).to_list()
+    except Exception:  # noqa: BLE001
+        return hits
+    code_re = rf"(?:^|;)(?:{'|'.join(codes)})(?:;|$)"
+    ok = {part_key(d.get("mpn")) for d in docs if search(code_re, str(d.get("manufacturer") or ""))}
+    kept = [h for h in hits if part_key(h.get("product")) in ok]
+    return kept or hits

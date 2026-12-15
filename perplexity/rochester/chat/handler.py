@@ -134,7 +134,8 @@ async def handle_rochester_chat(request_payload: dict, client_config: dict, user
     rp = dict(request_payload or {})
     if rp.get("tool_mode") in TOOL_MODES and isinstance(rp.get("messages"), list):
         last = next((m for m in reversed(rp["messages"]) if (m or {}).get("role") == "user"), None)
-        if last:
+        follow_up = rp["tool_mode"] == "product_recommendation" and any((m or {}).get("role") == "assistant" for m in rp["messages"])
+        if last and not follow_up:  # a follow-up ("what's the dropout of the first one?") is asked as written, not as a new "Find …" search
             last["content"] = company_tool_query(rp["tool_mode"], last.get("content"), client_config)
             if rp["tool_mode"] != "product_recommendation":
                 rp["messages"] = [last]

@@ -500,12 +500,13 @@ def _in_list(ids) -> str:
     return ", ".join(expr_string(x) for x in ids)
 
 
-async def load_document_rows_milvus(document_ids: list, *, collection=None, target=None) -> list[dict]:
+async def load_document_rows_milvus(document_ids: list, *, collection=None, target=None, where: str = "") -> list[dict]:
+    """Every chunk of the documents, or only those matching an extra filter expression (where)."""
     ids = uniq(x for x in document_ids if x)
     if not ids:
         return []
     cfg, client, _ = _deps(target)
-    rows = await _query_all(client, _target_collections(collection, cfg), f"document_id in [{_in_list(ids)}]",
+    rows = await _query_all(client, _target_collections(collection, cfg), f"document_id in [{_in_list(ids)}]" + (f" and ({where})" if where else ""),
                             OUTPUT_FIELDS, 16384)
     return [milvus_row_to_chunk_row(r) for r in rows]
 
@@ -697,6 +698,45 @@ async def rank_documents_by_query_milvus(query: str = "", document_ids: list | N
                     "text": replace(str(r.get("text") or ""), r"\s+", " ", "g").strip()[:160],
                     "page": r.get("page")}
     return out
+
+
+async def _hybrid_rrf(query: str, filters: list[str], *, collection=None, target=None, per_search: int = 200,
+                      fields=("document_id", "chunk_id", "page")) -> list[dict]:
+    """Dense + BM25 search of one query under each filter; rows fused by reciprocal rank (best first, one per chunk)."""
+    cfg, client, embedder = _deps(target)
+    dense = await embedder.embed_query(query)
+
+    async def one(c, kind, data, flt):
+        try:
+            return await client.search({"collectionName": c, "data": [data], "annsField": kind, "limit": per_search,
+                                        "filter": flt, "outputFields": list(fields)})
+        except Exception as err:  # noqa: BLE001
+            log.warning("[milvus] hybrid search (%s) on %s failed: %s", kind, c, err)
+            return []
+
+    runs = [one(c, kind, data, f) for f in filters for c in _target_collections(collection, cfg) for kind, data in (("dense", dense), ("sparse", query))]
+    fused: dict[str, float] = {}
+    rows: dict[str, dict] = {}
+    for lst in await asyncio.gather(*runs):
+        for i, r in enumerate(sorted(lst, key=lambda x: -num_or(x.get("distance"), 0))):
+            k = r.get("chunk_id") or f"{r.get('document_id')}:{i}"
+            fused[k] = fused.get(k, 0) + 1 / (60 + i + 1)
+            rows.setdefault(k, r)
+    return [{**rows[k], "rrf": s} for k, s in sorted(fused.items(), key=lambda kv: -kv[1])]
+
+
+async def discover_documents_milvus(query: str = "", manufacturers: list | None = None, *, collection=None, target=None,
+                                    max_page: int = 2, limit: int = 60) -> list[str]:
+    """Datasheets whose opening pages (title, features, description, applications) match a free-text requirement:
+    candidate discovery that does not depend on the catalogue's one-line description. Best first."""
+    if not str(query or "").strip():
+        return []
+    flt = f"page <= {int(max_page)} and content_type not in [{_in_list(NON_EVIDENCE_CONTENT_TYPES)}]"
+    mfrs = uniq(str(m) for m in (manufacturers or []) if m)
+    if mfrs:
+        flt += f" and manufacturer in [{_in_list(mfrs)}]"
+    rows = await _hybrid_rrf(query, [flt], collection=collection, target=target, per_search=max(200, limit * 4))
+    return uniq(r.get("document_id") for r in rows if r.get("document_id"))[:limit]
 
 
 async def find_documents_with_text_milvus(phrases: list, *, collection=None, target=None,

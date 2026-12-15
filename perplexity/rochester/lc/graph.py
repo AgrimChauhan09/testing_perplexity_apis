@@ -40,7 +40,7 @@ from ..answer.deterministic_answers import is_bare_part_number_turn, is_part_ide
 from ..shared.conversation_context import is_part_identity_confirmation_follow_up, is_typo_clarification_follow_up
 from ..chat.pro_turn import (CONVERSATION_RECALL_RE, answer_from_conversation, needs_rochester_part_number, resolve_memory_first,
                              rochester_deterministic_answer)
-from ..util.jsre import test as _re_test
+from ..util.jsre import search as _re_search, test as _re_test
 from ..commerce.commerce_intent import product_list_count_from_query
 from ..answer.deterministic_answers import is_rochester_datasheet_turn, rochester_user_requested_official_sources
 from ..answer.min_typ_max_repair import find_min_typ_max_contradictions, repair_min_typ_max_labels
@@ -66,8 +66,9 @@ from ..intent.query_interpretation import (COMMERCE_LIVE, DATASHEET_RAG, PARAMET
                                            interpret_rochester_query_route)
 from ..prompts.rochester_prompt import is_rochester_parametric_engineering_query
 from ..rag.parametric_rag import search_parametric_datasheet_rag
-from ..rag.part_finder import (is_shown_parts_follow_up, part_finder_applies, replace_first_markdown_table, run_rochester_part_finder,
-                               run_shown_parts_follow_up)
+from ..rag.part_finder import (NEW_SEARCH_CUE_RE, is_shown_parts_follow_up, part_finder_applies, replace_first_markdown_table, replace_recommendation_section,
+                               run_rochester_part_finder, run_shown_parts_follow_up, soften_full_match_claims)
+from ..shared.conversation_entities import resolve_ordinal_product_index
 from ..shared.parametric_presentation import build_parametric_turn_addendum, try_build_deterministic_parametric_answer
 from ..rag.datasheet_rag import rag_hits_to_search_results
 from ..rag.document_scoped import with_part_document_evidence
@@ -167,6 +168,16 @@ async def classify(state: ChatState) -> ChatState:
     if state.get("tier") == "standard" and node in ("retrieve_datasheet", "retrieve_parametric", "retrieve_policy"):
         # Standard = Serper + LLM: no datasheet RAG and no part finder (Node enterRochesterWebOnlyTier).
         return {"intent": intent, "route": "retrieve_web", "part": part, "query_route": query_route, "memory": mem["memory"]}
+    if (not shown and msgs and resolve_ordinal_product_index(q) >= 0 and state.get("part")
+            and not _re_test(NEW_SEARCH_CUE_RE, q, "i") and node in ("retrieve_datasheet", "generate")):
+        # "the first part" / "the second one" / "top pick": one part of the previous list (memory-first already resolved it) - its datasheet, not a new search.
+        return {"intent": intent, "route": "retrieve_datasheet", "part": state["part"], "query_route": query_route, "memory": mem["memory"]}
+    task = str(((intent or {}).get("resolution") or {}).get("task") or "none")
+    if (not shown and msgs and state.get("part") and task == "none" and not _re_test(NEW_SEARCH_CUE_RE, q, "i")
+            and node in ("retrieve_datasheet", "generate", "retrieve_parametric")):
+        # A follow-up about the part being discussed ("cold-junction compensation with that one?", "output range at gain 2?")
+        # is answered from that part's datasheet; the finder re-runs only when the resolver asks for parts again.
+        return {"intent": intent, "route": node, "part": state["part"], "query_route": query_route, "memory": mem["memory"]}
     if shown or part_finder_applies(intent):
         return {"intent": intent, "route": "find_parts", "fallback_route": node, "part": part, "query_route": query_route, "memory": mem["memory"]}
     return {"intent": intent, "route": node, "part": part, "query_route": query_route, "memory": mem["memory"]}
@@ -186,7 +197,8 @@ async def find_parts(state: ChatState) -> ChatState:
         out = None
     if not out:
         return {"route": state.get("fallback_route") or "retrieve_datasheet"}
-    ctx = {"addendum": out["addendum"], "mode": out["mode"], "requirements": out["requirements"], "table": out.get("table") or ""}
+    ctx = {"addendum": out["addendum"], "mode": out["mode"], "requirements": out["requirements"], "table": out.get("table") or "",
+           "recommendation": out.get("recommendation") or ""}
     return {"route": "part_finder", "search_results": out["rows"], "part_finder_context": ctx, "evidence_kind": "part_finder", "topic_hint": ""}
 
 
@@ -252,6 +264,18 @@ async def retrieve_datasheet(state: ChatState) -> ChatState:
         if rows:
             return {"search_results": rows, "evidence_kind": "catalog", "topic_hint": "", "route": "retrieve_datasheet"}
     rag = await search_datasheet_rag_milvus(rag_query, top_k, opts)
+    required_mfr = str(((state.get("intent") or {}).get("resolution") or {}).get("manufacturer") or "")
+    if not required_mfr and not _re_test(r"\b(?:any|other|different|another)\s+(?:manufacturer|vendor|brand|maker)s?\b", q, "i"):
+        # The resolver does not carry the maker into a follow-up such as "driver dissipation with those MOSFETs?": the user's own
+        # earlier words in this thread still set it ("Recommend a TI dual low-side gate driver").
+        for m in reversed([str(x.get("content") or "") for x in (state.get("messages") or []) if (x or {}).get("role") == "user"]):
+            hit = _re_search(r"\b(?:TI|Texas Instruments|Analog Devices|ADI|Infineon|NXP|STMicro\w*|Microchip|onsemi|ON Semi\w*|Renesas|Maxim|Vishay|Nexperia|ROHM|Toshiba)\b", m)
+            if hit:
+                required_mfr = "Texas Instruments" if hit.group(0) == "TI" else hit.group(0)
+                break
+    if not named and required_mfr and rag.get("results"):
+        from ..rag.part_source import keep_manufacturer_hits
+        rag = {**rag, "results": await keep_manufacturer_hits(rag["results"], required_mfr)}
     # Named part: if the hits miss what was asked, search inside that part's own datasheet too.
     rag = await with_part_document_evidence(rag, rag_query, top_k, opts)
     results = rag_hits_to_search_results(rag.get("results") or [])
@@ -548,6 +572,8 @@ async def finalize(state: ChatState) -> ChatState:
         near_miss = is_near_miss_part_evidence_turn(results, requested)
     if pf and pf.get("table") and text.strip():
         text = replace_first_markdown_table(text, pf["table"])
+        text = soften_full_match_claims(text, pf["table"])
+        text = replace_recommendation_section(text, pf.get("recommendation") or "")
     text = finalize_grounded_search_answer(text, results, query=q, topic_hint="" if (policy_turn or pf) else topic, company_name="Rochester Electronics",
                                            prune_hollow_datasheet=True, near_miss_turn=near_miss, enforce_verified_pdf_links=True,
                                            messages=state.get("messages") or [], conversation_state=state.get("conversation_state"),

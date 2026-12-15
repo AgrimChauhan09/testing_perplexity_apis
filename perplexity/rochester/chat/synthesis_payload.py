@@ -82,6 +82,9 @@ _SHAPE_TESTS = [
     lambda q: test(r"\bguarantee\w*\b[^.?]{0,60}\b(?:start|turn[\s-]?on|trip|switch|reach|latch|wake)\w*|\b(?:start|turn[\s-]?on)\w*\b[^.?]{0,40}\bguarantee\w*", q, "i"),
     lambda q: test(r"\b(?:h[\s-]?bridge|bridge|motor|half[\s-]?bridge)\b", q, "i") and test(r"\b(?:power|dissipat\w*|burn|hot|die|junction|temperature|loss)\b", q, "i"),
     lambda q: test(r"\b(?:ok(?:ay)?|fine|acceptable|safe|allowed|within|alright|good enough)\b", q, "i") and test(r"\d(?:\.\d+)?\s*(?:k?V|m?A|°\s?C|kHz|MHz)\b", q, "i"),
+    lambda q: test(r"\bbi-?directional\b|\bmid[\s-]?(?:supply|scale|rail)\b|\breference\b[^.?]{0,40}\b(?:mid|half)\b|[+]/-\s?\d|±\s?\d+(?:\.\d+)?\s*m?A\b", q, "i") and test(r"\bgain\b|\bversion\b|\bvariant\b|\bADC\b", q, "i"),
+    lambda q: test(r"\b(?:set|program|adjust|configure)\w*\b[^.?]{0,40}\b(?:current\s+limit|limit|trip|threshold|ilim|itrip)\b|\b(?:current\s+limit|ilim|itrip)\b[^.?]{0,30}\bto\s+\d", q, "i"),
+    lambda q: test(r"\breset\b[^.?]{0,40}\b(?:release|time-?out|delay|deassert|stays?)\b|\b(?:delay|time)\b[^.?]{0,50}\breset\s+release\b", q, "i"),
 ]
 assert len(_SHAPE_TESTS) == len(SHAPE_RULE_TEXTS)
 

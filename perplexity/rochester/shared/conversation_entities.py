@@ -182,7 +182,9 @@ ORDINAL_INDEX = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4}
 
 def resolve_ordinal_product_index(user_query: str = "") -> int:
     q = str(user_query or "").lower()
-    if not test(r"\b(one|part|product|item)\b", q):
+    if test(r"\b(?:top|best|recommended)\s+(?:pick|choice|option|candidate|recommendation)\b", q):
+        return 0
+    if not test(r"\b(one|part|product|item|pick|choice|option|candidate)\b", q):
         return -1
     for word, idx in ORDINAL_INDEX.items():
         if test(rf"\b{word}\b", q):

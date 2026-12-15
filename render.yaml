@@ -1,0 +1,24 @@
+# Render Blueprint: Rochester assistant (Python FastAPI + LangGraph) only, deployed ONLY from branch fix/product-recommendation
+# (main is untouched). Secrets live in the env group "prodrec-env": create it in the Render dashboard first (Environment Groups →
+# New → paste perplexity/.env with "Add from .env"), then New → Blueprint → this repo → branch fix/product-recommendation.
+
+services:
+  - type: web
+    name: rochester-py-prodrec
+    runtime: python
+    branch: fix/product-recommendation
+    rootDir: perplexity
+    plan: standard            # ~2 GB RAM: part meta (307k parts) + ONNX embedder
+    region: oregon
+    buildCommand: pip install -r rochester/requirements.txt
+    startCommand: python -m uvicorn rochester.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: RAG_HF_CACHE_DIR
+        value: /opt/render/project/src/perplexity/.hf_cache
+      - key: ROCHESTER_PY_INTERNAL_TOKEN   # send as header x-internal-token (with x-user-plan: pro) for Pro answers
+        generateValue: true
+      - fromGroup: prodrec-env

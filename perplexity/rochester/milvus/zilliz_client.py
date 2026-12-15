@@ -208,11 +208,34 @@ class ZillizClient:
         if self._client is not None:
             await self._client.aclose()
 
+    async def _first_response(self, pathname: str, body: dict, timeout_s: float):
+        """Reads (search / query) are hedged: serverless latency spikes hit single requests (one takes 30-60 s while the same
+        request sent again returns in 0.3 s), so a read still open after ROCHESTER_MILVUS_HEDGE_S is sent once more and the
+        first answer wins. Writes are never duplicated."""
+        call = lambda: self._http().post(f"{self.cfg.endpoint}{pathname}", json=body, timeout=timeout_s)  # noqa: E731
+        hedge_s = float(os.environ.get("ROCHESTER_MILVUS_HEDGE_S") or 3)
+        if hedge_s <= 0 or not pathname.endswith(("/search", "/query", "/hybrid_search")):
+            return await call()
+        first = asyncio.ensure_future(call())
+        done, _ = await asyncio.wait({first}, timeout=hedge_s)
+        if done:
+            return first.result()
+        tasks = {first, asyncio.ensure_future(call())}
+        while tasks:
+            done, tasks = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for t in done:
+                if not t.exception():
+                    for other in tasks:
+                        other.cancel()
+                    return t.result()
+                err = t.exception()
+        raise err
+
     async def post(self, pathname: str, body: dict, *, retries: int = 5, timeout_s: float = 60.0) -> dict:
         last_err: Exception | None = None
         for attempt in range(retries + 1):
             try:
-                res = await self._http().post(f"{self.cfg.endpoint}{pathname}", json=body, timeout=timeout_s)
+                res = await self._first_response(pathname, body, timeout_s)
                 try:
                     data = res.json()
                 except ValueError:

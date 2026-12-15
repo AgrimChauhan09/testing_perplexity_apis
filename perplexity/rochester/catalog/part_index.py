@@ -402,14 +402,15 @@ def find_parts_by_requirement(q=None) -> list:
             continue
         if must_ids and not any(must_term_hit(p, m) for m in must_ids):
             continue
-        if must_words and not all(must_term_hit(p, m) for m in must_words):
+        words_missing = bool(must_words) and not all(must_term_hit(p, m) for m in must_words)
+        if words_missing and not p.get("documentIds"):  # catalogue words decide only when there is no datasheet to check
             continue
         if mfr and not _manufacturer_matches(p, mfr) and not (_is_rochester_built(p) and any(is_identifier_term(m) for m in must)):
             continue
         desc = desc_check(p) if callable(desc_check) else None
-        if desc is False:
+        if desc is False and not p.get("documentIds"):  # a datasheet, when indexed, is the source of truth
             continue
-        score = (3 if in_group else 0) + ((1 if in_group else 3) if device_hit else 0) + (4 if desc == "confirmed" else 0)
+        score = (3 if in_group else 0) + ((1 if in_group else 3) if device_hit else 0) + (4 if desc == "confirmed" else 0) - (2 if words_missing else 0)
         for a in any_terms:
             if must_term_hit(p, a):
                 score += q.get("anyWeight") or 1.5
@@ -429,8 +430,7 @@ def find_parts_by_requirement(q=None) -> list:
             if rel:
                 rel_bonus = max(0.0, 6 * (1 - (rel["rank"] - 1) / RELEVANCE_RANKS)) * min(1, len(doc_rel) / 15)
             score += rel_bonus
-        stock_bonus = 2 if q.get("preferInStock") is not False and _in_stock_snapshot(p) else 0
-        score += stock_bonus
+        stock_bonus = 0  # stock breaks ties only (sort below), it never outranks the request fit
         if p.get("datasheetUrl"):
             score += 0.5
         scored.append({"p": p, "score": score, "desc": desc, "rel": rel, "stockBonus": stock_bonus, "relBonus": rel_bonus})

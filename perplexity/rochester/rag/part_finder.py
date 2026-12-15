@@ -23,8 +23,8 @@ from ..util.jsre import escape, match_all, replace, rx, search, split, test
 from .part_source import (device_group_phrases, get_part_profile, part_source_mode, part_source_ready, replacement_candidates,
                           requirement_candidates, technology_group_names)
 from .source_part_specs import lookup_source_part_specs
-from .spec_verify import (datasheet_feature, rank_attribute_for_query, read_attribute_from_datasheets, spec_requirement_text,
-                          verify_datasheet_features, verify_spec_requirements)
+from .spec_verify import (datasheet_feature, rank_attribute_for_query, read_attribute_from_datasheets, requirement_label,
+                          spec_requirement_text, verify_requirements)
 
 log = logging.getLogger("rochester.part_finder")
 NL = "\n"
@@ -64,9 +64,9 @@ def _truthy(v) -> bool:
     return bool(v) and v != 0
 
 
-def cell(v) -> str:
+def cell(v, limit: int = 90) -> str:
     t = _s(v) if _truthy(v) else "—"
-    return replace(replace(t, r"\|", "/", "g"), r"\s+", " ", "g").strip()[:90] or "—"
+    return replace(replace(t, r"\|", "/", "g"), r"\s+", " ", "g").strip()[:limit] or "—"
 
 
 def part_finder_applies(intent) -> bool:
@@ -216,6 +216,14 @@ def normalize_spec_requirements(reqs=None, device_type="") -> list[dict]:
         r = dict(q)
         p = str(r.get("parameter") or "").lower()
         unit = str(r.get("unit") or "")
+        if r.get("comparison") == "about" and test(r"^[kmµu]?v$", unit, "i") and test(r"supply|logic|operating|input\s+voltage|v\s?cc|v\s?dd", p, "i") \
+                and not test(r"output|reference|threshold|trip|reset", p, "i"):
+            r["comparison"] = "within"  # a supply the part must run from is an operating point inside its range, not a nominal value
+        if r.get("comparison") == "within" and test(r"^[kmµu]?v$", unit, "i") and test(r"supply|logic|operating|input\s+voltage", p, "i"):
+            r["synonyms"] = list(dict.fromkeys([*(r.get("synonyms") or []), "VCC", "VDD", "supply voltage"]))  # symbols every datasheet prints for a rail
+        if r.get("comparison") == "within" or r.get("valueMax") is not None:  # a range / "must work at" requirement stays as stated
+            out.append(r)
+            continue
         if test(r"^°?c$", unit.replace("°", "", 1), "i") or test(r"°c", unit, "i"):
             if num(r.get("value")) <= 0:
                 r["parameter"] = r.get("parameter") or "operating temperature"
@@ -255,33 +263,6 @@ def _to_base(value, unit) -> float:
     return num(value) * k
 
 
-def mpn_fixed_voltage(mpn=""):
-    m = str(mpn or "").upper()
-
-    def tenth(d):
-        if d in ("00", "01"):
-            return None
-        v = int(d) / 10
-        return v if 1 <= v <= 5.5 else None
-
-    x = search(r"-(\d\.\d{1,2})(?![\d])", m)
-    if x:
-        return float(x.group(1))
-    x = search(r"-(\d{2})(?=[A-Z/+#]|$)", m)
-    if x and tenth(x.group(1)):
-        return tenth(x.group(1))
-    x = search(r"-([1-5])(?=[A-Z/])", m)
-    if x:
-        return int(x.group(1))
-    x = search(r"^(?:TPS|TLV)\d{3}(\d{2})(?=[A-Z])", m)
-    if x and tenth(x.group(1)):
-        return tenth(x.group(1))
-    x = search(r"^MAX\d{4}[A-Z]{2,4}(\d{2})\+?(?:T|\/V\+?T?)?$", m)
-    if x and tenth(x.group(1)):
-        return tenth(x.group(1))
-    return None
-
-
 def _mult(u) -> int:
     return 2 ** 30 if test(r"^g", u, "i") else 2 ** 20 if test(r"^m", u, "i") else 2 ** 10 if test(r"^k", u, "i") else 1
 
@@ -296,95 +277,6 @@ def description_bits(text="") -> list:
     for m in match_all(r"(\d+)\s?(k|m|g)\s?x\s?(\d+)(?![\d])", d, "gi"):
         out.append(int(m.group(1)) * _mult(m.group(2)) * int(m.group(3)))
     return out
-
-
-def _capacity_bits(value, unit) -> float:
-    u = replace(str(unit or ""), r"\s+", "", "g")
-    k = 2 ** 30 if test(r"^g", u, "i") else 2 ** 20 if test(r"^m", u, "i") else 2 ** 10 if test(r"^k", u, "i") else 1
-    is_bytes = test(r"^[kmg]?(?:B|bytes?)$", u) and not test(r"bit", u, "i")
-    return num(value) * k * (8 if is_bytes else 1)
-
-
-class DescriptionSpecCheck:
-    """profile → False (contradicts) | "confirmed" | "unknown"; .describe(profile) → short text."""
-
-    def __init__(self, reqs):
-        self.vout = next((r for r in reqs if r.get("_descField") == "vout"), None)
-        self.iout = next((r for r in reqs if r.get("_descField") == "iout"), None)
-        self.cap = next((r for r in reqs if r.get("_descField") == "capacity"), None)
-        vetoes = [r for r in reqs if r.get("_descVeto") == "vmin" and num(r.get("value")) > 0]
-        self.veto_v = max(_to_base(r["value"], r.get("unit")) for r in vetoes) if vetoes else None
-        self.want_v = _to_base(self.vout["value"], self.vout.get("unit")) if self.vout else None
-        self.want_a = _to_base(self.iout["value"], self.iout.get("unit")) if self.iout else None
-        self.want_bits = _capacity_bits(self.cap["value"], self.cap.get("unit")) if self.cap else None
-
-    def __call__(self, p):
-        d = str((p or {}).get("description") or "")
-        adjustable = test(r"\badj(?:ustable)?\b", d, "i")
-        # " -3.3V" is a negative rail (not 3.3 V); "1.2-3.3V" stays a range.
-        volts = [float(m.group(2)) * (-1 if m.group(1) else 1)
-                 for m in match_all(r"(?:^|(?<=[\s,(/])|(?<=\d-))([-−]?)(\d+(?:\.\d+)?)\s?-?\s?V(?:olts?)?(?![a-z])", d, "gi")]
-        if not volts and self.vout:
-            v = mpn_fixed_voltage((p or {}).get("mpn"))
-            if v:
-                volts = [v]
-        amps = [float(m.group(1)) * (1e-3 if test(r"^m", m.group(2), "i") else 1)
-                for m in match_all(r"(?:^|[\s,(/-])(\d+(?:\.\d+)?)\s?-?\s?(mA|A)(?![a-z])", d, "gi")]
-        unknown = False
-        veto_ok = False
-        if self.veto_v is not None and volts:
-            rating = abs(volts[0]) if test(r"\b(?:tvs|esd)\b", d, "i") else max(abs(v) for v in volts)
-            if rating < self.veto_v * 0.95:
-                return False
-            veto_ok = True
-        elif self.veto_v is not None:
-            unknown = True
-        if self.want_bits is not None:
-            bits = description_bits(d)
-            if bits:
-                if (min(bits) > self.want_bits) if self.cap.get("comparison") == "at_most" else (max(bits) < self.want_bits * 0.999):
-                    return False
-            else:
-                unknown = True
-        if self.want_v is not None:
-            if volts and not adjustable:
-                if not any(abs(v - self.want_v) <= abs(self.want_v) * 0.015 for v in volts):
-                    return False
-            else:
-                unknown = True
-        if self.want_a is not None:
-            if amps:
-                if max(amps) < self.want_a * 0.9999:
-                    return False
-            else:
-                unknown = True
-        if not self.vout and not self.iout and not self.cap:
-            return "confirmed" if veto_ok else "unknown"
-        return "unknown" if unknown else "confirmed"
-
-    def describe(self, p) -> str:
-        d = str((p or {}).get("description") or "")
-        v = search(r"(?:^|(?<=[\s,(/])|(?<=\d-))([-−]?\d+(?:\.\d+)?\s?V)(?![a-z])", d, "i")
-        a = search(r"(?:^|[\s,(/-])(\d+(?:\.\d+)?\s?m?A)(?![a-z])", d, "i")
-        adj = test(r"\badj(?:ustable)?\b", d, "i")
-        bits = description_bits(d) if self.cap else []
-
-        def fmt(b):
-            return f"{num_str(float(to_fixed(b / 2 ** 20, 2)))} Mbit" if b >= 2 ** 20 else f"{num_str(float(to_fixed(b / 2 ** 10, 1)))} Kbit"
-
-        vo = self.vout
-        parts = [fmt(max(bits)) if self.cap and bits else "", f"{v.group(1)} out" if vo and v and not adj else "",
-                 f"adjustable output ({f'{_s(vo['value'])} {_s(vo.get('unit'))}' if vo else 'requested'} setting not confirmed)" if adj else "",
-                 a.group(1) if self.iout and a else ""]
-        return ", ".join(x for x in parts if x)
-
-
-def description_spec_check(reqs=None):
-    reqs = reqs or []
-    if not any(r.get("_descField") in ("vout", "iout", "capacity") for r in reqs) and not any(
-            r.get("_descVeto") == "vmin" and num(r.get("value")) > 0 for r in reqs):
-        return None
-    return DescriptionSpecCheck(reqs)
 
 
 def device_head_noun(device_type="", user_query="") -> list[str]:
@@ -443,19 +335,21 @@ def apply_turn_overrides(res=None, user_query="") -> dict:
         r["inStockRequired"] = False
     if isinstance(r.get("datasheetFeatures"), list):
         r["datasheetFeatures"] = [f for f in r["datasheetFeatures"] if not requested_package(f if isinstance(f, str) else (f or {}).get("feature") or "")]
-    temp = search(r"([-−–])\s?(\d{1,3})\s?°?\s?C\b", q, "i")
-    if temp and not any(_is_c(s.get("unit")) and num(s.get("value")) < 0 for s in r["specRequirements"]):
-        r["specRequirements"].append({"parameter": "operating temperature", "value": -int(temp.group(2)), "unit": "°C", "comparison": "at_most"})
+    # backstops when the resolver left the operating temperature out: one "within" requirement (cold end, hot end or both)
+    temps = [s for s in r["specRequirements"] if _is_c(s.get("unit"))]
+    cold = search(r"([-−–])\s?(\d{1,3})\s?°?\s?C\b", q, "i")
     hot = search(r"(?:\+|up\s+to\s+|to\s+)(\d{2,3})\s?°?\s?C\b", q, "i")
-    if hot and not any(_is_c(s.get("unit")) and num(s.get("value")) > 0 for s in r["specRequirements"]):
-        r["specRequirements"].append({"parameter": "operating temperature", "value": int(hot.group(1)), "unit": "°C", "comparison": "at_least"})
     grade = search(r"\b(industrial|automotive|military|mil)[-\s]*(?:temp(?:erature)?|grade|rated)\b", q, "i")
     if grade:
         g = grade.group(1)
         lo, hi = (-40, 125) if test(r"automotive", g, "i") else (-55, 125) if test(r"mil", g, "i") else (-40, 85)
         r["specRequirements"] = [*[s for s in r["specRequirements"] if not _is_c(s.get("unit"))],
-                                 {"parameter": "operating temperature", "value": lo, "unit": "°C", "comparison": "at_most"},
-                                 {"parameter": "operating temperature", "value": hi, "unit": "°C", "comparison": "at_least"}]
+                                 {"parameter": "operating temperature", "synonyms": ["TA"], "value": lo, "valueMax": hi, "unit": "°C", "comparison": "within", "mandatory": True}]
+    elif (cold or hot) and not temps:
+        lo = -int(cold.group(2)) if cold else None
+        hi = int(hot.group(1)) if hot else None
+        r["specRequirements"].append({"parameter": "operating temperature", "synonyms": ["TA"], "value": lo if lo is not None else hi,
+                                      **({"valueMax": hi} if lo is not None and hi is not None else {}), "unit": "°C", "comparison": "within", "mandatory": True})
     named = "" if test(r"\b(?:different|other|another|any|alternative)\s+(?:manufacturers?|makers?|vendors?|brands?|suppliers?)\b|\bsecond[-\s]source\b", q, "i") \
         else manufacturer_named_in_text(q)
     if named:
@@ -481,7 +375,49 @@ def features_for(terms=None) -> list:
     for t in terms or []:
         f = datasheet_feature(t) if isinstance(t, str) else datasheet_feature((t or {}).get("feature"), (t or {}).get("variants"))
         if f and not any(x["text"].pattern == f["text"].pattern or x["key"].lower() == f["key"].lower() for x in out):
-            out.append(f)
+            out.append({**f, "mandatory": isinstance(t, str) or (t or {}).get("mandatory") is not False})
+    return out
+
+
+def device_type_feature(r=None):
+    """The device type the user asked for, checked in each candidate's datasheet title / opening pages (a CAN transceiver,
+    not an RS-485 one filed in the same catalogue group)."""
+    r = r or {}
+    if not r.get("deviceType"):
+        return None
+    f = datasheet_feature(r["deviceType"], r.get("deviceTypeVariants") or [])
+    return {**f, "key": f"device type: {r['deviceType']}", "headOnly": True, "mandatory": True} if f else None
+
+
+def user_written_terms(r=None, user_query="", messages=None) -> dict:
+    """Never search on a part number / family stem the user did not write: identifier must-terms the resolver produced that
+    appear in no user message are dropped."""
+    r = dict(r or {})
+    said = " ".join([str(user_query or ""), *(str(m.get("content") or "") for m in (messages or []) if (m or {}).get("role") == "user")])
+    said_key = part_key(said)
+    r["mustTerms"] = [t for t in r.get("mustTerms") or [] if not is_identifier_term(t) or part_key(replace(str(t), r"x+$", "", "i")) in said_key]
+    return r
+
+
+_QUALIFIER_STOP = set("""low high fast slow wide narrow small large big tiny max maximum min minimum total typical nominal peak rms data logic supply
+output input operating working side bus rail rated rating required minimal ultra very good better best higher lower faster smaller larger
+with without and the for any some more less dual single quad""".split())
+
+
+def spec_qualifier_features(reqs=None, user_query="") -> list:
+    """A qualifier the user wrote right before a requirement's noun ("5 kVrms reinforced isolation", "galvanic isolation",
+    "open-drain output") is a requirement of its own: checked in the datasheet as a feature, even when the resolver left it out."""
+    from .spec_verify import _GENERIC_PARAM_WORDS
+    q = str(user_query or "")
+    out = []
+    for x in reqs or []:
+        nouns = [w for w in split(str(x.get("parameter") or "").lower(), r"[^a-z0-9]+", "") if len(w) >= 4 and w not in _GENERIC_PARAM_WORDS]
+        for n in nouns:
+            for m in match_all(rf"\b([a-z][a-z-]{{3,}})\s+{escape(n)}\b", q, "gi"):
+                adj = m.group(1).lower()
+                if adj in _QUALIFIER_STOP or adj in nouns or test(r"^(?:[kmµu]?(?:v|a|w|hz)(?:rms|pk)?|mbps|kbps|gbps|bps)$", adj, "i"):
+                    continue
+                out.append({"feature": f"{adj} {n}", "variants": [], "mandatory": x.get("mandatory", True) is not False})
     return out
 
 
@@ -489,7 +425,8 @@ def extract_datasheet_features(r=None, user_query="") -> dict:
     r = r or {}
     terms = r.get("mustTerms") if isinstance(r.get("mustTerms"), list) else []
     counted = [f"{m.group(1)}-{replace(m.group(2).lower(), r's$', '', '')}" for m in match_all(COUNT_FEATURE_RE, str(user_query or ""), "gi")]
-    features = features_for([*(r.get("datasheetFeatures") if isinstance(r.get("datasheetFeatures"), list) else []), *counted])
+    features = features_for([*(r.get("datasheetFeatures") if isinstance(r.get("datasheetFeatures"), list) else []), *counted,
+                             *spec_qualifier_features(r.get("specRequirements"), user_query)])
     if not features:
         return {**r, "datasheetFeatures": []}
     return {**r, "mustTerms": [t for t in terms if not any(f["text"].search(str(t)) for f in features)], "datasheetFeatures": features}
@@ -503,11 +440,36 @@ def live_manufacturer_matches(live_name="", wanted="") -> bool:
     return not got or any(f in want for f in got)
 
 
+def discovery_query_for(r=None, user_query="") -> str:
+    """What a matching datasheet's opening pages say: the device type, its other names, the qualitative features and
+    interfaces asked for. Numbers stay out (they are verified per parameter, and they pull in unrelated datasheets)."""
+    r = r or {}
+    parts = [r.get("deviceType"), *(r.get("deviceTypeVariants") or []), *[f["key"] for f in r.get("datasheetFeatures") or []],
+             *(r.get("mustTerms") or []), *[m.group(0) for m in match_all(INTERFACE_RE, str(user_query or ""), "gi")]]
+    return " ".join(dict.fromkeys(_s(x) for x in parts if x))[:300] or str(user_query or "")[:300]
+
+
 def relevance_query_for(r=None, user_query="") -> str:
     r = r or {}
     parts = [r.get("deviceType"), *[f["key"] for f in r.get("datasheetFeatures") or []], *(r.get("mustTerms") or []), r.get("packageHint"),
              str(user_query or "")[:300]]
     return " ".join(_s(x) for x in parts if x)[:400]
+
+
+INTERFACE_RE = r"\b(?:I2C|I²C|SPI|SMBus|PMBus|UART|I3C|CAN\s?FD|LIN|USB|LVDS|1-Wire|RS-?485|RS-?232)\b"
+from ..catalog.part_index import text_tokens as _text_tokens  # noqa: E402
+
+_PLAIN_STOP = set("and for the with both not but any all are can from into that this have need needed what which".split())
+_QUERY_STOP = set("the and for with from that this need needs want use used using under over than least most have has into tray tube reel each "
+                  "pack package recommend suggest find parts part options option looking best show list "
+                  # generic electrical words: shared by almost every description, so they never decide the device kind
+                  "current voltage supply output input low high internal external thermal power regulation range temperature single dual "
+                  "max min typical error readout digital analog preferred possible small smaller available stock".split())
+
+
+def _query_words(text="") -> set:
+    from ..catalog.part_index import text_tokens
+    return {w for w in text_tokens(text) if len(w) >= 3 and not test(r"^\d", w) and w not in _QUERY_STOP}
 
 
 async def _safe(coro, default=None):
@@ -522,11 +484,84 @@ def _rel_rank(p):
     return rel["rank"] if rel and rel.get("rank") is not None else 1e9
 
 
+_APPLICATION_RE = rx(r"^\s*(?:for|in|used\s+in|on)\s+(?:an?\s+|the\s+)?|\b(?:board|system|application|design|project)s?\s*$", "i")
+
+
+def _enough_evidence(p) -> bool:
+    """A close match must still be close: the device type is confirmed (or not asked) and at most one other mandatory
+    requirement is unknown. Parts with little datasheet evidence (an RS-232 driver listed for an isolated CAN request,
+    a part with no indexed datasheet) are left out of the table."""
+    checks = p.get("_checks") or []
+    open_ = [x for x in checks if x.get("mandatory") and x["status"] == "not_found"]
+    device_open = any(str(x.get("key") or "").startswith("device type:") for x in open_)
+    return p.get("_verdict") == "full" or (len(open_) <= 1 and not (device_open and len(open_) >= 1 and
+                                                                     sum(1 for x in checks if x.get("mandatory") and x["status"] == "verified") < 3))
+
+
+def _verdict_key(p) -> tuple:
+    """Fully verified first, then the most mandatory requirements verified, the most optional ones, the fewest unknowns,
+    datasheet relevance / discovery rank; stock is left to the caller as the last tie-break."""
+    checks = p.get("_checks") or []
+    mand = [x for x in checks if x.get("mandatory")]
+    opt = [x for x in checks if not x.get("mandatory")]
+    order = {"full": 0, "partial": 1}.get(p.get("_verdict"), 2)
+    device_open = any(str(x.get("key") or "").startswith("device type:") and x["status"] != "verified" for x in checks)
+    return (order, device_open, -sum(1 for x in mand if x["status"] == "verified"), -sum(1 for x in opt if x["status"] == "verified"),
+            sum(1 for x in mand if x["status"] != "verified"), min(_rel_rank(p), p.get("_docHit") or 1e9))
+
+
+async def _verify_pool(pool, spec_reqs, features, device_feat, r, user_query) -> list:
+    """Every requested parameter checked in each candidate's own datasheet (spec_verify.verify_requirements). Parts whose
+    datasheet fails a mandatory requirement are dropped; the rest carry _checks / _verdict. Datasheet-discovered parts are
+    checked first, then the catalogue pool; a second batch is checked when fewer than 3 parts are fully verified."""
+    pkg = requested_package(f"{user_query} {r.get('packageHint') or ''}")
+    other = r.get("otherRequirements") or []
+
+    def extra(p):
+        out = [{"key": f"{x} (not checkable against datasheet values)", "status": "not_checked", "mandatory": True}
+               for x in other if not _APPLICATION_RE.search(str(x)) and not requested_package(str(x))]
+        if pkg:
+            label = f"package {str(pkg['pins']) + '-pin ' if pkg['pins'] else ''}{pkg['family']}"
+            text = str(p.get("package") or "")
+            if not text.strip():
+                out.append({"key": label, "status": "not_found", "why": "package not in the catalogue record", "mandatory": True})
+            else:
+                fam_ok = bool(pkg["test"].search(text))
+                pins_ok = not pkg["pins"] or _pkg_pins(p) == pkg["pins"]
+                out.append({"key": label, "status": "verified" if fam_ok and pins_ok else "failed", "value": text, "evidence": text,
+                            "mandatory": True})
+        return out
+
+    if pkg:  # the catalogue states the package exactly: a part in another package cannot be a match, whatever its datasheet says
+        def pkg_ok(p):
+            text = str(p.get("package") or "")
+            return not text.strip() or (bool(pkg["test"].search(text)) and (not pkg["pins"] or not _pkg_pins(p) or _pkg_pins(p) == pkg["pins"]))
+        pool = [p for p in pool if pkg_ok(p)]
+    discovered = sorted((p for p in pool if p.get("_docHit")), key=lambda p: p["_docHit"])
+    rest = [p for p in pool if not p.get("_docHit")]
+    order = [p for pair in zip(rest, discovered) for p in pair]  # catalogue pool and datasheet discovery checked side by side
+    order += rest[len(discovered):] + discovered[len(rest):]
+    # batches of distinct DATASHEETS, not parts: the orderables of one datasheet are checked together, so each batch covers
+    # 20 different families; the best-ranked batch first, the next two together only while fewer than 3 parts are fully verified
+    groups: dict = {}
+    for p in order:
+        groups.setdefault(tuple(p.get("documentIds") or []) or ("part", p.get("mpn")), []).append(p)
+    keys = list(groups)
+    batches = [[p for k in keys[i:i + 20] for p in groups[k]] for i in range(0, min(len(keys), 60), 20)]
+    checked = await verify_requirements(batches[0], spec_reqs, features, device=device_feat, extra=extra) if batches else []
+    if len(batches) > 1 and sum(1 for p in checked if p["_verdict"] == "full") < 3:
+        import asyncio as _aio
+        for part in await _aio.gather(*(verify_requirements(b, spec_reqs, features, device=device_feat, extra=extra) for b in batches[1:])):
+            checked += part
+    return [p for p in checked if p["_verdict"] != "failed" and _enough_evidence(p)]
+
+
 async def run_rochester_part_finder(intent=None, user_query: str = "", client_config=None, messages=None):
     messages = messages or []
     if not part_finder_applies(intent):
         return None
-    r = extract_datasheet_features(normalize_finder_resolution(apply_turn_overrides(intent["resolution"], user_query), user_query), user_query)
+    r = extract_datasheet_features(normalize_finder_resolution(user_written_terms(apply_turn_overrides(intent["resolution"], user_query), user_query, messages),
+                                                               user_query), user_query)
     features = r.get("datasheetFeatures") or []
     t0 = time.monotonic()
     shown = parts_shown_in_last_answer(messages) if r.get("excludeShownParts") or r.get("differentManufacturer") else []
@@ -574,88 +609,43 @@ async def run_rochester_part_finder(intent=None, user_query: str = "", client_co
             return None
     else:
         spec_reqs = r.get("specRequirements") or []
-        desc_check = description_spec_check(spec_reqs)
-        ds_reqs = [x for x in spec_reqs if not x.get("_descField")] if desc_check else spec_reqs
         relevance_query = relevance_query_for(r, user_query)
         cat_cons_n = len(catalogue_constraints(user_query, r))
+        device_feat = device_type_feature(r)
+        pkg_req = requested_package(f"{user_query} {r.get('packageHint') or ''}")
 
         async def pool_for(must_terms, feats):
-            q = {"relevanceQuery": relevance_query, "strictGroups": r.get("strictGroups"), "avoidTerms": avoid_terms_for(r, user_query),
-                 "groups": r.get("technologyGroups"),
+            q = {"relevanceQuery": relevance_query, "discoveryQuery": discovery_query_for(r, user_query), "strictGroups": r.get("strictGroups"),
+                 "avoidTerms": avoid_terms_for(r, user_query), "groups": r.get("technologyGroups"),
                  "deviceTerms": list(dict.fromkeys([*([r["deviceType"]] if r.get("deviceType") else []), *device_group_phrases(r.get("technologyGroups") or []),
                                                     *device_head_noun(r.get("deviceType"), user_query)])),
                  "mustTerms": must_terms, "packageHint": r.get("packageHint"), "manufacturer": r.get("manufacturer"), "preferInStock": True,
-                 "excludeKeys": exclude_keys, "excludeManufacturers": exclude_mfrs, "descriptionCheck": desc_check or None,
-                 "limit": 300 if feats else (120 if spec_reqs or cat_cons_n else 24), "requireDocs": bool(ds_reqs) and not desc_check}
+                 "excludeKeys": exclude_keys, "excludeManufacturers": exclude_mfrs,
+                 "queryText": " ".join(_query_words(user_query)),
+                 "interfaceTerms": [m.group(0) for m in match_all(INTERFACE_RE, str(user_query or ""), "gi")],
+                 "queryAll": " ".join(w for w in _text_tokens(str(user_query or "")) if len(w) >= 3 and w not in _PLAIN_STOP),
+                 "limit": 120 if (feats or spec_reqs or cat_cons_n) else 24, "requireDocs": False,
+                 **({"packageRegex": pkg_req["test"].pattern, "packagePins": pkg_req["pins"]} if pkg_req else {})}
             if feats:
                 q["perFamily"] = 4
             return await requirement_candidates(q, client_config=client_config)
 
         pool = await pool_for(r.get("mustTerms"), features)
         relaxed_soft = [t for t in (getattr(pool, "_relaxedSoft", None) or []) if not any(f["text"].search(str(t)) for f in features)]
-        if relaxed_soft:
+        if relaxed_soft:  # catalogue words no part carries become datasheet features to check
             features = [*features, *features_for(relaxed_soft)]
             r["datasheetFeatures"] = features
             r["mustTerms"] = [t for t in r.get("mustTerms") or [] if t not in relaxed_soft]
             pool = await pool_for(r["mustTerms"], features)
-        if features and pool:
+        if pool and (spec_reqs or features or device_feat):
             before = len(pool)
-            unchecked = pool
             try:
-                pool = await verify_datasheet_features(pool, features)
+                pool = await _verify_pool(pool, spec_reqs, features, device_feat, r, user_query)
             except Exception as err:  # noqa: BLE001
-                log.warning("[Rochester part finder] feature check failed: %s", err)
+                log.warning("[Rochester part finder] requirement verification failed: %s", err)
                 pool = []
-            pool = sorted(pool, key=lambda p: (-(p.get("_score") or 0), _rel_rank(p)))
-            spec_checked = {"features": [f["key"] for f in features], "before": before, "after": len(pool)}
-            if not pool:
-                note = f"{', '.join(f['key'] for f in features)}: not verified (not found in the indexed datasheet)"
-                pool = [{**p, "_spec": [*(p.get("_spec") or []), {"requirement": None, "found": note, "evidence": "", "page": None}]}
-                        for p in _by_catalogue_fit(unchecked, catalogue_constraints(user_query, r))[:16]]
-                spec_checked["unconfirmedFallback"] = len(pool)
-        if desc_check:
-            confirmed = [p for p in pool if p.get("_desc") == "confirmed"]
-            rest = [p for p in pool if p.get("_desc") != "confirmed"]
-            fit = _catalogue_fit_scorer(catalogue_constraints(user_query, r))
-            best_confirmed = max([-1, *(fit(p) for p in confirmed)])
-            better_fit = [p for p in rest if fit(p) > best_confirmed]
-            pool = [*better_fit, *confirmed] if len(confirmed) >= 3 else [*confirmed, *rest]
-            for p in pool:
-                d = desc_check.describe(p)
-                p["_spec"] = [{"requirement": None, "found": f"{d} (catalogue description)", "evidence": p.get("description"), "page": None}] if d else []
-        if ds_reqs and pool:
-            before = len(pool)
-            if desc_check:
-                with_docs = [p for p in pool if p.get("documentIds")]
-                verified = await _safe(verify_spec_requirements(with_docs, ds_reqs), [])
-                vkeys = {part_key(p.get("mpn")) for p in verified}
-                failed = {part_key(p.get("mpn")) for p in with_docs if part_key(p.get("mpn")) not in vkeys}
-                no_docs = [p for p in pool if not p.get("documentIds")]
-
-                def prior(v):
-                    m = next((p for p in pool if part_key(p.get("mpn")) == part_key(v.get("mpn"))), None)
-                    return (m or {}).get("_spec") or []
-
-                pool = [*({**v, "_spec": [*(v.get("_spec") or []), *prior(v)]} for v in verified),
-                        *({**p, "_spec": [*(p.get("_spec") or []), {"requirement": None, "found": f"{spec_requirement_text(ds_reqs)}: not verified (no datasheet in index)",
-                                                                     "evidence": "", "page": None}]} for p in no_docs if part_key(p.get("mpn")) not in failed)]
-            else:
-                try:
-                    pool = await verify_spec_requirements(pool, ds_reqs)
-                except Exception as err:  # noqa: BLE001
-                    log.warning("[Rochester part finder] spec check failed: %s", err)
-                    pool = []
-            spec_checked = {**(spec_checked or {}), "before": before, "after": len(pool)}
-        if not pool and ds_reqs and not desc_check and not features:
-            unverified = await _safe(requirement_candidates({
-                "relevanceQuery": relevance_query, "strictGroups": r.get("strictGroups"), "groups": r.get("technologyGroups"),
-                "deviceTerms": list(dict.fromkeys([*([r["deviceType"]] if r.get("deviceType") else []), *device_group_phrases(r.get("technologyGroups") or [])])),
-                "mustTerms": r.get("mustTerms"), "packageHint": r.get("packageHint"), "manufacturer": r.get("manufacturer"), "preferInStock": True,
-                "excludeKeys": exclude_keys, "excludeManufacturers": exclude_mfrs, "limit": 16, "requireDocs": False}, client_config=client_config), [])
-            pool = [{**p, "_spec": [{"requirement": None, "found": f"{spec_requirement_text(ds_reqs)}: not verified (no datasheet in index)", "evidence": "",
-                                     "page": None}]} for p in unverified]
-            if pool:
-                spec_checked = {**(spec_checked or {}), "unverifiedFallback": len(pool)}
+            spec_checked = {"requirements": [requirement_label(x) for x in spec_reqs] + [f["key"] for f in features], "before": before, "after": len(pool),
+                            "full": sum(1 for p in pool if p.get("_verdict") == "full")}
     relaxed: list = []
     if r.get("task") != "replacement" and pool:
         constraints = catalogue_constraints(user_query, r)
@@ -678,6 +668,8 @@ async def run_rochester_part_finder(intent=None, user_query: str = "", client_co
     r["relaxedConstraints"] = relaxed
     if not pool and not (r.get("task") == "replacement" and original):
         return {"mode": r.get("task"), "rows": [], "candidates": [], "original": original, "requirements": r, "addendum": _no_match_addendum(r, original)}
+    if r.get("task") != "replacement" and any(p.get("_verdict") for p in pool):
+        pool = sorted(pool, key=_verdict_key)
     ids = [*([original["productId"]] if original else []), *(p.get("productId") for p in pool[:16])]
     rows = (await fetch_rochester_catalog_rows_by_ids(product_ids=ids, client_config=client_config))["rows"]
     catalog_rows = [x for x in rows if x.get("sourceType") == "catalog"]
@@ -716,7 +708,13 @@ async def run_rochester_part_finder(intent=None, user_query: str = "", client_co
         else:
             stock_note = none_note
     else:
-        candidates.sort(key=lambda c: -(((c["profile"] or {}).get("_score") or 0) + (1 if (c["live"]["stock"] or 0) > 0 else 0)))
+        req_text = f"{user_query} {r.get('deviceType') or ''}"
+        # a part with no indexed datasheet is judged on its catalogue record alone: a description naming another device class goes
+        candidates = [c for c in candidates if (c["profile"] or {}).get("documentIds") or not other_device_class(c["live"].get("description"), req_text)]
+        spec_reqs_all = r.get("specRequirements") or []
+        candidates.sort(key=lambda c: (*_verdict_key(c["profile"] or {}),
+                                       not (c["profile"] or {}).get("documentIds") and bool(description_value_conflicts(c["live"].get("description"), spec_reqs_all, c["live"].get("mpn"))),
+                                       -(1 if (c["live"]["stock"] or 0) > 0 else 0)))
     rank_attr = rank_attribute_for_query(user_query)
     rank_note = ""
     if rank_attr and candidates:
@@ -776,7 +774,8 @@ async def run_rochester_part_finder(intent=None, user_query: str = "", client_co
     return {"mode": r.get("task"), "rows": evidence, "candidates": candidates,
             "original": {"profile": original, "live": live_facts(orig_row) if orig_row else None} if original else None, "requirements": r,
             "addendum": _build_addendum(r, candidates, original, orig_row, NL.join(x for x in (stock_note, rank_note) if x)),
-            "table": render_cross_reference(r, candidates, sourcing) if r.get("task") == "replacement" else render_candidate_table(r.get("task"), candidates, r)}
+            "table": render_cross_reference(r, candidates, sourcing) if r.get("task") == "replacement" else render_candidate_table(r.get("task"), candidates, r),
+            "recommendation": "" if r.get("task") == "replacement" else render_recommendation(candidates[:8])}
 
 
 def _request_line(r) -> str:
@@ -787,7 +786,8 @@ def _request_line(r) -> str:
              r.get("datasheetFeatures") and f"datasheet-confirmed feature: {', '.join(f['key'] for f in r['datasheetFeatures'])}",
              r.get("specRequirements") and f"datasheet-verified: {spec_requirement_text(r['specRequirements'])}",
              r.get("packageHint") and f"package: {r['packageHint']}", r.get("manufacturer") and f"manufacturer: {r['manufacturer']}",
-             r.get("inStockRequired") and "in stock only", q and f"quantity: {_s(q)}"]
+             r.get("inStockRequired") and "in stock only", q and f"quantity: {_s(q)}",
+             r.get("otherRequirements") and f"NOT checked by the finder: {', '.join(r['otherRequirements'])}"]
     return "; ".join(p for p in parts if p)
 
 
@@ -829,23 +829,6 @@ PACKAGE_FAMILIES = [
     ("D2PAK", r"\bd2[-\s]?pak\b|\bto[-\s]?263\b", r"d2[-\s]?pak|to[-\s]?263"),
     ("DPAK", r"\bdpak\b|\bto[-\s]?252\b", r"\bdpak|to[-\s]?252"),
 ]
-
-
-def _catalogue_fit_scorer(constraints=None):
-    constraints = constraints or []
-
-    def fit(p):
-        return sum(1 if c["test"](p) else (0.5 if c.get("unknown") and c["unknown"](p) else 0) for c in constraints)
-
-    return fit
-
-
-def _by_catalogue_fit(pool=None, constraints=None) -> list:
-    pool = pool or []
-    if not constraints:
-        return list(pool)
-    fit = _catalogue_fit_scorer(constraints)
-    return [p for _, _, p in sorted(((-fit(p), i, p) for i, p in enumerate(pool)), key=lambda t: (t[0], t[1]))]
 
 
 def requested_package(text=""):
@@ -1279,9 +1262,70 @@ def _fmt_stock(n) -> str:
     return "not shown" if n is None else f"{int(n):,}"
 
 
+_STATUS_MARK = {"verified": "✓", "failed": "✗", "not_found": "?", "not_checked": "–"}
+
+
 def _spec_cell(c) -> str:
-    return "; ".join(f"{s.get('found')}{f' (p. {_s(s[chr(112)+chr(97)+chr(103)+chr(101)])})' if s.get('page') else ''}"
-                     for s in (c.get("profile") or {}).get("_spec") or []) or "—"
+    """Every requirement checked for the row, compact: "✓ data rate 5 Mbps (p. 19); ✗ reinforced isolation: Basic (p. 1); ? AEC-Q100 [optional]"."""
+    prof = c.get("profile") or {}
+    if prof.get("_checks") is not None:
+        out = []
+        for x in prof["_checks"]:
+            name = str((x.get("requirement") or {}).get("parameter") or x["key"])
+            val = x.get("value") if x.get("value") not in (None, "", "stated") else ""
+            page = f" (p. {_s(x['page'])})" if x.get("page") else ""
+            out.append(f"{_STATUS_MARK.get(x['status'], '')} {name}{(': ' + _s(val)) if val else ''}{page}{'' if x.get('mandatory', True) else ' [optional]'}")
+        return "; ".join(out) or "—"
+    return "; ".join(f"{_STATUS_MARK.get(s.get('status'), '')}{' ' if s.get('status') else ''}{s.get('found')}"
+                     f"{f' (p. {_s(s[chr(112)+chr(97)+chr(103)+chr(101)])})' if s.get('page') else ''}"
+                     f"{'' if s.get('mandatory', True) else ' [optional]'}"
+                     for s in prof.get("_spec") or []) or "—"
+
+
+DESC_VALUE_PARAM_RE = r"threshold|trip|reset|detect|reference|vref|zener|clamp|breakdown|output\s+voltage|vout"
+
+
+OTHER_CLASS_RE = (r"\b(?:repeater|re-?driver|buffer|step-?down|step-?up|buck|boost|dc-?dc|dc/dc|regulator|ldo|led\s+driver|charger|oscillator|"
+                  r"crystal|evm|evaluation\s+(?:modules?|boards?|kits?)|development\s+kits?|transceiver|multiplexer|mux|mosfet|ccfl|backlight|"
+                  r"power\s+module|gate\s+driver)\b")
+
+
+def other_device_class(description="", request="") -> str:
+    """The device class a catalogue description names when the request never mentions it (a DC-DC module or an I2C repeater
+    offered for a motor driver / current monitor request); empty when the classes agree."""
+    d = str(description or "")
+    words = [m.group(0).lower() for m in match_all(OTHER_CLASS_RE, d, "gi")
+             if not test(r"^[\s/-]*(?:gate\s+)?(?:drivers?|controllers?|ics?\b)", d[m.end():], "i")]  # "MOSFET Driver" is a driver, not a MOSFET
+    return next((w for w in words if not test(rf"\b{escape(w)}(?:s|es)?\b", str(request or ""), "i")), "")
+
+
+def description_value_conflicts(description="", reqs=None, mpn="") -> list[str]:
+    """An 'about X V' threshold / reference / output requirement against the voltage printed in the catalogue description
+    (a supervisor's 4.55V, a reference's 2.5V): a fixed-value part whose stated voltage is >10 % away does not meet it.
+    An 'at least X V' supply / bus requirement fails when every voltage the description prints is below it."""
+    d = str(description or "")
+    if test(r"\badj(?:ustable)?\b|programmable", d, "i"):
+        return []
+    suffix = search(r"-(\d\.\d{1,2})(?:/|$|[A-Z])", str(mpn or ""))  # LM810M3-4.63: fixed parts often carry the voltage in the MPN
+    if suffix and not test(r"\d\s?-?V\b", d, "i"):
+        d = f"{d} {suffix.group(1)}V"
+    volts = [float(m.group(1)) for m in match_all(r"(?:^|(?<=[\s,(/+]))(\d+(?:\.\d+)?)\s?-?V(?:olts?)?(?![a-z])", d, "gi")]
+    out = []
+    for x in reqs or []:
+        par = str(x.get("parameter") or "")
+        if (x.get("comparison") in ("at_least", "about") and test(r"^[kmµu]?v$", str(x.get("unit") or ""), "i") and volts
+                and test(r"supply|bus|input|common|rating|rated|working|operating", par, "i") and not test(DESC_VALUE_PARAM_RE, par, "i")):
+            want = _to_base(x.get("value"), x.get("unit"))
+            # "INA220 26V …" cannot sit on a 60 V bus; 'about' only when clearly lower (a 2.93 V supervisor still serves a 3.3 V rail)
+            if want > 0 and max(volts) < want * (0.95 if x.get("comparison") == "at_least" else 0.5):
+                out.append(f"{par} {'>=' if x.get('comparison') == 'at_least' else '≈'} {_s(x.get('value'))} {x.get('unit')} (catalogue: {_s(max(volts))} V)")
+            continue
+        if x.get("comparison") != "about" or not test(r"^[kmµu]?v$", str(x.get("unit") or ""), "i") or not test(DESC_VALUE_PARAM_RE, str(x.get("parameter") or ""), "i"):
+            continue
+        want = _to_base(x.get("value"), x.get("unit"))
+        if volts and want > 0 and not any(abs(v - want) <= want * 0.1 for v in volts):
+            out.append(f"{x.get('parameter')} ≈ {_s(x.get('value'))} {x.get('unit')} (catalogue: {_s(volts[0])} V)")
+    return out
 
 
 def render_candidate_table(task, candidates=None, r=None) -> str:
@@ -1294,20 +1338,137 @@ def render_candidate_table(task, candidates=None, r=None) -> str:
                         *[f"| {cell(c['live']['mpn'])} | {cell(c['live']['manufacturer'])} | {cell(c['live']['description'])} | {cell(c['live']['package'])} | "
                           f"{match_class(c)} | {cell(_match_text(c))} | {_fmt_stock(c['live']['stock'])} | {cell(c['live']['unitPrice'])} |" for c in rows]])
     relaxed = (r or {}).get("relaxedConstraints") or []
+    other = (r or {}).get("otherRequirements") or []
 
     def match_cell(c):
-        unverified = [s for s in (c.get("profile") or {}).get("_spec") or [] if test(r"not verified", str(s.get("found") or ""), "i")]
+        prof = c.get("profile") or {}
+        checks = prof.get("_checks")
         notes = [*(f"relaxed: {x}" for x in relaxed)]
+        if checks is not None:  # every requested parameter checked in the part's own datasheet
+            open_ = [x for x in checks if x.get("mandatory") and x["status"] in ("not_found", "not_checked")]
+            soft = [x for x in checks if not x.get("mandatory") and x["status"] == "failed"]
+            if [x for x in open_ if x["status"] == "not_found"]:
+                notes.append("not verified: " + ", ".join(x["key"] for x in open_ if x["status"] == "not_found"))
+            if [x for x in open_ if x["status"] == "not_checked"]:
+                notes.append("not checked: " + ", ".join(x["key"] for x in open_ if x["status"] == "not_checked"))
+            if soft:
+                notes.append("optional not met: " + ", ".join(x["key"] for x in soft))
+            return "Full match" if prof.get("_verdict") == "full" and not relaxed else f"Partial — {'; '.join(notes) or 'not fully verified'}"
+        fails = description_value_conflicts(c["live"].get("description") or prof.get("description"), (r or {}).get("specRequirements"), c["live"].get("mpn"))
+        if fails:
+            return f"Does not meet — {'; '.join(fails)}"
+        unverified = [s for s in prof.get("_spec") or [] if test(r"not verified", str(s.get("found") or ""), "i")]
         if unverified:
             notes.append("not verified in datasheet: " + ", ".join(str(s.get("found")).split(":")[0] for s in unverified))
+        if other:
+            notes.append("not checked: " + ", ".join(other))
         return f"Partial — {'; '.join(notes)}" if notes else "Full match"
 
     with_specs = any((c.get("profile") or {}).get("_spec") is not None for c in rows)
-    return NL.join([f"| MPN | Manufacturer | Description | Package | {'Verified specs | ' if with_specs else ''}Requirement match | Stock | Unit price |",
-                    f"| --- | --- | --- | --- | {'--- | ' if with_specs else ''}--- | --- | --- |",
-                    *[f"| {cell(c['live']['mpn'])} | {cell(c['live']['manufacturer'])} | {cell(c['live']['description'])} | {cell(c['live']['package'])} | "
-                      f"{cell(_spec_cell(c)) + ' | ' if with_specs else ''}{cell(match_cell(c))} | {_fmt_stock(c['live']['stock'])} | "
-                      f"{cell(c['live']['unitPrice'] or 'Not published')} |" for c in rows]])
+
+    def table(group):
+        return [f"| MPN | Manufacturer | Description | Package | {'Verified specs | ' if with_specs else ''}Requirement match | Stock | Unit price |",
+                f"| --- | --- | --- | --- | {'--- | ' if with_specs else ''}--- | --- | --- |",
+                *[f"| {cell(c['live']['mpn'])} | {cell(c['live']['manufacturer'])} | {cell(description_cell(c['live']))} | {cell(c['live']['package'])} | "
+                  f"{cell(_spec_cell(c), 600) + ' | ' if with_specs else ''}{cell(match_cell(c), 300)} | {_fmt_stock(c['live']['stock'])} | "
+                  f"{cell(c['live']['unitPrice'] or 'Not published')} |" for c in group]]
+
+    if not any((c.get("profile") or {}).get("_checks") is not None for c in rows):
+        return NL.join(table(rows))
+    full = [c for c in rows if match_cell(c) == "Full match"]
+    close = [c for c in rows if c not in full]
+    out = []
+    if full:
+        out += ["**Fully verified** — every required parameter confirmed in the part's own datasheet", "", *table(full)]
+    if close:
+        out += [*([""] if out else []), "**Close matches — not fully verified** (see the Requirement match column)", "", *table(close)]
+    return NL.join(out)
+
+
+def description_cell(live=None) -> str:
+    """Catalogue description, flagged when the pin count it prints contradicts the part's own package (a source-data error,
+    e.g. a SOT-23-6 supervisor described as a 135-BGA redriver)."""
+    lv = live or {}
+    d, pkg = str(lv.get("description") or ""), str(lv.get("package") or "")
+    m = search(r"\b(\d{1,3})-(?:BGA|SOIC|SOP|QFN|TSSOP|DIP|PDIP|SSOP|LQFP|QFP|SON|DFN|PLCC|TQFP|VQFN|WSON|SMD)\b", d, "i")
+    pins = [int(x.group(1)) for x in match_all(r"(\d{1,3})(?!.*\d)", pkg, "g")]
+    if m and pins and int(m.group(1)) != pins[-1]:
+        return f"{d} [catalogue description conflicts with the package {pkg} - likely a catalogue data error; check the datasheet]"
+    return d
+
+
+def soften_full_match_claims(text="", table="") -> str:
+    """When no table row is a Full match, prose may not say a part fully meets / matches the request: rewrite those claims."""
+    if "Full match" in str(table or "") or "Requirement match" not in str(table or ""):
+        return text
+    t = replace(str(text or ""), r"\b(?:fully|completely|exactly)\s+(meets?|match(?:es)?|satisf(?:y|ies)|fits?)\b", "partly $1", "gi")
+    t = replace(t, r"\b(meets?|match(?:es)?|satisf(?:y|ies))\s+all\s+(?:of\s+)?(?:your|the)\s+(?:stated\s+)?(requirements|criteria|specifications|specs)\b",
+                "$1 some of the $2 (see the Requirement match column)", "gi")
+    return replace(t, r"\b(?:a|the)\s+full\s+match\b", "a partial match", "gi")
+
+
+def _stock_text(c) -> str:
+    n = c["live"].get("stock")
+    if n is None:
+        return "Rochester stock not shown"
+    return f"Rochester shows {_fmt_stock(n)} in stock" if (n or 0) > 0 else "not currently in Rochester stock"
+
+
+def _checks_text(checks, status="verified", optional=False) -> str:
+    out = []
+    for x in checks:
+        if x["status"] != status or bool(x.get("mandatory", True)) == optional:
+            continue
+        name = str((x.get("requirement") or {}).get("parameter") or x["key"])
+        val = x.get("value") if x.get("value") not in (None, "", "stated") else ""
+        out.append(f"{name}{(' ' + _s(val)) if val else ''}{f' (p. {_s(x[chr(112)+chr(97)+chr(103)+chr(101)])})' if x.get('page') else ''}")
+    return ", ".join(out)
+
+
+def render_recommendation(candidates=None) -> str:
+    """The Recommendation section built from the verification result, not by the writer: the first fully verified row
+    (rows are ranked by verification) is the first choice, with its datasheet evidence; then up to two runner-ups and the
+    closest unverified row. Empty when the rows carry no datasheet checks."""
+    rows = [c for c in candidates or [] if (c.get("profile") or {}).get("_checks") is not None]
+    if not rows:
+        return ""
+    full = [c for c in rows if c["profile"].get("_verdict") == "full"]
+    close = [c for c in rows if c not in full]
+    price = lambda c: f", unit price {c['live']['unitPrice']}" if c["live"].get("unitPrice") else ""  # noqa: E731
+    lines = ["## Recommendation"]
+    if full:
+        c = full[0]
+        ch = c["profile"]["_checks"]
+        opt = _checks_text(ch, optional=True)
+        missing_opt = [x["key"] for x in ch if not x.get("mandatory", True) and x["status"] != "verified"]
+        lines.append(f"**{c['live']['mpn']}** is the first choice: every required parameter is confirmed in its own datasheet — "
+                     f"{_checks_text(ch)}{'; optional: ' + opt if opt else ''}{'; optional not confirmed: ' + ', '.join(missing_opt) if missing_opt else ''}. "
+                     f"{_stock_text(c)[:1].upper()}{_stock_text(c)[1:]}{price(c)}.")
+        for o in full[1:3]:
+            lines.append(f"- Runner-up: **{o['live']['mpn']}** — also fully verified ({o['live'].get('package') or 'package not shown'}); "
+                         f"{_stock_text(o)}{price(o)}.")
+    else:
+        lines.append("No part is fully verified against every requirement in its own datasheet.")
+    for o in close[:1 if full else 2]:
+        ch = o["profile"]["_checks"]
+        todo = [x["key"] for x in ch if x.get("mandatory", True) and x["status"] != "verified"]
+        lines.append(f"- {'Closest' if not full else 'Close match'}: **{o['live']['mpn']}** — verified: {_checks_text(ch) or 'none'}; "
+                     f"still to check: {', '.join(todo) or 'none'}; {_stock_text(o)}.")
+    return NL.join(lines)
+
+
+def replace_recommendation_section(text="", rec="") -> str:
+    """Swap the writer's Recommendation section for the server-built one (inserted after the last table when absent)."""
+    if not rec:
+        return text
+    lines = str(text or "").split(NL)
+    start = next((i for i, l in enumerate(lines) if test(r"^\s*#{1,4}\s*(?:\*\*)?recommendations?\b", l, "i")), -1)
+    if start >= 0:
+        end = next((i for i in range(start + 1, len(lines)) if test(r"^\s*#{1,4}\s+\S", lines[i])), len(lines))
+        keep_tail = [l for l in lines[start + 1:end] if test(r"\?\s*$", l.strip())]  # the writer's closing question stays
+        return NL.join([*lines[:start], *rec.split(NL), "", *keep_tail, *([""] if keep_tail and end < len(lines) else []), *lines[end:]])
+    last = max((i for i, l in enumerate(lines) if test(r"^\s*\|.*\|\s*$", l)), default=len(lines) - 1)
+    return NL.join([*lines[:last + 1], "", *rec.split(NL), *lines[last + 1:]])
 
 
 def replace_first_markdown_table(text="", table="") -> str:
@@ -1363,13 +1524,20 @@ def _build_addendum(r, candidates, original, orig_row, stock_note) -> str:
             lines.append(f"NO PART MEETS ALL REQUIREMENTS: no candidate has {' and '.join(rc)}. The rows below RELAX {' and '.join(rc)} — say so in the first sentence, and in the recommendation name the relaxed requirement for the part you suggest; never call a row an exact fit or best fit without that caveat.")
         if r.get("catalogueConstraints"):
             lines.append(f"Hard requirements met by every row (catalogue description / package): {', '.join(r['catalogueConstraints'])}.")
-        lines += ["", "| MPN | Manufacturer | Description | Package | Datasheet evidence | Manufacturer lifecycle | Live stock | Unit price |", "|---|---|---|---|---|---|---|---|"]
-        for c in candidates:
-            ev = "; ".join(f"{s.get('found')}{f' p.{_s(s[chr(112)+chr(97)+chr(103)+chr(101)])}' if s.get('page') else ''}: \"{_s(s.get('evidence'))}\""
-                           for s in (c.get("profile") or {}).get("_spec") or [])
+        lines += ["", "| MPN | Manufacturer | Description | Package | Verdict | Datasheet checks (✓ verified, ✗ fails, ? not found, – not checked) | Manufacturer lifecycle | Live stock | Unit price |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+        for c in candidates[:8]:  # the same rows the server table shows: the writer never recommends a part the user cannot see
+            prof = c.get("profile") or {}
+            if prof.get("_checks") is not None:
+                ev = _spec_cell(c)
+                verdict = {"full": "Fully verified", "partial": "Close match — not fully verified"}.get(prof.get("_verdict"), "—")
+            else:
+                ev = "; ".join(f"{s.get('found')}{f' p.{_s(s[chr(112)+chr(97)+chr(103)+chr(101)])}' if s.get('page') else ''}: \"{_s(s.get('evidence'))}\""
+                               for s in prof.get("_spec") or [])[:160]
+                verdict = "—"
             st = _s(c["live"]["stock"]) if c["live"]["stock"] is not None else "not shown"
-            lines.append(f"| {cell(c['live']['mpn'])} | {cell(c['live']['manufacturer'])} | {cell(c['live']['description'])} | {cell(c['live']['package'])} | "
-                         f"{(ev or '—').replace('|', '/')[:160]} | {cell(c['live']['lifecycle'] or 'not shown')} | {st} | {cell(c['live']['unitPrice'])} |")
+            lines.append(f"| {cell(c['live']['mpn'])} | {cell(c['live']['manufacturer'])} | {cell(description_cell(c['live']))} | {cell(c['live']['package'])} | "
+                         f"{verdict} | {(ev or '—').replace('|', '/')[:700]} | {cell(c['live']['lifecycle'] or 'not shown')} | {st} | {cell(c['live']['unitPrice'])} |")
         if stock_note:
             lines += ["", stock_note]
         lines += ["", "ANSWER RULES FOR THIS TURN (they override any general rule about omitting stock or price):",
@@ -1381,7 +1549,12 @@ def _build_addendum(r, candidates, original, orig_row, stock_note) -> str:
                   "- Mention the manufacturer lifecycle when the rows show it (e.g. \"obsolete at the manufacturer — Rochester stock / licensed supply\" vs \"active\"); never guess a lifecycle that is not shown.",
                   "- Add 1-3 short selection notes only from the descriptions (driver count, high/low side, package). Never invent specs or prices.",
                   "- If the request leaves an important constraint open (package, supply voltage, interface, quantity), ask for it in the closing question.",
-                  "- A requirement marked 'not verified' for a row is UNKNOWN for that part — say it must be checked in its datasheet; never present it as met.",
+                  "- A requirement marked 'not verified' or 'not checked' for a row is UNKNOWN for that part — say it must be checked in its datasheet; never present it as met, and never write that all rows have it. A row marked 'Does not meet' fails that requirement: never recommend it as a fit.",
+                  "- The server table has two groups: 'Fully verified' (every required parameter confirmed in the part's own datasheet) and 'Close matches — not fully verified'. Recommend a part as meeting the request only from the first group; call a close match a candidate to check, naming its unverified requirement. When there is no fully verified row, say so in the first sentence.",
+                  "- The table rows are already ranked by datasheet verification (hard requirements first, optional ones next; price and stock never decide): recommend the FIRST 'Fully verified' row as the best fit unless the user asked to optimise price or stock. Never call a requirement missing for a row whose Verified specs cell marks it ✓, and never claim a requirement for a row that does not mark it ✓.",
+                  "- A part-number suffix means only what its datasheet says (e.g. a variant letter can be a lower isolation grade); never infer qualification or grade from the suffix.",
+                  "- Stock: say \"Rochester shows N in stock\" from the Stock column (0 → \"not currently in Rochester stock\"); never mention distributor stock or other sellers.",
+                  "- Datasheet values marked ✓ come from the Recommended Operating Conditions / Electrical Characteristics rows quoted in the evidence; never quote an absolute-maximum rating as an operating capability.",
                   "- Do not quote typical values (dropout, quiescent current, noise …) that are not in the evidence column above.",
                   "- End with one next-step question (e.g. voltage / current / package to narrow the list, or quantity for pricing)."]
     return "\n".join(lines)
@@ -1427,6 +1600,22 @@ async def run_shown_parts_follow_up(user_query="", messages=None, client_config=
     keep_mpns = {part_key(c["live"]["mpn"]) for c in candidates}
     keep_urls = {c["row"].get("url") for c in candidates}
     evidence = [x for x in rows if x.get("url") in keep_urls or (x.get("sourceType") == "datasheet" and part_key(x.get("listProductMpn")) in keep_mpns)]
+    feature_lines = []
+    asked = search(r"\b(?:which|does|do|any)\b[^?]{0,30}?\b(?:has|have|supports?|includes?|offers?|integrates?|with)\s+(?:an?\s+|the\s+|built[-\s]in\s+|integrated\s+|internal\s+)*"
+                   r"([a-z][a-z0-9 /+-]{3,40}?)(?:\s+(?:built[-\s]?in|integrated|included|on[-\s]chip))?\s*\??$", str(user_query or "").strip(), "i")
+    if asked:
+        # "Which one has desaturation protection built in?": every listed part's own indexed datasheet is searched for it, so the
+        # answer never rests on the short catalogue description alone.
+        phrase = asked.group(1).strip()
+        longest = max(split(phrase, r"[^A-Za-z0-9]+"), key=len)
+        feat = datasheet_feature(phrase, [longest] if len(longest) >= 6 else [])
+        if feat:
+            found = await _safe(verify_requirements([c["profile"] for c in candidates], [], [feat]), [])
+            hit = {part_key(p.get("mpn")): next((x for x in p.get("_spec") or [] if x.get("status") == "verified"), None) for p in found}
+            for c in candidates:
+                h = hit.get(part_key(c["live"]["mpn"]))
+                feature_lines.append(f"- {c['live']['mpn']}: " + (f"'{feat['key']}' FOUND - {h.get('found')}{f' p. {h[chr(112)+chr(97)+chr(103)+chr(101)]}' if h.get('page') else ''}: \"{str(h.get('evidence') or '')[:160]}\""
+                                                                  if h else ("not found in its indexed datasheet" if c["profile"].get("documentIds") else "no datasheet in the index - unknown")))
     table = [f"| {cell(c['live']['mpn'])} | {cell(c['live']['manufacturer'])} | {cell(c['live']['description'] or c['profile'].get('description'))} | "
              f"{cell(' / '.join(x for x in [c['profile'].get('group'), c['profile'].get('subcategory')] if x))} | {cell(c['live']['package'] or c['profile'].get('package'))} | "
              f"{_s(c['profile'].get('pins')) if c['profile'].get('pins') else '—'} | {cell(c['live']['lifecycle'] or 'not shown')} | "
@@ -1434,7 +1623,9 @@ async def run_shown_parts_follow_up(user_query="", messages=None, client_config=
     addendum = NL.join([
         f"FOLLOW-UP ABOUT THE PARTS ALREADY LISTED (Rochester catalogue; live stock / price checked {_now_checked()}).", "",
         "| MPN | Manufacturer | Description | Catalogue group / subcategory | Package | Pins | Manufacturer lifecycle | Datasheet text in index | Live stock | Unit price |",
-        "|---|---|---|---|---|---|---|---|---|---|", *table, "", "ANSWER RULES FOR THIS TURN:",
+        "|---|---|---|---|---|---|---|---|---|---|", *table, "",
+        *([f"DATASHEET CHECK of the asked feature (binding: a part marked FOUND has it - never say none of them has it):", *feature_lines, ""] if feature_lines else []),
+        "ANSWER RULES FOR THIS TURN:",
         f"- The user's question is about EVERY part in the table above ({len(candidates)} parts). Answer it for each part — never ask the user which parts they mean, never answer for one part only.",
         "- Classify / compare each part from its catalogue description, catalogue group and the datasheet evidence (e.g. TVS vs Zener vs rectifier, LDO vs switching regulator, phototransistor vs logic-output optocoupler, parallel vs serial flash, EEPROM vs flash vs NVRAM, digital isolator vs optocoupler, op amp vs current-sense amplifier). Use the device's own words; if the evidence does not settle a property, write \"not stated in the catalogue record\".",
         "- If NONE of the listed parts is of the asked kind, say so plainly in the first sentence (e.g. \"None of these is a digital isolator — all are optocouplers\").",
