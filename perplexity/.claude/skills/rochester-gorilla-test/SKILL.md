@@ -17,6 +17,7 @@ answer and not the Agent API (MAX).
 | 100-turn gorilla bank (18 datasheets × 5-6 turns) | `rochester/tests/eval/rochesterGorilla100.json` |
 | 29-turn extension (G19-G23) | `rochester/tests/eval/rochesterGorilla29new.json` |
 | TI-only 100-turn bank (G24-G43, 20 TI datasheets × 5 turns) | `rochester/tests/eval/rochesterGorillaTI100.json` |
+| Infineon-only 100-turn bank (G44-G63, 20 Infineon datasheets × 5 turns) | `rochester/tests/eval/rochesterGorillaInfineon100.json` |
 | Older hard bank (25 × 4) | `rochester/tests/eval/rochesterHard20.json` |
 | Runner (one child process per case, full thread) | `rochester/scripts/eval/runHard20.mjs --bank … --mode rag --out … --cases G01,G02` |
 | LLM judge (gpt-4.1, cached per turn) | `rochester/scripts/eval/judgeHard20.mjs --bank … --run <dir>` |
@@ -38,6 +39,12 @@ Run every script from the `perplexity/` folder (the handler reads `.env` from cw
 7. Synthesis model stays **gpt-4.1-mini** unless the user says otherwise.
 8. Judge with the datasheet as truth. The user prefers **Claude as the judge** (read the answer against the bank facts yourself); gpt-4.1 judge is lenient - use it only as a quick first score.
 9. Reply to the user in Hinglish; keep code, paths and numbers in English.
+10. **Keep the codebase lean** ("code base faltu na ho"): change only the files the fix really needs, with the
+    smallest edit that works, inside existing files. Do **not** create a new source file, helper module,
+    script or test unless there is no reasonable existing place for the code - and say why first.
+    No refactors, renames, formatting churn or "while I'm here" cleanups. Scratch work (probes, eval
+    banks, run scripts, backups) goes in the session scratchpad, never in the repo. Code fixes only when
+    a failure repeats or is serious; if answers are already right, leave the code alone.
 
 ## Instruction coverage - what a gorilla bank must exercise
 
@@ -174,7 +181,8 @@ Triage helper: `node rochester/scripts/eval/gorilla/triage.mjs <runDir>` marks e
 ## Fix loop
 
 1. Group failures by label; pick the label with the most failed facts.
-2. Write the generic rule, implement it, `node --check` every touched file.
+2. Write the generic rule, implement it in the existing file that owns that behaviour (rule 10: no new
+   files, minimal diff), `node --check` every touched file.
 3. Rerun **only** the failed turns (`EVAL_ONLY_TURNS`), max ~10 turns, and also 1-2 turns that passed
    before (regression guard).
 4. Report per turn: before → after, label, file changed. Commit only when the user asks.

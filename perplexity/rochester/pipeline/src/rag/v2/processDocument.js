@@ -169,9 +169,24 @@ export function stripFillerGlyphRuns(text = "") {
     .replace(/\| +/g, "| ");
 }
 
+// Fonts whose glyph ids are the character code minus 29 decode as a fixed letter shift:
+// "7KHUPDOUHVLVWDQFH" is "Thermalresistance" (Infineon SPW20N60C3). Few odd symbols, so the
+// test above passes them; shifted back, the page's datasheet words (Parameter, Symbol, Thermal…) appear.
+const shiftBack = (text) =>
+  String(text || "").replace(/[!-a]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 29));
+const DATASHEET_WORD_RE =
+  /(parameter|symbol|values?|unit|conditions|characteristics|typical|gate|drain|source|voltage|current|thermal|avalanche|charge|resistance|ratings?|maximum|temperature|package|page)/gi;
+const datasheetWordCount = (text) => new Set((String(text || "").match(DATASHEET_WORD_RE) || []).map((w) => w.toLowerCase())).size;
+export function isShiftedTextPage(text = "") {
+  if (garbledTextScore(text).chars < 150) return false;
+  const plain = datasheetWordCount(text);
+  const shifted = datasheetWordCount(shiftBack(text));
+  return shifted >= 3 && shifted >= plain + 2;
+}
+
 export function isGarbledTextPage(text = "") {
   const g = garbledTextScore(text);
-  return g.chars >= 150 && g.odd > GARBLED_ODD_SHARE && g.wordShare < GARBLED_MAX_WORD_SHARE;
+  return (g.chars >= 150 && g.odd > GARBLED_ODD_SHARE && g.wordShare < GARBLED_MAX_WORD_SHARE) || isShiftedTextPage(text);
 }
 
 /** Split one over-budget chunk on line, then word, boundaries (metadata copied). */
