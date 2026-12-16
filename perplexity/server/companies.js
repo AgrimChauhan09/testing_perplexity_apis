@@ -2,7 +2,7 @@
  * Company modules. Each company's assistant (chat tiers, prompts, RAG, data) lives in its own
  * folder and exposes one entry module; the platform reaches a company only through this list.
  *
- *   perplexity/rochester/server/index.js         rochester-electronics
+ *   perplexity/server/rochesterProxy.js          rochester-electronics (Python service: perplexity/rochester)
  *   perplexity/advanced-energy/server/index.js   advanced-energy
  *   perplexity/miller/server/index.js            miller-mmic
  *   perplexity/sei/server/index.js               sei-electronics
@@ -13,10 +13,10 @@
  *   handleChat({ req, res, requestPayload, clientConfig, initialEnv, apiKey, usageCtx })
  *   registerRoutes(app, { adminAuthMiddleware, usageTurnMiddleware })
  *   warmUp(env)                                 startup warm-up (document index, models)
- *   prepareMarketRows(partNumber) → (result) => void   own rows for the market-pricing widget
+ *   prepareMarketRows(partNumber) → (result) => void | Promise   own rows for the market-pricing widget
  *   rewriteSessionMessages(sessions)            fix up stored threads before they are listed
  */
-import * as rochester from "../rochester/server/index.js";
+import * as rochester from "./rochesterProxy.js";
 import * as advancedEnergy from "../advanced-energy/server/index.js";
 import * as miller from "../miller/server/index.js";
 import * as sei from "../sei/server/index.js";

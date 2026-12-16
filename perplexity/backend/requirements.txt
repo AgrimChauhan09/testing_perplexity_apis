@@ -1,0 +1,6 @@
+-r ../rochester/requirements.txt
+langchain-core>=1.0
+langchain-openai>=1.0
+langgraph>=1.0
+pyjwt>=2.8
+bcrypt>=4.1

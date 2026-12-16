@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { registerAppDataPrefix } from "./milvusDocStore.js";
-import { ROCHESTER_CLIENT_CONFIG } from "../rochester/server/config/rochesterClientConfig.js";
+import { ROCHESTER_CLIENT_CONFIG } from "./rochesterClientConfig.js";
 import { AE_CLIENT_CONFIG } from "../advanced-energy/server/config/aeClientConfig.js";
 import { MILLER_CLIENT_CONFIG } from "../miller/server/config/millerClientConfig.js";
 import { SEI_CLIENT_CONFIG } from "../sei/server/config/seiClientConfig.js";
@@ -87,7 +87,7 @@ export const CLIENTS = {
   "advanced-energy": AE_CLIENT_CONFIG,
   "miller-mmic": MILLER_CLIENT_CONFIG,
   "sei-electronics": SEI_CLIENT_CONFIG,
-  // Rochester Electronics: perplexity/rochester/server/config/rochesterClientConfig.js
+  // Rochester Electronics: server/rochesterClientConfig.js (assistant: Python service perplexity/rochester)
   "rochester-electronics": ROCHESTER_CLIENT_CONFIG,
   // Littelfuse: perplexity/littelfuse/server/config/lfClientConfig.js
   litt_0259c6c4: LITTELFUSE_CLIENT_CONFIG,
