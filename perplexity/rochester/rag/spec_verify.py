@@ -307,6 +307,7 @@ def parse_chunk_rows(chunk: dict) -> list[dict]:
         if vals or ranges:
             rows.append({"spec": bool(search(r"characteristic|specification|recommended|operating|rating", sec, "i")) and not abs_max,
                          "line": _ws(line), "match": f"{label if '|' in line else ''} {line}", "vals": vals, "ranges": ranges,
+                         "name": f"{label if '|' in line else ''} {' | '.join(line.split('|')[:2]) if '|' in line else line}",
                          "abs": abs_max, "page": md.get("page"), "cid": chunk.get("chunk_id"),
                          "notOperating": bool(search(r"\b(?:storage|t\s?stg|solder\w*|lead\s+temp\w*|reflow|peak\s+package\s+body)\b", line, "i"))})
     return rows
@@ -324,6 +325,10 @@ def _param_regex(req: dict, tier: str = "words"):
         if toks:
             sym = len(toks) == 1 and len(ph) <= 5 and test(r"^[A-Za-z]{1,2}[A-Za-z0-9]{0,3}$", ph)
             alts.append(r"[\s_\-()]{0,3}".join(toks) + (r"\d?" if sym else ""))  # a symbol covers its numbered rails (VCC → VCC1, VCC2)
+            if len(toks) > 1 and toks[0] in ("input", "output"):
+                # datasheets name the pin instead: "IN operating voltage range", "OUT pin voltage" (upper-case pin name only)
+                pin = "(?-i:IN)" if toks[0] == "input" else "(?-i:OUT)"
+                alts.append(pin + r"(?:\s+(?:pin|operating|supply|dc))*\s+" + r"[\s_\-()]{0,3}".join(toks[1:]))
     return rx(rf"(?<![a-z0-9])(?:{'|'.join(alts)})(?![a-z0-9])", "i") if alts else None
 
 
@@ -491,19 +496,42 @@ def num_or_zero(v) -> float:
         return 0.0
 
 
-_KIND_RE = {"peak": r"\bpeak\b|\bpk\b|\bpulsed?\b|\bsurge\b|\btransient\b", "continuous": r"\bcontinuous\b|\bdc\b|\bsteady|\brms\b|\baverage\b"}
+# qualifier groups: within a group a row naming only OTHER members never proves the requirement
+_KIND_GROUPS = (
+    {"peak": r"\bpeak\b|\bpk\b|\bpulsed?\b|\bsurge\b|\btransient\b", "continuous": r"\bcontinuous\b|\bdc\b|\bsteady|\brms\b|\baverage\b"},
+    {"input": r"\binput\b|\bvin\b|\bin\s+pin\b|\bvbus\b", "battery": r"\bbattery\b|\bbat\b|\bvbat",
+     "output": r"\boutput\b|\bvout\b|\biout\b|\bout\s+pin\b|\bsystem\b|\bsys\b|\bload\b"},
+)
+_LOGIC_LEVEL_RE = r"\blogic\b|\bvi[hl]\b|\bv[_(]?i[hl]\)?|\b(?:high|low)[-\s]level\s+input"
+
+
+_NOT_RANGE_RE = (r"dropout|threshold|hysteresis|\bdpm\b|\bv\s?do\b|differential|[–-]\s*v\s?out\b|offset|accuracy|ripple|regulation"
+                 r"|droop|\bstep\b|transient|\bovp\b|\buvlo\b|lockout|protection|leakage")
+
+
+def _name_part(r: dict) -> str:
+    """What a row is ABOUT: its label and first two cells (symbol, parameter name), not its test conditions
+    ("IO(BAT) | Battery charge current range | … IOUT(BAT) = …" is a battery row)."""
+    return str(r.get("name") or r.get("match") or "")
 
 
 def _kinds(text) -> set:
-    return {k for k, pat in _KIND_RE.items() if test(pat, str(text or ""), "i")}
+    return {(i, k) for i, grp in enumerate(_KIND_GROUPS) for k, pat in grp.items() if test(pat, str(text or ""), "i")} | (
+        {"logic"} if test(_LOGIC_LEVEL_RE, str(text or ""), "i") else set())
 
 
 def _kind_ok(want: set, row_text: str) -> bool:
-    """'continuous output current' is never proved by a peak / pulsed row, and 'peak current' never by a continuous one."""
-    if not want:
-        return True
+    """'continuous output current' is never proved by a peak / pulsed row (nor the reverse); 'input overvoltage protection' never
+    by a battery or output row, 'system load current' never by a battery-charge row; a plain 'input voltage' never by a logic-level
+    (VIH / VIL) row."""
     got = _kinds(row_text)
-    return not got or bool(got & want)
+    if "logic" in got and "logic" not in want:
+        return False
+    for i in range(len(_KIND_GROUPS)):
+        w, g = {k for k in want if k != "logic" and k[0] == i}, {k for k in got if k != "logic" and k[0] == i}
+        if w and g and not (g & w):
+            return False
+    return True
 
 
 def _common_prefix_len(a: str, b: str) -> int:
@@ -519,7 +547,9 @@ def _applies_to_part(line: str, mpn: str, generic: str) -> bool:
     m_key, g_key = part_key_sv(mpn), part_key_sv(generic or mpn)
     toks = {part_key_sv(t) for t in _TOKEN_RE.findall(line)}
     toks = {t for t in toks if len(t) >= 4 and test(r"\d", t) and test(r"[A-Z]", t)}
-    if not toks or any(m_key.startswith(t) for t in toks):
+    # a family wildcard ("BQ2407x", "ISO1042x", "TPS6x*") covers every part that starts with its stem
+    stems = {t[:-1] if t[-1] in "X*" and len(t) >= 5 and t[-2].isdigit() else t for t in toks}
+    if not toks or any(m_key.startswith(t) for t in stems):
         return True
     fam = max(4, len(g_key) - 2)
     return not any(_common_prefix_len(t, g_key) >= fam for t in toks)
@@ -637,10 +667,13 @@ def _verify_on(candidates, reqs, features, device, extra, by_doc, memo=None) -> 
             celsius = base_unit(req.get("unit") or "")["base"] == "°c"
             want_kind = _kinds(req.get("parameter"))
             rows = [{**r, "score": scores[i].get(r["cid"], 0)} for d in docs for r in own_rows(d, c.get("mpn"))
-                    if words_re and words_re.search(r["match"]) and not (celsius and r.get("notOperating")) and _kind_ok(want_kind, r["match"])
+                    if words_re and words_re.search(r["match"]) and not (celsius and r.get("notOperating")) and _kind_ok(want_kind, _name_part(r))
                     and _applies_to_part(r["line"], c.get("mpn"), c.get("generic"))]
             res = None
             point = req.get("comparison") in ("within", "about")  # "works at 3.3 V": any row of the parameter that covers it proves it
+            if point and not test(_NOT_RANGE_RE, str(req.get("parameter") or ""), "i"):
+                # "works at 5 V" is decided by an operating range, never by a threshold, dropout or accuracy row of the same pin
+                rows = [r for r in rows if not test(_NOT_RANGE_RE, _name_part(r), "i")]
             for tier_re in (phrase_re, symbol_re, None):  # the most specific naming decides; looser naming only when it found nothing
                 tier = [r for r in rows if tier_re is None or tier_re.search(r["match"])]
                 if tier:
@@ -651,9 +684,11 @@ def _verify_on(candidates, reqs, features, device, extra, by_doc, memo=None) -> 
                         break
             if not res or (res["status"] == "not_found" and res.get("why") == "not found in the datasheet"):
                 # second pass: the unit's usual context words instead of the parameter name (datasheets name parameters differently)
-                ctx = CONTEXT_BY_UNIT.get(base_unit(req.get("unit") or "")["base"])
+                # a protection / threshold / limit has its own name: a supply range found by unit words never proves it
+                ctx = None if test(r"protection|threshold|lockout|limit|trip|\bovp\b|\buvlo\b|\bocp\b", str(req.get("parameter") or ""), "i") \
+                    else CONTEXT_BY_UNIT.get(base_unit(req.get("unit") or "")["base"])
                 loose = [{**r, "score": scores[i].get(r["cid"], 0)} for d in docs for r in own_rows(d, c.get("mpn"))
-                         if ctx and ctx.search(r["match"]) and not (celsius and r.get("notOperating")) and _kind_ok(want_kind, r["match"])
+                         if ctx and ctx.search(r["match"]) and not (celsius and r.get("notOperating")) and _kind_ok(want_kind, _name_part(r))
                          and _applies_to_part(r["line"], c.get("mpn"), c.get("generic"))]
                 res2 = _judge(req, loose) if loose else None
                 if res2 and res2["status"] == "verified":
@@ -708,7 +743,7 @@ def _verify_on(candidates, reqs, features, device, extra, by_doc, memo=None) -> 
                             continue
                         if not _applies_to_part(line, c.get("mpn"), c.get("generic")):
                             continue
-                        if test(r"\b(?:requires?|definitions?|defined\s+as|is\s+defined|glossary)\b", line, "i"):
+                        if test(r"\b(?:requires?|definitions?|defined\s+as|is\s+defined|glossary)\b|^\W*(?:changed|added|deleted|removed|updated)\b|\bchanged\s+(?:text|from)\b|revision\s+history", line, "i"):
                             continue  # a definition / standard text ("For reinforced insulation, VDE requires …") is not a claim about the part
                         if NEGATION_RE.search(line):
                             negated = negated or {"evidence": _ws(line), "page": page}
@@ -782,7 +817,8 @@ def datasheet_feature(term: str = "", variants=None):
     return out
 
 
-NEGATION_RE = rx(r"\b(?:not|no|never|avoid|unlike|instead\s+of|rather\s+than)\b|n['’]t\b", "i")
+NEGATION_RE = rx(r"\b(?:not|no|never|avoid|unlike|instead\s+of|rather\s+than)\b|n['’]t\b"
+                 r"|\bmust\s+be\s+(?:done|handled|implemented|provided)\s+(?:by|externally)", "i")  # "NTC monitoring must be done by the host"
 
 
 def spec_requirement_text(reqs=None) -> str:
